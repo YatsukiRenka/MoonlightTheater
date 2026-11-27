@@ -401,6 +401,19 @@
 
 .image-rating .rate-status .dot { color: var(--ink-3); }
 
+.image-rating .rate-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.image-rating .image-rate-note-preview {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .image-rating .note-form {
   display: flex;
   flex: 1 0 100%;

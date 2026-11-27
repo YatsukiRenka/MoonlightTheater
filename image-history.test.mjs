@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {imageJobResultId} from './image-jobs.mjs';
 import {historyRecord, imageHistoryContainsOriginals, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory,
-  releaseStagedCloudImageHistory, retainImageHistory, saveImageHistory, stageCloudImageHistory} from './image-history.mjs';
+  releaseStagedCloudImageHistory, retainImageHistory, saveImageHistory, stageCloudImageHistory,
+  withCurrentImageHistoryOriginals} from './image-history.mjs';
 
 const cloud = {version: 1, manifestId: 'manifest', renditions: [{}]};
 const limits = {imageCount: 2, imageBytes: 10};
@@ -38,6 +39,37 @@ test('counts stable history ID as durable only when original bytes and frame ind
   assert.equal(await imageHistoryContainsOriginals(original, thumbnailOnly), false);
   assert.equal(await imageHistoryContainsOriginals(original, wrongFrame), false);
   assert.equal(await imageHistoryContainsOriginals(original, {...fullCopy, id: 'other-record'}), false);
+});
+
+test('does not release an original if its History row is evicted or replaced during the byte comparison', async t => {
+  const original = {id: 'batch', images: [new Blob(['original'])], imageIndices: [1]};
+  const before = {...original, images: [new Blob(['original'])], storageVersion: 'original-version'};
+  let after = before;
+  function request(result) {
+    const read = {};
+    queueMicrotask(() => {
+      read.result = result;
+      read.onsuccess();
+    });
+    return read;
+  }
+  const objectStore = () => ({
+    openCursor: () => request({primaryKey: 1, value: before}),
+    get(key) {
+      assert.equal(key, 1);
+      return request(after);
+    },
+  });
+  replaceGlobal(t, 'indexedDB', {open: () => request({close() {}, transaction: () => ({objectStore})})});
+
+  let releases = 0;
+  const release = () => { releases++; };
+  assert.equal(await withCurrentImageHistoryOriginals(original, release), true);
+  after = undefined;
+  assert.equal(await withCurrentImageHistoryOriginals(original, release), false);
+  after = {...before, storageVersion: 'new-version', images: [new Blob(['preview'])]};
+  assert.equal(await withCurrentImageHistoryOriginals(original, release), false);
+  assert.equal(releases, 1);
 });
 
 test('reads legacy image-job IDs as gallery-safe batch IDs and matches the old local record', async () => {

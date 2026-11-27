@@ -115,7 +115,7 @@ test('refreshes queued authorization notices through their translation closure',
   assert.equal(warning.textContent, '请先完成 Google 授权。');
 });
 
-test('changes retry into row-local confirmation after a recovered endpoint changes', t => {
+test('changes retry into row-local confirmation whenever a retryable endpoint changes', t => {
   installDom(t);
   const list = new TestElement();
   let retries = 0;
@@ -151,6 +151,22 @@ test('changes retry into row-local confirmation after a recovered endpoint chang
   view.clearEndpointConfirmation('endpoint-job');
   assert.equal(retry.textContent, '重试');
   assert.equal(row.children[1].hidden, true);
+
+  for (const status of ['cancelled', 'failed']) {
+    view.update({...job, status});
+    assert.equal(view.requireEndpointConfirmation('endpoint-job'), true);
+    retry.onclick();
+    assert.equal(retries, 1);
+    view.update({...job, status: 'queued'});
+    assert.equal(retry.hidden, true);
+    assert.equal(retry.textContent, '重试');
+  }
+  assert.equal(confirmations, 3);
+
+  view.update({...job, status: 'cancelled', settled: false});
+  assert.equal(actions.children[2].disabled, true);
+  view.update({...job, status: 'cancelled', settled: true});
+  assert.equal(actions.children[2].disabled, false);
 
   const warning = row.children[3];
   view.warn('endpoint-job', 'This task resource was removed.');

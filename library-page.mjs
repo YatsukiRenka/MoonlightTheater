@@ -1,4 +1,4 @@
-import {labels, materialChoices, validate} from './engine.mjs';
+import {labels, materialChoices, optional as optionalEngineCategories, validate} from './engine.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
 import {lang, materialText, t} from './i18n.mjs';
 import {localizeAppError} from './app-errors.mjs';
@@ -462,6 +462,16 @@ export function deleteLibraryMaterial(profile, manual, category, id, selection) 
   const {entries, paletteId} = nativeMaterialArray(nextProfile, category, selection);
   const index = entries.findIndex(entry => materialKey(entry) === id);
   if (index < 0) throw new Error(t('找不到要删除的素材。'));
+  if (entries.length === 1 && !Object.hasOwn(optionalEngineCategories, category)) {
+    throw new Error(t('{label}至少保留一项。请先添加其他选项，再删除此项。', {label: t(labels[category])}));
+  }
+  // The library has no control for changing the defaults, so point to the edit that is possible.
+  if (category === 'style' && profile.settings?.defaultStyle === id) {
+    throw new Error(t('这是默认画风，无法删除。可以编辑它的名称和内容。'));
+  }
+  if (category === 'presentation' && profile.settings?.defaultPresentation === id) {
+    throw new Error(t('这是默认展示形式，无法删除。可以编辑它的名称和内容。'));
+  }
   const [entry] = entries.splice(index, 1);
   validateLibraryProfile(nextProfile, category, selection);
   return {

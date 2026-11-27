@@ -733,6 +733,45 @@ test('native profile material deletion can be undone without changing its origin
   assert.deepEqual(restored.profile.pools.hair, profile.pools.hair);
 });
 
+test('deleting the default art style reports how to make it deletable', () => {
+  const profile = cloneProfile();
+  const defaultStyle = profile.styles.find(entry => entry.id === profile.settings.defaultStyle);
+
+  assert.throws(() => deleteLibraryMaterial(profile, {}, 'style', defaultStyle.id, {}), {
+    message: '这是默认画风，无法删除。可以编辑它的名称和内容。',
+  });
+  assert.ok(profile.styles.some(entry => entry.id === defaultStyle.id));
+
+  const alternative = profile.styles.find(entry => entry.id !== defaultStyle.id);
+  const deleted = deleteLibraryMaterial(profile, {}, 'style', alternative.id, {});
+  assert.equal(deleted.profile.styles.some(entry => entry.id === alternative.id), false);
+});
+
+test('deleting the last required presentation reports how to restore a valid category', () => {
+  const profile = cloneProfile();
+  const [onlyPresentation] = profile.presentations;
+  profile.presentations = [onlyPresentation];
+  profile.settings.defaultPresentation = onlyPresentation.id;
+
+  assert.throws(() => deleteLibraryMaterial(profile, {}, 'presentation', onlyPresentation.id, {}), {
+    message: '展示形式至少保留一项。请先添加其他选项，再删除此项。',
+  });
+  assert.deepEqual(profile.presentations, [onlyPresentation]);
+});
+
+test('deleting the default presentation among several is refused with an actionable reason', () => {
+  const profile = cloneProfile();
+  const [defaultPresentation] = profile.presentations;
+  profile.presentations = [defaultPresentation, {...defaultPresentation, id: 'second_presentation'}];
+  profile.settings.defaultPresentation = defaultPresentation.id;
+
+  assert.throws(() => deleteLibraryMaterial(profile, {}, 'presentation', defaultPresentation.id, {}), {
+    message: '这是默认展示形式，无法删除。可以编辑它的名称和内容。',
+  });
+  const deleted = deleteLibraryMaterial(profile, {}, 'presentation', 'second_presentation', {});
+  assert.deepEqual(deleted.profile.presentations.map(entry => entry.id), [defaultPresentation.id]);
+});
+
 test('rule edits keep existing profile keys and defaults while exploration stays in page preferences', () => {
   const profile = cloneProfile();
   const oldSettings = {...profile.settings};

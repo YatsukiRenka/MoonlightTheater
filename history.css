@@ -255,7 +255,7 @@
 
   .image-history-list {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 36rem), 1fr));
     align-items: start;
     gap: 1rem;
   }
@@ -287,7 +287,28 @@
     font-variant-numeric: lining-nums tabular-nums;
   }
 
-  .image-history-plate .image-deck { margin-block: .75rem; }
+  .image-history-media {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
+    min-inline-size: 0;
+  }
+
+  .image-history-thumbnails,
+  .image-history-rating-controls { min-inline-size: 0; }
+
+  .image-history-rating-controls .image-rating {
+    margin-block-start: 0;
+    padding-block-start: 0;
+    border-block-start: 0;
+  }
+
+  .image-history-rating-controls .note-form .field {
+    flex: 1 1 18rem;
+    min-inline-size: min(100%, 18rem);
+  }
+
   .image-history-plate details { margin-block-start: .75rem; border-block-start: 1px solid var(--line); }
   .image-history-plate summary { min-block-size: var(--h-m); padding-block: .625rem; color: var(--ink-2); cursor: pointer; }
   .image-history-plate pre { margin: 0 0 .75rem; color: var(--ink-2); font: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -333,10 +354,19 @@
     }
 
     .history-ledger tbody th { order: -3; flex: 0 1 auto; max-inline-size: 100%; font-size: var(--fs-2); }
-    .history-ledger td:nth-of-type(3) time { overflow-wrap: anywhere; }
+    .history-ledger tbody th.history-ledger-number-wrappable {
+      flex: 0 0 100%;
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+    }
     .history-ledger td:nth-of-type(1) { flex-basis: 100%; font-size: var(--fs-2); }
-    .history-ledger td:nth-of-type(3) { order: -2; flex: 1; }
-    .history-ledger td:nth-of-type(5) { order: -1; }
+    .history-ledger td:nth-of-type(3) { order: -2; flex: 0 0 auto; white-space: nowrap; }
+    .history-ledger td:nth-of-type(3) time,
+    .history-ledger td:nth-of-type(3) .history-ledger-value {
+      overflow-wrap: normal;
+      white-space: nowrap;
+    }
+    .history-ledger td:nth-of-type(5) { order: -1; margin-inline-start: auto; }
 
     .history-ledger .history-ledger-meta {
       display: inline-flex;
@@ -357,6 +387,15 @@
     .history-ledger-value { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; } /* never ellipsize cast values (audit principle) */
 
     .history-restore { min-block-size: var(--h-s); }
+  }
+
+  @media (min-width: 56.25em) {
+    .image-history-media {
+      grid-template-columns: minmax(12rem, 1fr) minmax(20rem, 1fr);
+      gap: 1.25rem;
+    }
+
+    .image-history-rating-controls .rate-group { flex-wrap: nowrap; }
   }
 
   @media (max-width: 21.999em) {

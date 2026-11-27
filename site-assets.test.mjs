@@ -127,6 +127,12 @@ test('the Studio dock reserves measured height after the footer, including the s
   assert.match(read('app.mjs'), /rootStyles\.setProperty\('--dock-reserve',\s*dock\.offsetHeight\s*\+\s*'px'\)/);
 });
 
+test('rating status keeps separators with their items and wraps saved notes', () => {
+  const css = stylesheetText('style.css');
+  assert.match(css, /\.image-rating \.rate-status-item\s*\{[^}]*display:\s*inline-flex;[^}]*min-inline-size:\s*0;/);
+  assert.match(css, /\.image-rating \.image-rate-note-preview\s*\{[^}]*min-inline-size:\s*0;[^}]*overflow-wrap:\s*anywhere;/);
+});
+
 test('the mobile library add form spans the stacked table and aligns actions to the end', () => {
   const css = stylesheetText('library.css');
   assert.match(css, /\.library-table\s+tfoot\s+tr,\s*\.library-table\s+tfoot\s+td\s*\{\s*display:\s*block;\s*width:\s*100%;/);

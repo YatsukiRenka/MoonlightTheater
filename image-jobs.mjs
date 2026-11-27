@@ -54,6 +54,10 @@ export function imageJobResultId(job) {
   return `image-job-${digest}-${attempt}`;
 }
 
+function imageJobCheckpointId(jobId, attempts) {
+  return `image-result:${encodeURIComponent(String(jobId))}:${Number(attempts)}`;
+}
+
 export function migrateImageJobResultId(id) {
   if (typeof id !== 'string') return id;
   const match = /^image-job:([A-Za-z0-9_-]+):([1-9]\d*)$/.exec(id);
@@ -116,6 +120,8 @@ function ownerIsAlive(ownerId, markers, now) {
 
 export function staleImageJobIds(records, {ownerId, now = Date.now(), ttlMs = IMAGE_JOB_RETENTION_MS,
   isOwnerAlive = () => false} = {}) {
+  // Checkpoints follow the same retention as job snapshots (privacy page): the owning tab keeps them
+  // through reloads for 24 hours; a closed tab's records go after the grace period, since no tab can recover them.
   return records.filter(record => {
     const updatedAt = Number(record?.updatedAt ?? record?.createdAt);
     const expired = !Number.isFinite(updatedAt) || now - updatedAt >= ttlMs;
@@ -188,6 +194,7 @@ function elapsedTime(job, now) {
 function cloneJob(job, now) {
   return {
     ...job,
+    retryRequested: Boolean(job.retryRequested),
     snapshot: {
       ...job.snapshot,
       resource: job.snapshot.resource ? cloneValue(job.snapshot.resource) : null,
@@ -250,11 +257,13 @@ function persistedJob(job, now) {
     snapshot: persistedSnapshot(job.snapshot),
     createdAt: job.createdAt,
     startedAt: job.startedAt,
+    endedAt: job.endedAt,
     updatedAt: now,
     expiresAt: now + IMAGE_JOB_RETENTION_MS,
     elapsedMs: elapsedTime(job, now),
     frames: job.frames.map(persistedFrame),
     attempts: job.attempts,
+    checkpointFailed: Boolean(job.checkpointFailed),
   };
 }
 
@@ -281,6 +290,21 @@ async function readRunningJobs(ownerId) {
       const store = database.transaction(storeName).objectStore(storeName);
       const request = store.indexNames.contains('ownerId') ? store.index('ownerId').getAll(ownerId) : store.getAll();
       request.onsuccess = () => resolve(request.result.filter(job => ['queued', 'running'].includes(job?.status)));
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function readImageJobCheckpoints(ownerId) {
+  const database = await openDatabase();
+  if (!database) return [];
+  try {
+    return await new Promise((resolve, reject) => {
+      const store = database.transaction(storeName).objectStore(storeName);
+      const request = store.indexNames.contains('ownerId') ? store.index('ownerId').getAll(ownerId) : store.getAll();
+      request.onsuccess = () => resolve(request.result.filter(record => record?.checkpoint === true));
       request.onerror = () => reject(request.error);
     });
   } finally {
@@ -320,7 +344,7 @@ async function cleanupImageJobs(ownerId, now = Date.now(), ttlMs = IMAGE_JOB_RET
 
 async function writeJob(job) {
   const database = await openDatabase();
-  if (!database) return;
+  if (!database) throw new Error('Image job storage is unavailable.');
   try {
     await new Promise((resolve, reject) => {
       const transaction = database.transaction(storeName, 'readwrite');
@@ -336,7 +360,7 @@ async function writeJob(job) {
 
 async function deleteJob(id) {
   const database = await openDatabase();
-  if (!database) return;
+  if (!database) return false;
   try {
     await new Promise((resolve, reject) => {
       const transaction = database.transaction(storeName, 'readwrite');
@@ -345,6 +369,32 @@ async function deleteJob(id) {
       transaction.onabort = () => reject(transaction.error || new Error('Unable to remove image job.'));
       transaction.onerror = () => reject(transaction.error || new Error('Unable to remove image job.'));
     });
+    return true;
+  } finally {
+    database.close();
+  }
+}
+
+async function deleteRunningJobAttempt(id, attempts) {
+  const database = await openDatabase();
+  if (!database) return false;
+  try {
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(storeName, 'readwrite');
+      const store = transaction.objectStore(storeName);
+      const request = store.get(id);
+      request.onsuccess = () => {
+        const record = request.result;
+        if (record && Number(record.attempts) === attempts && ['queued', 'running'].includes(record.status)) {
+          store.delete(id);
+        }
+      };
+      request.onerror = () => reject(request.error || new Error('Unable to inspect image job storage.'));
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error || new Error('Unable to remove image job.'));
+      transaction.onerror = () => reject(transaction.error || new Error('Unable to remove image job.'));
+    });
+    return true;
   } finally {
     database.close();
   }
@@ -352,8 +402,12 @@ async function deleteJob(id) {
 
 const imageJobStorage = Object.freeze({
   readRunning: readRunningJobs,
+  readCheckpoints: readImageJobCheckpoints,
   writeRunning: writeJob,
+  writeCheckpoint: writeJob,
   delete: deleteJob,
+  deleteCheckpoint: deleteJob,
+  deleteRunningAttempt: deleteRunningJobAttempt,
   cleanup: cleanupImageJobs,
 });
 
@@ -382,7 +436,7 @@ function restoredJob(record, now) {
     snapshot,
     createdAt,
     startedAt,
-    endedAt: now,
+    endedAt: record.endedAt != null && Number.isFinite(Number(record.endedAt)) ? Number(record.endedAt) : now,
     elapsedMs,
     elapsedAt: now,
     queuedAt: now,
@@ -392,9 +446,38 @@ function restoredJob(record, now) {
     error: null,
     attempts: Number(record.attempts) || 1,
     persistenceError: null,
+    checkpointFailed: Boolean(record.checkpointFailed),
     settled: true,
     removeRequested: false,
     retryRequested: false,
+  };
+}
+
+function restoredCheckpoint(record, now) {
+  const job = restoredJob({...record, id: record.jobId}, now);
+  job.status = 'interrupted';
+  job.result = {
+    ...(record.result || {}),
+    images: resultImages(job.frames),
+    interrupted: true,
+    provider: job.snapshot.provider,
+  };
+  job.checkpoint = true;
+  return job;
+}
+
+function hasRecoverableImages(job) {
+  return job.frames.some(frame => frame.image || frame.partial);
+}
+
+function checkpointRecord(job, now) {
+  const {images, ...result} = job.result || {};
+  return {
+    ...persistedJob(job, now),
+    id: imageJobCheckpointId(job.id, job.attempts),
+    jobId: job.id,
+    checkpoint: true,
+    result: safeObject(result),
   };
 }
 
@@ -428,6 +511,8 @@ export class ImageJobQueue {
   #pageSuspended = false;
   #restoreError = null;
   #jobs = new Map();
+  #checkpoints = new Map();
+  #releasedCheckpoints = new Set();
   #onChange;
   #activeByResource = new Map();
   #controllers = new Map();
@@ -473,6 +558,10 @@ export class ImageJobQueue {
     return [...this.#jobs.values()].map(job => cloneJob(job, this.#now()));
   }
 
+  get checkpoints() {
+    return [...this.#checkpoints.values()].map(job => cloneJob(job, this.#now()));
+  }
+
   get(id) {
     const job = this.#jobs.get(String(id));
     return job ? cloneJob(job, this.#now()) : null;
@@ -502,17 +591,38 @@ export class ImageJobQueue {
         }
       }
       const records = await this.#storage.readRunning(ownerId);
+      const checkpointRecords = await this.#storage.readCheckpoints?.(ownerId) ?? [];
+      const checkpointIds = new Set(checkpointRecords.map(record => record?.id));
       const restored = [];
       for (const record of records) {
         if (!record?.id || record.ownerId !== this.#ownerId
           || !['queued', 'running'].includes(record.status) || this.#jobs.has(String(record.id))) continue;
         const job = restoredJob(record, this.#now());
         this.#jobs.set(job.id, job);
+        if (hasRecoverableImages(job)) {
+          const checkpointId = imageJobCheckpointId(job.id, job.attempts);
+          if (checkpointIds.has(checkpointId)) {
+            job.checkpoint = true;
+            this.#checkpoints.set(checkpointId, job);
+            this.#deletePersisted(job.id);
+          } else if (await this.#persistCheckpoint(job)) {
+            job.checkpoint = true;
+            this.#deletePersisted(job.id);
+          }
+        }
         restored.push(cloneJob(job, this.#now()));
       }
+      const recoveredCheckpoints = [];
+      for (const record of checkpointRecords) {
+        if (!record?.id || !record.jobId || record.ownerId !== this.#ownerId || this.#checkpoints.has(record.id)) continue;
+        const job = restoredCheckpoint(record, this.#now());
+        this.#checkpoints.set(record.id, job);
+        recoveredCheckpoints.push(cloneJob(job, this.#now()));
+      }
       this.#syncOwnerMaintenance();
-      for (const job of restored) this.#emit(this.#jobs.get(job.id));
-      return restored;
+      for (const job of restored) this.#notify({type: 'recovered', job: this.#jobs.get(job.id), checkpoint: Boolean(job.checkpoint)});
+      for (const job of recoveredCheckpoints) this.#notify({type: 'recovered', job, checkpoint: true});
+      return [...restored, ...recoveredCheckpoints];
     })().catch(error => {
       this.#restoreError = publicError(error);
       return [];
@@ -549,6 +659,7 @@ export class ImageJobQueue {
       error: null,
       attempts: 1,
       persistenceError: null,
+      checkpointFailed: false,
       settled: true,
       removeRequested: false,
       retryRequested: false,
@@ -582,7 +693,6 @@ export class ImageJobQueue {
       job.result = {...(job.result || {}), images: resultImages(job.frames), cancelled: true};
       job.settled = false;
       this.#controllers.get(job.id)?.abort();
-      this.#deletePersisted(job.id);
     }
     this.#emit(job);
     return true;
@@ -593,7 +703,7 @@ export class ImageJobQueue {
     if (!job || !['failed', 'cancelled', 'interrupted'].includes(job.status)) return false;
     if (job.status === 'interrupted' && !job.snapshot.resource && !replacement?.resource) return false;
     if (!job.settled) {
-      job.retryRequested = true;
+      job.retryRequested = {replacement: cloneValue(replacement)};
       this.#emit(job);
       return true;
     }
@@ -652,6 +762,8 @@ export class ImageJobQueue {
     job.retryPending = false;
     job.persistenceError = null;
     job.attempts++;
+    job.checkpoint = false;
+    job.checkpointFailed = false;
     job.frames = Array.from({length: frameCount(job.snapshot.options)}, (_, index) => makeFrame(index));
     this.#persist(job);
     this.#emit(job);
@@ -666,10 +778,24 @@ export class ImageJobQueue {
     if (job.status === 'running') this.cancel(key);
     job.removeRequested = true;
     this.#jobs.delete(key);
-    this.#deletePersisted(key);
+    const checkpointId = imageJobCheckpointId(key, job.attempts);
+    if (hasRecoverableImages(job) && !this.#checkpoints.has(checkpointId)
+      && !this.#releasedCheckpoints.has(checkpointId)) {
+      void this.#persistCheckpoint(job).then(stored => {
+        if (stored) this.#deletePersisted(key);
+      });
+    } else this.#deletePersisted(key);
     this.#notify({type: 'remove', id: key});
     this.#pump();
     return true;
+  }
+
+  acknowledgeSaved(jobId, attempts) {
+    return this.#releaseCheckpoint(jobId, attempts);
+  }
+
+  discardCheckpoint(jobId, attempts) {
+    return this.#releaseCheckpoint(jobId, attempts);
   }
 
   refresh() {
@@ -786,12 +912,15 @@ export class ImageJobQueue {
       this.#activeByResource.set(resourceId, Math.max(0, (this.#activeByResource.get(resourceId) || 1) - 1));
       if (!this.#activeByResource.get(resourceId)) this.#activeByResource.delete(resourceId);
       job.settled = true;
-      if (!['running', 'queued'].includes(job.status) || job.removeRequested || !this.#jobs.has(job.id)) {
+      const hasStoredCheckpoint = this.#checkpoints.has(imageJobCheckpointId(job.id, job.attempts));
+      const keepUncheckpointedImages = hasRecoverableImages(job) && !hasStoredCheckpoint;
+      if (!['running', 'queued'].includes(job.status) && !keepUncheckpointedImages) {
         this.#deletePersisted(job.id);
       }
       if (job.retryRequested && this.#jobs.get(job.id) === job) {
+        const {replacement} = job.retryRequested;
         job.retryRequested = false;
-        this.retry(job.id);
+        this.retry(job.id, replacement);
         return;
       }
       this.#pump();
@@ -860,7 +989,13 @@ export class ImageJobQueue {
         onPartial,
         onImage,
       });
-      if (!active() || job.status === 'cancelled') return;
+      if (!active()) return;
+      if (job.status === 'cancelled') {
+        if (hasRecoverableImages(job)) await this.#persistCheckpoint(job);
+        job.settled = true;
+        report();
+        return;
+      }
       const images = Array.isArray(result?.images) ? result.images : [];
       images.forEach((image, index) => onImage(image, Number.isInteger(image?.index) ? image.index : index));
       if (!active() || job.status !== 'running') return;
@@ -877,6 +1012,8 @@ export class ImageJobQueue {
       job.elapsedAt = now;
       job.error = job.status === 'failed' ? result?.warning || t('接口未返回可显示的图片，请检查模型或调整提示词。') : null;
       job.result = {...(result || {}), images: resultImages(job.frames)};
+      if (hasRecoverableImages(job)) await this.#persistCheckpoint(job);
+      job.settled = true;
       report();
     } catch (error) {
       if (!active()) return;
@@ -893,10 +1030,80 @@ export class ImageJobQueue {
       job.result = cancelled
         ? {...(job.result || {}), images, cancelled: true}
         : images.length ? {images, provider: job.snapshot.provider, warning: job.error, partial: true} : null;
+      if (hasRecoverableImages(job)) await this.#persistCheckpoint(job);
+      job.settled = true;
       report();
-    } finally {
-      if (job.status !== 'running') this.#deletePersisted(job.id);
     }
+  }
+
+  async #persistCheckpoint(job) {
+    if (!this.#storage?.writeCheckpoint && !this.#storage?.writeRunning) {
+      job.checkpointFailed = true;
+      return false;
+    }
+    const now = this.#now();
+    const record = checkpointRecord(job, now);
+    if (this.#releasedCheckpoints.has(record.id)) return false;
+    const stored = await this.#queueStorage(record.id, async () => {
+      const ownerId = await this.#ownership;
+      if (!ownerId) throw this.#ownerError;
+      job.ownerId = ownerId;
+      const write = this.#storage.writeCheckpoint ?? this.#storage.writeRunning;
+      await write({...record, ownerId});
+    });
+    if (stored) {
+      job.checkpoint = true;
+      job.checkpointFailed = false;
+      this.#checkpoints.set(record.id, cloneJob(job, now));
+    } else {
+      job.checkpointFailed = true;
+      await this.#persistCheckpointFallback(job);
+    }
+    return stored;
+  }
+
+  async #persistCheckpointFallback(job) {
+    if (!this.#storage?.writeRunning) return false;
+    const now = this.#now();
+    const record = {...persistedJob(job, now), status: 'running', checkpointFailed: true};
+    return this.#queueStorage(job.id, async () => {
+      const ownerId = await this.#ownership;
+      if (!ownerId) throw this.#ownerError;
+      job.ownerId = ownerId;
+      await this.#storage.writeRunning({...record, ownerId});
+    });
+  }
+
+  async #releaseCheckpoint(jobId, attempts) {
+    const id = String(jobId);
+    const numericAttempt = Number(attempts);
+    if (!Number.isSafeInteger(numericAttempt) || numericAttempt < 1) return false;
+    const key = imageJobCheckpointId(id, numericAttempt);
+    const removed = await this.#queueStorage(key, async () => {
+      const remove = this.#storage.deleteCheckpoint ?? this.#storage.delete;
+      await remove?.(key);
+    });
+    if (removed) {
+      this.#checkpoints.delete(key);
+      this.#releasedCheckpoints.add(key);
+      const current = this.#jobs.get(id);
+      if (current?.attempts === numericAttempt) {
+        current.checkpoint = false;
+        current.checkpointFailed = false;
+      }
+    }
+    const job = this.#jobs.get(id);
+    let runningRemoved = true;
+    if (removed && (!job || job.attempts === numericAttempt && !['queued', 'running'].includes(job.status))) {
+      if (this.#storage?.deleteRunningAttempt) {
+        runningRemoved = await this.#queueStorage(id, () => this.#storage.deleteRunningAttempt(id, numericAttempt));
+      } else if (job?.attempts === numericAttempt) {
+        runningRemoved = await this.#deletePersisted(id);
+      } else if (job === undefined && this.#storage?.writeRunning) {
+        runningRemoved = false;
+      }
+    }
+    return removed && runningRemoved;
   }
 
   #persist(job) {
@@ -913,18 +1120,19 @@ export class ImageJobQueue {
   }
 
   #deletePersisted(id) {
-    if (!this.#storage?.delete) return;
-    this.#queueStorage(id, () => this.#storage.delete(id));
+    if (!this.#storage?.delete) return Promise.resolve(false);
+    return this.#queueStorage(id, () => this.#storage.delete(id));
   }
 
   #queueStorage(id, operation) {
     const previous = this.#writes.get(id) || Promise.resolve();
-    const current = previous.catch(() => {}).then(operation).catch(error => {
+    const current = previous.catch(() => {}).then(operation).then(result => result !== false).catch(error => {
       const job = this.#jobs.get(id);
       if (job && job.persistenceError !== publicError(error)) {
         job.persistenceError = publicError(error);
         this.#emit(job);
       }
+      return false;
     });
     this.#writes.set(id, current);
     this.#syncOwnerMaintenance();

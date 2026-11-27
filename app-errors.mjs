@@ -90,7 +90,9 @@ function dictionaryMessage(message, context, depth) {
 
 function engineMessage(message, context) {
   const {translate} = context;
-  if (message.startsWith('词库配置有误：')) return translate('设计库配置无效，请检查导入内容。');
+  if (context.libraryImport && message.startsWith('词库配置有误：')) {
+    return translate('设计库配置无效，请检查导入内容。');
+  }
 
   if (message === '没有可选风格') return translate('设计库没有可用的风格分支。');
 
@@ -120,6 +122,7 @@ export function localizeAppError(error, options = {}) {
   const context = {
     translate: options.translate ?? t,
     language: options.language ?? lang,
+    libraryImport: options.libraryImport === true,
   };
   return localizedMessage(typeof error === 'string' ? error : error?.message, context, 0);
 }

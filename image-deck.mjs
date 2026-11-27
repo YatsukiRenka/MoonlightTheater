@@ -1,13 +1,22 @@
 import {glyph, icon} from './icons.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
+import {imageRatingSync} from './image-rating-sync.mjs';
 
 const extensions = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg'};
 const promptLanguageLabel = language => t(language === 'en' ? '英语' : language === 'ja' ? '日语' : '中文');
 
+export function nextImageRating(previous, rating, time = Date.now()) {
+  const cleared = previous?.rating === rating;
+  return {
+    cleared,
+    feedback: cleared ? null : {rating, target: 'image', note: previous?.note || '', time},
+  };
+}
+
 export function mountImageDeck(container, record, {
   compact = false, preview = false, initialIndex = 0, initialRatio = 1, keyboardScope, openPreview, cloud,
-  ratingForImage, onRateImage, canRate = () => true, develop = false,
+  ratingForImage, onRateImage, canRate = () => true, develop = false, ratingContainer,
 } = {}) {
   const {images, model, language, seed} = record;
   const urls = images.map(image => URL.createObjectURL(image));
@@ -107,6 +116,8 @@ export function mountImageDeck(container, record, {
   const noteInput = document.createElement('input');
   noteInput.maxLength = 500;
   noteInput.autocomplete = 'off';
+  let noteDirty = false;
+  noteInput.oninput = () => { noteDirty = true; };
   noteInput.placeholder = t('哪些细节合你的口味？');
   noteLabel.append(noteCaption, noteInput);
   const noteSave = document.createElement('button');
@@ -131,7 +142,7 @@ export function mountImageDeck(container, record, {
     return button;
   });
   ratingPanel.append(ratingControls, ratingStatus, noteForm);
-  if (!preview && ratingForImage && onRateImage) caption.append(ratingPanel);
+  if (ratingForImage && onRateImage) (ratingContainer || caption).append(ratingPanel);
   const progress = document.createElement('p');
   let progressMessage = '';
   let progressError = false;
@@ -193,7 +204,7 @@ export function mountImageDeck(container, record, {
   }
 
   function renderImageRating() {
-    if (!ratingForImage || !onRateImage || preview) return;
+    if (!ratingForImage || !onRateImage) return;
     const index = recordImageIndex();
     const feedback = currentImageRating();
     for (const button of ratingButtons) {
@@ -214,6 +225,12 @@ export function mountImageDeck(container, record, {
     separator.setAttribute('aria-hidden', 'true');
     separator.textContent = '·';
     const statusChildren = [done];
+    const withSeparator = item => {
+      const group = document.createElement('span');
+      group.className = 'rate-status-item';
+      group.append(separator.cloneNode(true), item);
+      return group;
+    };
     if (undo) {
       const revert = document.createElement('button');
       revert.type = 'button';
@@ -227,10 +244,9 @@ export function mountImageDeck(container, record, {
         renderImageRating();
         (ratingButtons.find(button => button.getAttribute('aria-pressed') === 'true') || ratingButtons[0]).focus({preventScroll: true});
       };
-      statusChildren.push(separator, revert);
+      statusChildren.push(withSeparator(revert));
     }
     if (feedback) {
-      const noteSeparator = separator.cloneNode(true);
       const note = document.createElement('button');
       note.type = 'button';
       note.className = 'link';
@@ -238,10 +254,17 @@ export function mountImageDeck(container, record, {
       note.textContent = t('添加备注');
       note.onclick = () => {
         noteInput.value = feedback.note || '';
+        noteDirty = false;
         noteForm.hidden = false;
         noteInput.focus();
       };
-      statusChildren.push(noteSeparator, note);
+      statusChildren.push(withSeparator(note));
+      if (feedback.note) {
+        const savedNote = document.createElement('span');
+        savedNote.className = 'image-rate-note-preview';
+        savedNote.textContent = feedback.note;
+        statusChildren.push(withSeparator(savedNote));
+      }
     }
     ratingStatus.replaceChildren(...statusChildren);
     ratingStatus.hidden = false;
@@ -251,16 +274,11 @@ export function mountImageDeck(container, record, {
     if (!canRate(record)) return;
     const index = recordImageIndex();
     const previous = currentImageRating();
-    const cleared = previous?.rating === rating;
-    const feedback = cleared ? null : {
-      rating,
-      target: 'image',
-      note: previous?.note || '',
-      time: Date.now(),
-    };
+    const {cleared, feedback} = nextImageRating(previous, rating);
     onRateImage(record, index, feedback);
     ratingUndo.set(index, {feedback: previous, cleared});
     noteForm.hidden = true;
+    noteDirty = false;
     renderImageRating();
     const button = ratingButtons.find(item => item.dataset.rate === rating);
     if (button) {
@@ -277,6 +295,7 @@ export function mountImageDeck(container, record, {
     const index = recordImageIndex();
     onRateImage(record, index, {...feedback, note: noteInput.value.trim()});
     noteForm.hidden = true;
+    noteDirty = false;
     renderImageRating();
     ratingStatus.querySelector('[data-rate-action="note"]')?.focus({preventScroll: true});
   };
@@ -399,8 +418,22 @@ export function mountImageDeck(container, record, {
     };
   }
   show(initialIndex);
-  return {
+  let unregisterRatingView = () => {};
+  const deckView = {
     get currentIndex() { return current; },
+    refreshRating(imageIndex) {
+      ratingUndo.delete(imageIndex);
+      if (recordImageIndex() !== imageIndex) return;
+      const focusedAction = ratingStatus.contains(document.activeElement)
+        ? document.activeElement.dataset.rateAction : '';
+      if (!noteDirty) noteInput.value = currentImageRating()?.note || '';
+      renderImageRating();
+      if (focusedAction) {
+        const replacement = ratingStatus.querySelector(`[data-rate-action="${focusedAction}"]`);
+        (replacement || ratingButtons.find(button => button.getAttribute('aria-pressed') === 'true') || ratingButtons[0])
+          .focus({preventScroll: true});
+      }
+    },
     refreshLanguage() {
       stage.setAttribute('aria-label', t('本批生成图片'));
       for (let index = 0; index < cards.length; index++) {
@@ -429,11 +462,15 @@ export function mountImageDeck(container, record, {
       setProgress(progressMessage, progressError);
     },
     dispose() {
+      unregisterRatingView();
       keyTarget.removeEventListener('keydown', handleKeys);
+      ratingPanel.remove();
       deck.remove();
       urls.forEach(url => URL.revokeObjectURL(url));
       mediaURLs.forEach(url => URL.revokeObjectURL(url));
       originals.clear();
     },
   };
+  if (ratingForImage && onRateImage) unregisterRatingView = imageRatingSync.register(record.id, deckView);
+  return deckView;
 }

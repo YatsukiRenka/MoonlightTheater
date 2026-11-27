@@ -3,14 +3,15 @@ import {t} from './i18n.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {initializeImageControls} from './image-controls.mjs';
 import {mountImageDeck} from './image-deck.mjs';
+import {imageRatingSync} from './image-rating-sync.mjs';
 import {imageOptionRatio} from './image-options.mjs';
 import {imageEndpointIdentity, imageJobResultId, ImageJobQueue, sameImageEndpoint} from './image-jobs.mjs';
 import {isImagePlateOnScreen, mountImageJobView} from './image-job-view.mjs';
 import {IMAGE_PREFERENCES_KEY, mutateImagePreferences, readImagePreferences, readImageSelection, saveImageSelection,
   selectedImageModel, selectedImageResource} from './image-preferences.mjs';
 import {
-  imageHistoryContainsOriginals, mergeCloudImageHistory, readImageHistory, releaseStagedCloudImageHistory,
-  replaceImageHistoryWithCloud, saveImageHistory, stageCloudImageHistory,
+  mergeCloudImageHistory, readImageHistory, releaseStagedCloudImageHistory,
+  replaceImageHistoryWithCloud, saveImageHistory, stageCloudImageHistory, withCurrentImageHistoryOriginals,
 } from './image-history.mjs';
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {money} from './image-usage.mjs';
@@ -26,6 +27,34 @@ function imageBlob(image) {
   return image.blob || new Blob([
     Uint8Array.from(atob(image.base64), byte => byte.charCodeAt(0)),
   ], {type: image.mime});
+}
+
+function finalJobRecord(record) {
+  const slots = record.imageIndices.flatMap((index, slot) => record.partialIndices.includes(index) ? [] : [slot]);
+  return {...record, images: slots.map(slot => record.images[slot]), imageIndices: slots.map(slot => record.imageIndices[slot])};
+}
+
+export async function dispatchImageJob(job, {getResource, getAuthorization = () => undefined, onUnauthorized, callbacks,
+  request = generateImage}) {
+  const {resourceId, model, options, references, editLayer, context, endpointIdentity} = job.snapshot;
+  const retry = job.attempts > 1;
+  const resource = (!retry && job.snapshot.resource) || getResource(resourceId);
+  if (!resource) throw new Error(t('此任务的接口已移除。'));
+  if (retry && !sameImageEndpoint(endpointIdentity, resource)) {
+    throw new Error(t('目标接口已更改。确认使用当前接口重试？'));
+  }
+  const {provider, config} = resource;
+  const authorization = getAuthorization(job, resource);
+  if (provider === 'gemini-oauth' && !authorization) throw new Error(t('请先完成 Google 授权。'));
+  try {
+    const result = await request({provider, model, prompt: context.prompt, options, references, editLayer},
+      {[provider]: config}, authorization, callbacks);
+    if (result.warningStatus === 401) onUnauthorized?.(authorization);
+    return {...result, provider};
+  } catch (error) {
+    if (error.status === 401) onUnauthorized?.(authorization);
+    throw error;
+  }
 }
 
 function renderMetrics(container, metrics) {
@@ -78,7 +107,8 @@ function clearResultSlot(entry) {
   entry.metrics = entry.details = undefined;
 }
 
-export function createImageResultSlots({gallery, empty, focusAnchor}) {
+export function createImageResultSlots({gallery, empty, focusAnchor, onDiscard = () => {},
+  withHistoryOriginals = withCurrentImageHistoryOriginals}) {
   const slots = new Map();
 
   function remove(id) {
@@ -91,15 +121,59 @@ export function createImageResultSlots({gallery, empty, focusAnchor}) {
     empty.hidden = slots.size > 0;
   }
 
+  function retain(job, previousAttempt = false) {
+    const id = imageJobResultId(job);
+    const entry = slots.get(id);
+    if (!entry) return;
+    entry.previousAttempt ||= previousAttempt;
+    if (entry.refreshRetentionLanguage) {
+      entry.refreshRetentionLanguage();
+      return;
+    }
+    const note = document.createElement('p');
+    note.className = 'note';
+    const label = document.createElement('span');
+    const discard = document.createElement('button');
+    discard.type = 'button';
+    discard.className = 'link';
+    discard.onclick = async () => {
+      discard.disabled = true;
+      try {
+        if (await onDiscard(job.id, job.attempts) !== false) {
+          if (slots.get(id) === entry) remove(id);
+          return;
+        }
+      } catch {
+        // Keep the local download visible when the recovery record could not be deleted.
+      }
+      if (slots.get(id) !== entry || !entry.refreshRetentionLanguage) return;
+      entry.discardFailed = true;
+      label.setAttribute('role', 'alert');
+      entry.refreshRetentionLanguage();
+      discard.disabled = false;
+    };
+    entry.retentionNote = note;
+    entry.refreshRetentionLanguage = () => {
+      label.textContent = entry.discardFailed ? t('无法丢弃本机恢复副本。请重试。') : t(entry.previousAttempt
+        ? '此批原图来自之前的尝试，尚未保存。' : '本机未保存这一批原图。').trim();
+      discard.textContent = t('丢弃未保存的结果');
+    };
+    entry.refreshRetentionLanguage();
+    note.append(label, ' ', discard);
+    entry.container.prepend(note);
+  }
+
   return {
     get: id => slots.get(id),
     values: () => slots.values(),
-    mount(job) {
+    mount(job, {keepOtherAttempts = false} = {}) {
       const id = imageJobResultId(job);
       let entry = slots.get(id);
       if (!entry) {
-        for (const [previousId, previous] of slots) {
-          if (previous.jobId === job.id && !previous.refreshRetentionLanguage) remove(previousId);
+        if (!keepOtherAttempts) {
+          for (const [previousId, previous] of slots) {
+            if (previous.jobId === job.id && !previous.awaitingHistory && !previous.refreshRetentionLanguage) remove(previousId);
+          }
         }
         const container = document.createElement('article');
         container.className = 'image-result-entry';
@@ -113,35 +187,33 @@ export function createImageResultSlots({gallery, empty, focusAnchor}) {
       }
       return entry;
     },
-    prepareRetry(job) {
+    async prepareRetry(job) {
       const id = imageJobResultId(job);
       const entry = slots.get(id);
-      if (!entry || entry.saved || !job.frames.some(frame => frame.image)) return;
-      const note = document.createElement('p');
-      note.className = 'note';
-      const label = document.createElement('span');
-      const discard = document.createElement('button');
-      discard.type = 'button';
-      discard.className = 'link';
-      discard.onclick = () => remove(id);
-      entry.refreshRetentionLanguage = () => {
-        label.textContent = t('此批原图来自之前的尝试，尚未保存。');
-        discard.textContent = t('丢弃未保存的结果');
-      };
-      entry.refreshRetentionLanguage();
-      note.append(label, ' ', discard);
-      entry.container.prepend(note);
+      if (!entry || !job.frames.some(frame => frame.image)) return true;
+      try {
+        const original = finalJobRecord(entry.record);
+        if (await withHistoryOriginals(original, () => { if (slots.get(id) === entry) remove(id); })) return true;
+      } catch {
+        // Keep the download if History cannot prove it has the same original frames.
+      }
+      if (slots.get(id) !== entry) return true;
+      retain(job, true);
+      return false;
     },
+    retain,
     markSaved(id) {
       const entry = slots.get(id);
-      if (!entry) return;
-      if (entry.refreshRetentionLanguage) remove(id);
-      else entry.saved = true;
+      if (entry) entry.awaitingHistory = false;
+      if (!entry?.retentionNote || entry.previousAttempt) return;
+      if (entry.retentionNote.contains(document.activeElement)) focusAnchor()?.focus({preventScroll: true});
+      entry.retentionNote.remove();
+      entry.retentionNote = entry.refreshRetentionLanguage = undefined;
     },
     remove,
     removeJob(jobId) {
       for (const [id, entry] of slots) {
-        if (entry.jobId === jobId && !entry.refreshRetentionLanguage) remove(id);
+        if (entry.jobId === jobId && !entry.awaitingHistory && !entry.refreshRetentionLanguage) remove(id);
       }
     },
   };
@@ -171,7 +243,10 @@ export function initializeImages(getPrompt, cloud, {
   const controls = initializeImageControls(readImagePreferences(selection), change => mutateImagePreferences(change, selection));
   const ratingOptions = {ratingForImage, canRate, onRateImage: onRateImage && ((record, index, feedback) => {
     const changed = onRateImage(record, index, feedback);
-    if (changed !== false) queueMicrotask(() => refreshHistoryRating(record.id));
+    if (changed !== false) {
+      imageRatingSync.refresh(record.id, index);
+      refreshHistoryRating(record.id);
+    }
     return changed;
   })};
   let availability;
@@ -181,7 +256,9 @@ export function initializeImages(getPrompt, cloud, {
   const pendingEndpointIdentities = new Map();
   let expiryTimer;
   const focusAnchor = () => generate.disabled ? byId('openStudioResource') : generate;
-  const entries = createImageResultSlots({gallery, empty, focusAnchor});
+  const entries = createImageResultSlots({
+    gallery, empty, focusAnchor, onDiscard: (id, attempts) => jobQueue.discardCheckpoint(id, attempts),
+  });
   const jobStates = new Map();
   const historyEntries = new Map();
   const historySaveOperations = new Map();
@@ -319,7 +396,6 @@ export function initializeImages(getPrompt, cloud, {
       try {
         const thin = await upload(record);
         uploaded = true;
-        entries.markSaved(record.id);
         const replaced = staged?.saved && await replaceImageHistoryWithCloud(record, thin);
         const merged = !replaced && await mergeCloudImageHistory([thin]);
         messages.push(() => t('图片已保存到云图库。'));
@@ -461,7 +537,7 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   function jobResource(job) {
-    return job.snapshot.resource ?? resources.get(job.snapshot.resourceId);
+    return (job.attempts <= 1 && job.snapshot.resource) || resources.get(job.snapshot.resourceId);
   }
 
   function jobAuthorization(job, resource = jobResource(job)) {
@@ -472,7 +548,10 @@ export function initializeImages(getPrompt, cloud, {
 
   function canRunImageJob(job) {
     if (job.snapshot.provider !== 'gemini-oauth') return true;
-    return Boolean(jobResource(job) && jobAuthorization(job));
+    const resource = jobResource(job);
+    // Dispatch reports endpoint changes; waiting for authorization cannot resolve them.
+    if (job.attempts > 1 && !sameImageEndpoint(job.snapshot.endpointIdentity, resource)) return true;
+    return Boolean(resource && jobAuthorization(job, resource));
   }
 
   function jobPauseReason(job) {
@@ -480,7 +559,10 @@ export function initializeImages(getPrompt, cloud, {
     const captured = job.snapshot.resource?.config;
     const current = resources.get(job.snapshot.resourceId);
     if (!current) return () => t('此任务的接口已移除。');
-    if (captured && (captured.project !== current.config.project || captured.clientId !== current.config.clientId)) {
+    if (job.attempts > 1 && !sameImageEndpoint(job.snapshot.endpointIdentity, current)) {
+      return () => t('目标接口已更改。确认使用当前接口重试？');
+    }
+    if (job.attempts <= 1 && captured && (captured.project !== current.config.project || captured.clientId !== current.config.clientId)) {
       return () => t('此任务需要原项目的 Google 授权。');
     }
     return jobAuthorization(job) ? '' : () => t('请先完成 Google 授权。');
@@ -536,7 +618,7 @@ export function initializeImages(getPrompt, cloud, {
     if (preview.open) return;
     closePreviewDeck();
     const deck = mountImageDeck(previewContent, record, {
-      preview: true, initialIndex: index, initialRatio: ratio, keyboardScope: preview, cloud,
+      ...ratingOptions, preview: true, initialIndex: index, initialRatio: ratio, keyboardScope: preview, cloud,
     });
     activePreview = {deck, select};
     preview.showModal();
@@ -599,8 +681,8 @@ export function initializeImages(getPrompt, cloud, {
     }
   }
 
-  function renderJobResult(job) {
-    const entry = entries.mount(job);
+  function renderJobResult(job, options) {
+    const entry = entries.mount(job, options);
     clearResultSlot(entry);
     const record = jobResultRecord(job);
     entry.deck = mountImageDeck(entry.container, record, {
@@ -634,43 +716,43 @@ export function initializeImages(getPrompt, cloud, {
 
   async function preserveJobImagesBeforeRetry(job) {
     const id = imageJobResultId(job);
-    const hasFinishedImages = job.frames.some(frame => frame.image) && job.result?.images?.length;
-    if (hasFinishedImages && job.status === 'interrupted') {
-      const record = entries.get(id)?.record ?? jobResultRecord(job);
-      const {saved, warning} = await saveJobHistory(job, record, {preserveOnly: true});
-      if (!saved) {
-        jobsView.warn(job.id, warning || (() => t('本机未保存这一批原图。')));
+    if (job.frames.some(frame => frame.image)) {
+      await historySaveOperations.get(id)?.catch(() => {});
+      const originalsInHistory = await entries.prepareRetry(job);
+      if (!originalsInHistory && job.checkpointFailed) {
+        jobsView.warn(job.id, () => `${t('本机未保存这一批原图。').trim()} ${t('可从当前生图结果下载。')}`);
         return false;
       }
-    } else if (hasFinishedImages) {
-      await historySaveOperations.get(id)?.catch(() => {});
     }
-    entries.prepareRetry(job);
     return true;
   }
 
-  function saveJobHistory(job, record, options = {}) {
+  function saveJobHistory(job, record, {preserveOnly = false, previousAttempt = false} = {}) {
     const id = String(record.id);
     const pending = historySaveOperations.get(id);
     if (pending) return pending;
-    const saving = Promise.resolve().then(() => persistJobHistory(job, record, options));
+    const entry = entries.get(id);
+    if (entry) entry.awaitingHistory = true;
+    const saving = Promise.resolve().then(() => persistJobHistory(job, record, {preserveOnly}));
     historySaveOperations.set(id, saving);
-    const clear = () => {
+    function finish(saved) {
+      if (entry) entry.awaitingHistory = false;
       if (historySaveOperations.get(id) === saving) historySaveOperations.delete(id);
-    };
-    saving.then(({saved}) => {
-      if (saved) entries.markSaved(id);
-      clear();
-    }, clear);
+      if (saved) {
+        void jobQueue.acknowledgeSaved(job.id, job.attempts);
+        entries.markSaved(id);
+        if (previousAttempt) void entries.prepareRetry(job);
+      } else if (job.frames.some(frame => frame.image || frame.partial)) {
+        entries.retain(job, previousAttempt);
+      }
+    }
+    void saving.then(finish, () => finish(false));
     return saving;
   }
 
   async function persistJobHistory(job, record, {preserveOnly = false} = {}) {
-    const final = record.imageIndices.flatMap((index, slot) => record.partialIndices.includes(index) ? [] : [slot]);
-    if (!final.length || !record.provider) return {saved: false, warning: ''};
-    const original = {
-      ...record, images: final.map(slot => record.images[slot]), imageIndices: final.map(slot => record.imageIndices[slot]),
-    };
+    const original = finalJobRecord(record);
+    if (!original.images.length || !record.provider) return false;
     const autoSync = cloud.enabled;
     let upload;
     let local;
@@ -681,21 +763,21 @@ export function initializeImages(getPrompt, cloud, {
     try {
       const existing = preserveOnly && (await readImageHistory()).find(item => item.id === original.id);
       if (existing) {
-        const durable = await imageHistoryContainsOriginals(original, existing);
-        if (durable) return {saved: true, warning: ''};
+        const durable = await withCurrentImageHistoryOriginals(original);
+        if (durable) return true;
         warning = t(' 此浏览器无法保存本次生图记录。可在保存与备份检查容量，或下载当前原图。').trim();
         warnCurrent();
-        return {saved: false, warning};
+        return false;
       }
       upload = !preserveOnly && autoSync && cloud.ready ? cloud.prepareUpload() : undefined;
       local = await (upload ? stageCloudImageHistory(original) : saveImageHistory(original));
       if (!local.saved) {
         const existing = (await readImageHistory()).find(item => item.id === original.id);
         if (existing) {
-          if (await imageHistoryContainsOriginals(original, existing)) return {saved: true, warning: ''};
+          if (await withCurrentImageHistoryOriginals(original)) return true;
           warning = t(' 此浏览器无法保存本次生图记录。可在保存与备份检查容量，或下载当前原图。').trim();
           warnCurrent();
-          return {saved: false, warning};
+          return false;
         }
       }
       if (local.saved && historyOpen) void refreshHistorySnapshot();
@@ -710,7 +792,7 @@ export function initializeImages(getPrompt, cloud, {
     if (upload) queueCloudUpload(original, local, upload);
     else if (!preserveOnly && autoSync) showCloudStatus(() => t('请在保存与备份中解锁 Google Drive。'), true);
     else if (!uploadsPending) showCloudStatus('');
-    return {saved: Boolean(local?.saved), warning};
+    return Boolean(local?.saved);
   }
 
   function receiveJobUpdate({type, job, id}) {
@@ -722,7 +804,18 @@ export function initializeImages(getPrompt, cloud, {
       updateQueueBusy();
       return;
     }
-    if (job.status !== 'interrupted') pendingEndpointIdentities.delete(job.id);
+    const recovered = type === 'recovered';
+    const queuedJob = recovered && jobQueue.get(job.id);
+    if (recovered && queuedJob?.attempts !== job.attempts) {
+      if (job.result?.images?.length) {
+        const record = renderJobResult(job, {keepOtherAttempts: true});
+        const previousAttempt = queuedJob?.attempts > job.attempts
+          || jobQueue.checkpoints.some(current => current.id === job.id && current.attempts > job.attempts);
+        void saveJobHistory(job, record, {preserveOnly: true, previousAttempt});
+      }
+      return;
+    }
+    if (['queued', 'running', 'completed'].includes(job.status)) pendingEndpointIdentities.delete(job.id);
     const previous = jobStates.get(job.id)?.status;
     const batchId = imageJobResultId(job);
     jobStates.set(job.id, {status: job.status, batchId});
@@ -737,11 +830,23 @@ export function initializeImages(getPrompt, cloud, {
     if (pauseReason) jobsView.warn(job.id, pauseReason);
     else if (!job.persistenceError && !job.retryError && ['queued', 'running'].includes(job.status)) jobsView.warn(job.id, '');
     updateQueueBusy();
-    if (previous === job.status) return;
+    if (previous === job.status) {
+      const entry = entries.get(batchId);
+      if (job.status === 'cancelled' && job.settled && entry?.awaitingCheckpoint) {
+        entry.awaitingCheckpoint = false;
+        void saveJobHistory(job, entry.record);
+      }
+      return;
+    }
     if (job.status === 'running' && !job.persistenceError) jobsView.warn(job.id, '');
     else if (result?.images?.length) {
       const record = renderJobResult(job);
-      if (job.status !== 'interrupted') void saveJobHistory(job, record);
+      if (job.status === 'cancelled' && !job.settled) {
+        const entry = entries.get(batchId);
+        entry.awaitingCheckpoint = entry.awaitingHistory = true;
+      } else {
+        void saveJobHistory(job, record, {preserveOnly: recovered});
+      }
     } else if (previous === 'running') entries.remove(batchId);
     if ((job.status === 'completed' || failed) && !isImagePlateOnScreen(plate)) {
       const seed = job.snapshot.context.castNo ?? job.snapshot.context.seed;
@@ -751,34 +856,22 @@ export function initializeImages(getPrompt, cloud, {
     }
   }
 
-  async function runJob(job, callbacks) {
-    const {resourceId, model, options, references, editLayer, context} = job.snapshot;
-    const resource = jobResource(job);
-    if (!resource) throw new Error(t('此任务的接口已移除。'));
-    const {provider, config} = resource;
-    const authorization = jobAuthorization(job, resource);
-    if (provider === 'gemini-oauth' && !authorization) throw new Error(t('请先完成 Google 授权。'));
-    try {
-      const result = await generateImage({provider, model, prompt: context.prompt, options, references, editLayer},
-        {[provider]: config}, authorization, callbacks);
-      if (result.warningStatus === 401) clearRejectedAuthorization();
-      return {...result, provider};
-    } catch (error) {
-      if (error.status === 401) clearRejectedAuthorization();
-      throw error;
-    }
-
-    function clearRejectedAuthorization() {
-      if (!authorization || authorizations.get(resourceId) !== authorization) return;
-      authorizations.delete(resourceId);
-      refreshAvailability();
-    }
+  function runJob(job, callbacks) {
+    return dispatchImageJob(job, {
+      getResource: id => readAPIResources().find(resource => resource.id === id),
+      getAuthorization: jobAuthorization, callbacks,
+      onUnauthorized(authorization) {
+        const {resourceId} = job.snapshot;
+        if (!authorization || authorizations.get(resourceId) !== authorization) return;
+        authorizations.delete(resourceId);
+        refreshAvailability();
+      },
+    });
   }
 
   function retryJob(id, confirmed = false) {
     const job = jobQueue.get(id);
-    if (!job) return false;
-    if (job.status !== 'interrupted' || job.snapshot.resource) return jobQueue.retry(id);
+    if (!job || !['failed', 'cancelled', 'interrupted'].includes(job.status)) return false;
     const resource = resources.get(job.snapshot.resourceId);
     if (!resource) {
       jobsView.warn(id, () => t('此任务的接口已移除。'));
@@ -808,10 +901,7 @@ export function initializeImages(getPrompt, cloud, {
     }
     pendingEndpointIdentities.delete(id);
     jobsView.clearEndpointConfirmation(id);
-    return jobQueue.retry(id, {
-      resource,
-      endpointIdentity: currentIdentity,
-    });
+    return jobQueue.retry(id, job.snapshot.resource ? null : {resource, endpointIdentity: currentIdentity});
   }
 
   function releaseHistory() {
@@ -936,8 +1026,16 @@ export function initializeImages(getPrompt, cloud, {
     const rating = document.createElement('span');
     rating.className = 'image-history-rating';
     updateHistoryRating({record, rating});
+    const media = document.createElement('div');
+    media.className = 'image-history-media';
     const thumbnails = document.createElement('div');
-    const deck = mountImageDeck(thumbnails, record, {compact: true, openPreview, cloud, ...ratingOptions});
+    thumbnails.className = 'image-history-thumbnails';
+    const ratingContainer = document.createElement('div');
+    ratingContainer.className = 'image-history-rating-controls';
+    const deck = mountImageDeck(thumbnails, record, {
+      compact: true, openPreview, cloud, ratingContainer, ...ratingOptions,
+    });
+    media.append(thumbnails, ratingContainer);
     const metrics = document.createElement('div');
     metrics.className = 'image-metrics';
     metrics.hidden = true;
@@ -951,7 +1049,7 @@ export function initializeImages(getPrompt, cloud, {
     details.append(summary, prompt);
     const additional = document.createElement('div');
     renderDetails(additional, record);
-    card.append(title, date, rating, thumbnails, metrics, details, additional);
+    card.append(title, date, rating, media, metrics, details, additional);
     const entry = {record, card, title, date, rating, deck, metrics, summary, prompt, additional};
     historyEntries.set(record.id, entry);
     return entry;

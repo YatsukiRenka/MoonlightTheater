@@ -4,6 +4,7 @@ import {
   claimImageJobOwner, imageEndpointIdentity, imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
   sameImageEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
+import {dispatchImageJob} from './images.mjs';
 
 const image = name => ({mime: 'image/png', blob: new Blob([name]), name});
 
@@ -572,7 +573,7 @@ test('expires stored job files at 24 hours and removes records whose owner tab i
   }), ['other-closed', 'at-retention-limit', 'owner-missing']);
 });
 
-test('a recovered retry keeps the endpoint captured at confirmation while waiting for its resource slot', async () => {
+test('a recovered retry requires fresh confirmation if its endpoint changes while queued', async () => {
   const previousResource = {id: 'resource-a', provider: 'custom', config: {
     format: 'openai', url: 'https://images.example/v1/generate?route=old',
     modelsURL: 'https://images.example/v1/models', key: 'old-secret',
@@ -596,12 +597,14 @@ test('a recovered retry keeps the endpoint captured at confirmation while waitin
   const requests = [];
   let availableResource = confirmedResource;
   const queue = new ImageJobQueue({storage, ownerId: 'tab-a', concurrencyForResource: () => 1,
-    id: () => 'slot-holder', run: async job => {
-      const resource = job.snapshot.resource ?? availableResource;
-      requests.push({id: job.id, url: resource.config.url});
-      if (job.id === 'slot-holder') return slot.promise;
-      return {images: [image('retried')]};
-    }});
+    id: () => 'slot-holder', run: (job, callbacks) => dispatchImageJob(job, {
+      callbacks, getResource: () => availableResource,
+      request(_input, {custom}) {
+        requests.push({id: job.id, url: custom.url, key: custom.key});
+        if (job.id === 'slot-holder') return slot.promise;
+        return {images: [image('retried')]};
+      },
+    })});
   queue.enqueue(snapshot('resource-a', {}, {resource: previousResource}));
   await waitFor(() => requests.length === 1);
   await queue.restore();
@@ -614,11 +617,43 @@ test('a recovered retry keeps the endpoint captured at confirmation while waitin
   assert.equal(queue.get('recovered-job').status, 'queued');
   availableResource = changedAfterClick;
   slot.resolve({images: [image('slot-holder')]});
+  await waitFor(() => queue.get('recovered-job').status === 'failed');
+  assert.deepEqual(requests.map(({id}) => id), ['slot-holder']);
+
+  assert.equal(queue.retry('recovered-job', {
+    resource: changedAfterClick,
+    endpointIdentity: imageEndpointIdentity(changedAfterClick),
+  }), true);
+  availableResource = {...changedAfterClick, config: {...changedAfterClick.config, key: 'rotated-at-dispatch'}};
   await waitFor(() => queue.get('recovered-job').status === 'completed');
-  assert.deepEqual(requests.map(({id, url}) => [id, url]), [
-    ['slot-holder', previousResource.config.url], ['recovered-job', confirmedResource.config.url],
+  assert.deepEqual(requests.map(({id, url, key}) => [id, url, key]), [
+    ['slot-holder', previousResource.config.url, 'old-secret'],
+    ['recovered-job', changedAfterClick.config.url, 'rotated-at-dispatch'],
   ]);
-  assert.equal(queue.get('recovered-job').snapshot.resource.config.key, 'new-secret');
+});
+
+test('confirmation still applies when a cancelled request has yet to settle', async () => {
+  const previous = {provider: 'custom', config: {format: 'openai', url: 'https://example.test/old', key: 'old-key'}};
+  const confirmed = {provider: 'custom', config: {format: 'openai', url: 'https://example.test/new', key: 'new-key'}};
+  const gate = deferred();
+  const sent = [];
+  const queue = new ImageJobQueue({storage: memoryStorage(), ownerId: 'tab-a', run: job => dispatchImageJob(job, {
+    getResource: () => confirmed,
+    request(_input, {custom}) {
+      sent.push(custom.url);
+      return sent.length === 1 ? gate.promise : {images: [image('new endpoint result')]};
+    },
+  })});
+  const {id} = queue.enqueue(snapshot('resource-a', {}, {resource: previous}));
+  await waitFor(() => sent.length === 1);
+  assert.equal(queue.cancel(id), true);
+  assert.equal(queue.get(id).settled, false);
+  assert.equal(queue.retry(id, {resource: confirmed, endpointIdentity: imageEndpointIdentity(confirmed)}), true);
+  assert.deepEqual(sent, [previous.config.url]);
+
+  gate.resolve({images: []});
+  await waitFor(() => queue.get(id).status === 'completed');
+  assert.deepEqual(sent, [previous.config.url, confirmed.config.url]);
 });
 
 test('does not queue a recovered job without a captured resource', async () => {

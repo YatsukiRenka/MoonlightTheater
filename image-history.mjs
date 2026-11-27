@@ -285,6 +285,32 @@ export async function imageHistoryContainsOriginals(record, candidate) {
   return sameImages(record.images, candidate.images);
 }
 
+export async function withCurrentImageHistoryOriginals(record, useOriginals = () => {}) {
+  const db = await openHistory();
+  try {
+    const id = recordId(record);
+    const candidate = await findImageRecord(db, id);
+    if (!await imageHistoryContainsOriginals(record, candidate?.record)) return false;
+    return await new Promise((resolve, reject) => {
+      // Comparing blobs can outlast a transaction. Verify the same row again before releasing the download.
+      const request = db.transaction(storeName).objectStore(storeName).get(candidate.key);
+      request.onsuccess = () => {
+        try {
+          const current = request.result;
+          if (!current || current.storageVersion !== candidate.storageVersion || recordId(current) !== id) return resolve(false);
+          useOriginals();
+          resolve(true);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function replaceImageHistoryWithCloud(originalRecord, thinRecord, limits = readHistoryLimits()) {
   if (!limits.imageCount) return false;
   const original = historyRecord(originalRecord);

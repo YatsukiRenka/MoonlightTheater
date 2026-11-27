@@ -816,7 +816,7 @@ function showError(message){
   setLiveRegionText($('dstatus'),message(),{repeat:true});
  }else notify(message,'error');
 }
-function attempt(fn){try{fn()}catch(error){showError(()=>localizeAppError(error))}}
+function attempt(fn,errorOptions){try{fn()}catch(error){showError(()=>localizeAppError(error,errorOptions))}}
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(document.createRange().createContextualFragment(icon(el.dataset.icon))));
 document.querySelectorAll('[data-glyph]').forEach(el=>el.insertAdjacentHTML('afterbegin',glyph(el.dataset.glyph)));
 $('undoKey').textContent=t(undoShortcut(navigator.platform));
@@ -1130,9 +1130,9 @@ $('file').onchange=async()=>{
     }
     libraryPage.refresh({clearUndo:true});closeDialog();
     void saved.then(ok=>{if(ok)notify(()=>t(mode==='merge'?'已合并设计库':'已替换设计库'),'success')});
-   });
+   },{libraryImport:true});
   };
- }catch(error){showError(()=>t('导入失败：{message}',{message:localizeAppError(error)}))}
+ }catch(error){showError(()=>t('导入失败：{message}',{message:localizeAppError(error,{libraryImport:true})}))}
 };
 $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;

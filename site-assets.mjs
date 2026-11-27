@@ -7,7 +7,7 @@ export const assets = [
   'app.mjs', 'app-errors.mjs', 'browser-compat.mjs', 'live-region.mjs', 'image-url.mjs', 'instrument.mjs', 'ephemeris.mjs', 'engine.mjs', 'icons.mjs', 'images.mjs',
   'cast-editor.mjs', 'cast-session.mjs', 'model-persistence.mjs', 'storage-locks.mjs',
   'image-settings.mjs', 'image-client.mjs', 'api-resources.mjs', 'image-history.mjs', 'image-usage.mjs', 'manual-materials.mjs',
-  'image-options.mjs', 'image-controls.mjs', 'image-stream.mjs', 'image-deck.mjs', 'design-library.mjs',
+  'image-options.mjs', 'image-controls.mjs', 'image-stream.mjs', 'image-deck.mjs', 'image-rating-sync.mjs', 'design-library.mjs',
   'image-preferences.mjs', 'image-jobs.mjs', 'image-job-view.mjs',
   'history-limits.mjs', 'history-archive.mjs', 'history-backup.mjs', 'prompt-drafts.mjs', 'prompt-history.mjs', 'google-oauth.mjs', 'drive-history.mjs', 'image-file.mjs',
   'library-page.mjs', 'history-page.mjs', 'drawer.mjs', 'moving-indicator.mjs', 'toasts.mjs',

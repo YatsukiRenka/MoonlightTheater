@@ -20,11 +20,28 @@ test('maps the engine single-candidate error and its attribute label in every la
 test('translates engine configuration and compatibility errors', () => {
   const en = translate('en');
   assert.equal(localizeAppError(new Error('词库配置有误：展示形式缺少候选项'), {language: 'en', translate: en}),
-    'The library configuration is invalid. Check the imported data.');
+    'The operation failed. Try again.');
+  assert.equal(localizeAppError(new Error('词库配置有误：展示形式缺少候选项'), {
+    language: 'en', translate: en, libraryImport: true,
+  }), 'The library configuration is invalid. Check the imported data.');
   assert.equal(localizeAppError(new Error('没有可选风格'), {language: 'en', translate: en}),
     'The library has no available style branch.');
   assert.equal(localizeAppError(new Error('当前服装与头饰冲突，请调整或解锁相关项。'), {language: 'en', translate: en}),
     'The current library conflicts with this cast. Adjust its settings or check its materials.');
+});
+
+test('localizes library deletion guards in every supported language', () => {
+  for (const language of ['zh', 'en', 'ja']) {
+    const localize = translate(language);
+    const defaultStyle = localize('这是默认画风，无法删除。可以编辑它的名称和内容。');
+    const defaultPresentation = localize('这是默认展示形式，无法删除。可以编辑它的名称和内容。');
+    const presentation = localize('{label}至少保留一项。请先添加其他选项，再删除此项。', {
+      label: localize('展示形式'),
+    });
+    assert.equal(localizeAppError(new Error(defaultStyle), {language, translate: localize}), defaultStyle);
+    assert.equal(localizeAppError(new Error(defaultPresentation), {language, translate: localize}), defaultPresentation);
+    assert.equal(localizeAppError(new Error(presentation), {language, translate: localize}), presentation);
+  }
 });
 
 test('preserves app errors already translated for the active language', () => {

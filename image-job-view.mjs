@@ -177,7 +177,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       buttons[0].textContent = t('取消');
       buttons[2].textContent = t('移除');
       if (changed) {
-        if (job.status !== 'interrupted') view.endpointConfirmation = false;
+        if (!retryable(job.status)) view.endpointConfirmation = false;
         status.dataset.state = job.status;
         const focused = buttons.find(button => button === document.activeElement);
         buttons[0].hidden = !active(job.status);
@@ -188,6 +188,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       }
       buttons[1].textContent = t(view.endpointConfirmation ? '确认使用当前接口' : '重试');
       buttons[1].disabled = Boolean(job.retryPending);
+      buttons[2].disabled = job.status === 'cancelled' && job.settled === false;
       const detailMessage = view.endpointConfirmation ? t('目标接口已更改。确认使用当前接口重试？')
         : job.status === 'failed' ? message || localizeAppError(job.error) : message;
       const detailText = typeof detailMessage === 'function' ? detailMessage() : detailMessage;
@@ -218,7 +219,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     },
     requireEndpointConfirmation(id) {
       const view = rows.get(id);
-      if (!view || view.job.status !== 'interrupted') return false;
+      if (!view || !retryable(view.job.status)) return false;
       view.endpointConfirmation = true;
       viewAPI.update(view.job, view.message, view.error);
       return true;
