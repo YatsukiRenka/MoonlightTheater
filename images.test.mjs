@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {resolveObjectURL} from 'node:buffer';
 import test from 'node:test';
 import {imageEndpointIdentity, imageJobResultId} from './image-jobs.mjs';
-import {cacheImageFrameBlob, createImageResultSlots, dispatchImageJob, updateImageResultDeck} from './images.mjs';
+import {cacheImageFrameBlob, canGenerateImage, createImageResultSlots, dispatchImageJob, updateImageResultDeck} from './images.mjs';
 
 class Element {
   children = [];
@@ -42,6 +42,19 @@ function resultSlots(t) {
 function imageJob(id = 'job') {
   return {id, resultId: imageJobResultId({id}), snapshot: {options: {}}};
 }
+
+test('image generation requires a generated prompt, a ready resource and a model', () => {
+  const drawnCast = {prompt: 'Rendered prompt', generated: false};
+  const generatedCast = {prompt: 'Rendered prompt', generated: true};
+  const legacyCast = {prompt: 'Rendered prompt'};
+
+  assert.equal(canGenerateImage(drawnCast, true, 'image-model'), false);
+  assert.equal(canGenerateImage(null, true, 'image-model'), false);
+  assert.equal(canGenerateImage(generatedCast, true, 'image-model'), true);
+  assert.equal(canGenerateImage(legacyCast, true, 'image-model'), true);
+  assert.equal(canGenerateImage(generatedCast, false, 'image-model'), false);
+  assert.equal(canGenerateImage(generatedCast, true, ''), false);
+});
 
 function showDownload(t, slots, job) {
   const entry = slots.mount(job);

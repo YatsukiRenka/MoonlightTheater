@@ -3,7 +3,10 @@
 // The rete carries one star pointer per cast attribute over a fixed catalogue of stars; the rule
 // sights a star when its row is read. The moon sits in the eyepiece at the zenith and the roll
 // pill on the pivot pin. Units are viewBox units centred on the pole.
-import {bezier, illumination, phaseIndex, phaseNames} from './moon-surface.mjs';
+import {
+  bezier, illumination, moonInks, oklabToSrgb, phaseIndex, phaseNames,
+  WASH_POOL_CORE, WASH_POOL_EDGE, WASH_POOL_OPACITY, WASH_POOL_RADIUS,
+} from './moon-surface.mjs';
 import {mountMoon} from './moon-gl.mjs';
 
 const D2R = Math.PI / 180;
@@ -167,6 +170,8 @@ export function seedUnit(seed, salt) {
 
 // The phase stays between a young crescent and an old one, so the moon is never fully dark at rest.
 export const phaseOf = seed => Math.PI * (.32 + 1.36 * seedUnit(seed, 1));
+// A cast's seed fixes its settled terminator tilt; lunation interpolates toward this value.
+export const tiltOf = seed => -40 + 80 * seedUnit(seed, 4);
 export const reteOf = seed => 360 * seedUnit(seed, 2);
 export const restOf = seed => 140 + 80 * seedUnit(seed, 3);
 
@@ -335,17 +340,40 @@ export function phaseLitPath(phase, radius = 48) {
 
 function phaseMoonMarkup() {
   return `<svg class="moon-phase-svg" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+    <defs>
+      <path id="moon-phase-shape" d="${phaseLitPath(Math.PI)}"/>
+      <clipPath id="moon-phase-disc-clip"><circle cx="50" cy="50" r="48"/></clipPath>
+      <filter id="moon-phase-soft-edge" x="-0.1" y="-0.1" width="1.2" height="1.2">
+        <feGaussianBlur stdDeviation=".38"/>
+      </filter>
+      <mask id="moon-phase-wash-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+        <use href="#moon-phase-shape" fill="white" filter="url(#moon-phase-soft-edge)"/>
+      </mask>
+      ${WASH_POOL_RADIUS.map((_, index) => `<radialGradient id="moon-phase-pool-${index}" cx=".5" cy=".5" r=".5">
+        <stop offset="0"/>
+        <stop offset="${WASH_POOL_CORE / WASH_POOL_EDGE}"/>
+        <stop offset=".64"/>
+        <stop class="moon-phase-pool-stop" offset="1" stop-opacity="0"/>
+      </radialGradient>`).join('')}
+    </defs>
     <circle class="moon-phase-dark" cx="50" cy="50" r="48"/>
-    <path class="moon-phase-lit" d="${phaseLitPath(Math.PI)}"/>
+    <use class="moon-phase-lit" href="#moon-phase-shape" opacity="0"/>
+    <g class="moon-phase-wash" clip-path="url(#moon-phase-disc-clip)" mask="url(#moon-phase-wash-mask)">
+      <circle class="moon-phase-ground" cx="50" cy="50" r="48"/>
+      ${WASH_POOL_RADIUS.map((_, index) => `<circle class="moon-phase-pool" data-pool="${index}" fill="url(#moon-phase-pool-${index})"/>`).join('')}
+    </g>
     <circle class="moon-phase-limb" cx="50" cy="50" r="48"/>
   </svg>`;
 }
 
-export function instrumentReadingText(phase, text, sighting) {
+export function instrumentReadingText(phase, text, sighting, tilt = 0) {
   const pct = illumination(phase);
-  const reading = text('{name} · 照明 {pct}%', {
+  const roundedTilt = Math.round(tilt);
+  const tiltText = roundedTilt < 0 ? `−${Math.abs(roundedTilt)}` : String(roundedTilt);
+  const reading = text('{name} · 照明 {pct}% · 倾角 {tilt}°', {
     name: text(pct === 0 ? '新月' : phaseNames[phaseIndex(phase)]),
-    pct
+    pct,
+    tilt: tiltText,
   });
   return sighting ? `${reading} · ${sighting}` : reading;
 }
@@ -381,33 +409,81 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
   let seed = '';
   let active = null;
   const phaseMoon = aperture.querySelector('.moon-phase-lit');
+  const phaseShape = aperture.querySelector('#moon-phase-shape');
+  const phaseWash = aperture.querySelector('.moon-phase-wash');
+  const phaseGround = aperture.querySelector('.moon-phase-ground');
+  const phasePools = [...aperture.querySelectorAll('.moon-phase-pool')];
+  const phaseGradients = phasePools.map(pool => aperture.querySelector(`#moon-phase-pool-${pool.dataset.pool}`));
   let currentPhase = Math.PI;
-  let moonState = {phase: currentPhase};
+  let currentTilt = 0;
+  let moonState = {phase: currentPhase, tilt: currentTilt};
 
-  function renderPhase(phase) {
+  function updatePhaseShape(phase, tilt = currentTilt) {
     currentPhase = phase;
-    phaseMoon.setAttribute('d', phaseLitPath(phase));
-    if (!active) reading.textContent = instrumentReadingText(phase, text);
+    currentTilt = tilt;
+    const path = phaseLitPath(phase);
+    const rotation = `rotate(${-tilt} 50 50)`;
+    if (phaseShape.getAttribute('d') !== path) phaseShape.setAttribute('d', path);
+    if (phaseShape.getAttribute('transform') !== rotation) phaseShape.setAttribute('transform', rotation);
+    const opacity = forcedColors.matches ? '1' : '0';
+    const display = forcedColors.matches ? 'none' : 'inline';
+    if (phaseMoon.getAttribute('opacity') !== opacity) phaseMoon.setAttribute('opacity', opacity);
+    if (phaseWash.getAttribute('display') !== display) phaseWash.setAttribute('display', display);
+  }
+
+  function renderPhase(phase, tilt = currentTilt) {
+    updatePhaseShape(phase, tilt);
+    if (!active) reading.textContent = instrumentReadingText(phase, text, undefined, tilt);
+  }
+
+  const rgb = ink => `rgb(${oklabToSrgb(ink).map(Math.round).join(' ')})`;
+
+  function renderFallback(view, night, paperNight) {
+    updatePhaseShape(view.phase, view.tilt);
+    if (forcedColors.matches) return;
+    const inks = moonInks(view.tones, night, paperNight);
+    phaseGround.setAttribute('fill', rgb(inks.highland));
+    for (let index = 0; index < phasePools.length; index++) {
+      const pool = phasePools[index];
+      const point = view.pools[index];
+      if (!point) {
+        pool.setAttribute('r', '0');
+        continue;
+      }
+      const [x, y, radius] = point;
+      pool.setAttribute('cx', String(50 + x * 48));
+      pool.setAttribute('cy', String(50 - y * 48));
+      pool.setAttribute('r', String(48 * radius * WASH_POOL_EDGE));
+      const color = rgb(inks.pools[index]);
+      const [core, inner, shoulder, edge] = phaseGradients[index].querySelectorAll('stop');
+      for (const stop of [core, inner, shoulder, edge]) stop.setAttribute('stop-color', color);
+      core.setAttribute('stop-opacity', String(WASH_POOL_OPACITY[index]));
+      inner.setAttribute('stop-opacity', String(WASH_POOL_OPACITY[index]));
+      shoulder.setAttribute('stop-opacity', String(WASH_POOL_OPACITY[index] * .58));
+    }
   }
 
   // Accessible text uses the cast's destination phase, independent of visual phase frames.
   function readSettled(sighting) {
-    settledReading.textContent = instrumentReadingText(moonState.phase, text, sighting);
+    settledReading.textContent = instrumentReadingText(moonState.phase, text, sighting, moonState.tilt);
   }
 
-  if (!forcedColors.matches) moon = mountMoon(aperture, {pointer: dial, onPhase: renderPhase, onFirstFrame: reportFirstFrame});
+  if (!forcedColors.matches) moon = mountMoon(aperture, {
+    pointer: dial, onPhase: renderPhase, onFallback: renderFallback, onFirstFrame: reportFirstFrame,
+  });
 
   forcedColors.addEventListener('change', () => {
+    renderPhase(currentPhase, currentTilt);
     if (forcedColors.matches || moon) return;
-    moon = mountMoon(aperture, {pointer: dial, onPhase: renderPhase});
+    moon = mountMoon(aperture, {pointer: dial, onPhase: renderPhase, onFallback: renderFallback});
     moon.show({...moonState, phase: currentPhase}, 'instant');
   });
 
   function showMoon(state, kind) {
     moonState = state;
-    if (!moon && !forcedColors.matches) moon = mountMoon(aperture, {pointer: dial, onPhase: renderPhase});
+    if (!moon && !forcedColors.matches) moon = mountMoon(aperture, {pointer: dial, onPhase: renderPhase, onFallback: renderFallback});
     if (moon) moon.show(state, kind);
-    else renderPhase(state.phase);
+    else renderPhase(state.phase, state.tilt);
   }
 
   // A single accumulated compositor animation carries the sidereal ticks. Browsers without
@@ -461,20 +537,21 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
   }
 
   // kind: 'first' places everything at once; 'cast' turns the rete and runs a lunation;
-  // 'edit' re-tints the moon only when the ink or the print changed. Restoring a different
+  // 'edit' re-tints the moon if its palette changes. Restoring a different
   // seed places its sky directly, without giving the restore a new cast's lunation.
-  function cast({seed: next, colors, style, kind}) {
+  function cast({seed: next, colors, kind}) {
     const changedSeed = seed !== String(next ?? '');
     seed = String(next ?? '');
     const phase = phaseOf(seed);
+    const tilt = tiltOf(seed);
     if (kind === 'first') {
       currentPhase = phase;
       angles.rete = reteOf(seed);
       angles.rule = restOf(seed);
       turn(rete, angles.rete);
       turn(rule, angles.rule);
-      renderPhase(phase);
-      showMoon({phase, colors, style}, 'instant');
+      renderPhase(phase, tilt);
+      showMoon({phase, tilt, seed, colors}, 'instant');
       if (forcedColors.matches) requestAnimationFrame(() => requestAnimationFrame(reportFirstFrame));
       // Commit the first placement before the transitions are allowed to run.
       void dial.offsetWidth;
@@ -484,7 +561,7 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
       const visibleRete = renderedRotation(rete, angles.rete) + sidereal;
       angles.rete = forwardTurn(visibleRete, reteOf(seed)) - sidereal;
       turn(rete, angles.rete);
-      showMoon({phase, colors, style}, 'lunation');
+      showMoon({phase, tilt, seed, colors}, 'lunation');
     } else if (kind === 'restore' && changedSeed) {
       const sidereal = driftAngle();
       angles.rete = reteOf(seed) - sidereal;
@@ -492,9 +569,9 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
       turn(rete, angles.rete);
       void rete.getBoundingClientRect();
       rete.style.removeProperty('transition-property');
-      showMoon({phase, colors, style}, 'instant');
+      showMoon({phase, tilt, seed, colors}, 'instant');
     } else {
-      showMoon({phase, colors, style}, 'retint');
+      showMoon({phase, tilt, seed, colors}, 'retint');
     }
     // A row still being read keeps its star sighted after the rete turns.
     if (active) focus(active.dataset.key);

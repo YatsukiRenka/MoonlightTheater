@@ -339,7 +339,6 @@
     height: 100%;
   }
 
-  /* The dock observes the pivot even when it is empty. Keep the roll above recent-cast tooltips. */
   .roll-pin {
     position: absolute;
     z-index: 5;
@@ -492,11 +491,50 @@
 
   .designation { margin-block-end: 1rem; }
 
+  .designation-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem 1rem;
+  }
+
   .seed-title {
     margin: 0;
+    min-inline-size: 0;
     font-size: inherit;
     font-weight: inherit;
     line-height: inherit;
+  }
+
+  #generatePrompt { display: inline-grid; }
+
+  #generatePrompt > span,
+  #generatePrompt::after { grid-area: 1 / 1; }
+
+  #generatePrompt::after {
+    content: "";
+    place-self: center;
+    inline-size: .9em;
+    block-size: .9em;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    box-shadow: inset -.22em 0 currentColor;
+    opacity: 0;
+  }
+
+  #generatePrompt[aria-busy="true"] { cursor: progress; }
+  #generatePrompt[aria-busy="true"] > span { opacity: 0; transition: opacity 0s 300ms; }
+  #generatePrompt[aria-busy="true"]::after { opacity: 1; transition: opacity 0s 300ms; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #generatePrompt[aria-busy="true"]::after { animation: prompt-progress var(--t4) steps(3, end) 300ms infinite alternate; }
+  }
+
+  @keyframes prompt-progress { to { box-shadow: inset -.7em 0 currentColor; } }
+
+  .prompt-generate-error {
+    margin-block: .5rem 0;
+    color: var(--error);
   }
 
   .seed-btn {
@@ -834,6 +872,8 @@
   .note.similar { margin: 0 0 .5rem; color: var(--ink-2); }
 
   /* ---------- The prompt ---------- */
+  #studio[data-prompt="closed"] #promptZone { display: none; }
+
   .script {
     display: flex;
     flex: 0 1 auto;
@@ -851,6 +891,8 @@
     padding-block-end: .625rem;
     border-bottom: 1px solid var(--line-2);
   }
+
+  .prompt-close { font-size: var(--fs-3); }
 
   .label {
     margin: 0;
@@ -1054,6 +1096,12 @@
     gap: .75rem .5rem;
     padding-block-start: .625rem;
     border-top: 1px solid var(--line);
+  }
+
+  .image-studio-action {
+    display: flex;
+    justify-content: flex-end;
+    padding-block-start: .625rem;
   }
 
   .rating-label { align-self: center; }
@@ -1361,65 +1409,6 @@
     .boot-title { color: CanvasText; }
   }
 
-  /* The dock holds the same roll control when the stage controls leave view. */
-  .dock {
-    position: fixed;
-    z-index: 25;
-    inset-inline: 0;
-    inset-block-end: 0;
-    display: flex;
-    align-items: center;
-    gap: .5rem;
-    padding-block: .375rem calc(.375rem + env(safe-area-inset-bottom, 0px));
-    padding-inline: max(var(--margin), env(safe-area-inset-left, 0px)) max(var(--margin), env(safe-area-inset-right, 0px));
-    border-top: 1px solid var(--line-2);
-    background: var(--paper);
-  }
-
-  .dock .dock-copy {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    gap: .375rem;
-    width: auto;
-    min-width: 0;
-    height: var(--h-l);
-    min-height: var(--h-l);
-    padding-inline: .625rem;
-    border-radius: var(--r-pill);
-    white-space: nowrap;
-  }
-
-  .dock-copy .copy-icon svg { width: .9375rem; height: .9375rem; }
-
-  .dock-copy .copy-label { min-width: 0; font-family: var(--f-serif); font-size: var(--fs-1); }
-
-  .dock-copy .copy-text,
-  .dock-copy .copy-done { white-space: nowrap; }
-
-  .dock-copy.is-done .copy-text { visibility: hidden; }
-
-  .dock-copy.is-done .copy-done { visibility: visible; }
-
-  .dock-roll-slot { flex: 1 1 7.5rem; min-width: 0; min-height: var(--h-l); }
-
-  .dock .roll {
-    width: 100%;
-    min-width: 0;
-    min-height: var(--h-l);
-    padding-inline: .5rem;
-    box-shadow: none;
-    white-space: normal;
-    text-wrap: balance;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .dock:not([hidden]) { animation: dock-in var(--t2) var(--ease) both; }
-
-    @keyframes dock-in { from { opacity: 0; translate: 0 1rem; } }
-  }
-
   @media (hover: hover) {
     .seed-btn:hover .seed-digits {
       background-image: repeating-linear-gradient(90deg, var(--accent) 0 1px, transparent 1px 3px);
@@ -1622,8 +1611,6 @@
     }
 
     .legend-row { padding-block: .5rem 0; }
-    .dock { justify-content: flex-end; }
-    .dock-roll-slot { flex: 0 1 10rem; }
   }
 
   @media (min-width: 56.25em) and (max-width: 75em) {
@@ -1764,11 +1751,9 @@
   @media (pointer: coarse) {
     #studio { --row-tool-size: 40px; }
 
-    #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll, .dock-copy) {
+    #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll) {
       min-block-size: var(--h-l);
     }
-
-    .dock .roll { min-block-size: max(48px, var(--h-l)); }
 
     #studio .cast-table td.c-odds .edit-feedback .link { min-block-size: 1.5rem; }
   }
@@ -1847,8 +1832,6 @@
     tr.is-locked .glyph { background: CanvasText; }
 
     .mirror mark { background: Highlight; forced-color-adjust: none; }
-
-    .dock { border-color: CanvasText; }
 
     .recent-cast-tip { border-color: CanvasText; background: Canvas; color: CanvasText; }
   }

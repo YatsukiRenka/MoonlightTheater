@@ -16,6 +16,15 @@ const validId = value => shortText(value) && !/[\u0000-\u001f\u007f]/.test(value
 const validRatingId = value => validId(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
 const fail = () => { throw new Error(t('备份中的提示词历史格式无效。')); };
 
+export function hasGeneratedPrompt(cast) {
+  return Boolean(cast && cast.generated !== false);
+}
+
+export function appendGeneratedCast(history, cast) {
+  if (!hasGeneratedPrompt(cast) || history.some(record => record.id === cast.id)) return history;
+  return [...history, cast];
+}
+
 function migrateFeedbackResultId(feedback) {
   if (!feedback || typeof feedback.imageResultId !== 'string') return feedback;
   const imageResultId = migrateImageJobResultId(feedback.imageResultId);

@@ -42,3 +42,20 @@ float fbm(vec3 p) {
   for (int i = 0; i < 5; i++) { sum += amp * vnoise(p); p = p * 2.03 + 17.1; amp *= .5; }
   return sum;
 }`;
+
+// Two channels of low-frequency value noise for warping pigment in the image plane.
+export const washNoise = `
+vec2 pigmentHash(vec2 p) {
+  vec3 q = fract(vec3(p.x, p.y, p.x) * vec3(.1031, .1030, .0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.xx + q.yz) * q.zy);
+}
+vec2 pigmentNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3. - 2. * f);
+  return mix(
+    mix(pigmentHash(i), pigmentHash(i + vec2(1., 0.)), f.x),
+    mix(pigmentHash(i + vec2(0., 1.)), pigmentHash(i + vec2(1.)), f.x),
+    f.y);
+}`;

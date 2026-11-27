@@ -1,6 +1,7 @@
 // Pure helpers for the ephemeris: the seed set as a catalogue number, the odds column, and where an
 // attribute's phrase sits in the written prompt.
-import {compatible, optional, pool, rngFor} from './engine.mjs';
+import {compatible, generate, optional, pool, rngFor} from './engine.mjs';
+import {hasGeneratedPrompt} from './prompt-history.mjs';
 
 // The catalogue uses the exact engine seed, with a separate suffix for derived casts.
 export function formatSeed(seed, variant) {
@@ -12,11 +13,11 @@ export function matchesBuiltInText(entry, builtIn) {
   return Boolean(entry && builtIn && ['zh', 'en', 'ja'].every(language => entry[language] === builtIn[language]));
 }
 
-export const seedRollBlock = '随机生成前，请先应用或取消种子';
+export const seedRollBlock = '抽取前，请先应用或取消种子';
 
 export function seedRollState(seedOpen, canRoll, attempted = false) {
   const reason = !canRoll ? '所有设定均已锁定' : seedOpen ? seedRollBlock : '';
-  const description = reason && (reason !== seedRollBlock || attempted) ? reason : '重抽所有未锁定的设定';
+  const description = reason && (reason !== seedRollBlock || attempted) ? reason : '抽取所有未锁定的设定';
   return {reason, description};
 }
 
@@ -62,14 +63,34 @@ export function lastVariantNumber(seed, current, history) {
 
 // Resolve a typed catalogue number to its original generated cast.
 export function findParentCast(seed, current, history = []) {
-  if (current?.seed === seed && current.parentCast) return castSnapshot(current.parentCast);
+  if (hasGeneratedPrompt(current) && current.seed === seed && current.parentCast) return castSnapshot(current.parentCast);
   for (let index = history.length - 1; index >= 0; index--) {
     const record = history[index];
-    if (record.seed === seed && record.parentCast) return castSnapshot(record.parentCast);
+    if (hasGeneratedPrompt(record) && record.seed === seed && record.parentCast) return castSnapshot(record.parentCast);
   }
-  const legacy = history.find(record => record.seed === seed && !record.variant)
-    ?? (current?.seed === seed && !current.variant ? current : null);
+  const legacy = history.find(record => hasGeneratedPrompt(record) && record.seed === seed && !record.variant)
+    ?? (hasGeneratedPrompt(current) && current.seed === seed && !current.variant ? current : null);
   return legacy ? castSnapshot(legacy) : null;
+}
+
+export function replaySavedCast(seed, current, history, profiles, fixed, now = Date.now) {
+  const parent = findParentCast(seed, current, history);
+  if (!parent || !Object.hasOwn(profiles, parent.profileId)
+    || Object.entries(fixed).some(([key, value]) => parent.selection[key] !== value)) return null;
+  const stored = history.find(record => record.id === parent.id)
+    ?? (current?.id === parent.id ? current : null);
+  const variantCount = lastVariantNumber(seed, current, history);
+  return {...structuredClone(stored ?? {...parent, time: now(), edits: {}}),
+    ...(variantCount ? {variantCount} : {})};
+}
+
+export function drawWithSimilarity(profile, seed, options, history, sessionDraws) {
+  const historySize = profile.settings.historySize;
+  const savedSelections = historySize ? history.slice(-historySize).map(record => record.selection) : [];
+  const comparisons = [...savedSelections, ...sessionDraws];
+  // Keep separate budgets for saved History and session draws before the engine's window is applied.
+  const settings = {...profile.settings, historySize: comparisons.length};
+  return generate({...profile, settings}, seed, {...options, history: comparisons});
 }
 
 export function releaseCastLocks(model) {
@@ -81,12 +102,6 @@ export function supersededPromptEdit(previous, nextPrompt, language, pending = n
   const edited = previous?.edits?.[language];
   const undo = typeof edited === 'string' && edited !== previous.prompt[language] ? edited : pending;
   return undo === nextPrompt[language] ? null : undo;
-}
-
-export function studioDockState({width, pinVisible, promptVisible}) {
-  const rollInDock = !pinVisible;
-  const dockVisible = width < 900 ? rollInDock : rollInDock || !promptVisible;
-  return {dockVisible, rollInDock};
 }
 
 // The base weight share of the current value: its weight over the pool's total, scaled by the

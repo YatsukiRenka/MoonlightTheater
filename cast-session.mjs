@@ -1,10 +1,50 @@
-import {withFeedbackForTarget} from './prompt-history.mjs';
+import {appendGeneratedCast, hasGeneratedPrompt, withFeedbackForTarget} from './prompt-history.mjs';
 import {materialChoices} from './engine.mjs';
+import {deriveCast} from './ephemeris.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
 
 const lockPreferences = ['branch', 'style', 'styleAuto'];
 const castChanges = new Set(['roll', 'reroll', 'edit', 'unlock-all', 'history-restore']);
 export const castUndoLimit = 32;
+const drawHistoryLimit = 50;
+
+export function castChange(state, cast, editing = false) {
+  const generated = editing && hasGeneratedPrompt(state.current);
+  const lineage = generated ? deriveCast(state.current, state.history) : {};
+  const current = {...cast, generated, ...lineage};
+  return {current, history: appendGeneratedCast(state.history, current)};
+}
+
+export function createPromptGeneration({getState, generate, onGenerated, onOpen, onBusy, onError, now = Date.now}) {
+  let busy = false;
+  return async function generateCurrentPrompt() {
+    if (busy) return;
+    const cast = getState().current;
+    if (!cast) return;
+    onError(null);
+    if (hasGeneratedPrompt(cast)) {
+      onOpen();
+      return;
+    }
+    busy = true;
+    onBusy(true);
+    try {
+      const prompt = await generate(cast);
+      const state = getState();
+      if (state.current?.id !== cast.id) return;
+      if (!hasGeneratedPrompt(state.current)) {
+        const current = {...state.current, time: now(), prompt, generated: true};
+        onGenerated({current, history: appendGeneratedCast(state.history, current)});
+      }
+      onOpen();
+    } catch (error) {
+      if (getState().current?.id === cast.id) onError(error);
+    } finally {
+      busy = false;
+      onBusy(false);
+    }
+  };
+}
 
 export function undoShortcut(platform) {
   return /Mac/i.test(platform) ? 'Command+Z' : 'Ctrl+Z';
@@ -143,8 +183,11 @@ export function captureCast(state) {
 
 export function restoreCapturedCast(state, snapshot) {
   let record = structuredClone(snapshot.record);
-  const rated = state.current?.id === record.id ? state.current
-    : state.history.find(entry => entry.id === record.id);
+  const saved = state.history.find(entry => entry.id === record.id);
+  const rated = state.current?.id === record.id && (hasGeneratedPrompt(state.current) || !saved)
+    ? state.current : saved;
+  // A lock change can capture a draft and keep the same cast ID through generation.
+  if (!hasGeneratedPrompt(record) && hasGeneratedPrompt(rated)) record = structuredClone(rated);
   const archivedOwner = Object.hasOwn(state.imageRatingOwners ?? {}, record.id)
     ? state.imageRatingOwners[record.id] : null;
   if (rated) {
@@ -181,7 +224,15 @@ export function restoreCapturedCast(state, snapshot) {
 
 export function createCastSession(limit = castUndoLimit) {
   const previous = [];
+  const draws = [];
   return {
+    rememberDraw(selection) {
+      draws.push({...selection});
+      if (draws.length > drawHistoryLimit) draws.shift();
+    },
+    drawHistory() {
+      return draws.slice();
+    },
     remember(change, snapshot) {
       if (!snapshot || !castChanges.has(change)) return;
       previous.push(snapshot);

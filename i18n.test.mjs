@@ -160,14 +160,11 @@ test('library navigation, title, actions, index, and archive note share one loca
   }
 });
 
-test('legend phrases translate on either side of a single break after the separator', () => {
-  const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
-  const legend = html.match(/<dl class="legend"[^>]*>([\s\S]*?)<\/dl>/)[1];
-  const phrases = [...legend.matchAll(/<dd><span>([^<]+)<\/span>&nbsp;·<wbr> <span>([^<]+)<\/span><\/dd>/g)]
-    .map(([, label, action]) => [label, action]);
-  assert.deepEqual(phrases, [['可变', '随机生成时重抽'], ['已锁定', '随机生成时保留']]);
+test('draw and prompt controls have localized labels in every interface language', () => {
+  const labels = ['抽取', '生成提示词', '收起提示词', '抽取所有未锁定的设定', '抽取时重抽', '抽取时保留',
+    '提示词生成失败：{message}', '请先生成提示词'];
   for (const language of ['en', 'ja']) {
-    for (const key of phrases.flat()) assert.notEqual(t(key, undefined, language), key);
+    for (const key of labels) assert.notEqual(t(key, undefined, language), key);
   }
 });
 

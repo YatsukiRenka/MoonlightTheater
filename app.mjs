@@ -7,7 +7,7 @@ import {mountLibraryPage} from './library-page.mjs';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {readHistoryLimits} from './history-limits.mjs';
-import {feedbackForImageResult, feedbackForTarget, imageRatingOwner, makePromptBackup, mergePromptBackup, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, withFeedbackForTarget} from './prompt-history.mjs';
+import {feedbackForImageResult, feedbackForTarget, hasGeneratedPrompt, imageRatingOwner, makePromptBackup, mergePromptBackup, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, withFeedbackForTarget} from './prompt-history.mjs';
 import {filterPromptHistory, findImageRating, findImageRatings, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {watchIndicator} from './moving-indicator.mjs';
 import {setupDrawer} from './drawer.mjs';
@@ -17,9 +17,9 @@ import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
 import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
-import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
- seedRollBlock, seedRollState, seededPresentation, seededStyle, studioDockState, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {archiveLockedLibraryValues,canRollCast,captureCast,castLocksChanged,createCastSession,isArchivedLockedValue,isCastSlotLocked,missingLockedValues,restoreCapturedCast,restoreHistoricalStyle,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
+import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, hasRerollCandidate, matchesBuiltInText, phraseRange, releaseCastLocks, replaySavedCast,
+ seedRollBlock, seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {archiveLockedLibraryValues,canRollCast,captureCast,castChange,castLocksChanged,createCastSession,createPromptGeneration,isArchivedLockedValue,isCastSlotLocked,missingLockedValues,restoreCapturedCast,restoreHistoricalStyle,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
 import {mountCastEditor} from './cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
@@ -57,7 +57,7 @@ const modelWriter=createModelRevisionWriter(scheduledModel,(base,local)=>writeMo
 let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
 let modelChannel;
 try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
-let expanded=false,dialogOpener,dialogRender,dialogError,restorePending,restoreTimer,currentPage='studio';
+let expanded=false,dialogOpener,dialogRender,dialogError,imageViews,restorePending,restoreTimer,currentPage='studio';
 const rowKeys=['palette','hair','expression','outfit','pose','silhouette','face','hairColor','eyeColor','headAccessory','nonhuman','legwear','footwear','prop','branch','style','presentation'];
 const leadKeys=rowKeys.slice(0,5);
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
@@ -181,6 +181,7 @@ function receiveStoredModel(incoming,previousValue){
   if(currentChanged&&model.current?.id===externalCurrent?.id){
    const castChanged=beforeCurrent?.id!==externalCurrent?.id;
    if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;rateUndo=null;clearEditReceipt()}
+   if(castChanged||hasGeneratedPrompt(beforeCurrent)!==hasGeneratedPrompt(cur()))resetPromptZone();
    draw(castChanged?'restore':'none');
    if(!castChanged&&instrumentChanged)instrument.cast({seed:cur().seed,colors:named(colors,sel().palette)||[],style:sel().style,kind:'restore'});
   }else if(libraryChanged||locksChanged){
@@ -194,7 +195,11 @@ function receiveStoredModel(incoming,previousValue){
 }
 window.addEventListener('storage',event=>{if(event.key===storage&&event.newValue)try{receiveStoredModel(JSON.parse(event.newValue),event.oldValue)}catch{}});
 modelChannel?.addEventListener('message',event=>receiveStoredModel(event.data));
-function saveCurrent(){const i=model.history.findIndex(e=>e.id===cur().id);if(i>=0)model.history[i]=cur();return persist()}
+function saveCurrent(){
+ const i=hasGeneratedPrompt(cur())?model.history.findIndex(e=>e.id===cur().id):-1;
+ if(i>=0)model.history[i]=cur();
+ return persist();
+}
 const promptDrafts=createPromptDrafts(drafts=>{
  applyPromptDrafts(model,drafts);
  return transactStoredModel(latest=>{
@@ -204,7 +209,7 @@ const promptDrafts=createPromptDrafts(drafts=>{
 });
 promptDrafts.recover((castId,language)=>{
  const record=cur()?.id===castId?cur():model.history.find(entry=>entry.id===castId);
- return record?(record.editTimes?.[language]??record.time):null;
+ return hasGeneratedPrompt(record)?(record.editTimes?.[language]??record.time):null;
 });
 function profileId(){return 'profile-'+newSeed()}
 const localizedProfiles=new WeakMap();
@@ -218,6 +223,9 @@ const storedProfile=record=>localizedProfile(model.profiles[record?.profileId]??
 const characterProfile=()=>storedProfile(cur());
 function generatedPrompt(record,language){
  return record.prompt[language]??renderPrompt(storedProfile(record),record.selection,language,manualFor(record.selection));
+}
+async function generateCastPrompt(record){
+ return Object.fromEntries(['zh','en','ja'].map(language=>[language,generatedPrompt(record,language)]));
 }
 function storeLibrary(profile){
  model.library=profileId();model.profiles[model.library]=profile;
@@ -241,20 +249,22 @@ function fixed(){
 function commit(seed,result,kind='cast',key,{lock=false}={}){
  const previous=cur(),profileId=result.profileId??model.library,profile=localizedProfile(model.profiles[profileId]);
  const s=result.selection,manual=manualFor(s);
- const prompt=result.prompt??{zh:renderPrompt(profile,s,'zh',manual),en:renderPrompt(profile,s,'en',manual)};
- const localized={...prompt,ja:prompt.ja??renderPrompt(profile,s,'ja',manual)};
+ const localized=Object.fromEntries(['zh','en','ja'].map(language=>[language,renderPrompt(profile,s,language,manual)]));
+ const editing=kind==='edit';
  const pending=promptUndo?.language===lang?promptUndo.value:null;
- const undo=supersededPromptEdit(previous,localized,lang,pending);
+ const undo=editing&&hasGeneratedPrompt(previous)?supersededPromptEdit(previous,localized,lang,pending):null;
  promptUndo=undo===null?null:{language:lang,value:undo};
- const derived=kind==='edit'?deriveCast(previous,model.history)
-  :result.variantCount?{variantCount:result.variantCount}:{};
  model.active=profileId;
- model.current={id:crypto.randomUUID(),time:Date.now(),seed,algorithmVersion:1,profileVersion:profile.profileVersion,
-  profileId,selection:{...s},prompt:localized,edits:{},language:lang,...derived};
+ Object.assign(model,castChange(model,{id:crypto.randomUUID(),time:Date.now(),seed,algorithmVersion:1,profileVersion:profile.profileVersion,
+  profileId,selection:{...s},prompt:localized,edits:{},language:lang},editing));
  if(lock)setLock(key,true);
- model.history.push(cur());
  Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
- if(kind==='cast')similar=Boolean(result.similarityWarning);
+ showPromptGenerationError(null);
+ if(!editing){
+  castSession.rememberDraw(s);
+  similar=Boolean(result.similarityWarning);
+  setPromptZone(false);
+ }
  const saved=persist();draw(kind,key?[key]:undefined);
  if(kind==='cast')announceCast();
  return saved;
@@ -264,11 +274,15 @@ function make(kind){
  if(!seed)throw Error(t('请先输入随机种子'));
  const selected=fixed();
  if(replaying){
-  const parent=findParentCast(seed,cur(),model.history);
-  if(parent&&Object.hasOwn(model.profiles,parent.profileId)
-   &&Object.entries(selected).every(([key,value])=>parent.selection[key]===value)){
+  const restored=replaySavedCast(seed,cur(),model.history,model.profiles,selected);
+  if(restored){
    rememberCast('roll');
-   commit(seed,{...parent,variantCount:lastVariantNumber(seed,cur(),model.history)});
+   model.current=restored;model.active=restored.profileId;
+   similar=false;promptUndo=null;
+   resetPromptZone();
+   saveCurrent();
+   draw('cast');
+   announceCast();
    return;
   }
  }
@@ -283,8 +297,8 @@ function make(kind){
  // An unlocked style rolls too (the engine alone would return to the default style).
  if(pref.styleAuto&&!Object.hasOwn(f,'style'))f.style=seededStyle(profile,seed);
  if(!Object.hasOwn(f,'presentation'))f.presentation=seededPresentation(profile,seed);
- const history=replaying?[]:model.history.map(entry=>entry.selection);
- const result=generate(profile,seed,{fixed:f,manual,exploration:pref.exploration,history});
+ const options={fixed:f,manual,exploration:pref.exploration};
+ const result=drawWithSimilarity(profile,seed,options,model.history,castSession.drawHistory());
  rememberCast('roll');
  if(!f.branch)pref.branch='';
  pref.style=result.selection.style;
@@ -345,7 +359,7 @@ const swatches=id=>'<span class="swatches">'+(named(colors,id)||[]).map(color=>'
 // ---------- Studio: the instrument and the ephemeris ----------
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 let instrument,shownSelection=null,similar=false,reading=null,rateUndo=null,
- copyTimer,promptUndo=null,castEditor=null,editReceipt=null,editReceiptTimer;
+ copyTimer,promptUndo=null,promptGenerationError=null,castEditor=null,editReceipt=null,editReceiptTimer;
 function announce(message){
  setLiveRegionText($('castStatus'),message,{repeat:true});
 }
@@ -397,6 +411,7 @@ function restoreSessionCast(index){
  const previous=cur(),oldText=rowKeys.map(key=>short(key,previous.selection));
  restoreCapturedCast(model,snapshot);
  similar=snapshot.similar;promptUndo=snapshot.promptUndo;
+ resetPromptZone();
  const changed=rowKeys.filter((key,i)=>!Object.is(previous.selection[key],sel()[key])||oldText[i]!==short(key,sel()));
  saveCurrent();
  draw('restore',changed);
@@ -456,8 +471,7 @@ function draw(kind,editedKeys=[]){
  syncRows();updateRows(motion,changed);
  renderRecentCasts();
  $('similarNote').hidden=!similar;
- renderScript(motion);
- renderRating();
+ renderCurrentPrompt(motion);
  if(motion!=='none')instrument.cast({seed:cur().seed,colors:named(colors,s.palette)||[],style:s.style,kind:motion});
  instrument.locks(lockedKeys());
  if(motion==='edit'||motion==='restore')changed.forEach(key=>instrument.ping(key));
@@ -600,9 +614,35 @@ function updateRows(motion='none',changed=[]){
 }
 // The prompt develops with the new cast and keeps the current row's phrase in view.
 const promptNeedsSizingFallback=!CSS.supports('field-sizing','content');
+function setPromptZone(open){
+ const studio=$('studio'),zone=$('promptZone'),button=$('generatePrompt');
+ const visible=open&&hasGeneratedPrompt(cur());
+ const focusInside=zone.contains(document.activeElement);
+ studio.dataset.prompt=visible?'open':'closed';
+ zone.inert=!visible;
+ zone.setAttribute('aria-hidden',!visible);
+ button.setAttribute('aria-expanded',visible);
+ if(!visible&&focusInside&&!studio.hidden)button.focus({preventScroll:true});
+}
+function resetPromptZone(){
+ showPromptGenerationError(null);
+ setPromptZone(hasGeneratedPrompt(cur()));
+}
+function showPromptGenerationError(error){
+ promptGenerationError=error;
+ const status=$('generatePromptError');
+ status.hidden=error===null;
+ const message=error===null?'':t('提示词生成失败：{message}',{message:localizeAppError(error)});
+ setLiveRegionText(status,message,{repeat:error!==null});
+}
+function renderCurrentPrompt(motion){
+ renderScript(motion);
+ renderRating();
+ imageViews?.updatePromptAvailability();
+}
 function renderScript(motion){
- const output=$('output'),generated=generatedPrompt(cur(),lang);
- const value=promptDrafts.text(cur(),lang,generated);
+ const output=$('output'),record=cur();
+ const value=hasGeneratedPrompt(record)?promptDrafts.text(record,lang,generatedPrompt(record,lang)):'';
  const changed=output.value!==value;
  const animate=changed&&motion==='cast'&&!reduced();
  const from=animate?developmentStart(output):undefined;
@@ -629,7 +669,8 @@ function phraseFor(k){
 }
 // A mirror layer behind the textarea marks the phrase; the textarea itself is never touched.
 function markPhrase(k){
- const output=$('output'),mirror=$('mirror'),range=k?phraseRange(output.value,phraseFor(k)):null;
+ const output=$('output'),mirror=$('mirror');
+ const range=k&&$('studio').dataset.prompt==='open'?phraseRange(output.value,phraseFor(k)):null;
  if(!range){mirror.replaceChildren();mirror.classList.remove('is-marked');return}
  const mark=document.createElement('mark');mark.textContent=output.value.slice(range[0],range[1]);
  mirror.replaceChildren(output.value.slice(0,range[0]),mark,output.value.slice(range[1])+'\n');
@@ -646,7 +687,7 @@ function markPhrase(k){
 function resetRating(){
  rateUndo=null;$('noteForm').hidden=true;
 }
-function ratingRecord(){return cur()}
+function ratingRecord(){return hasGeneratedPrompt(cur())?cur():null}
 function selectedRating(record=ratingRecord()){
  return record?feedbackForTarget(record,'design'):null;
 }
@@ -796,7 +837,6 @@ function page(key) {
   restorePending=undefined;
  }
  measureFooterSpace();
- updateDock();
  if(key==='library')libraryPage.refresh();
  if(key==='history'){
   $('historyBanner').loading='eager';
@@ -831,10 +871,34 @@ const roll=()=>{
  else attempt(()=>make('new'));
 };
 $('generate').onclick=roll;
+const generatePrompt=createPromptGeneration({
+ getState:()=>model,
+ generate:generateCastPrompt,
+ onGenerated(patch){
+  Object.assign(model,patch);
+  Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
+  void persist();
+ },
+ onOpen(){
+  setPromptZone(true);
+  renderCurrentPrompt();
+ },
+ onBusy(busy){
+  const button=$('generatePrompt');
+  button.setAttribute('aria-busy',busy);
+  button.setAttribute('aria-disabled',busy);
+ },
+ onError:showPromptGenerationError,
+});
+$('generatePrompt').onclick=generatePrompt;
+$('closePrompt').onclick=()=>{
+ promptDrafts.flush();
+ setPromptZone(false);
+};
 // The Nº title opens the seed editor in place.
 const seedForm=$('seedForm'),seedHint=$('seedHint');
 let seedError,seedRollAttempted=false;
-const seedReplayHint='已保存的种子在符合当前锁定值时重现原始角色，否则按当前设计库、设置和锁定值生成。';
+const seedReplayHint='已保存的种子在符合当前锁定值时重现原始角色，否则按当前设计库、设置和锁定值抽取。';
 function currentRollState(){
  return seedRollState(!seedForm.hidden,canRollCast(rowKeys,isLocked),seedRollAttempted);
 }
@@ -893,7 +957,7 @@ $('slots').onclick=e=>{
   if(editReceipt&&b.dataset.undoEdit===editReceipt.key)restoreSessionCast();
   if(b.dataset.roll&&b.getAttribute('aria-disabled')!=='true'){replay(b,'spin');setSlot(b.dataset.roll,null,true)}
   if(b.dataset.lock){
-   clearEditReceipt();
+   rememberCast('edit');
    const k=b.dataset.lock,on=!isLocked(k);
    setLock(k,on);persist();draw();
    if(on)instrument.ping(k);
@@ -943,6 +1007,7 @@ function clearDismissedTip(event){
 recentCasts.addEventListener('pointerout',clearDismissedTip);
 recentCasts.addEventListener('focusout',clearDismissedTip);
 $('output').oninput=()=>{
+ if(!hasGeneratedPrompt(cur()))return;
  promptDrafts.set(cur().id,lang,$('output').value,cur().editTimes?.[lang]??cur().time);
  promptUndo=null;
  renderScript();
@@ -951,7 +1016,7 @@ $('output').addEventListener('blur',()=>promptDrafts.flush());
 document.addEventListener('visibilitychange',()=>promptDrafts.flush());
 window.addEventListener('pagehide',()=>promptDrafts.pagehide());
 $('undoPrompt').onclick=()=>{
- if(promptUndo?.language!==lang)return;
+ if(!hasGeneratedPrompt(cur())||promptUndo?.language!==lang)return;
  promptDrafts.set(cur().id,lang,promptUndo.value,cur().editTimes?.[lang]??cur().time);
  promptUndo=null;
  promptDrafts.flush();
@@ -961,21 +1026,24 @@ $('undoPrompt').onclick=()=>{
 $('output').onscroll=()=>{$('mirror').scrollTop=$('output').scrollTop;count()};
 new ResizeObserver(()=>{count();if($('mirror').classList.contains('is-marked'))markPhrase(reading?.dataset.key)}).observe($('output'));
 async function copyPrompt(){
- const output=$('output');
+ if(!hasGeneratedPrompt(cur()))return;
+ const output=$('output'),castId=cur().id;
  try{await navigator.clipboard.writeText(output.value)}
  catch{
+  if(cur()?.id!==castId||$('studio').hidden)return;
+  if($('studio').dataset.prompt==='closed'){setPromptZone(true);renderScript()}
   output.focus();output.select();
   let copied=false;
   try{copied=document.execCommand('copy')}catch{}
   if(!copied){notify(()=>t('已选中提示词，可手动复制'));return}
  }
- for(const button of [$('copy'),$('dockCopy')])button.classList.add('is-done');
+ if(cur()?.id!==castId)return;
+ $('copy').classList.add('is-done');
  announce(t('已复制当前提示词'));
  clearTimeout(copyTimer);
- copyTimer=setTimeout(()=>{for(const button of [$('copy'),$('dockCopy')])button.classList.remove('is-done')},1600);
+ copyTimer=setTimeout(()=>$('copy').classList.remove('is-done'),1600);
 }
 $('copy').onclick=copyPrompt;
-$('dockCopy').onclick=copyPrompt;
 $('ratings').onclick=e=>{
  const b=e.target.closest('[data-rate]');if(!b)return;
  const record=ratingRecord();if(!record)return;
@@ -1021,14 +1089,11 @@ document.addEventListener('keydown',event=>{
   return;
  }
  if(key==='r'){event.preventDefault();roll()}
- else if(key==='c'){event.preventDefault();copyPrompt()}
+ else if(key==='g'){event.preventDefault();generatePrompt()}
+ else if(key==='c'&&hasGeneratedPrompt(cur())){event.preventDefault();copyPrompt()}
 });
-// Move the original Roll control only when the pin leaves view.
-const dock=$('dock'),rollPin=$('rollPin'),dockRollSlot=$('dockRollSlot'),rollButton=$('generate');
-const promptHead=$('scriptTitle').parentElement;
-const masthead=document.querySelector('.masthead'),rootStyles=document.documentElement.style;
+const rootStyles=document.documentElement.style;
 const studioFooter=document.querySelector('#main > .site-footer');
-let pinInView=true,promptHeadInView=true;
 function measureFooterSpace(){
  const style=getComputedStyle(studioFooter);
  const margins=(parseFloat(style.marginBlockStart)||0)+(parseFloat(style.marginBlockEnd)||0);
@@ -1041,51 +1106,6 @@ function measureWrappedValues(){
   text.offsetHeight>parseFloat(getComputedStyle(text).lineHeight)+1);
  studio.toggleAttribute('data-wrapped-values',wrapped);
 }
-function updateDock(){
- const studioVisible=!$('studio').hidden;
- const state=studioDockState({width:innerWidth,pinVisible:pinInView,promptVisible:promptHeadInView});
- const visible=studioVisible&&state.dockVisible;
- const rollInDock=studioVisible&&state.rollInDock;
- const slot=rollInDock?dockRollSlot:rollPin;
- const active=document.activeElement;
- if(visible)dock.hidden=false;
- if(rollInDock)dockRollSlot.hidden=false;
- if(rollButton.parentElement!==slot){
-  if(typeof slot.moveBefore==='function')slot.moveBefore(rollButton,null);
-  else{
-   slot.append(rollButton);
-   if(active===rollButton)rollButton.focus({preventScroll:true});
-  }
- }
- if(!rollInDock)dockRollSlot.hidden=true;
- dock.hidden=!visible;
- if(!visible&&studioVisible&&active===$('dockCopy')){
-  const target=promptHeadInView?$('copy'):rollButton;
-  target.focus({preventScroll:true});
- }
- rootStyles.setProperty('--dock-reserve',dock.offsetHeight+'px');
-}
-window.addEventListener('resize',updateDock,{passive:true});
-// Controls under the sticky masthead are outside the usable viewport.
-let dockObserver,mastheadHeight;
-function observeDockTargets(){
- const height=masthead.offsetHeight;
- if(height===mastheadHeight)return;
- mastheadHeight=height;
- dockObserver?.disconnect();
- dockObserver=new IntersectionObserver(entries=>{
-  for(const entry of entries){
-   if(entry.target===rollPin)pinInView=entry.isIntersecting;
-   if(entry.target===promptHead)promptHeadInView=entry.isIntersecting&&entry.intersectionRatio>=.99;
-  }
-  updateDock();
- },{rootMargin:`-${height}px 0px 0px 0px`,threshold:[0,.99]});
- dockObserver.observe(rollPin);
- dockObserver.observe(promptHead);
-}
-observeDockTargets();
-new ResizeObserver(observeDockTargets).observe(masthead);
-new ResizeObserver(updateDock).observe(dock,{box:'border-box'});
 new ResizeObserver(measureWrappedValues).observe($('slots'));
 const studioSpaceObserver=new ResizeObserver(measureFooterSpace);
 studioSpaceObserver.observe(studioFooter);
@@ -1105,7 +1125,7 @@ $('file').onchange=async()=>{
    $('dtitle').textContent=t('选择导入方式');
    $('dbody').innerHTML='<p class="note">'+esc(file.name)+'</p><div class="import-modes">'
     +'<div><button type="button" class="copy" data-mode="merge">'+esc(t('合并设计库'))+'</button><p>'+esc(t('新增素材与手动条目，重复项保留本地版本。当前角色、偏好和锁定项会保留。'))+'</p></div>'
-    +'<div><button type="button" class="secondary" data-mode="replace">'+esc(t('替换设计库'))+'</button><p>'+esc(t('改用文件里的素材、设置与手动条目，并生成一个新角色。历史记录会保留。'))+'</p></div></div>';
+    +'<div><button type="button" class="secondary" data-mode="replace">'+esc(t('替换设计库'))+'</button><p>'+esc(t('改用文件里的素材、设置与手动条目，并抽取一个新角色。历史记录会保留。'))+'</p></div></div>';
   },$('import'));
   $('dbody').onclick=event=>{
    const mode=event.target.closest('[data-mode]')?.dataset.mode;
@@ -1118,7 +1138,8 @@ $('file').onchange=async()=>{
      saved=saveLibrary(profile);
      draw();
     }else{
-     const seed=newSeed(),result=generate(profile,seed,{fixed:{presentation:seededPresentation(profile,seed)}});
+     const seed=newSeed(),result=drawWithSimilarity(profile,seed,{fixed:{presentation:seededPresentation(profile,seed)}},
+      model.history,castSession.drawHistory());
      rememberCast('roll');
      model.archivedManualMaterials??=Object.create(null);
      for(const entry of Object.values(model.manualMaterials).flat())model.archivedManualMaterials[entry.id]=entry;
@@ -1143,6 +1164,7 @@ $('records').onclick=event=>{
  promptUndo=null;
  restoreHistoricalStyle(model,record,model.profiles[record.profileId],libraryProfile());
  pref.branch='';model.locks=[];similar=false;
+ resetPromptZone();
  const saved=persist();draw('cast');announceCast();
  location.hash='studio';
  void saved.then(ok=>{
@@ -1175,7 +1197,11 @@ if(!('closedBy' in HTMLDialogElement.prototype)){
  };
  dialog.onpointercancel=e=>{if(e.pointerId===outsidePointer)outsidePointer=undefined};
 }
-if(!cur())make('new');else draw();
+if(!cur())make('new');
+else{
+ resetPromptZone();
+ draw();
+}
 const libraryPage=mountLibraryPage({
  index:$('libraryIndex'),materials:$('libraryMaterials'),rules:$('libraryRules'),
  getProfile:libraryProfile,getManual:()=>model.manualMaterials,getSelection:sel,getExploration:()=>pref.exploration,
@@ -1194,8 +1220,13 @@ const cloudHistory=createCloudHistory();
 function imageRatingsForHistory(record){
  return findImageRatings([...model.history,...Object.values(model.imageRatingOwners)],record);
 }
-const imageViews=initializeImages(()=>({prompt:$('output').value,seed:cur().seed,language:lang,castId:cur().id,
- castNo:formatSeed(cur().seed,cur().variant),castSnapshot:{id:cur().id,seed:cur().seed,time:cur().time,selection:{...cur().selection}}}),cloudHistory,{
+imageViews=initializeImages(()=>{
+ const record=cur();
+ if(!record)return null;
+ const {id,seed,time,selection,variant}=record;
+ return {generated:hasGeneratedPrompt(record),prompt:$('output').value,seed,language:lang,castId:id,
+  castNo:formatSeed(seed,variant),castSnapshot:{id,seed,time,selection:{...selection}}};
+},cloudHistory,{
  notify,
  imageRating:record=>findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record),
  imageRatings:imageRatingsForHistory,
@@ -1296,7 +1327,7 @@ $('toggleImageStudio').onclick=()=>{
  const visible=$('imageStudio').hidden;
  setImageVisibility(visible);
  try{localStorage.setItem(visibilityKey,String(!visible))}catch{}
- if(visible&&imageViews.openSetup($('toggleImageStudio'),{onlyWhenEmpty:true}))return;
+ if(visible&&hasGeneratedPrompt(cur())&&imageViews.openSetup($('toggleImageStudio'),{onlyWhenEmpty:true}))return;
  if(visible)$('imageStudio').scrollIntoView({behavior:reduced()?'auto':'smooth',block:'nearest'});
  if(!visible&&location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
 };
@@ -1304,6 +1335,7 @@ onLanguageChange(()=>{
  promptDrafts.flush();
  updateTitle();
  draw();
+ if(promptGenerationError!==null)showPromptGenerationError(promptGenerationError);
  if(!seedForm.hidden)renderSeedHint();
  $('undoKey').textContent=t(undoShortcut(navigator.platform));
  castEditor?.refreshLanguage();
@@ -1322,7 +1354,6 @@ onLanguageChange(()=>{
  if(currentPage==='history'&&historyIndex===0)records();
  setImageVisibility(!$('imageStudio').hidden);
  measureFooterSpace();
- updateDock();
 });
 setupPageNavigation(page,document,window,(anchor,{focus})=>{
  promptDrafts.flush();

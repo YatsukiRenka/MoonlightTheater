@@ -4,7 +4,7 @@ import test from 'node:test';
 import {generate, optional, pool, renderPrompt, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
 import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
-  seedRollState, seededPresentation, seededStyle, studioDockState, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+  seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {dictionary} from './i18n-dict.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
@@ -18,32 +18,11 @@ test('a palette with edited copy cannot use the original palette label', () => {
 });
 
 test('only an attempted roll exposes the seed-editor block message', () => {
-  const message = '随机生成前，请先应用或取消种子';
-  assert.deepEqual(seedRollState(true, true), {reason: message, description: '重抽所有未锁定的设定'});
+  const message = '抽取前，请先应用或取消种子';
+  assert.deepEqual(seedRollState(true, true), {reason: message, description: '抽取所有未锁定的设定'});
   assert.deepEqual(seedRollState(true, true, true), {reason: message, description: message});
-  assert.deepEqual(seedRollState(false, true, true), {reason: '', description: '重抽所有未锁定的设定'});
+  assert.deepEqual(seedRollState(false, true, true), {reason: '', description: '抽取所有未锁定的设定'});
   assert.equal(seedRollState(true, false).description, '所有设定均已锁定');
-});
-
-test('Studio keeps roll on the pin while visible and docks copy by breakpoint', () => {
-  assert.deepEqual(studioDockState({width: 899, pinVisible: true, promptVisible: true}),
-    {dockVisible: false, rollInDock: false});
-  assert.deepEqual(studioDockState({width: 899, pinVisible: true, promptVisible: false}),
-    {dockVisible: false, rollInDock: false});
-  assert.deepEqual(studioDockState({width: 899, pinVisible: false, promptVisible: true}),
-    {dockVisible: true, rollInDock: true});
-  assert.deepEqual(studioDockState({width: 899, pinVisible: false, promptVisible: false}),
-    {dockVisible: true, rollInDock: true});
-  assert.deepEqual(studioDockState({width: 900, pinVisible: true, promptVisible: true}),
-    {dockVisible: false, rollInDock: false});
-  assert.deepEqual(studioDockState({width: 900, pinVisible: true, promptVisible: false}),
-    {dockVisible: true, rollInDock: false});
-  assert.deepEqual(studioDockState({width: 900, pinVisible: false, promptVisible: true}),
-    {dockVisible: true, rollInDock: true});
-  assert.deepEqual(studioDockState({width: 900, pinVisible: false, promptVisible: false}),
-    {dockVisible: true, rollInDock: true});
-  const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-  assert.equal([...page.matchAll(/\bid="generate"/gu)].length, 1);
 });
 
 test('a seed displays exactly as the engine receives it', () => {

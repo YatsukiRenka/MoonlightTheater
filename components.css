@@ -615,7 +615,6 @@
     padding-inline: var(--margin);
     padding-block: .375rem;
     background: var(--paper);
-    view-transition-name: masthead;
   }
 
   .mark {

@@ -16,7 +16,6 @@
     accent-color: var(--accent);
     scrollbar-color: var(--edge) transparent;
     scrollbar-gutter: stable;
-    scroll-padding-block-end: var(--dock-reserve, 0px);
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }

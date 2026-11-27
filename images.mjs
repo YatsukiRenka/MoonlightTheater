@@ -22,6 +22,7 @@ import {
 } from './api-resources.mjs';
 import {authorizeGoogle, currentGoogleToken, describeImageResources, generateImage} from './image-client.mjs';
 import {safeExternalLink} from './image-url.mjs';
+import {hasGeneratedPrompt} from './prompt-history.mjs';
 
 function imageBlob(image) {
   if (image instanceof Blob) return image;
@@ -294,6 +295,7 @@ export function initializeImages(getPrompt, cloud, {
   const model = byId('imageModel');
   const connect = byId('imageGoogle');
   const generate = byId('imageGenerate');
+  const promptRequired = byId('imagePromptRequired');
   const connection = byId('imageConnection');
   const status = byId('imageStatus');
   const cloudStatus = byId('imageCloudStatus');
@@ -545,11 +547,19 @@ export function initializeImages(getPrompt, cloud, {
     showCloudStatus(() => t('自动同步已关闭。'));
   });
 
+  function updatePromptAvailability() {
+    const resource = availability?.get(resourceSelect.value);
+    const ready = resource?.provider === 'gemini-oauth' ? resource.connected : resource?.ready;
+    const context = getPrompt();
+    generate.disabled = !canGenerateImage(context, ready, model.value);
+    promptRequired.textContent = t('请先生成提示词');
+    promptRequired.hidden = hasGeneratedPrompt(context);
+  }
+
   function refreshControls() {
     const id = resourceSelect.value;
     const resource = availability?.get(id);
     const google = resource?.provider === 'gemini-oauth';
-    const ready = google ? resource.connected : resource?.ready;
     const models = resource?.ready ? resource.models : [];
     const preferred = selection.models[id];
     const selected = selectedImageModel(resource, preferred);
@@ -566,7 +576,7 @@ export function initializeImages(getPrompt, cloud, {
       connect.removeAttribute('aria-busy');
     }
     model.disabled = !models.length;
-    generate.disabled = !ready || !model.value;
+    updatePromptAvailability();
     updateModelControls();
 
     if (!availability) connection.textContent = t('浏览器未允许本站使用本地存储。');
@@ -1220,6 +1230,7 @@ export function initializeImages(getPrompt, cloud, {
     event.preventDefault();
     if (generate.disabled) return;
     const context = getPrompt();
+    if (!hasGeneratedPrompt(context)) return;
     if (!context.prompt.trim()) {
       showStatus(() => t('请先填写完整提示词。'), true);
       return;
@@ -1252,5 +1263,9 @@ export function initializeImages(getPrompt, cloud, {
   window.addEventListener('hashchange', () => {
     if (location.hash === '#settings') refreshAvailability();
   });
-  return {showHistory, hideHistory, openSetup, refreshLanguage};
+  return {showHistory, hideHistory, openSetup, refreshLanguage, updatePromptAvailability};
+}
+
+export function canGenerateImage(promptContext, resourceReady, modelId) {
+  return Boolean(hasGeneratedPrompt(promptContext) && resourceReady && modelId);
 }

@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   G, LATITUDE, RETE_TICK_DEGREES, RETE_TICK_DURATION,
   almucantar, catalogue, forwardTurn, instrumentReadingText, nearestTurn, phaseLitPath, phaseOf, restOf,
-  mountSiderealMotion, reteOf, seedUnit, starAngle, starRadius
+  mountSiderealMotion, reteOf, seedUnit, starAngle, starRadius, tiltOf
 } from './instrument.mjs';
 import {t} from './i18n.mjs';
 
@@ -65,6 +65,18 @@ test('a seed fixes its own sky: phase, rete and rule at rest', () => {
   assert.ok(new Set(seeds.map(reteOf)).size > 150);
 });
 
+test('seeded terminator tilt stays in range and spreads across both signs', () => {
+  const seeds = Array.from({length: 1000}, (_, index) => `seed-${index}`);
+  const tilts = seeds.map(tiltOf);
+  assert.deepEqual(seeds.map(tiltOf), tilts);
+  assert.ok(tilts.every(tilt => tilt >= -40 && tilt <= 40));
+  assert.ok(tilts.filter(tilt => tilt < 0).length > 400);
+  assert.ok(tilts.filter(tilt => tilt > 0).length > 400);
+  assert.ok(tilts.filter(tilt => Math.abs(tilt) < 5).length < 180, 'tilt is not clustered near zero');
+  assert.ok(tilts.filter(tilt => tilt < -30).length > 70);
+  assert.ok(tilts.filter(tilt => tilt > 30).length > 70);
+});
+
 test('the forced-colours moon path distinguishes dark, quarter and full phases', () => {
   const newMoon = phaseLitPath(0);
   const firstQuarter = phaseLitPath(Math.PI / 2);
@@ -86,8 +98,20 @@ test('settled instrument text exposes phase, illumination and sighting without a
 
   const translate = (key, params) => t(key, params, 'en');
   const sighting = translate('{label} · {deg}°', {label: translate('发型'), deg: '42.5'});
-  assert.equal(instrumentReadingText(Math.PI, translate), 'Full moon · 100% lit');
-  assert.equal(instrumentReadingText(Math.PI, translate, sighting), 'Full moon · 100% lit · Hairstyle · 42.5 deg');
+  assert.equal(instrumentReadingText(Math.PI, translate), 'Full moon · 100% lit · tilt 0°');
+  assert.equal(instrumentReadingText(Math.PI, translate, sighting, 7), 'Full moon · 100% lit · tilt 7° · Hairstyle · 42.5 deg');
+});
+
+test('moon readout localizes signed tilt in Chinese, English and Japanese', () => {
+  const textIn = language => (key, params) => t(key, params, language);
+  const expected = {
+    zh: ['满月 · 照明 100% · 倾角 7°', '满月 · 照明 100% · 倾角 −7°', '满月 · 照明 100% · 倾角 0°'],
+    en: ['Full moon · 100% lit · tilt 7°', 'Full moon · 100% lit · tilt −7°', 'Full moon · 100% lit · tilt 0°'],
+    ja: ['満月 · 輝面比 100% · 傾斜 7°', '満月 · 輝面比 100% · 傾斜 −7°', '満月 · 輝面比 100% · 傾斜 0°'],
+  };
+  for (const [language, readings] of Object.entries(expected)) {
+    assert.deepEqual([7.4, -7.4, 0].map(tilt => instrumentReadingText(Math.PI, textIn(language), undefined, tilt)), readings);
+  }
 });
 
 test('the rete holds between mechanical ticks and pauses outside active conditions', t => {

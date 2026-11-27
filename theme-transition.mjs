@@ -2,33 +2,32 @@
 const THEME_KEY = 'moonlight-theme';
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
-function safeTime(property, fallback) {
-  const value = property.trim();
-  const match = value.match(/^([\d.]+)(ms|s)$/);
-  if (!match) return fallback;
-  const amount = Number(match[1]);
-  if (!Number.isFinite(amount) || amount < 0) return fallback;
-  return amount * (match[2] === 's' ? 1000 : 1);
-}
-
-// Return ellipse radii that reach every viewport corner when progress reaches 1.
-export function terminatorGeometry(width, height, progress = 1) {
+// Return the radius from an origin that reaches the farthest viewport corner.
+export function themeRevealGeometry(width, height, originX, originY) {
   const viewportWidth = Number.isFinite(width) && width > 0 ? width : 1;
   const viewportHeight = Number.isFinite(height) && height > 0 ? height : 1;
-  const amount = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 1;
-  const coverage = Math.SQRT2 * 1.01 * amount;
+  const x = Number.isFinite(originX) ? originX : viewportWidth / 2;
+  const y = Number.isFinite(originY) ? originY : viewportHeight / 2;
   return {
-    rx: viewportWidth * coverage,
-    ry: viewportHeight / 2 * coverage,
-    cx: viewportWidth,
-    cy: viewportHeight / 2,
+    x,
+    y,
+    radius: Math.max(
+      Math.hypot(x, y),
+      Math.hypot(viewportWidth - x, y),
+      Math.hypot(x, viewportHeight - y),
+      Math.hypot(viewportWidth - x, viewportHeight - y),
+    ),
   };
 }
 
-function setTerminatorGeometry(root, win) {
-  const geometry = terminatorGeometry(win.innerWidth, win.innerHeight);
-  root.style.setProperty('--theme-terminator-rx', `${geometry.rx}px`);
-  root.style.setProperty('--theme-terminator-ry', `${geometry.ry}px`);
+function setRevealGeometry(root, win, toggle) {
+  const rect = toggle?.getBoundingClientRect?.();
+  const originX = rect ? rect.left + rect.width / 2 : win.innerWidth / 2;
+  const originY = rect ? rect.top + rect.height / 2 : win.innerHeight / 2;
+  const geometry = themeRevealGeometry(win.innerWidth, win.innerHeight, originX, originY);
+  root.style.setProperty('--theme-reveal-x', `${geometry.x}px`);
+  root.style.setProperty('--theme-reveal-y', `${geometry.y}px`);
+  root.style.setProperty('--theme-reveal-radius', `${geometry.radius}px`);
 }
 
 // Mount once from prefs.mjs. Theme application emits a synchronous event so the instrument can
@@ -44,7 +43,6 @@ export function mountTheme({
 
   const reduced = win.matchMedia?.(REDUCED_MOTION) ?? {matches: false};
   const prefersLight = win.matchMedia?.('(prefers-color-scheme: light)') ?? {matches: false};
-  let fallbackTimer = null;
   let transitionVersion = 0;
   let requestedTheme = root.dataset.theme === 'light' ? 'light' : 'dark';
 
@@ -72,61 +70,45 @@ export function mountTheme({
   }
 
   function clearTransition() {
-    root.classList.remove('theme-switching', 'theme-crossfade-out', 'theme-crossfade-in');
-    root.style.removeProperty('--theme-terminator-rx');
-    root.style.removeProperty('--theme-terminator-ry');
+    root.classList.remove('theme-switching');
+    root.style.removeProperty('--theme-reveal-x');
+    root.style.removeProperty('--theme-reveal-y');
+    root.style.removeProperty('--theme-reveal-radius');
   }
 
   function finishTransition(version) {
     if (version !== transitionVersion) return;
     clearTransition();
-    fallbackTimer = null;
-  }
-
-  function clearTimer() {
-    if (fallbackTimer === null) return;
-    win.clearTimeout(fallbackTimer);
-    fallbackTimer = null;
   }
 
   function switchTheme(theme) {
     if (theme !== 'light' && theme !== 'dark') return;
     requestedTheme = theme;
     const version = ++transitionVersion;
-    clearTimer();
     clearTransition();
 
-    if (reduced.matches) {
+    if (reduced.matches || typeof doc.startViewTransition !== 'function') {
       applyTheme(theme);
       return;
     }
 
-    if (typeof doc.startViewTransition === 'function') {
-      setTerminatorGeometry(root, win);
-      root.classList.add('theme-switching');
-      try {
-        const transition = doc.startViewTransition(() => {
-          if (version === transitionVersion) applyTheme(theme);
-        });
-        transition.finished.then(() => finishTransition(version), () => finishTransition(version));
-        return;
-      } catch {
-        finishTransition(version);
+    setRevealGeometry(root, win, toggle);
+    root.classList.add('theme-switching');
+    try {
+      const transition = doc.startViewTransition(() => {
+        if (version === transitionVersion) applyTheme(theme);
+      });
+      if (transition.ready) {
+        void transition.ready.catch(() => finishTransition(version));
       }
-    }
-
-    root.classList.add('theme-crossfade-out');
-    void root.offsetWidth;
-    const duration = safeTime(win.getComputedStyle(root).getPropertyValue('--t2'), 280);
-    const halfDuration = duration / 2;
-    fallbackTimer = win.setTimeout(() => {
-      if (version !== transitionVersion) return;
+      void transition.finished.then(
+        () => finishTransition(version),
+        () => finishTransition(version),
+      );
+    } catch {
       applyTheme(theme);
-      root.classList.remove('theme-crossfade-out');
-      root.classList.add('theme-crossfade-in');
-      void root.offsetWidth;
-      fallbackTimer = win.setTimeout(() => finishTransition(version), halfDuration);
-    }, halfDuration);
+      finishTransition(version);
+    }
   }
 
   applyTheme(root.dataset.theme === 'light' ? 'light' : 'dark');
@@ -148,7 +130,6 @@ export function mountTheme({
   const onReducedMotionChange = event => {
     if (!event.matches) return;
     transitionVersion++;
-    clearTimer();
     clearTransition();
     applyTheme(requestedTheme);
   };

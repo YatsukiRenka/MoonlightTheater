@@ -1,20 +1,17 @@
-// The moon in the eyepiece. WebGL2 bakes the fixed near side once into a cube map (maria, the ray
-// craters, a crater field), then shades it with Lommel–Seeliger reflectance and prints it in the
-// cast's highland ink: cel bands, a wash, or a 45° halftone. Frames are drawn only while a transition
-// or a pointer lean is running; at rest nothing is scheduled. Without WebGL2, or after a context
-// loss, the Canvas2D print in moon-surface.mjs draws single frames.
-import {program, noise} from './gl-kit.mjs';
+// WebGL2 bakes the fixed lunar terrain once, then shades it under a tilted light with a palette
+// wash. Frames run only during a transition or pointer lean. Canvas2D and SVG draw single frames.
+import {program, noise, washNoise} from './gl-kit.mjs';
 import {
-  CEL_THRESHOLDS, CRATER_PROFILE, CRATERS, DISC, EARTH_MARE_SHADE, HALFTONE_MIN, MARE_TANGENTS, MARIA, NIGHT, NIGHT_HATCH,
-  RAYS, SHORE_RANGE, SHORE_TURN, SHORE_WARP, SHORE_WARP_LIMIT, TERMINATOR_HALF_WIDTH, WASH_BLEED, WASH_THRESHOLDS,
-  WASH_GRAIN_FREQUENCY, WASH_SHORE_BLEED, WASH_TERMINATOR_BLEED,
-  bezier, createCanvasMoon, lunation, moonInks, printFor, tritone,
+  CRATER_PROFILE, CRATERS, DISC, EARTH_MARE_SHADE, MARE_TANGENTS, MARIA, NIGHT, NIGHT_HATCH,
+  MOON_MARE_STRENGTH, MOON_RELIEF_STRENGTH, RAYS, SHORE_RANGE, SHORE_TURN, SHORE_WARP, SHORE_WARP_LIMIT,
+  TERMINATOR_HALF_WIDTH, WASH_GRAIN_FREQUENCY, WASH_GRAIN_STRENGTH, WASH_POOL_CORE, WASH_POOL_EDGE,
+  WASH_POOL_OPACITY, WASH_TERMINATOR_BLEED,
+  bezier, createCanvasMoon, lunation, moonInks, moonLight, tritone, washPools,
 } from './moon-surface.mjs';
 
 const FACE = 512;
 const easeMech = bezier(.62, 0, .22, 1);
 const easeOut = bezier(.2, .7, .1, 1);
-const weights = {wash: [1, 0, 0], cel: [0, 1, 0], halftone: [0, 0, 1]};
 
 // The instrument's large phase path and reading label need only settled phase values. The GL
 // surface carries the continuous lunation without forcing SVG layout and text work every frame.
@@ -41,7 +38,7 @@ const quadVertex = `#version 300 es
 layout(location = 0) in vec2 aPos;
 void main() { gl_Position = vec4(aPos, 0., 1.); }`;
 
-// One cube face per draw: RGB holds albedo, signed shore distance and wash variation.
+// One cube face per draw: RGB holds albedo, signed shore distance and edge variation.
 // Alpha holds the crater index.
 const bakeFragment = `#version 300 es
 precision highp float;
@@ -117,20 +114,23 @@ uniform vec2 uRes;
 uniform float uPaperNight;
 uniform float uDisc;
 uniform float uDpr;
-uniform float uHalftone;
 uniform vec3 uLight;
 uniform mat3 uRot;
+uniform vec3 uPool[3];
+uniform vec3 uPoolInk[3];
 uniform vec3 uHighland;
-uniform vec3 uHighlandShade;
-uniform vec3 uMare;
-uniform vec3 uMareShade;
 uniform vec3 uNightGround;
 uniform vec3 uNightInk;
 uniform vec3 uTerminator;
-uniform vec3 uStyle;
 out vec4 outColor;
-const vec2 CEL_THRESHOLDS = vec2(${CEL_THRESHOLDS.join(', ')});
-const vec3 WASH_THRESHOLDS = vec3(${WASH_THRESHOLDS.join(', ')});
+${washNoise}
+
+// Frequencies and displacements are measured in lunar radii.
+const float WARP_FREQUENCY = 2.7;
+const float WARP_AMOUNT = .25;
+const float GRAIN_FREQUENCY = ${WASH_GRAIN_FREQUENCY.toFixed(1)};
+const vec3 POOL_OPACITY = vec3(${WASH_POOL_OPACITY.join(', ')});
+
 vec3 srgbFromOklab(vec3 lab) {
   float l = lab.x + .3963377774 * lab.y + .2158037573 * lab.z;
   float m = lab.x - .1055613458 * lab.y - .0638541728 * lab.z;
@@ -182,27 +182,6 @@ float craterRelief(vec3 p, float incidence, float z, float baseLight) {
   }
   return reveal * (clamp(lommel(localLight, max(.02, z)) - baseLight, -.55, .55) - .42 * castShadow);
 }
-float pigmentPool(float inside, float edge) {
-  return smoothstep(0., .4 * edge, inside) * (1. - smoothstep(.4 * edge, 1.45 * edge, inside));
-}
-float washValue(float incidence, float emission, float irregularity, float edge, bool full) {
-  // The reflectance cuts are planes through the sphere. Normalize the planes to keep the
-  // softness in lunar radii as the gradients of the cuts change with phase.
-  if (full) return 1.;
-  vec3 scale = 1. - WASH_THRESHOLDS;
-  vec3 nx = scale * uLight.x;
-  vec3 nz = scale * uLight.z - WASH_THRESHOLDS;
-  vec3 distance = (scale * incidence - WASH_THRESHOLDS * emission) / sqrt(nx * nx + nz * nz);
-  vec3 inside = distance + (irregularity - .5) * .016;
-  vec3 bands = smoothstep(-edge, edge, inside);
-  float pools = max(pigmentPool(inside.x, edge), max(pigmentPool(inside.y, edge), pigmentPool(inside.z, edge)));
-  return .25 + .25 * (bands.x + bands.y + bands.z) - .022 * pools;
-}
-float paperGrain(vec3 surfaceCell) {
-  vec3 p = fract(surfaceCell * .1031);
-  p += dot(p, p.zyx + 31.32);
-  return fract((p.x + p.y) * p.z);
-}
 float hatchIntegral(float position) {
   return floor(position) * ${NIGHT_HATCH.coverage} + min(fract(position), ${NIGHT_HATCH.coverage});
 }
@@ -215,24 +194,23 @@ void main() {
   float incidence = dot(sphere, uLight);
   // Use the full-phase limit on the antialiased limb, where both cosines can be zero.
   bool full = uLight.z == 1.;
-  float reflectance = full ? .5 : (incidence > 0. ? incidence / (incidence + sphere.z) : 0.);
-  float bandEdge = max(.0001, .65 * fwidth(reflectance));
   vec3 surface = uRot * sphere;
   vec3 texel = textureLod(uSurface, surface, 0.).rgb;
   float shore = (texel.g - .5) * (2. * ${SHORE_RANGE});
-  float shoreAA = clamp(.65 * fwidth(shore), .002, .02);
   if (cover <= 0.) { outColor = vec4(0.); return; }
   float pixel = 2. / (uRes.y * uDisc);
   // Signed screen distance to the projected terminator. Taper into the limb and
-  // leave room for both hemispheres when one is a thin crescent.
-  float span = sqrt(max(0., 1. - p.y * p.y));
-  float normal = span / max(.001, length(vec2(span, uLight.z * p.y)));
-  float distance = ((uLight.x < 0. ? -1. : 1.) * p.x + uLight.z * span) * normal;
-  float hardDay = smoothstep(-.5 * pixel, .5 * pixel, distance);
+  // leave room for both hemispheres when one is a thin crescent. The terrain has its own basis.
+  vec2 acrossLight = uLight.xy / max(1e-7, length(uLight.xy));
+  float along = dot(p, acrossLight);
+  float across = dot(p, vec2(-acrossLight.y, acrossLight.x));
+  float span = sqrt(max(0., 1. - across * across));
+  float normal = span / max(.001, length(vec2(span, uLight.z * across)));
+  float distance = (along + uLight.z * span) * normal;
   float wetEdge = min(${WASH_TERMINATOR_BLEED}, .17 * (1. - abs(uLight.z))) * span * normal;
-  float wetDay = wetEdge > .5 * pixel
-    ? smoothstep(-wetEdge, wetEdge, distance + (texel.b - .5) * wetEdge * .7) : hardDay;
-  float day = full ? 1. : uLight.z == -1. ? 0. : mix(hardDay, wetDay, uStyle.x);
+  float softness = max(.5 * pixel, wetEdge);
+  float day = full ? 1. : uLight.z == -1. ? 0.
+    : smoothstep(-softness, softness, distance + (texel.b - .5) * wetEdge * .7);
   float bandWidth = min(${TERMINATOR_HALF_WIDTH} * pixel * uDpr * span, .25 * (1. - abs(uLight.z)) * span * normal);
   float band = bandWidth > 0. ? smoothstep(0., .45, span) * (1. - smoothstep(0., bandWidth, abs(distance))) : 0.;
   float albedo = texel.r * 1.25;
@@ -249,31 +227,24 @@ void main() {
   }
   vec3 daylight = uHighland;
   if (day > 0.) {
+    // Warp the radial fields twice at low frequencies for soft, irregular overlaps.
+    vec2 pigmentPoint = p * WARP_FREQUENCY + vec2(11., 4.);
+    vec2 warp = pigmentNoise(pigmentPoint) - .5;
+    vec2 detail = pigmentNoise(pigmentPoint * 1.8 + warp * 3.8) - .5;
+    vec2 warped = p + WARP_AMOUNT * (warp + .36 * detail);
+    for (int i = 0; i < 3; i++) {
+      vec3 pool = uPool[i];
+      float reach = length(warped - pool.xy) / pool.z;
+      float strength = POOL_OPACITY[i] * (1. - smoothstep(${WASH_POOL_CORE}, ${WASH_POOL_EDGE}, reach));
+      daylight = mix(daylight, uPoolInk[i], strength);
+    }
+    float grain = pigmentHash(floor(p * GRAIN_FREQUENCY)).x - .5;
+    float grainFade = 1. - smoothstep(.65, 1.2, pixel * GRAIN_FREQUENCY);
     float rayBreak = 1. - .7 * smoothstep(1., 1.18, albedo);
     float baseLight = lommel(incidence, max(.02, sphere.z));
     float relief = craterRelief(surface, incidence, sphere.z, baseLight);
-    float bleed = max(.5 * ${WASH_BLEED} * mix(.8, 1.2, texel.b), .65 * pixel);
-    float wetShore = max(.65 * pixel, ${WASH_SHORE_BLEED} * mix(.75, 1.25, texel.b));
-    float wetMare = 1. - smoothstep(-wetShore, wetShore, shore);
-    float pools = .035 * rayBreak * pigmentPool(-shore, wetShore);
-    float grain = paperGrain(floor(surface * ${WASH_GRAIN_FREQUENCY}.));
-    float paper = .03 * (smoothstep(.15, .85, texel.b) - .5) + .012 * (grain - .5);
-    float wash = (washValue(incidence, sphere.z, texel.b, bleed, full) - .25) / .75 - pools + .22 * relief;
-
-    vec2 bands = smoothstep(CEL_THRESHOLDS - bandEdge, CEL_THRESHOLDS + bandEdge, vec2(reflectance));
-    float cel = mix(.53 * bands.x, 1., bands.y) + .55 * relief;
-    float celMare = 1. - smoothstep(-shoreAA, shoreAA, shore);
-
-    // The daylight screen becomes flat ink below the minimum disc size.
-    float litDot = full ? 1. : clamp(baseLight + .75 * relief, 0., 1.);
-    float cell = 4.2 * uDpr;
-    vec2 screen = .7071067812 * mat2(1., -1., 1., 1.) * gl_FragCoord.xy / cell;
-    float dotInk = (sqrt(litDot) * .62 - length(fract(screen) - .5)) * cell + .5;
-    float halftone = mix(1. + .58 * relief, dotInk + .35 * min(0., relief), uHalftone);
-    float exposure = dot(uStyle, clamp(vec3(wash, cel, halftone), 0., 1.));
-    float mareCoverage = dot(uStyle, vec3(wetMare, celMare, softMare)) * rayBreak;
-    daylight = mix(mix(uHighlandShade, uHighland, exposure), mix(uMareShade, uMare, exposure), mareCoverage);
-    daylight.x += uStyle.x * .65 * paper * (1. - smoothstep(.9, 1., r));
+    daylight.x += .05 * ((full ? 1. : baseLight) - 1.) + ${WASH_GRAIN_STRENGTH} * grain * grainFade + .06 * (albedo - .95)
+      - ${MOON_MARE_STRENGTH} * softMare * rayBreak + ${MOON_RELIEF_STRENGTH} * relief;
   }
   vec3 color = srgbFromOklab(mix(mix(earth, daylight, day), uTerminator, band));
   outColor = vec4(color * cover, cover);
@@ -362,7 +333,7 @@ function createGLRenderer(canvas) {
   gl.uniform4fv(shade.uniforms.uCrater, craterData);
 
   return {
-    render({phase, tones, style, lean, dpr, night, paperNight}) {
+    render({phase, tilt, pools, tones, lean, dpr, night, paperNight}) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -370,24 +341,20 @@ function createGLRenderer(canvas) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_CUBE_MAP, surface);
       const s = shade.uniforms;
-      const diameter = canvas.height * DISC / dpr;
-      const inks = moonInks(tones, night, paperNight, diameter);
+      const inks = moonInks(tones, night, paperNight);
       gl.uniform2f(s.uRes, canvas.width, canvas.height);
       gl.uniform1f(s.uPaperNight, paperNight ? 1 : 0);
       gl.uniform1f(s.uDisc, DISC);
       gl.uniform1f(s.uDpr, dpr);
-      gl.uniform1f(s.uHalftone, diameter >= HALFTONE_MIN ? 1 : 0);
-      gl.uniform3f(s.uLight, Math.sin(phase), 0, -Math.cos(phase));
+      gl.uniform3fv(s.uLight, moonLight(phase, tilt));
       // The face turns a little toward the pointer (libration), the light stays put.
       gl.uniformMatrix3fv(s.uRot, false, rotation(-lean.x * .16, lean.y * .16));
       gl.uniform3fv(s.uHighland, inks.highland);
-      gl.uniform3fv(s.uHighlandShade, inks.highlandShade);
-      gl.uniform3fv(s.uMare, inks.mare);
-      gl.uniform3fv(s.uMareShade, inks.mareShade);
+      if (pools.length) gl.uniform3fv(s.uPool, pools.flat());
+      gl.uniform3fv(s.uPoolInk, inks.pools.flat());
       gl.uniform3fv(s.uNightGround, inks.nightGround);
       gl.uniform3fv(s.uNightInk, inks.nightInk);
       gl.uniform3fv(s.uTerminator, inks.terminator);
-      gl.uniform3fv(s.uStyle, style);
       gl.disable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
@@ -399,21 +366,19 @@ function createFlatRenderer(canvas) {
   if (!moon) return null;
   return {
     flat: true,
-    render({phase, tones, style, dpr, night, paperNight}) {
+    render(view) {
       if (!moon.size) moon.build(Math.max(224, canvas.width));
-      const print = ['wash', 'cel', 'halftone'][style.indexOf(Math.max(...style))];
-      moon.render({phase, tones, print, dpr, night, paperNight, halftone: canvas.height * DISC / dpr >= HALFTONE_MIN});
+      moon.render(view);
     },
   };
 }
 
-const snapshot = view => ({phase: view.phase, tones: structuredClone(view.tones), style: [...view.style]});
 const mixTones = (from, to, amount) => Object.fromEntries(Object.keys(to).map(name =>
   [name, to[name].map((value, channel) => from[name][channel] + (value - from[name][channel]) * amount)]));
 
 // Mount the moon in an eyepiece element holding a <canvas>. `pointer` is the area whose pointer
-// leans the moon. show({phase, colors, style}, kind) with kind 'instant' | 'lunation' | 'retint'.
-export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
+// leans the moon. show({phase, tilt, seed, colors}, kind) takes 'instant' | 'lunation' | 'retint'.
+export function mountMoon(aperture, {pointer, onPhase, onFirstFrame, onFallback} = {}) {
   let canvas = aperture.querySelector('canvas');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const fine = matchMedia('(hover: hover) and (pointer: fine)');
@@ -421,8 +386,9 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
   let renderer = null;
   let contextFailed = false;
 
-  const view = {phase: Math.PI, tones: tritone(), style: weights.cel};
-  let notifiedPhase = null;
+  const view = {phase: Math.PI, tilt: 0, seed: '', tones: tritone()};
+  let notifiedPhase;
+  let notifiedTilt;
   let notifiedFirstFrame = false;
   let shown = false;
   let move = null;
@@ -438,16 +404,20 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
   let paintedTheme = document.documentElement.dataset.theme;
 
   const frameInterval = 1000 / 60;
-  const idleRenderer = {render() {}};
+  const svgRenderer = {flat: true};
 
   function notifyPhase() {
-    if (!phaseReadoutIsStable(move) || view.phase === notifiedPhase) return;
+    if (!phaseReadoutIsStable(move) || (view.phase === notifiedPhase && view.tilt === notifiedTilt)) return;
     notifiedPhase = view.phase;
-    onPhase?.(view.phase);
+    notifiedTilt = view.tilt;
+    onPhase?.(view.phase, view.tilt);
   }
 
-  function notifyWhenSvgIsVisible() {
-    if (forced.matches || renderer === idleRenderer) notifyPhase();
+  function paintSvgIfVisible() {
+    if (!shown || move || (!forced.matches && renderer !== svgRenderer)) return;
+    paint();
+    notifyPhase();
+    pendingPaint = false;
   }
 
   function fallback() {
@@ -458,7 +428,7 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
     const flat = createFlatRenderer(canvas);
     if (flat) aperture.classList?.remove('is-phase-fallback');
     else aperture.classList?.add('is-phase-fallback');
-    return flat || idleRenderer;
+    return flat || svgRenderer;
   }
 
   function contextLost(event) {
@@ -474,12 +444,7 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
     if (!contextFailed) renderer = createGLRenderer(canvas);
     if (!renderer) {
       renderer = fallback();
-      if (move) {
-        view.phase = move.next.phase;
-        view.tones = move.next.tones;
-        view.style = weights[move.next.print];
-        move = null;
-      }
+      if (move) finishMove();
       lean.x = leanTo.x = 0;
       lean.y = leanTo.y = 0;
       return;
@@ -527,53 +492,56 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
   }
 
   function paint() {
-    const diameter = aperture.clientWidth;
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    const pixels = Math.max(1, Math.round(diameter * dpr));
-    if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels;
-    const paperNight = document.documentElement.dataset.theme === 'light';
-    renderer.render({...view, lean, dpr, night: nightColor(aperture), paperNight});
     paintedTheme = document.documentElement.dataset.theme;
+    const paperNight = paintedTheme === 'light';
+    const night = nightColor(aperture);
+    const renderView = {...view, pools: washPools(view.seed, view.phase, view.tilt)};
+    if (forced.matches || renderer === svgRenderer) {
+      onFallback?.(renderView, night, paperNight);
+      return;
+    }
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const pixels = Math.max(1, Math.round(aperture.clientWidth * dpr));
+    if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels;
+    renderer.render({...renderView, lean, dpr, night, paperNight});
   }
 
   function step(now) {
     if (!move) return;
-    const t = Math.min(1, (now - move.start) / move.duration);
-    if (move.kind === 'lunation') {
-      view.phase = move.from.phase + (move.to - move.from.phase) * easeMech(t);
-      // Ink and print change while the disc is dark.
-      const past = view.phase >= move.dark;
-      view.tones = past ? move.next.tones : move.from.tones;
-      view.style = past ? weights[move.next.print] : move.from.style;
-    } else {
-      const k = easeOut(t);
-      view.tones = mixTones(move.from.tones, move.next.tones, k);
-      view.style = move.from.style.map((value, index) => value + (weights[move.next.print][index] - value) * k);
-    }
+    const t = Math.max(0, Math.min(1, (now - move.start) / move.duration));
     if (t >= 1) {
-      view.phase = move.next.phase;
-      move = null;
+      finishMove();
+      return;
+    }
+    if (move.kind === 'lunation') {
+      const k = easeMech(t);
+      view.phase = move.from.phase + (move.to - move.from.phase) * k;
+      view.tilt = move.from.tilt + (move.next.tilt - move.from.tilt) * k;
+      // Switch pigment and pool positions while the disc is dark.
+      const source = view.phase >= move.dark ? move.next : move.from;
+      view.tones = source.tones;
+      view.seed = source.seed;
+    } else {
+      view.tones = mixTones(move.from.tones, move.next.tones, easeOut(t));
     }
   }
 
-  function settleMove() {
-    if (!move) return;
-    view.phase = move.next.phase;
-    view.tones = move.next.tones;
-    view.style = weights[move.next.print];
-    target = move.next;
+  function finishMove() {
+    Object.assign(view, move.next);
     move = null;
-    pendingPaint = true;
-    notifyWhenSvgIsVisible();
-    wake();
   }
 
   function updateReducedMotion() {
-    if (reduced.matches) settleMove();
+    if (!reduced.matches || !move) return;
+    finishMove();
+    pendingPaint = true;
+    paintSvgIfVisible();
+    wake();
   }
 
   function updateForcedColors() {
     syncRendering();
+    if (forced.matches) paintSvgIfVisible();
   }
 
   function settle() {
@@ -609,35 +577,35 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
   }
 
   let target = null;
-  const sameInk = (first, second) => first?.print === second.print && JSON.stringify(first.tones) === JSON.stringify(second.tones);
+  const sameInk = (first, second) => JSON.stringify(first?.tones) === JSON.stringify(second.tones);
 
-  function show({phase, colors, style}, kind = 'instant') {
-    const next = {phase, tones: tritone(colors), print: printFor(style)};
+  function show({phase, tilt = 0, seed = '', colors}, kind = 'instant') {
+    const next = {phase, tilt, seed, tones: tritone(colors)};
     if (kind === 'retint' && sameInk(target, next)) return;
-    const instant = !shown || kind === 'instant' || reduced.matches || forced.matches || renderer?.flat || renderer === idleRenderer;
+    const instant = !shown || kind === 'instant' || reduced.matches || forced.matches || renderer?.flat;
     if (instant) {
       move = null;
       target = next;
-      Object.assign(view, {phase: next.phase, tones: next.tones, style: weights[next.print]});
+      Object.assign(view, next);
       shown = true;
       pendingPaint = true;
-      notifyWhenSvgIsVisible();
+      paintSvgIfVisible();
       wake();
       return;
     }
-    const from = snapshot(view);
+    const from = {...view};
     if (kind === 'lunation') {
       // Interrupted mid-way, the new lunation starts from wherever the moon is now.
       target = next;
       move = {kind, start: performance.now(), duration: 1400, from, next, ...lunation(from.phase, next.phase)};
     } else if (move?.kind === 'lunation') {
       // A lunation in progress simply lands on the new ink.
-      target = {...move.next, tones: next.tones, print: next.print};
+      target = {...move.next, tones: next.tones};
       move.next = target;
       wake();
       return;
     } else {
-      target = {...next, phase: view.phase};
+      target = {...view, tones: next.tones};
       move = {kind: 'retint', start: performance.now(), duration: 600, from, next: target};
     }
     wake();
@@ -647,6 +615,10 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
     if (!shown) return;
     paintedTheme = document.documentElement.dataset.theme;
     pendingPaint = true;
+    if (forced.matches) {
+      paintSvgIfVisible();
+      return;
+    }
     if (renderer && renderable) {
       paint();
       lastPaintAt = performance.now();
@@ -695,6 +667,7 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
       if (theme === paintedTheme) return;
       paintedTheme = theme;
       pendingPaint = true;
+      if (forced.matches) paintSvgIfVisible();
       wake();
     }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
   }

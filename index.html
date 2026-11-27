@@ -37,7 +37,7 @@
   <nav class="sheet-nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">设计库</a><a href="#history" data-page="history">历史记录</a><a href="#settings" data-page="settings">设置</a></nav>
   <div class="sheet-foot"><div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-pressed="true">中文</button><button type="button" data-ui-lang="en" lang="en" aria-pressed="false">English</button><button type="button" data-ui-lang="ja" lang="ja" aria-pressed="false">日本語</button><span class="indicator" aria-hidden="true"></span></div></div>
 </div>
-<main id="main" tabindex="-1"><section id="studio" aria-label="创作台">
+<main id="main" tabindex="-1"><section id="studio" data-prompt="closed" aria-label="创作台">
   <div class="instrument">
     <div class="dial-wrap">
       <div class="dial-viewport">
@@ -49,16 +49,17 @@
           <p class="vh" id="settledReading"></p>
         </div>
       </div>
-      <div class="roll-pin" id="rollPin"><button type="button" class="pill primary roll" id="generate" aria-describedby="rollHint" aria-keyshortcuts="R">随机生成</button></div>
-      <span class="vh" id="rollHint">重抽所有未锁定的设定</span>
+      <div class="roll-pin" id="rollPin"><button type="button" class="pill primary roll" id="generate" aria-describedby="rollHint" aria-keyshortcuts="R" data-i18n="抽取">抽取</button></div>
+      <span class="vh" id="rollHint" data-i18n="抽取所有未锁定的设定">抽取所有未锁定的设定</span>
       <div class="recent-casts" id="recentCasts" role="group" aria-label="近夜" hidden></div>
     </div>
     <div class="legend-row">
       <dl class="legend" aria-label="图例">
-        <div><dt><i class="glyph" aria-hidden="true"></i><span class="vh">○</span></dt><dd><span>可变</span>&nbsp;·<wbr> <span>随机生成时重抽</span></dd></div>
-        <div><dt><i class="glyph is-fixed" aria-hidden="true"></i><span class="vh">●</span></dt><dd><span>已锁定</span>&nbsp;·<wbr> <span>随机生成时保留</span></dd></div>
-        <div class="keys"><dt><kbd>R</kbd></dt><dd>随机生成</dd></div>
-        <div class="keys"><dt><kbd>C</kbd></dt><dd>复制</dd></div>
+        <div><dt><i class="glyph" aria-hidden="true"></i><span class="vh">○</span></dt><dd><span data-i18n="可变">可变</span>&nbsp;·<wbr> <span data-i18n="抽取时重抽">抽取时重抽</span></dd></div>
+        <div><dt><i class="glyph is-fixed" aria-hidden="true"></i><span class="vh">●</span></dt><dd><span data-i18n="已锁定">已锁定</span>&nbsp;·<wbr> <span data-i18n="抽取时保留">抽取时保留</span></dd></div>
+        <div class="keys"><dt><kbd>R</kbd></dt><dd data-i18n="抽取">抽取</dd></div>
+        <div class="keys"><dt><kbd>G</kbd></dt><dd data-i18n="生成">生成</dd></div>
+        <div class="keys"><dt><kbd>C</kbd></dt><dd data-i18n="复制">复制</dd></div>
         <div class="keys undo-key"><dt><kbd id="undoKey">Ctrl+Z</kbd></dt><dd>撤销</dd></div>
       </dl>
     </div>
@@ -66,7 +67,11 @@
   <div class="ephemeris">
     <div class="ephem-main">
       <div class="designation">
-        <h1 class="seed-title"><button type="button" class="seed-btn" id="seedButton" aria-expanded="false" aria-controls="seedForm" aria-describedby="seedEditHint"><span class="no">Nº</span><span class="seed-digits" id="seedDigits"></span><svg class="seed-edit-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m2.2 11.4-.7 3.1 3.1-.7 8-8a1.7 1.7 0 0 0-2.4-2.4zM8.9 4.7l2.4 2.4"/></svg></button></h1>
+        <div class="designation-row">
+          <h1 class="seed-title"><button type="button" class="seed-btn" id="seedButton" aria-expanded="false" aria-controls="seedForm" aria-describedby="seedEditHint"><span class="no">Nº</span><span class="seed-digits" id="seedDigits"></span><svg class="seed-edit-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m2.2 11.4-.7 3.1 3.1-.7 8-8a1.7 1.7 0 0 0-2.4-2.4zM8.9 4.7l2.4 2.4"/></svg></button></h1>
+          <button type="button" class="pill sm" id="generatePrompt" aria-label="生成提示词" title="生成提示词" aria-keyshortcuts="G" aria-expanded="false" aria-controls="promptZone" aria-describedby="generatePromptError"><span data-i18n="生成">生成</span></button>
+        </div>
+        <p class="note is-error prompt-generate-error" id="generatePromptError" role="alert" hidden></p>
         <span class="vh" id="seedEditHint">编辑种子或按种子重现</span>
         <form class="seed-form" id="seedForm" hidden>
           <label class="field seed-field"><span class="field-label">随机种子</span><input id="seed" maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="seedHint"></label>
@@ -85,18 +90,18 @@
       </div>
       <div class="cast-foot" id="castFoot"><button type="button" class="link" id="expand" aria-expanded="false" aria-controls="castRows"></button><button type="button" class="link" id="unlock" hidden>全部解锁</button><a class="link legend-link" href="#libraryRules"><span>生成规则</span><span data-glyph="arrowRight"></span></a></div>
       <p class="note similar" id="similarNote" hidden>部分设定与近期角色相似，已保留差异最大的组合</p>
-      <section class="script" aria-labelledby="scriptTitle">
-        <div class="script-head"><h2 class="label" id="scriptTitle">完整提示词</h2><span class="editable-caption" id="promptEditableLabel" data-i18n="可编辑">可编辑</span><span class="count" id="counter"></span><button type="button" class="pill copy-pill" id="copy" aria-keyshortcuts="C"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text">复制提示词</span><span class="copy-done">已复制</span></span></button></div>
+      <section class="script" id="promptZone" aria-labelledby="scriptTitle" inert aria-hidden="true">
+        <div class="script-head"><h2 class="label" id="scriptTitle">完整提示词</h2><span class="editable-caption" id="promptEditableLabel" data-i18n="可编辑">可编辑</span><span class="count" id="counter"></span><button type="button" class="pill copy-pill" id="copy" aria-keyshortcuts="C"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text">复制提示词</span><span class="copy-done">已复制</span></span></button><button type="button" class="icon-btn prompt-close" id="closePrompt" aria-label="收起提示词" title="收起提示词">»</button></div>
         <div class="script-body" id="scriptBody"><div class="mirror" id="mirror" aria-hidden="true"></div><textarea id="output" aria-labelledby="scriptTitle" aria-describedby="promptEditableLabel" spellcheck="false"></textarea></div>
         <p class="prompt-undo" id="promptUndo" role="status" aria-live="polite" hidden><span id="promptUndoMessage">提示词已按新设定重写</span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" id="undoPrompt">撤销</button></p>
         <div class="script-foot">
           <span class="label rating-label" id="ratingLabel" data-i18n="评价">评价</span>
           <div class="rate-group" id="ratings" role="group" aria-labelledby="ratingLabel"><button type="button" class="pill sm rate" data-rate="喜欢" aria-pressed="false"><span data-glyph="love"></span><span>喜欢</span></button><button type="button" class="pill sm rate" data-rate="一般" aria-pressed="false"><span data-glyph="okay"></span><span>一般</span></button><button type="button" class="pill sm rate" data-rate="不喜欢" aria-pressed="false"><span data-glyph="dislike"></span><span>不喜欢</span></button></div>
           <p class="rate-status" id="rateStatus" aria-live="polite"></p>
-          <button type="button" class="link plate-toggle" id="toggleImageStudio" aria-expanded="false" aria-controls="imageStudio"><span data-glyph="aperture"></span><span>显示生图</span></button>
         </div>
         <form class="note-form" id="noteForm" hidden><label class="field"><span class="field-label">备注</span><input id="rateNote" maxlength="500" autocomplete="off" placeholder="哪些细节合你的口味？"></label><button type="submit" class="pill sm">保存备注</button></form>
       </section>
+      <div class="image-studio-action"><button type="button" class="link plate-toggle" id="toggleImageStudio" aria-expanded="false" aria-controls="imageStudio"><span data-glyph="aperture"></span><span data-i18n="显示生图">显示生图</span></button></div>
     </div>
     <section id="imageStudio" class="image-studio" aria-labelledby="imageHeading" hidden>
       <div class="image-plate-head">
@@ -116,6 +121,7 @@
             <div id="imageCountField"></div>
             <button class="pill primary" type="submit" id="imageGenerate" disabled>生成</button>
           </div>
+          <p class="note" id="imagePromptRequired" data-i18n="请先生成提示词" hidden>请先生成提示词</p>
         </div>
         <p class="note" id="imageConnection" hidden></p>
         <div class="image-auth" id="imageAuth" hidden><button class="secondary" type="button" id="imageGoogle"></button></div>
@@ -161,7 +167,6 @@
       </section>
     </section>
   </div>
-  <div class="dock" id="dock" hidden><div class="dock-roll-slot" id="dockRollSlot"></div><button type="button" class="icon-btn dock-copy" id="dockCopy" aria-label="复制提示词" title="复制提示词"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text" data-i18n="复制提示词">复制提示词</span><span class="copy-done" data-i18n="已复制">已复制</span></span></button></div>
   <p class="vh" id="castStatus" role="status"></p><p class="vh" id="castError" role="alert"></p>
 </section>
 <section id="library" aria-labelledby="libraryHeading" hidden>

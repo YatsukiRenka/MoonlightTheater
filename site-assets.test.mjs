@@ -118,15 +118,6 @@ test('every page uses the base hidden rule to override component display', () =>
   }
 });
 
-test('the Studio dock reserves measured height after the footer, including the safe area', () => {
-  const pagesCss = stylesheetText('pages.css');
-  const studioCss = stylesheetText('studio.css');
-  assert.match(pagesCss, /body\s*\{[^}]*padding-block-end:\s*var\(--dock-reserve,\s*0px\)/);
-  assert.doesNotMatch(pagesCss, /#main\s*\{[^}]*padding-block-end:\s*var\(--dock-reserve/);
-  assert.match(studioCss, /padding-block:\s*\.375rem\s+calc\(\.375rem\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/);
-  assert.match(read('app.mjs'), /rootStyles\.setProperty\('--dock-reserve',\s*dock\.offsetHeight\s*\+\s*'px'\)/);
-});
-
 test('rating status keeps separators with their items and wraps saved notes', () => {
   const css = stylesheetText('style.css');
   assert.match(css, /\.image-rating \.rate-status-item\s*\{[^}]*display:\s*inline-flex;[^}]*min-inline-size:\s*0;/);
@@ -181,29 +172,6 @@ test('API drawer uses shared group labels and short optional placeholders with h
   assert.match(pagesCss, /dialog\.drawer\s+\[data-provider-fields\]\s*>\s*legend\.field-label\s*\{[^}]*border-block-start:\s*1px solid var\(--line\)/);
   assert.equal(t('选填', undefined, 'en'), 'Optional');
   assert.equal(t('选填', undefined, 'ja'), '任意');
-});
-
-test('the roll pin, recent casts, and legend stay outside the cropped artwork', () => {
-  const html = read('index.html');
-  const ancestors = [];
-  const parents = {};
-  for (const [tag] of html.matchAll(/<\/?div\b[^>]*>/gi)) {
-    if (tag.startsWith('</')) {
-      ancestors.pop();
-    } else {
-      const name = tag.match(/\b(?:class|id)="(dial-viewport|rollPin|recentCasts|legend-row)"/)?.[1];
-      if (name) parents[name] = ancestors.at(-1)?.match(/\bclass="([^"]+)"/)?.[1];
-      ancestors.push(tag);
-    }
-  }
-  assert.deepEqual(parents, {
-    'dial-viewport': 'dial-wrap',
-    rollPin: 'dial-wrap',
-    recentCasts: 'dial-wrap',
-    'legend-row': 'instrument',
-  });
-  assert.match(html, /<div\b[^>]*\bid="rollPin"[^>]*>\s*<button\b[^>]*\bid="generate"/);
-  assert.equal([...html.matchAll(/\bid="generate"/g)].length, 1);
 });
 
 test('stylesheets refer only to listed files', () => {

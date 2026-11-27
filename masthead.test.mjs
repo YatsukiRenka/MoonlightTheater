@@ -238,29 +238,59 @@ test('language changes refresh an open menu name without closing it or moving fo
   setLanguage(previousLanguage);
 });
 
-function navigationFixture(hash, {imageHidden = true, onFragment} = {}) {
+function navigationFixture(hash, {imageHidden = true, onFragment, reducedMotion = false} = {}) {
   const rendered = [];
   const frames = [];
   const positions = [];
   const focused = [];
+  let transitions = 0;
   const events = () => ({
     handlers: {},
     addEventListener(name, callback) { this.handlers[name] = callback; },
     fire(name, event) { this.handlers[name](event); },
   });
-  const target = id => ({
-    scrollIntoView(options) { positions.push({id, ...options}); },
-    focus(options) { focused.push({id, ...options}); },
-  });
+  const target = id => {
+    const classes = new Set();
+    const animations = new Set();
+    return {
+      classList: {
+        add: name => classes.add(name),
+        remove: name => classes.delete(name),
+        contains: name => classes.has(name),
+      },
+      offsetWidth: 1,
+      addEventListener(name, callback) { if (name === 'animationend') animations.add(callback); },
+      removeEventListener(name, callback) { if (name === 'animationend') animations.delete(callback); },
+      finishAnimation(animationName) {
+        for (const callback of animations) callback({target: this, animationName});
+      },
+      scrollIntoView(options) { positions.push({id, ...options}); },
+      focus(options) { focused.push({id, ...options}); },
+    };
+  };
   const elementIds = ['studio', 'library', 'libraryRules', 'history', 'settings', 'historyBackup', 'imageStudio', 'toggleImageStudio'];
   const elements = Object.fromEntries(elementIds.map(id => [id, target(id)]));
   for (const id of ['studio', 'library', 'history', 'settings']) {
     elements[id].querySelector = () => target(`${id} heading`);
   }
   elements.imageStudio.hidden = imageHidden;
-  const doc = {...events(), getElementById: id => elements[id]};
+  const reducedPreference = {
+    matches: reducedMotion,
+    handlers: new Set(),
+    addEventListener(name, callback) { if (name === 'change') this.handlers.add(callback); },
+    change(matches) {
+      this.matches = matches;
+      for (const callback of this.handlers) callback({matches});
+    },
+  };
+  const doc = {...events(), getElementById: id => elements[id], startViewTransition(callback) {
+    transitions++;
+    callback();
+    return {finished: Promise.resolve()};
+  }};
   const win = {
     ...events(), location: {hash}, history: {scrollRestoration: 'auto'},
+    matchMedia: query => query === '(prefers-reduced-motion: reduce)' ? reducedPreference : {matches: false},
     scrollTo(options) { positions.push(options); },
     requestAnimationFrame(callback) { frames.push(callback); },
   };
@@ -278,7 +308,7 @@ function navigationFixture(hash, {imageHidden = true, onFragment} = {}) {
     doc.fire('click', event);
     return event.defaultPrevented;
   }
-  return {win, frames, rendered, positions, focused, elements, visit, click};
+  return {win, frames, rendered, positions, focused, elements, visit, click, reducedPreference, get transitions() { return transitions; }};
 }
 
 const atTop = {top: 0, left: 0, behavior: 'instant'};
@@ -295,6 +325,40 @@ test('loading a route resets scroll before and after the browser applies its ini
     assert.deepEqual(positions, [atTop, atTop]);
     assert.deepEqual(focused, []);
   }
+});
+
+test('page changes use CSS entrance and a second navigation takes effect while it runs', () => {
+  const nav = navigationFixture('#studio');
+  assert.equal(nav.transitions, 0);
+  assert.equal(nav.elements.studio.classList.contains('page-entering'), false, 'initial page has no entrance animation');
+
+  nav.visit('#library');
+  assert.equal(nav.elements.library.classList.contains('page-entering'), true);
+  nav.visit('#history');
+  assert.deepEqual(nav.rendered, ['studio', 'library', 'history']);
+  assert.equal(nav.elements.library.classList.contains('page-entering'), false, 'outgoing entrance is cancelled');
+  assert.equal(nav.elements.history.classList.contains('page-entering'), true);
+  assert.equal(nav.transitions, 0);
+
+  nav.elements.history.finishAnimation('page-enter');
+  assert.equal(nav.elements.history.classList.contains('page-entering'), false);
+});
+
+test('page entrance is skipped when reduced motion is requested', () => {
+  const nav = navigationFixture('#studio', {reducedMotion: true});
+  nav.visit('#library');
+  assert.equal(nav.elements.library.classList.contains('page-entering'), false);
+  assert.equal(nav.transitions, 0);
+});
+
+test('turning on reduced motion cancels an active entrance without restarting it later', () => {
+  const nav = navigationFixture('#studio');
+  nav.visit('#library');
+  assert.equal(nav.elements.library.classList.contains('page-entering'), true);
+  nav.reducedPreference.change(true);
+  assert.equal(nav.elements.library.classList.contains('page-entering'), false);
+  nav.reducedPreference.change(false);
+  assert.equal(nav.elements.library.classList.contains('page-entering'), false);
 });
 
 test('same-page fragment visits and repeated current-link clicks use the right scroll destination', () => {

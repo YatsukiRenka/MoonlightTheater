@@ -1,38 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mountTheme, terminatorGeometry} from './theme-transition.mjs';
+import {mountTheme, themeRevealGeometry} from './theme-transition.mjs';
 
-test('the terminator reaches all four viewport corners', () => {
-  for (const [width, height] of [[1920, 1080], [390, 844], [160, 2560], [2560, 160]]) {
-    const {rx, ry, cx, cy} = terminatorGeometry(width, height);
-    for (const [x, y] of [[0, 0], [0, height], [width, 0], [width, height]]) {
-      const distance = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
-      assert.ok(distance <= 1, `${width}x${height} corner (${x}, ${y}) lies outside ellipse`);
-    }
+test('the circular reveal radius reaches the farthest viewport corner', () => {
+  for (const [width, height, x, y] of [[1920, 1080, 1840, 44], [800, 600, 400, 300], [390, 844, 195, 820]]) {
+    const geometry = themeRevealGeometry(width, height, x, y);
+    const distances = [[0, 0], [0, height], [width, 0], [width, height]]
+      .map(([cornerX, cornerY]) => Math.hypot(cornerX - x, cornerY - y));
+    assert.equal(geometry.radius, Math.max(...distances));
+    assert.ok(distances.every(distance => distance <= geometry.radius));
   }
 });
 
-test('the terminator grows monotonically and clamps progress to its interval', () => {
-  const start = terminatorGeometry(800, 600, 0);
-  const quarter = terminatorGeometry(800, 600, .25);
-  const end = terminatorGeometry(800, 600, 1);
-  const beyondEnd = terminatorGeometry(800, 600, 2);
-  const beforeStart = terminatorGeometry(800, 600, -1);
-
-  assert.equal(start.rx, 0);
-  assert.equal(start.ry, 0);
-  assert.ok(quarter.rx > start.rx && quarter.rx < end.rx);
-  assert.ok(quarter.ry > start.ry && quarter.ry < end.ry);
-  assert.deepEqual(beyondEnd, end);
-  assert.deepEqual(beforeStart, start);
+test('invalid reveal inputs use a finite viewport and its centre', () => {
+  assert.deepEqual(themeRevealGeometry(Number.NaN, 0, Number.NaN, Number.NaN), {
+    x: .5,
+    y: .5,
+    radius: Math.SQRT2 / 2,
+  });
 });
 
-test('invalid viewport dimensions still produce finite nonzero geometry', () => {
-  const geometry = terminatorGeometry(Number.NaN, 0);
-  assert.deepEqual(geometry, {rx: Math.SQRT2 * 1.01, ry: Math.SQRT2 * 1.01 / 2, cx: 1, cy: .5});
-});
-
-function themeFixture({withViewTransition = false} = {}) {
+function themeFixture({withViewTransition = false, reducedMotion = false, rejectReady = false} = {}) {
   const classes = new Set();
   const classList = {
     add: (...names) => names.forEach(name => classes.add(name)),
@@ -52,24 +40,24 @@ function themeFixture({withViewTransition = false} = {}) {
   const listeners = new Map();
   const toggle = {
     attributes: {},
+    getBoundingClientRect: () => ({left: 710, top: 30, width: 20, height: 40}),
     addEventListener: (name, callback) => listeners.set(name, callback),
     setAttribute(name, value) { this.attributes[name] = value; },
     click() { listeners.get('click')(); },
+    activate(event) { listeners.get('click')(event); },
   };
   const themeColor = {attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }};
   const events = [];
   const transitions = [];
-  const timers = new Map();
   const reducedListeners = new Set();
   const reduced = {
-    matches: false,
+    matches: reducedMotion,
     addEventListener(name, callback) { if (name === 'change') reducedListeners.add(callback); },
     change(matches) {
       this.matches = matches;
       for (const callback of reducedListeners) callback({matches});
     },
   };
-  let nextTimer = 0;
   const win = {
     innerWidth: 800,
     innerHeight: 600,
@@ -79,8 +67,6 @@ function themeFixture({withViewTransition = false} = {}) {
       getPropertyValue: name => name === '--t2' ? '280ms' : element.dataset.theme === 'light' ? 'paper-light' : 'paper-dark',
     }),
     localStorage: {getItem: () => null, setItem() {}},
-    setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, {callback, delay}); return id; },
-    clearTimeout(id) { timers.delete(id); },
   };
   const doc = {
     documentElement: root,
@@ -88,15 +74,34 @@ function themeFixture({withViewTransition = false} = {}) {
   };
   if (withViewTransition) {
     doc.startViewTransition = callback => {
-      let finish;
-      const finished = new Promise(resolve => { finish = resolve; });
-      transitions.push({callback, finish});
-      return {finished};
+      let ready, skipReady, finish, skip;
+      const readyPromise = new Promise((resolve, reject) => { ready = resolve; skipReady = reject; });
+      const finished = new Promise((resolve, reject) => { finish = resolve; skip = reject; });
+      const transition = {callback, ready: readyPromise, finish, skip, finished};
+      if (rejectReady) skipReady(new Error('Transition was skipped'));
+      else ready();
+      transitions.push(transition);
+      return transition;
     };
   }
   const controller = mountTheme({root, toggle, themeColor, doc, win});
-  return {controller, doc, events, reduced, root, themeColor, timers, toggle, transitions, variables};
+  return {controller, doc, events, reduced, root, themeColor, toggle, transitions, variables};
 }
+
+test('pointer and keyboard activation set the reveal origin to the theme button centre', () => {
+  for (const activate of [
+    fixture => fixture.toggle.click(),
+    fixture => fixture.toggle.activate({detail: 0}),
+  ]) {
+    const fixture = themeFixture({withViewTransition: true});
+    activate(fixture);
+    assert.equal(fixture.variables.get('--theme-reveal-x'), '720px');
+    assert.equal(fixture.variables.get('--theme-reveal-y'), '50px');
+    const radius = Number.parseFloat(fixture.variables.get('--theme-reveal-radius'));
+    const expected = themeRevealGeometry(800, 600, 720, 50).radius;
+    assert.equal(radius, expected);
+  }
+});
 
 test('rapid view-transition toggles follow requested theme and stale callbacks cannot win', () => {
   const fixture = themeFixture({withViewTransition: true});
@@ -114,7 +119,7 @@ test('reduced motion settles requested theme and clears view-transition geometry
   const fixture = themeFixture({withViewTransition: true});
   fixture.toggle.click();
   assert.equal(fixture.root.classList.contains('theme-switching'), true);
-  assert.ok(fixture.variables.has('--theme-terminator-rx'));
+  assert.ok(fixture.variables.has('--theme-reveal-radius'));
 
   fixture.reduced.change(true);
   fixture.transitions[0].callback();
@@ -124,22 +129,44 @@ test('reduced motion settles requested theme and clears view-transition geometry
   assert.equal(fixture.events.at(-1).detail.theme, 'light');
 });
 
-test('unsupported view transitions crossfade through the theme midpoint in 280ms', () => {
+test('a skipped theme transition handles its rejected finished promise and clears its state', async () => {
+  const fixture = themeFixture({withViewTransition: true});
+  fixture.toggle.click();
+  const transition = fixture.transitions[0];
+  transition.callback();
+  transition.skip(new Error('Transition was skipped'));
+  await transition.finished.catch(() => {});
+  await Promise.resolve();
+
+  assert.equal(fixture.root.dataset.theme, 'light');
+  assert.equal(fixture.root.classList.contains('theme-switching'), false);
+  assert.equal(fixture.variables.size, 0);
+});
+
+test('a skipped transition handles rejected ready while finished resolves', async () => {
+  const fixture = themeFixture({withViewTransition: true, rejectReady: true});
+  fixture.toggle.click();
+  const transition = fixture.transitions[0];
+  transition.callback();
+  transition.finish();
+  await Promise.all([transition.ready.catch(() => {}), transition.finished]);
+  await Promise.resolve();
+
+  assert.equal(fixture.root.dataset.theme, 'light');
+  assert.equal(fixture.root.classList.contains('theme-switching'), false);
+  assert.equal(fixture.variables.size, 0);
+});
+
+test('unsupported view transitions and reduced motion apply the theme instantly', () => {
   const fixture = themeFixture();
   fixture.toggle.click();
-  assert.equal(fixture.root.dataset.theme, 'dark');
-  assert.equal(fixture.root.classList.contains('theme-crossfade-out'), true);
-  const [firstId, firstTimer] = fixture.timers.entries().next().value;
-  assert.equal(firstTimer.delay, 140);
-
-  fixture.timers.delete(firstId);
-  firstTimer.callback();
   assert.equal(fixture.root.dataset.theme, 'light');
-  assert.equal(fixture.root.classList.contains('theme-crossfade-in'), true);
-  const [secondId, secondTimer] = fixture.timers.entries().next().value;
-  assert.equal(secondTimer.delay, 140);
+  assert.equal(fixture.root.classList.contains('theme-switching'), false);
+  assert.equal(fixture.variables.size, 0);
 
-  fixture.timers.delete(secondId);
-  secondTimer.callback();
-  assert.equal(fixture.root.classList.contains('theme-crossfade-in'), false);
+  const reduced = themeFixture({withViewTransition: true, reducedMotion: true});
+  reduced.toggle.click();
+  assert.equal(reduced.root.dataset.theme, 'light');
+  assert.equal(reduced.transitions.length, 0);
+  assert.equal(reduced.root.classList.contains('theme-switching'), false);
 });

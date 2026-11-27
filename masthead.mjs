@@ -24,6 +24,35 @@ export function navigationNeedsMenu(nav) {
   return nav.scrollWidth > nav.clientWidth;
 }
 
+const pageEntranceEndings = new WeakMap();
+
+function cancelPageEntrance(section) {
+  const finish = pageEntranceEndings.get(section);
+  if (finish) {
+    section.removeEventListener('animationend', finish);
+    pageEntranceEndings.delete(section);
+  }
+  section.classList.remove('page-entering');
+}
+
+function animatePageEntrance(section, win) {
+  if (!section || win.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return null;
+
+  cancelPageEntrance(section);
+  void section.offsetWidth;
+
+  const finish = event => {
+    if (event.target !== section || event.animationName !== 'page-enter') return;
+    section.classList.remove('page-entering');
+    section.removeEventListener('animationend', finish);
+    pageEntranceEndings.delete(section);
+  };
+  pageEntranceEndings.set(section, finish);
+  section.addEventListener('animationend', finish);
+  section.classList.add('page-entering');
+  return section;
+}
+
 export function setupResponsiveNavigation(doc = document, win = window, closeMenu = () => {}) {
   const masthead = doc.querySelector('.masthead');
   const nav = masthead?.querySelector('.nav');
@@ -60,7 +89,18 @@ export function setupResponsiveNavigation(doc = document, win = window, closeMen
 export function setupPageNavigation(render, doc = document, win = window, onFragment = () => false) {
   const initialHash = win.location.hash;
   let shownPage;
+  let enteringSection = null;
   let navigated = false;
+  const reducedMotion = win.matchMedia?.('(prefers-reduced-motion: reduce)');
+
+  function clearEntranceForReducedMotion(event) {
+    if (!event.matches || !enteringSection) return;
+    cancelPageEntrance(enteringSection);
+    enteringSection = null;
+  }
+
+  if (typeof reducedMotion?.addEventListener === 'function') reducedMotion.addEventListener('change', clearEntranceForReducedMotion);
+  else reducedMotion?.addListener?.(clearEntranceForReducedMotion);
 
   function scrollToFragment(anchor, focus) {
     if (onFragment(anchor, {focus})) return;
@@ -80,8 +120,12 @@ export function setupPageNavigation(render, doc = document, win = window, onFrag
 
   function show({key, anchor}, focus = false) {
     if (key !== shownPage) {
+      const hasPreviousPage = shownPage !== undefined;
+      if (enteringSection) cancelPageEntrance(enteringSection);
+      enteringSection = null;
       shownPage = key;
       render(key);
+      if (hasPreviousPage) enteringSection = animatePageEntrance(doc.getElementById(key), win);
       if (focus && !anchor) focusPageHeading(doc.getElementById(key));
     }
     scrollToFragment(anchor, focus);
@@ -90,10 +134,7 @@ export function setupPageNavigation(render, doc = document, win = window, onFrag
   function navigate() {
     navigated = true;
     const route = pageFragment(win.location.hash);
-    if (route.key !== shownPage && typeof doc.startViewTransition === 'function'
-        && !win.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      doc.startViewTransition(() => show(pageFragment(win.location.hash), true));
-    } else show(route, true);
+    show(route, true);
   }
 
   win.history.scrollRestoration = 'manual';

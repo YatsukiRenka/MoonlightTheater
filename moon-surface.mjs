@@ -1,6 +1,4 @@
-// The moon's fixed near side and the arithmetic of its phases, shared by the WebGL2 renderer
-// (moon-gl.mjs) and the Canvas2D fallback below. The surface never changes; a cast changes only
-// the phase, the highland ink (from the palette) and the print process (from the drawing style).
+// The moon's fixed near side and shared phase and pigment arithmetic for both renderers.
 // Coordinates are selenographic and seen from the Earth: x east (right), y north (up), z toward us.
 
 const TAU = Math.PI * 2;
@@ -10,9 +8,18 @@ const PAPER = [239, 234, 245];
 const VIOLET_INK = [36, 26, 56];
 // The moon's radius as a share of the eyepiece field (instrument.mjs G.moon / G.aperture).
 export const DISC = 152 / 170;
-export const HALFTONE_MIN = 240;
 export const NIGHT_HATCH = {period: 3.15, coverage: .22};
 export const TERMINATOR_HALF_WIDTH = 2.4;
+export const WASH_TERMINATOR_BLEED = .04;
+export const WASH_POOL_CORE = .16;
+export const WASH_POOL_EDGE = 1.15;
+export const WASH_POOL_OPACITY = [.78, .72, .62];
+export const WASH_POOL_RADIUS = [.74, .68, .70];
+const WASH_POOL_WARP = .065;
+export const WASH_GRAIN_FREQUENCY = 72;
+export const WASH_GRAIN_STRENGTH = .018;
+export const MOON_RELIEF_STRENGTH = .11;
+export const MOON_MARE_STRENGTH = .09;
 
 const toward = (lat, lon) => {
   const a = lat * Math.PI / 180;
@@ -84,33 +91,12 @@ export function tritone(colors) {
   return {dark, mid, light};
 }
 
-// The print process for a drawing style: wash, cel bands or halftone.
-export const printFor = style => ({clean_cel: 'cel', soft_pastel: 'wash', graphic_cel: 'halftone'})[style] || 'cel';
-
-// Lommel–Seeliger reflectance is .5 across a full moon. At quarter phase .17 falls
-// about one fifth of the way across the lit equator from the terminator.
-export const CEL_THRESHOLDS = [.065, .17];
-export const WASH_THRESHOLDS = [.06, .14, .22];
 export const EARTH_MARE_SHADE = .23;
 export const SHORE_RANGE = .08;
-export const WASH_BLEED = .05;
-export const WASH_TERMINATOR_BLEED = .04;
-export const WASH_SHORE_BLEED = .042;
-export const WASH_GRAIN_FREQUENCY = 95;
 export const SHORE_WARP = [[2, .17, 0], [3, .12, 1.29], [5, .115, 4.65]];
 export const SHORE_WARP_LIMIT = SHORE_WARP.reduce((sum, [, amplitude]) => sum + amplitude, 0);
 export const SHORE_TURN = Math.PI * (3 - Math.sqrt(5));
 export const CRATER_PROFILE = {floor: .32, outer: 1.28, depth: .23, rim: .035};
-
-export function bandReflectance(incidence, emission) {
-  return incidence > 0 ? incidence / (incidence + emission) : 0;
-}
-
-export function celBandIndex(reflectance) {
-  if (reflectance <= 0) return 0;
-  const [middle, brightest] = CEL_THRESHOLDS;
-  return 1 + Number(reflectance >= middle) + Number(reflectance >= brightest);
-}
 
 const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -152,6 +138,10 @@ function fromOklab(lightness, a, b) {
 
 const srgbByte = value => 255 * (value <= .0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - .055);
 
+export function oklabToSrgb(lab) {
+  return fromOklab(...lab).map(value => clamp(srgbByte(value), 0, 255));
+}
+
 function gamutInk(lightness, a, b) {
   const inGamut = scale => fromOklab(lightness, a * scale, b * scale).every(value => value >= -1e-6 && value <= 1 + 1e-6);
   if (inGamut(1)) return [lightness, a, b];
@@ -166,11 +156,63 @@ function gamutInk(lightness, a, b) {
   return [lightness, a * low, b * low];
 }
 
-const lowerInk = ([lightness, a, b], amount) => gamutInk(lightness - amount, a, b);
 const violetInk = toOklab(VIOLET_INK);
 
-// The same OKLab inks feed both renderers. Exposure changes L before the mare overprint.
-export function moonInks(tones, night, paperNight, diameter) {
+// Elongation in radians: 0 new, π full. Tilt rotates the projected light vector around the
+// view axis, leaving the fixed selenographic surface untouched.
+export function moonLight(phase, tilt = 0) {
+  const angle = tilt * Math.PI / 180;
+  const x = Math.sin(phase);
+  return [x * Math.cos(angle), x * Math.sin(angle), -Math.cos(phase)];
+}
+
+function seedHash(seed) {
+  let hash = 2166136261;
+  for (const character of String(seed ?? '')) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0x5bd1e995);
+  hash ^= hash >>> 15;
+  return hash >>> 0;
+}
+
+// Return three seeded pigment centres in projected lunar-radius coordinates (x right, y up).
+// Their spherical points remain visible and sunlit as phase and tilt change. Exact new moon has
+// no visible lit hemisphere, so it intentionally has no pigment centres.
+export function washPools(seed, phase, tilt = 0) {
+  const light = moonLight(phase, tilt);
+  const [lightX, lightY, lightZ] = light;
+  const projectedLight = Math.hypot(lightX, lightY);
+  if (lightZ === -1) return [];
+
+  const random = mulberry(seedHash(seed));
+  const startAngle = random() * TAU;
+  const angle = projectedLight > 1e-10 ? Math.atan2(lightY, lightX) : 0;
+  const alongX = Math.cos(angle);
+  const alongY = Math.sin(angle);
+  const acrossX = -alongY;
+  const acrossY = alongX;
+  const centres = [];
+
+  for (let index = 0; index < 3; index++) {
+    const angle = startAngle + index * TAU / 3 + (random() - .5) * .48;
+    const radius = .45 + random() * .45;
+    const initialX = radius * Math.cos(angle);
+    const initialY = radius * Math.sin(angle);
+    const across = initialX * acrossX + initialY * acrossY;
+    const halfSpan = Math.sqrt(Math.max(0, 1 - across * across));
+    const initialAlong = initialX * alongX + initialY * alongY;
+    const fraction = clamp((initialAlong / halfSpan + 1) / 2, .015, .985);
+    const terminator = -lightZ * halfSpan;
+    const along = terminator + fraction * (halfSpan - terminator);
+    const x = along * alongX + across * acrossX;
+    const y = along * alongY + across * acrossY;
+    centres.push([x, y, WASH_POOL_RADIUS[index]]);
+  }
+  return centres;
+}
+
+// The same OKLab inks feed both renderers.
+export function moonInks(tones, night, paperNight) {
   const palette = toOklab(tones.light);
   const field = toOklab(night);
   let highland;
@@ -182,10 +224,13 @@ export function moonInks(tones, night, paperNight, diameter) {
   } else {
     highland = gamutInk(Math.max(.32, palette[0]), palette[1], palette[2]);
   }
-  const highlandShade = lowerInk(highland, paperNight ? .056 : .185);
-  const mareDrop = diameter < HALFTONE_MIN ? .13 : .105;
-  const mare = lowerInk(highland, mareDrop);
-  const mareShade = lowerInk(highlandShade, mareDrop);
+  const pigments = [tones.dark, tones.mid, tones.light].map(toOklab);
+  const poolDrops = paperNight ? [.25, .14, .055] : [.15, .085, .035];
+  const pools = pigments.map((pigment, index) => gamutInk(
+    Math.max(.22, highland[0] - poolDrops[index]),
+    mix(highland[1], pigment[1], .58),
+    mix(highland[2], pigment[2], .58),
+  ));
   // A pale violet ground gives the sparse hatch enough contrast even when the eye averages the ink and paper.
   const nightGround = paperNight
     ? gamutInk(Math.max(0, field[0] - .14), mix(field[1], violetInk[1], .25), mix(field[2], violetInk[2], .25))
@@ -194,40 +239,11 @@ export function moonInks(tones, night, paperNight, diameter) {
     clamp(toOklab(tones.dark)[0], field[0], field[0] + .32), field[1], field[2],
   );
   const terminator = [mix(nightGround[0], highland[0], .5), 0, 0];
-  return {highland, highlandShade, mare, mareShade, nightGround, nightInk, terminator};
+  return {highland, pools, nightGround, nightInk, terminator};
 }
 
-// A reflectance threshold defines a plane through the sphere. Measure its edge in lunar radii.
-export function washBandDistances(incidence, emission, lightX, lightZ) {
-  if (lightZ === 1) return [1, 1, 1];
-  return WASH_THRESHOLDS.map(threshold => {
-    const scale = 1 - threshold;
-    return (scale * incidence - threshold * emission)
-      / Math.hypot(scale * lightX, scale * lightZ - threshold);
-  });
-}
-
-const washHalfWidth = (irregularity, antialias = 0) => Math.max(antialias, .5 * WASH_BLEED * mix(.8, 1.2, irregularity));
-const pigmentPool = (inside, edge) => step(0, .4 * edge, inside) * (1 - step(.4 * edge, 1.45 * edge, inside));
-
-export function washValue(distances, irregularity, edge = washHalfWidth(irregularity)) {
-  const drift = (irregularity - .5) * .016;
-  let wash = .25;
-  let pooled = 0;
-  for (const distance of distances) {
-    const inside = distance + drift;
-    wash += .25 * step(-edge, edge, inside);
-    pooled = Math.max(pooled, pigmentPool(inside, edge));
-  }
-  return wash - .022 * pooled;
-}
-
-export function washPaperTone(irregularity, grain) {
-  return 1 + .03 * (step(.15, .85, irregularity) - .5) + .012 * (grain - .5);
-}
-
-export function craterRelief(x, y, z, lightX, lightZ, [cx, cy, cz, radius], diameter) {
-  const incidence = x * lightX + z * lightZ;
+export function craterRelief(x, y, z, lightX, lightZ, [cx, cy, cz, radius], diameter, lightY = 0) {
+  const incidence = x * lightX + y * lightY + z * lightZ;
   const reveal = step(2.5, 4.5, radius * diameter * Math.sqrt(Math.max(0, z)));
   if (incidence <= 0 || reveal === 0) return 0;
   const facing = x * cx + y * cy + z * cz;
@@ -235,7 +251,7 @@ export function craterRelief(x, y, z, lightX, lightZ, [cx, cy, cz, radius], diam
   const qy = (y - facing * cy) / radius;
   const qz = (z - facing * cz) / radius;
   const distance = Math.hypot(qx, qy, qz);
-  const sun = cx * lightX + cz * lightZ;
+  const sun = cx * lightX + cy * lightY + cz * lightZ;
   const {floor, outer, depth, rim} = CRATER_PROFILE;
   const slope = depth * stepSlope(floor, 1, distance) - rim * stepSlope(1, outer, distance);
   const localLight = incidence - slope * (facing * incidence - sun) / Math.max(radius * distance, 1e-6);
@@ -244,7 +260,7 @@ export function craterRelief(x, y, z, lightX, lightZ, [cx, cy, cz, radius], diam
   let cast = 0;
   const tangentLight = Math.sqrt(Math.max(0, 1 - sun * sun));
   if (distance < 1 && tangentLight > 1e-4) {
-    const along = (qx * lightX + qz * lightZ) / tangentLight;
+    const along = (qx * lightX + qy * lightY + qz * lightZ) / tangentLight;
     const travel = Math.sqrt(Math.max(0, 1 - distance * distance + along * along)) - along;
     const clearance = depth * (1 - step(floor, 1, distance))
       - travel * (incidence / tangentLight + .5 * radius * travel);
@@ -360,7 +376,20 @@ function hatchIntegral(position) {
   return Math.floor(position) * NIGHT_HATCH.coverage + Math.min(fract(position), NIGHT_HATCH.coverage);
 }
 
-// Canvas2D fallback uses a fixed terrain map and scales its print to the aperture. The canvas
+function poolWash(inks, pools, x, y, colour) {
+  for (let channel = 0; channel < 3; channel++) colour[channel] = inks.highland[channel];
+  for (let index = 0; index < pools.length; index++) {
+    const [centreX, centreY, radius] = pools[index];
+    const distance = Math.hypot(x - centreX, y - centreY);
+    const coverage = 1 - step(WASH_POOL_CORE * radius, WASH_POOL_EDGE * radius, distance);
+    const amount = WASH_POOL_OPACITY[index] * coverage;
+    for (let channel = 0; channel < 3; channel++) {
+      colour[channel] = mix(colour[channel], inks.pools[index][channel], amount);
+    }
+  }
+}
+
+// Canvas2D fallback uses a fixed terrain map and scales it to the aperture. The canvas
 // covers the eyepiece field; only the disc is painted, the field itself comes from CSS.
 export function createCanvasMoon(canvas) {
   const context = canvas.getContext('2d');
@@ -377,6 +406,9 @@ export function createCanvasMoon(canvas) {
   let normalY;
   let normalZ;
   let cover;
+  let poolWarpX;
+  let poolWarpY;
+  let pigmentGrain;
 
   function build(requestedSize = 224) {
     if (albedo) return;
@@ -390,9 +422,14 @@ export function createCanvasMoon(canvas) {
     normalY = new Float32Array(count);
     normalZ = new Float32Array(count);
     cover = new Float32Array(count);
+    poolWarpX = new Float32Array(count);
+    poolWarpY = new Float32Array(count);
+    pigmentGrain = new Float32Array(count);
     const half = size / 2;
     const radius = half * DISC;
     const noise = valueNoise(11);
+    const warpX = valueNoise(37);
+    const warpY = valueNoise(83);
     const fbm = (x, y, z, octaves) => {
       let sum = 0;
       let amplitude = .5;
@@ -419,6 +456,12 @@ export function createCanvasMoon(canvas) {
         normalX[index] = x;
         normalY[index] = y;
         normalZ[index] = z;
+        poolWarpX[index] = WASH_POOL_WARP * (warpX(x * 2.7 + 6, y * 2.7, z * 2.7 + 2) - .5);
+        poolWarpY[index] = WASH_POOL_WARP * (warpY(x * 2.7, y * 2.7 + 3, z * 2.7 + 8) - .5);
+        pigmentGrain[index] = surfaceHash(
+          Math.floor(x * WASH_GRAIN_FREQUENCY), Math.floor(y * WASH_GRAIN_FREQUENCY),
+          Math.floor(z * WASH_GRAIN_FREQUENCY),
+        );
         let shore = SHORE_RANGE;
         let mare = 0;
         for (let i = 0; i < MARIA.length; i++) {
@@ -456,8 +499,8 @@ export function createCanvasMoon(canvas) {
     }
   }
 
-  // phase: elongation in radians. tones: tritone(). print: wash | cel | halftone.
-  function render({phase, tones, print, dpr = 1, halftone = true, paperNight = false, night = paperNight ? PAPER : NIGHT}) {
+  // phase is elongation in radians. Pigment centres use projected lunar-radius coordinates.
+  function render({phase, tilt = 0, seed = '', pools, tones, dpr = 1, paperNight = false, night = paperNight ? PAPER : NIGHT}) {
     if (!albedo) build();
     const width = canvas.width;
     const height = canvas.height;
@@ -467,19 +510,23 @@ export function createCanvasMoon(canvas) {
       imageWidth = width;
       imageHeight = height;
     }
-    const lightX = Math.sin(phase);
-    const lightZ = -Math.cos(phase);
+    const [lightX, lightY, lightZ] = moonLight(phase, tilt);
+    const projectedLight = Math.hypot(lightX, lightY);
+    const alongX = projectedLight > 1e-10 ? lightX / projectedLight : 1;
+    const alongY = projectedLight > 1e-10 ? lightY / projectedLight : 0;
+    const acrossX = -alongY;
+    const acrossY = alongX;
     const full = lightZ === 1;
     const data = image.data;
     const diameter = Math.min(width, height) * DISC;
     const cssDiameter = diameter / dpr;
     const radius = diameter / 2;
     const edge = 2 / diameter;
-    const cell = 4.2 * dpr;
     const hatchStep = Math.SQRT1_2 / (NIGHT_HATCH.period * dpr);
-    const rightward = lightX < 0 ? -1 : 1;
-    const inks = moonInks(tones, night, paperNight, cssDiameter);
+    const inks = moonInks(tones, night, paperNight);
+    const pigmentPools = pools ?? washPools(seed, phase, tilt);
     const color = [0, 0, 0];
+    const daylight = [0, 0, 0];
     for (let row = 0; row < height; row++) {
       const terrainY = clamp((row + .5) * size / height - .5, 0, size - 1);
       const top = Math.floor(terrainY) * size;
@@ -488,10 +535,6 @@ export function createCanvasMoon(canvas) {
       const verticalBlend = fract(terrainY);
       const py = height / 2 - row - .5;
       const y = py / radius;
-      const span = Math.sqrt(Math.max(0, 1 - y * y));
-      const normal = span / Math.max(.001, Math.hypot(span, lightZ * y));
-      const bandWidth = Math.min(TERMINATOR_HALF_WIDTH * edge * dpr * span, .25 * (1 - Math.abs(lightZ)) * span * normal);
-      const bandFade = step(0, .45, span);
       const pixelY = height - row - .5;
       for (let column = 0; column < width; column++) {
         const offset = (row * width + column) * 4;
@@ -509,15 +552,25 @@ export function createCanvasMoon(canvas) {
         const horizontalBlend = terrainX - left;
         const x = px / radius;
         const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
-        const incidence = x * lightX + z * lightZ;
-        const distance = (rightward * x + lightZ * span) * normal;
-        const terrainWash = irregularity[terrainIndex];
+        const along = x * alongX + y * alongY;
+        const across = x * acrossX + y * acrossY;
+        const span = Math.sqrt(Math.max(0, 1 - across * across));
+        const normal = span / Math.max(.001, Math.hypot(span, lightZ * across));
+        const incidence = x * lightX + y * lightY + z * lightZ;
+        const distance = (along + lightZ * span) * normal;
+        const edgeNoise = irregularity[terrainIndex];
         const wetEdge = Math.min(WASH_TERMINATOR_BLEED, .17 * (1 - Math.abs(lightZ))) * span * normal;
-        const softened = print === 'wash' && wetEdge > .5 * edge;
-        const day = full ? 1 : lightZ === -1 ? 0 : softened
-          ? step(-wetEdge, wetEdge, distance + (terrainWash - .5) * wetEdge * .7)
-          : step(-.5 * edge, .5 * edge, distance);
-        const band = bandWidth > 0 ? bandFade * (1 - step(0, bandWidth, Math.abs(distance))) : 0;
+        const day = full ? 1 : lightZ === -1 ? 0 : step(
+          -Math.max(wetEdge, .65 * edge), Math.max(wetEdge, .65 * edge),
+          distance + (edgeNoise - .5) * wetEdge * .7,
+        );
+        const bandWidth = Math.min(
+          TERMINATOR_HALF_WIDTH * edge * dpr * span,
+          .25 * (1 - Math.abs(lightZ)) * span * normal,
+        );
+        const band = bandWidth > 0
+          ? step(0, .45, span) * (1 - step(0, bandWidth, Math.abs(distance)))
+          : 0;
         const surface = albedo[terrainIndex];
         const shore = mix(
           mix(shoreline[top + left], shoreline[top + right], horizontalBlend),
@@ -533,48 +586,30 @@ export function createCanvasMoon(canvas) {
           nightCoverage = (hatchIntegral(screen + hatchStep) - hatchIntegral(screen - hatchStep)) / (2 * hatchStep);
           nightLift = .035 * earthshine * (1 - nightCoverage);
         }
-        let exposure = 1;
-        let mareCoverage = 0;
-        let washTexture = 0;
+        let daylightInk = inks.highland;
         if (day > 0) {
           const crater = craterIndex[terrainIndex];
-          const relief = crater ? craterRelief(x, y, z, lightX, lightZ, CRATERS[crater - 1], cssDiameter) : 0;
+          const relief = crater
+            ? craterRelief(x, y, z, lightX, lightZ, CRATERS[crater - 1], cssDiameter, lightY)
+            : 0;
           const rayBreak = 1 - .7 * step(1, 1.18, surface);
-          let shoreSoftness = .025;
-          if (print === 'wash') {
-            const paper = terrainWash;
-            const bleed = washHalfWidth(paper, .65 * edge);
-            const distances = washBandDistances(incidence, z, lightX, lightZ);
-            const grain = surfaceHash(Math.floor(x * WASH_GRAIN_FREQUENCY), Math.floor(y * WASH_GRAIN_FREQUENCY),
-              Math.floor(z * WASH_GRAIN_FREQUENCY));
-            shoreSoftness = Math.max(.65 * edge, WASH_SHORE_BLEED * mix(.75, 1.25, paper));
-            const pools = .035 * rayBreak * pigmentPool(-shore, shoreSoftness);
-            exposure = (washValue(distances, paper, bleed) - .25) / .75 - pools + .22 * relief;
-            washTexture = .65 * (washPaperTone(paper, grain) - 1) * (1 - step(.9, 1, Math.hypot(x, y)));
-          } else if (print === 'cel') {
-            const reflectance = full ? .5 : bandReflectance(incidence, z);
-            const cel = celBandIndex(reflectance);
-            exposure = (cel === 3 ? 1 : cel === 2 ? .53 : 0) + .55 * relief;
-            shoreSoftness = Math.max(.002, .65 * edge);
-          } else if (halftone) {
-            const lit = full ? 1 : clamp(lommel(incidence, Math.max(.02, z)) + .75 * relief);
-            const u = (pixelX + pixelY) * Math.SQRT1_2 / cell;
-            const v = (pixelY - pixelX) * Math.SQRT1_2 / cell;
-            const dotDistance = Math.hypot(fract(u) - .5, fract(v) - .5);
-            exposure = (Math.sqrt(lit) * .62 - dotDistance) * cell + .5 + .35 * Math.min(0, relief);
-          } else {
-            exposure = 1 + .58 * relief;
-          }
-          exposure = clamp(exposure);
-          mareCoverage = (1 - step(-shoreSoftness, shoreSoftness, shore)) * rayBreak;
+          const baseLight = full ? 1 : lommel(incidence, Math.max(.02, z));
+          poolWash(
+            inks, pigmentPools,
+            x + poolWarpX[terrainIndex], y + poolWarpY[terrainIndex],
+            daylight,
+          );
+          daylight[0] += -MOON_MARE_STRENGTH * softMare * rayBreak
+            + MOON_RELIEF_STRENGTH * relief
+            + .05 * (baseLight - 1)
+            + .06 * (surface - .95)
+            + WASH_GRAIN_STRENGTH * (pigmentGrain[terrainIndex] - .5);
+          daylightInk = daylight;
         }
         // ImageData is not premultiplied: the colour stays whole and the edge fades through alpha.
         for (let channel = 0; channel < 3; channel++) {
           const earth = mix(inks.nightGround[channel], inks.nightInk[channel], nightCoverage) + (channel === 0 ? nightLift : 0);
-          const highland = mix(inks.highlandShade[channel], inks.highland[channel], exposure);
-          const mare = mix(inks.mareShade[channel], inks.mare[channel], exposure);
-          const daylight = mix(highland, mare, mareCoverage) + (channel === 0 ? washTexture : 0);
-          color[channel] = mix(mix(earth, daylight, day), inks.terminator[channel], band);
+          color[channel] = mix(mix(earth, daylightInk[channel], day), inks.terminator[channel], band);
         }
         const linear = fromOklab(...color);
         for (let channel = 0; channel < 3; channel++) data[offset + channel] = srgbByte(linear[channel]);

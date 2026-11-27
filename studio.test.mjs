@@ -1,125 +1,63 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {runInNewContext} from 'node:vm';
-import {archiveLockedLibraryValues, missingLockedValues} from './cast-session.mjs';
+import {castChange} from './cast-session.mjs';
 import {availableSelection, generate, labels, materialChoices, promptValue, renderPrompt, validate, withBuiltInJapanese} from './engine.mjs';
-import {findParentCast, lastVariantNumber, seededPresentation, seededStyle} from './ephemeris.mjs';
+import {drawWithSimilarity, replaySavedCast, seededPresentation, seededStyle} from './ephemeris.mjs';
+import {hasGeneratedPrompt} from './prompt-history.mjs';
 import {importManualMaterials, resolveManualMaterial} from './manual-materials.mjs';
 import {catalogPrice, modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {importDesignLibrary} from './design-library.mjs';
 import {imageCapabilities, imageOptionFields, prepareImageOptions} from './image-options.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
-
-// Run the Studio's replay action with real cast lookup and generation, without mounting its UI.
-const appSource = readFileSync(new URL('./app.mjs', import.meta.url), 'utf8');
-const replayAction = appSource.match(/^function (?:fixed|make)\(.*?^\}/gms).join('\n') + "\nmake('replay');";
 const savedSeed = 'TESTSEED';
 const original = {
-  id: 'original', seed: savedSeed, profileId: 'archived',
+  id: 'original', seed: savedSeed, profileId: 'archived', time: 15,
   selection: generate(profile, savedSeed).selection,
-  prompt: {en: 'The original saved prompt'},
+  prompt: {en: 'The original saved prompt'}, edits: {en: 'An edited version of the prompt'},
 };
-const currentLibrary = structuredClone(profile);
-const unlockedStylePreference = profile.styles.find(style => style.id !== original.selection.style).id;
+const profiles = {library: profile, archived: profile};
+const history = [original];
 
-function replaySeed(seed, {locks = [], currentSelection = original.selection, preferences = {}} = {}) {
-  const current = {id: 'current', seed: 'current-seed', profileId: 'library', selection: currentSelection};
-  const pref = {branch: '', style: unlockedStylePreference, styleAuto: true, exploration: .37, ...preferences};
-  const model = {current, locks: [...locks], library: 'library', profiles: {library: currentLibrary, archived: profile},
-    prefs: pref, history: [original, current]};
-  const prefsBefore = {...pref};
-  const generationCalls = [];
-  let committed, preferencesAtCommit;
-  runInNewContext(replayAction, {
-    $: () => ({value: seed}), t: message => message, cur: () => current, model, pref,
-    findParentCast, lastVariantNumber, archiveLockedLibraryValues, missingLockedValues,
-    libraryProfile: () => currentLibrary, rowKeys: Object.keys(labels), manualFor: () => ({}),
-    availableSelection, seededStyle, seededPresentation,
-    generate(library, key, options) {
-      generationCalls.push({library, key, options});
-      return generate(library, key, options);
-    },
-    notify: () => assert.fail('Replay should be possible with the selected locks'),
-    rememberCast: () => {},
-    commit(key, result) {
-      committed = {seed: key, ...result};
-      preferencesAtCommit = {...pref};
-    },
-  });
-  assert.deepEqual(model.locks, locks);
-  assert.deepEqual(pref, {...prefsBefore, style: prefsBefore.styleAuto ? pref.style : prefsBefore.style});
-  return {committed, generationCalls, preferencesAtCommit};
-}
-
-test('replaying a saved seed with no locks restores the original cast and prompt', () => {
-  const {committed, generationCalls, preferencesAtCommit} = replaySeed(savedSeed);
-  assert.deepEqual(committed.selection, original.selection);
-  assert.deepEqual(committed.prompt, original.prompt);
-  assert.equal(committed.profileId, original.profileId);
-  assert.equal(generationCalls.length, 0);
-  assert.equal(preferencesAtCommit.style, unlockedStylePreference);
+test('replaying a saved seed restores the generated cast, including any edited prompt', () => {
+  const restored = replaySavedCast(savedSeed, null, history, profiles, {});
+  assert.deepEqual(restored, original);
+  assert.equal(hasGeneratedPrompt(restored), true);
+  assert.deepEqual(history, [original]);
 });
 
 test('replaying a saved seed restores its cast when the slot, branch, and style locks agree', () => {
-  const {committed, generationCalls} = replaySeed(savedSeed, {
-    locks: ['outfit'],
-    preferences: {branch: original.selection.branch, style: original.selection.style, styleAuto: false},
-  });
-  assert.deepEqual(committed.selection, original.selection);
-  assert.equal(generationCalls.length, 0);
+  const {outfit, branch, style} = original.selection;
+  assert.deepEqual(replaySavedCast(savedSeed, null, history, profiles, {outfit, branch, style}), original);
 });
 
-test('replaying a saved seed regenerates with a disagreeing slot lock and preserves the lock', () => {
-  const outfit = materialChoices(profile, 'outfit', original.selection)
-    .find(entry => entry.id !== original.selection.outfit).id;
-  const {committed, generationCalls, preferencesAtCommit} = replaySeed(savedSeed, {
-    locks: ['outfit'], currentSelection: {...original.selection, outfit},
-  });
-  assert.equal(committed.selection.outfit, outfit);
-  assert.equal(generationCalls.length, 1);
-  assert.equal(generationCalls[0].options.history.length, 0);
-  assert.equal(preferencesAtCommit.style, committed.selection.style);
-});
-
-test('replaying a saved seed regenerates when the fixed style disagrees', () => {
-  const {committed, generationCalls} = replaySeed(savedSeed, {preferences: {styleAuto: false}});
-  assert.equal(committed.selection.style, unlockedStylePreference);
-  assert.equal(generationCalls.length, 1);
-});
-
-test('replaying a saved seed regenerates when the fixed branch disagrees', () => {
+test('a conflicting outfit, branch or style lock prevents a saved-seed restoration', () => {
+  const outfit = materialChoices(profile, 'outfit', original.selection).find(entry => entry.id !== original.selection.outfit).id;
   const branch = profile.branches.find(entry => entry.id !== original.selection.branch).id;
-  const {committed, generationCalls} = replaySeed(savedSeed, {preferences: {branch}});
-  assert.equal(committed.selection.branch, branch);
-  assert.equal(generationCalls.length, 1);
-});
-
-test('replaying an unsaved seed uses the current library and settings without comparing History', () => {
-  const seed = 'new-seed';
-  const previousStyle = profile.styles.find(style => style.id !== seededStyle(currentLibrary, seed)).id;
-  const {committed, generationCalls, preferencesAtCommit} = replaySeed(seed, {
-    locks: ['outfit'], preferences: {style: previousStyle},
-  });
-  assert.equal(committed.seed, seed);
-  assert.equal(committed.selection.outfit, original.selection.outfit);
-  assert.equal(generationCalls.length, 1);
-  assert.equal(generationCalls[0].library, currentLibrary);
-  assert.equal(generationCalls[0].options.exploration, .37);
-  assert.equal(generationCalls[0].options.history.length, 0);
-  assert.notEqual(committed.selection.style, previousStyle);
-  assert.equal(preferencesAtCommit.branch, '');
-  assert.equal(preferencesAtCommit.style, committed.selection.style);
-});
-
-test('surrounding whitespace is ignored for saved and unsaved seeds', () => {
-  for (const seed of [savedSeed, 'new-seed']) {
-    const bare = replaySeed(seed).committed;
-    const padded = replaySeed(` \t${seed} \n`).committed;
-    assert.equal(padded.seed, seed);
-    assert.deepEqual(padded.selection, bare.selection);
+  const style = profile.styles.find(entry => entry.id !== original.selection.style).id;
+  for (const fixed of [{outfit}, {branch}, {style}]) {
+    assert.equal(replaySavedCast(savedSeed, null, history, profiles, fixed), null);
+    const {selection} = drawWithSimilarity(profile, savedSeed, {fixed}, history, []);
+    for (const [key, value] of Object.entries(fixed)) assert.equal(selection[key], value);
   }
+});
+
+test('a typed seed without a matching generated cast produces a draft using the current settings', () => {
+  const seed = 'new-seed';
+  const draft = {...original, id: 'previous-draft', seed, generated: false};
+  const fixed = {
+    outfit: original.selection.outfit,
+    style: seededStyle(profile, seed),
+    presentation: seededPresentation(profile, seed),
+  };
+  assert.equal(replaySavedCast(seed, draft, history, profiles, fixed), null);
+  const {selection} = drawWithSimilarity(profile, seed, {fixed, exploration: .37}, history, [draft.selection]);
+  const outcome = castChange({current: draft, history}, {id: 'new-draft', seed, selection});
+  assert.equal(outcome.current.seed, seed);
+  for (const [key, value] of Object.entries(fixed)) assert.equal(outcome.current.selection[key], value);
+  assert.equal(hasGeneratedPrompt(outcome.current), false);
+  assert.deepEqual(outcome.history, [original]);
 });
 
 test('all seventeen design fields support reusable bilingual choices and survive a locked redraw', () => {
