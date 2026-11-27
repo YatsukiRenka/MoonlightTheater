@@ -747,6 +747,59 @@ test('deleting the default art style reports how to make it deletable', () => {
   assert.equal(deleted.profile.styles.some(entry => entry.id === alternative.id), false);
 });
 
+test('a refused library deletion hides confirmation and leaves cancel beside its reason', () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    setLanguage('zh');
+    const profile = cloneProfile();
+    const defaultStyle = profile.styles.find(entry => entry.id === profile.settings.defaultStyle);
+    const doc = new TestDocument();
+    const index = doc.createElement('nav');
+    const materials = doc.createElement('div');
+    const rules = doc.createElement('div');
+    mountLibraryPage({
+      index,
+      materials,
+      rules,
+      getProfile: () => profile,
+      getManual: () => ({}),
+      getSelection: () => ({}),
+      getExploration: () => profile.settings.exploration,
+      getLanguage: () => 'zh',
+      saveProfile: () => assert.fail('refused deletion must not be saved'),
+      saveManual: () => true,
+      saveExploration: () => true,
+    }).show('style');
+
+    let row = materials.querySelector(`tr[data-category="style"][data-material-id="${defaultStyle.id}"]`);
+    materials.dispatch('click', row.querySelector('[data-library-action="delete"]'));
+    row = materials.querySelector(`tr[data-category="style"][data-material-id="${defaultStyle.id}"]`);
+    assert.ok(row.querySelector('[data-library-action="confirm-delete"]'));
+
+    materials.dispatch('click', row.querySelector('[data-library-action="confirm-delete"]'));
+    row = materials.querySelector(`tr[data-category="style"][data-material-id="${defaultStyle.id}"]`);
+    assert.equal(row.querySelector('[data-library-action="confirm-delete"]'), null);
+    assert.ok(row.querySelector('[data-library-action="cancel-delete"]'));
+    const reason = row.querySelector('[data-row-error]');
+    assert.equal(reason.hidden, false);
+    assert.equal(reason.textContent, t('这是默认画风，无法删除。可以编辑它的名称和内容。'));
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+    setLanguage('zh');
+  }
+});
+
 test('deleting the last required presentation reports how to restore a valid category', () => {
   const profile = cloneProfile();
   const [onlyPresentation] = profile.presentations;

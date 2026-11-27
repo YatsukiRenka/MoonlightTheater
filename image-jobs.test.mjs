@@ -22,26 +22,34 @@ function snapshot(resourceId = 'resource-a', options = {}, extra = {}) {
 }
 
 test('image result IDs are stable gallery batch IDs and migrate legacy job IDs', () => {
-  const current = imageJobResultId({id: 'legacy-job', attempts: 3});
-  const sameBatch = imageJobResultId({id: 'legacy-job', attempts: 3});
+  const current = imageJobResultId({id: 'legacy-job'});
+  const sameBatch = imageJobResultId({id: 'legacy-job'});
 
   assert.equal(current, sameBatch);
   assert.match(current, /^[A-Za-z0-9_-]{1,256}$/);
-  assert.notEqual(current, imageJobResultId({id: 'legacy-job', attempts: 4}));
-  assert.notEqual(current, imageJobResultId({id: 'another-job', attempts: 3}));
-  assert.equal(migrateImageJobResultId('image-job:legacy-job:3'), current);
+  assert.match(current, /-1$/);
+  assert.notEqual(current, imageJobResultId({id: 'another-job'}));
+  const legacyThirdResult = migrateImageJobResultId('image-job:legacy-job:3');
+  assert.notEqual(legacyThirdResult, current);
+  assert.match(legacyThirdResult, /-3$/);
   assert.equal(migrateImageJobResultId(current), current);
   assert.equal(migrateImageJobResultId('image-job:unrelated'), 'image-job:unrelated');
 });
 
-function memoryStorage(records = []) {
+function memoryStorage(records = [], {ownerAlive = () => false} = {}) {
   const saved = new Map(records.map(record => [record.id, record]));
-  return {
+  const storage = {
     saved,
-    async readRunning() { return [...saved.values()]; },
-    async writeRunning(record) { saved.set(record.id, record); },
-    async delete(id) { saved.delete(id); },
+    async read(ownerId) { return [...saved.values()].filter(record => record.ownerId === ownerId); },
+    async write(record) { saved.set(record.id, structuredClone(record)); return true; },
+    async delete(id) { saved.delete(id); return true; },
+    async cleanup(ownerId, now, ttlMs) {
+      const stale = staleImageJobIds([...saved.values()], {ownerId, now, ttlMs, isOwnerAlive: ownerAlive});
+      for (const id of stale) saved.delete(id);
+      return stale;
+    },
   };
+  return storage;
 }
 
 function deferred() {
@@ -85,7 +93,7 @@ test('duplicated session storage gives a new owner before an active tab’s job 
   };
   const originalSession = session('copied-owner');
   const duplicateSession = session(originalSession.getItem());
-  const storage = memoryStorage();
+  const storage = memoryStorage([], {ownerAlive: ownerId => ownerId === originalSession.getItem()});
   const gate = deferred();
   const source = new ImageJobQueue({storage, claimOwner: () => claimImageJobOwner(originalSession),
     id: () => 'active-job', run: () => gate.promise});
@@ -103,7 +111,7 @@ test('duplicated session storage gives a new owner before an active tab’s job 
   await waitFor(() => source.get('active-job').settled);
 });
 
-test('owner maintenance runs startup cleanup once and uses no timers before or after recoverable work', async () => {
+test('owner maintenance stays active while a durable row exists, then stops after removal', async () => {
   const timers = new Map();
   let timerId = 0;
   const clock = {
@@ -126,22 +134,33 @@ test('owner maintenance runs startup cleanup once and uses no timers before or a
   [...timers.values()][1].callback();
   assert.equal(cleanups, 2);
   running.resolve({images: [image('finished')]});
-  await waitFor(() => queue.get('job').settled && timers.size === 0);
+  await waitFor(() => queue.get('job')?.settled && storage.saved.get('job')?.status === 'completed');
   assert.equal(queue.get('job').status, 'completed');
+  assert.equal(timers.size, 2);
+  assert.equal(await queue.acknowledgeSaved('job', [0]), true);
+  await waitFor(() => storage.saved.get('job')?.frames[0]?.image === null);
+  assert.equal(timers.size, 2);
+  queue.remove('job');
+  await waitFor(() => queue.get('job') === null && timers.size === 0);
 });
 
-test('cancelling while the initial snapshot write is pending cancels every unfinished frame', async () => {
+test('cancelling before first dispatch settles all unfinished frames and allows removal', async () => {
   const storage = memoryStorage();
   const gate = deferred();
-  const write = storage.writeRunning;
-  storage.writeRunning = async record => { await gate.promise; await write(record); };
-  const queue = new ImageJobQueue({storage, id: () => 'cancel-early', run: () => assert.fail('provider started')});
+  const write = storage.write;
+  storage.write = async record => { await gate.promise; await write(record); };
+  const events = [];
+  const queue = new ImageJobQueue({storage, id: () => 'cancel-early', onChange: event => events.push(event),
+    run: () => assert.fail('provider started')});
   queue.enqueue(snapshot('resource-a', {n: 3}));
   await waitFor(() => queue.get('cancel-early').status === 'running');
   assert.equal(queue.cancel('cancel-early'), true);
   assert.deepEqual(queue.get('cancel-early').frames.map(frame => frame.status), ['cancelled', 'cancelled', 'cancelled']);
   gate.resolve();
-  await waitFor(() => queue.get('cancel-early').settled && !storage.saved.has('cancel-early'));
+  await waitFor(() => events.some(event => event.type === 'change' && event.job?.id === 'cancel-early'
+    && event.job.status === 'cancelled' && event.job.settled));
+  assert.equal(queue.remove('cancel-early'), true);
+  await waitFor(() => queue.get('cancel-early') === null && !storage.saved.has('cancel-early'));
 });
 
 test('persists queued snapshots while scheduling up to each resource concurrency', async () => {
@@ -274,7 +293,7 @@ test('stores queued snapshots before dispatch and restores queued and running jo
   assert.equal('resource' in persisted, false);
   assert.equal(persisted.options.apiKey, undefined);
   assert.equal(persisted.references.length, 1);
-  assert.equal(persisted.editLayer.file, editFile);
+  assert.equal(await persisted.editLayer.file.text(), 'edit image');
   assert.equal(JSON.stringify(persisted).includes('never-store-this'), false);
   assert.equal(JSON.stringify(persisted).includes('route=one'), false);
 
@@ -298,8 +317,8 @@ test('stores queued snapshots before dispatch and restores queued and running jo
 test('does not send a queued job until its recovery snapshot has been written', async () => {
   const storage = memoryStorage();
   const queuedWrite = deferred();
-  const write = storage.writeRunning;
-  storage.writeRunning = async record => {
+  const write = storage.write;
+  storage.write = async record => {
     await write(record);
     if (record.status === 'queued') await queuedWrite.promise;
   };
@@ -345,14 +364,14 @@ test('cancels queued jobs without running them and aborts active jobs while keep
   assert.deepEqual(starts, ['job-1']);
 });
 
-test('retries failed jobs and replaces each requested image frame', async () => {
-  let attempts = 0;
+test('retry of a job with no completed frames requests full count and keeps its result ID', async () => {
+  let runCount = 0;
   const queue = new ImageJobQueue({
     storage: memoryStorage(),
     id: () => 'retry-job',
     run(job, {onProgress, onPartial}) {
-      attempts++;
-      if (attempts === 1) throw new Error('Provider unavailable.');
+      runCount++;
+      if (runCount === 1) throw new Error('Provider unavailable.');
       onProgress(2, 2, 0.75);
       onPartial(image('preview'), 1);
       return {images: [image('final-1'), image('final-2')]};
@@ -360,13 +379,14 @@ test('retries failed jobs and replaces each requested image frame', async () => 
   });
 
   queue.enqueue(snapshot('resource-a', {n: '2'}, {ratio: '3:2'}));
+  const resultId = queue.get('retry-job').resultId;
   await waitFor(() => queue.get('retry-job').status === 'failed');
   assert.equal(queue.get('retry-job').error, 'Provider unavailable.');
   assert.equal(queue.retry('retry-job'), true);
   await waitFor(() => queue.get('retry-job').status === 'completed');
 
   const completed = queue.get('retry-job');
-  assert.equal(completed.attempts, 2);
+  assert.equal(completed.resultId, resultId);
   assert.equal(completed.snapshot.ratio, '3:2');
   assert.equal(completed.progress.fraction, 0.75);
   assert.deepEqual(completed.frames.map(frame => [frame.index, frame.status, frame.image.name, frame.partial]), [
@@ -374,82 +394,6 @@ test('retries failed jobs and replaces each requested image frame', async () => 
     [1, 'completed', 'final-2', null],
   ]);
   assert.deepEqual(completed.result.images.map(row => [row.index, row.partial]), [[0, false], [1, false]]);
-});
-
-test('preserves recovered originals before retry resets frames and assigns each attempt a stable result id', async () => {
-  const storage = memoryStorage([{
-    id: 'recovered-job', ownerId: 'tab-a', status: 'running',
-    snapshot: {...snapshot('resource-a', {n: '2'}), resource: null},
-    createdAt: 10, startedAt: 11, updatedAt: 12, attempts: 4,
-    frames: [
-      {index: 0, status: 'completed', image: image('recovered-original')},
-      {index: 1, status: 'running'},
-    ],
-  }]);
-  const preservation = deferred();
-  let archived;
-  let attempts = 0;
-  const queue = new ImageJobQueue({
-    storage,
-    ownerId: 'tab-a',
-    beforeRetry(job) {
-      archived = {id: imageJobResultId(job), image: job.frames[0].image};
-      return preservation.promise;
-    },
-    run() {
-      attempts++;
-      throw new Error('Retry provider failed.');
-    },
-  });
-
-  await queue.restore();
-  const original = queue.get('recovered-job').frames[0].image;
-  assert.equal(imageJobResultId(queue.get('recovered-job')), imageJobResultId({id: 'recovered-job', attempts: 4}));
-  assert.equal(queue.retry('recovered-job', {
-    resource: {id: 'resource-a', provider: 'custom', config: {format: 'openai', url: 'https://images.example/v1'}},
-  }), true);
-  await flush();
-
-  assert.equal(queue.get('recovered-job').status, 'interrupted');
-  assert.equal(queue.get('recovered-job').frames[0].image, original);
-  assert.equal(archived.id, imageJobResultId({id: 'recovered-job', attempts: 4}));
-  assert.equal(archived.image.name, 'recovered-original');
-  assert.equal(attempts, 0);
-
-  preservation.resolve(true);
-  await waitFor(() => queue.get('recovered-job').status === 'failed');
-  assert.equal(attempts, 1);
-  assert.equal(archived.image.name, 'recovered-original');
-  assert.equal(queue.get('recovered-job').attempts, 5);
-  assert.equal(imageJobResultId(queue.get('recovered-job')), imageJobResultId({id: 'recovered-job', attempts: 5}));
-});
-
-test('keeps recovered originals in place when durable preservation declines retry', async () => {
-  const original = image('still-recoverable');
-  const storage = memoryStorage([{
-    id: 'archive-required', ownerId: 'tab-a', status: 'running',
-    snapshot: {...snapshot('resource-a'), resource: null},
-    createdAt: 10, startedAt: 11, updatedAt: 12, attempts: 1,
-    frames: [{index: 0, status: 'completed', image: original}],
-  }]);
-  let attempts = 0;
-  const queue = new ImageJobQueue({
-    storage,
-    ownerId: 'tab-a',
-    beforeRetry: () => false,
-    run() {
-      attempts++;
-      return {images: []};
-    },
-  });
-  await queue.restore();
-
-  assert.equal(queue.retry('archive-required', {
-    resource: {id: 'resource-a', provider: 'custom', config: {format: 'openai', url: 'https://images.example/v1'}},
-  }), false);
-  assert.equal(queue.get('archive-required').status, 'interrupted');
-  assert.equal(queue.get('archive-required').frames[0].image, original);
-  assert.equal(attempts, 0);
 });
 
 test('keeps every returned image when a provider returns several images for one request', async () => {
@@ -478,7 +422,7 @@ test('uses provider image indices and fails frames missing from a sparse respons
   });
 
   queue.enqueue(snapshot('resource-a', {n: '2'}));
-  await waitFor(() => queue.get('sparse-response').status === 'failed');
+  await waitFor(() => queue.get('sparse-response').status === 'partial');
   const job = queue.get('sparse-response');
   assert.deepEqual(job.frames.map(frame => [frame.index, frame.status, frame.image?.name]), [
     [0, 'failed', undefined], [1, 'completed', 'second-only'],
@@ -590,8 +534,8 @@ test('a recovered retry requires fresh confirmation if its endpoint changes whil
       ...snapshot('resource-a'), resource: null,
       endpointIdentity: imageEndpointIdentity(previousResource),
     },
-    createdAt: 100, startedAt: 110, elapsedMs: 0,
-    frames: [{index: 0, status: 'running'}], attempts: 1,
+    createdAt: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), elapsedMs: 0,
+    frames: [{index: 0, status: 'running'}],
   }]);
   const slot = deferred();
   const requests = [];
@@ -660,8 +604,8 @@ test('does not queue a recovered job without a captured resource', async () => {
   const storage = memoryStorage([{
     id: 'missing-resource', ownerId: 'tab-a', status: 'running',
     snapshot: {...snapshot('removed-resource'), resource: null},
-    createdAt: 100, startedAt: 110, updatedAt: 120,
-    frames: [{index: 0, status: 'running'}], attempts: 1,
+    createdAt: Date.now(), startedAt: Date.now(), updatedAt: Date.now(),
+    frames: [{index: 0, status: 'running'}],
   }]);
   let starts = 0;
   const queue = new ImageJobQueue({storage, ownerId: 'tab-a', run: async () => {
@@ -672,7 +616,7 @@ test('does not queue a recovered job without a captured resource', async () => {
 
   assert.equal(queue.retry('missing-resource'), false);
   assert.equal(queue.get('missing-resource').status, 'interrupted');
-  assert.equal(queue.get('missing-resource').attempts, 1);
+  assert.equal(queue.get('missing-resource').resultId, imageJobResultId({id: 'missing-resource'}));
   assert.equal(starts, 0);
 });
 
@@ -680,7 +624,7 @@ test('a recovered job retried with a confirmed Google endpoint waits for that pr
   const storage = memoryStorage([{
     id: 'recovered-provider', ownerId: 'tab-a', status: 'running',
     snapshot: {...snapshot('resource-a'), resource: null},
-    createdAt: 100, startedAt: 110, updatedAt: 120, attempts: 1,
+    createdAt: Date.now(), startedAt: Date.now(), updatedAt: Date.now(),
     frames: [{index: 0, status: 'running'}],
   }]);
   let authorized = false;
@@ -726,6 +670,8 @@ test('runs abandoned-owner cleanup before recovering the current tab', async () 
   const storage = memoryStorage([
     {id: 'current-tab', ownerId: 'tab-a', status: 'running', snapshot: snapshot(),
       createdAt: now, startedAt: now, updatedAt: now, frames: []},
+    {id: 'image-result:old-job:1', ownerId: 'tab-a', status: 'interrupted', snapshot: snapshot(),
+      createdAt: now, startedAt: now, updatedAt: now, frames: [{index: 0, status: 'completed', image: image('legacy-result')}]},
     {id: 'closed-tab', ownerId: 'tab-closed', status: 'running', snapshot: snapshot(),
       createdAt: now, startedAt: now, updatedAt: now, frames: []},
     {id: 'expired-live-tab', ownerId: 'tab-live', status: 'running', snapshot: snapshot(),
@@ -739,8 +685,8 @@ test('runs abandoned-owner cleanup before recovering the current tab', async () 
       ownerId, now: cleanupNow, ttlMs: ttl, isOwnerAlive: owner => owner === 'tab-live',
     })) storage.saved.delete(id);
   };
-  const read = storage.readRunning;
-  storage.readRunning = async ownerId => {
+  const read = storage.read;
+  storage.read = async ownerId => {
     order.push(['read', ownerId]);
     return read(ownerId);
   };
@@ -814,9 +760,10 @@ test('restore merges with a live submit using same id and never starts restored 
   const read = deferred();
   let starts = 0;
   const storage = {
-    readRunning: () => read.promise,
-    async writeRunning() {},
+    read: () => read.promise,
+    async write() {},
     async delete() {},
+    async cleanup() { return []; },
   };
   const queue = new ImageJobQueue({
     storage,
@@ -865,10 +812,11 @@ test('defers retry until a cancelled request releases its resource slot', async 
 });
 
 test('restores only records owned by this tab', async () => {
+  const updatedAt = Date.now();
   const storage = memoryStorage([
-    {id: 'same-tab', ownerId: 'tab-a', status: 'running', snapshot: snapshot(), frames: []},
-    {id: 'other-tab', ownerId: 'tab-b', status: 'running', snapshot: snapshot(), frames: []},
-  ]);
+    {id: 'same-tab', ownerId: 'tab-a', status: 'running', snapshot: snapshot(), updatedAt, frames: []},
+    {id: 'other-tab', ownerId: 'tab-b', status: 'running', snapshot: snapshot(), updatedAt, frames: []},
+  ], {ownerAlive: ownerId => ownerId === 'tab-b'});
   const queue = new ImageJobQueue({storage, ownerId: 'tab-a', run: async () => ({images: []})});
   const restored = await queue.restore();
 
@@ -878,7 +826,7 @@ test('restores only records owned by this tab', async () => {
 
 test('restore storage errors are observable without rejecting startup', async () => {
   const queue = new ImageJobQueue({
-    storage: {readRunning: async () => { throw new Error('Storage unavailable.'); }},
+    storage: {read: async () => { throw new Error('Storage unavailable.'); }},
     run: async () => ({images: []}),
   });
 

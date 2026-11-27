@@ -379,6 +379,37 @@ test('keeps separate frame indices for single-image JSON responses to consecutiv
   assert.deepEqual(result.images.map(image => image.index), [0, 1]);
 });
 
+test('offsets consecutive responses by all earlier slots, including trailing gaps', async () => {
+  const model = 'gpt-image-2.6-flare';
+  const resources = {openai: {key: 'fixture-key', models: [model], model}};
+  const completed = [];
+  const requestStarts = [];
+  const responses = [
+    {data: [{b64_json: fixturePNG}, null]},
+    {data: [null, {b64_json: fixturePNG}]},
+  ];
+  const result = await generateImage({provider: 'openai', prompt: 'A character', options: {n: '2', partial_images: '1'}},
+    resources, null, {
+      origin,
+      onImage: (_image, index) => completed.push(index),
+      onRequestStart: (index, total) => requestStarts.push([index, total]),
+      send: async () => Response.json(responses.shift()),
+    });
+  assert.deepEqual(requestStarts, [[0, 2], [2, 2]]);
+  assert.deepEqual(completed, [0, 3]);
+  assert.deepEqual(result.images.map(image => image.index), [0, 3]);
+});
+
+test('describes an empty later provider response with a missing-image warning code', async () => {
+  const model = 'gpt-image-2.6-flare';
+  const resources = {openai: {key: 'fixture-key', models: [model], model}};
+  const responses = [{data: [{b64_json: fixturePNG}]}, {data: []}];
+  const result = await generateImage({provider: 'openai', prompt: 'A character', options: {n: '2', partial_images: '1'}},
+    resources, null, {origin, send: async () => Response.json(responses.shift())});
+  assert.deepEqual(result.images.map(image => image.index), [0]);
+  assert.equal(result.warningCode, 'missing-image');
+});
+
 test('job cancellation relays to streaming fetch and retains completed and partial image callbacks', async () => {
   const model = 'gpt-image-2.6-flare';
   const resources = {openai: {key: 'fixture-key', models: [model], model}};

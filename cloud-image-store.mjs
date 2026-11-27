@@ -209,6 +209,7 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch} 
   }
 
   async function putBatch(record, images) {
+    // This API appends a manifest instead of replacing a batch, so image jobs upload once at full completion.
     if (!Array.isArray(images) || !images.length || images.length > 100 || !images.every(item => tiers.every(tier => {
       const blob = item?.[tier];
       return blob instanceof Blob && validMedia(tier, blob.type, blob.size);

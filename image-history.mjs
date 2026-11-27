@@ -87,15 +87,26 @@ export async function readImageHistory() {
   }
 }
 
+export async function readImageHistoryRecord(id) {
+  const db = await openHistory();
+  try {
+    const candidate = await findImageRecord(db, migrateImageJobResultId(String(id)));
+    return candidate?.record ?? null;
+  } finally {
+    db.close();
+  }
+}
+
 function cloudBacked(record) {
   const cloud = record.cloud;
   return cloud?.version === 1 && typeof cloud.manifestId === 'string' && Boolean(cloud.manifestId)
     && Array.isArray(cloud.renditions) && cloud.renditions.length > 0;
 }
 
-export function retainImageHistory(existing, incoming, limits, {activeUploads, cloudOnly, stageOriginal} = {}) {
+export function retainImageHistory(existing, incoming, limits, {activeUploads, cloudOnly, stageOriginal, protectedIds} = {}) {
   // Cloud sync may replace cache entries only. Other retention writes protect originals in flight.
-  const protectedRows = existing.filter(entry => (cloudOnly && !cloudBacked(entry.record))
+  const protectedRows = existing.filter(entry => protectedIds?.has(entry.record.id)
+    || (cloudOnly && !cloudBacked(entry.record))
     || (entry.stagedOriginal && activeUploads?.has(entry.record.id)));
   const kept = new Set(protectedRows);
   const byId = new Map(protectedRows.map(entry => [entry.record.id, entry]));
@@ -207,19 +218,197 @@ export async function saveImageHistory(record, limits = readHistoryLimits()) {
   return {saved: result.added === 1, disabled: false};
 }
 
+function jobFrameIndices(record) {
+  const {images} = record;
+  if (!Array.isArray(images) || images.some(image => !(image instanceof Blob))) {
+    throw new Error(t('生图记录中的图片格式无效。'));
+  }
+  const indices = record.imageIndices ?? images.map((_, index) => index);
+  if (!Array.isArray(indices) || indices.length !== images.length
+    || indices.some(index => !Number.isSafeInteger(index) || index < 0)
+    || new Set(indices).size !== indices.length) {
+    throw new Error(t('生图记录中的图片格式无效。'));
+  }
+  return [...indices];
+}
+
+function mergeImageJobHistory(existing, incoming) {
+  const previousIndices = Array.isArray(existing.imageIndices) && existing.imageIndices.length === existing.images.length
+    && existing.imageIndices.every(index => Number.isSafeInteger(index) && index >= 0)
+    && new Set(existing.imageIndices).size === existing.imageIndices.length
+    ? existing.imageIndices : existing.images.map((_, index) => index);
+  const frameByIndex = new Map(previousIndices.map((index, slot) => [index, existing.images[slot]]));
+  const incomingIndices = jobFrameIndices(incoming);
+  for (let slot = 0; slot < incoming.images.length; slot++) {
+    const index = incomingIndices[slot];
+    if (!frameByIndex.has(index)) frameByIndex.set(index, incoming.images[slot]);
+  }
+  const imageIndices = [...frameByIndex.keys()].sort((a, b) => a - b);
+  const addedFrames = imageIndices.length !== previousIndices.length;
+  const merged = {
+    ...incoming,
+    ...existing,
+    id: recordId(existing),
+    images: imageIndices.map(index => frameByIndex.get(index)),
+    imageIndices,
+    size: imageIndices.reduce((size, index) => size + frameByIndex.get(index).size, 0),
+  };
+  if (addedFrames) delete merged.cloud;
+  return merged;
+}
+
+async function writeImageJobHistory(entry, limits, {stageOriginal = false, activeUploads = new Set()} = {}) {
+  const db = await openHistory();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(storeName, 'readwrite');
+      const store = transaction.objectStore(storeName);
+      const scan = store.openCursor();
+      const existing = [];
+      let result;
+      let failure;
+      scan.onsuccess = () => {
+        try {
+          const cursor = scan.result;
+          if (cursor) {
+            const row = cursor.value;
+            existing.push({key: cursor.primaryKey, record: historyRecord(row), raw: row, storageVersion: row.storageVersion,
+              legacy: !row.id, stagedOriginal: row.stagedOriginal === true});
+            cursor.continue();
+            return;
+          }
+
+          const current = existing.find(item => item.record.id === entry.id);
+          const merged = current ? mergeImageJobHistory(current.raw, entry) : entry;
+          const maxBytes = imageHistoryByteLimit(limits);
+          if (!limits.imageCount || (!stageOriginal && merged.size > maxBytes)) {
+            result = {summary: {added: 0, duplicates: 0, skipped: 1, removed: 0,
+              total: existing.length}, eviction: undefined};
+            return;
+          }
+
+          const currentRow = current ? {...current, record: historyRecord(merged),
+            stagedOriginal: stageOriginal || current.stagedOriginal} : null;
+          const rows = existing.map(item => item === current ? currentRow : item);
+          const currentIndices = current && Array.isArray(current.record.imageIndices)
+            && current.record.imageIndices.length === current.record.images.length
+            ? current.record.imageIndices : current?.record.images.map((_, index) => index) ?? [];
+          const indicesChanged = current && (currentIndices.length !== merged.imageIndices.length
+            || currentIndices.some((index, position) => index !== merged.imageIndices[position]));
+          const retention = retainImageHistory(rows, current ? [] : [merged], limits, {
+            activeUploads, stageOriginal, protectedIds: current ? new Set([entry.id]) : undefined,
+          });
+          for (const item of retention.removed) store.delete(item.key);
+          for (const item of retention.migrated) if (item !== currentRow) store.put({...item.record, storageVersion: item.storageVersion,
+            ...(item.stagedOriginal && {stagedOriginal: true})}, item.key);
+          if (currentRow && retention.removed.every(item => item !== currentRow)
+            && (indicesChanged || merged.size !== current.record.size || retention.migrated.includes(currentRow)
+              || (stageOriginal && !current.stagedOriginal))) {
+            store.put({...merged, storageVersion: crypto.randomUUID(),
+              ...((stageOriginal || current.stagedOriginal) && {stagedOriginal: true})}, current.key);
+          }
+          for (const item of retention.added) store.add({...item.record, storageVersion: crypto.randomUUID(),
+            ...(item.stagedOriginal && {stagedOriginal: true})});
+
+          let eviction;
+          if (onEviction && retention.removed.length) {
+            const removedRows = new Set(retention.removed);
+            const metadata = ({record: {id, castId, seed, prompt, language, time}}) => ({id, castId, seed, prompt, language, time});
+            eviction = {retained: [...rows.filter(item => !removedRows.has(item)), ...retention.added].map(metadata),
+              removed: retention.removed.map(metadata)};
+          }
+          result = {summary: retention.summary, eviction};
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      };
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(failure ?? transaction.error ?? new Error(t('无法保存生图记录。')));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function withCurrentImageHistoryFrames(record, indices, useFrames = () => {}) {
+  const db = await openHistory();
+  try {
+    const id = recordId(record);
+    const candidate = await findImageRecord(db, id);
+    if (!candidate) return false;
+    const confirmed = await matchingHistoryFrames(record, candidate.record, indices);
+    if (!confirmed.length) return false;
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(storeName).objectStore(storeName).get(candidate.key);
+      request.onsuccess = () => {
+        try {
+          const current = request.result;
+          if (!current || current.storageVersion !== candidate.storageVersion || recordId(current) !== id) return resolve(false);
+          useFrames(confirmed);
+          resolve(true);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function matchingHistoryFrames(record, candidate, indices) {
+  const recordIndices = jobFrameIndices(record);
+  const candidateIndices = Array.isArray(candidate.imageIndices) && candidate.imageIndices.length === candidate.images.length
+    ? candidate.imageIndices : candidate.images.map((_, index) => index);
+  const expected = new Map(recordIndices.map((index, slot) => [index, record.images[slot]]));
+  const stored = new Map(candidateIndices.map((index, slot) => [index, candidate.images[slot]]));
+  const confirmed = [];
+  for (const index of indices) {
+    if (!expected.has(index) || !stored.has(index)) continue;
+    if (await sameImages([expected.get(index)], [stored.get(index)])) confirmed.push(index);
+  }
+  return confirmed;
+}
+
+async function saveImageJobFrames(record, limits, {stageOriginal = false} = {}) {
+  if (!limits.imageCount) return {saved: false, disabled: true, confirmedImageIndices: [], overLimit: false, removed: 0};
+  const indices = jobFrameIndices(record);
+  const id = record.id === null || record.id === undefined || record.id === '' ? crypto.randomUUID() : record.id;
+  const entry = historyRecord({...record, id, imageIndices: indices});
+  if (!entry.images.length) return {saved: false, disabled: false, confirmedImageIndices: [], overLimit: false, removed: 0};
+
+  const result = await withWriteLock(retentionLock, async () => {
+    const activeUploads = await heldStorageLocks(stagedLockPrefix);
+    const write = await writeImageJobHistory(entry, limits, {stageOriginal, activeUploads});
+    if (write.eviction) onEviction?.(write.eviction.retained, write.eviction.removed);
+    const confirmedImageIndices = [];
+    await withCurrentImageHistoryFrames(entry, indices, confirmed => confirmedImageIndices.push(...confirmed));
+    return {write, confirmedImageIndices};
+  });
+  return {saved: result.confirmedImageIndices.length === indices.length, disabled: false,
+    confirmedImageIndices: result.confirmedImageIndices, overLimit: Boolean(result.write.summary.overLimit),
+    removed: result.write.summary.removed};
+}
+
+export function saveImageJobHistory(record, limits = readHistoryLimits()) {
+  return saveImageJobFrames(record, limits);
+}
+
 export async function stageCloudImageHistory(record, limits = readHistoryLimits()) {
-  if (!limits.imageCount) return {saved: false, disabled: true, overLimit: false, removed: 0};
+  if (!limits.imageCount) return {saved: false, disabled: true, overLimit: false, removed: 0, confirmedImageIndices: []};
   const id = record.id === null || record.id === undefined || record.id === '' ? crypto.randomUUID() : record.id;
   const entry = historyRecord({...record, id, cloud: undefined});
   if (!entry.images.length) throw new Error(t('生图记录中的图片格式无效。'));
   const release = await tryHoldStorageLock(stagedLockPrefix + entry.id);
-  if (!release) return {saved: false, disabled: false, overLimit: false, removed: 0};
+  if (!release) return {saved: false, disabled: false, overLimit: false, removed: 0, confirmedImageIndices: []};
   stagedUploads.set(entry.id, release);
   let saved = false;
   try {
-    const result = await writeImageHistory([entry], limits, {stageOriginal: true});
-    saved = result.added === 1;
-    return {saved, disabled: false, overLimit: result.overLimit, removed: result.removed};
+    const result = await saveImageJobFrames(entry, limits, {stageOriginal: true});
+    saved = result.saved;
+    return result;
   } finally {
     if (!saved) await releaseStagedCloudImageHistory(entry.id);
   }

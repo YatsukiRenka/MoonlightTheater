@@ -685,6 +685,7 @@ export function mountLibraryPage({
   let editId = null;
   let adding = false;
   let deleteId = null;
+  let deleteRefusal = null;
   let pendingUndo = null;
   let savedMaterialFeedback = null;
   let rulesHeading = null;
@@ -979,10 +980,14 @@ export function mountLibraryPage({
       const actions = doc.createElement('div');
       actions.className = 'library-row-actions';
       if (deleteId === id) {
-        actions.append(
-          makeButton('确认删除', 'link', 'confirm-delete', doc),
-          makeButton('取消', 'link', 'cancel-delete', doc),
-        );
+        if (deleteRefusal?.id === id) {
+          actions.append(makeButton('取消', 'link', 'cancel-delete', doc));
+        } else {
+          actions.append(
+            makeButton('确认删除', 'link', 'confirm-delete', doc),
+            makeButton('取消', 'link', 'cancel-delete', doc),
+          );
+        }
       } else {
         actions.append(
           makeButton('编辑', 'link', 'edit', doc),
@@ -996,6 +1001,7 @@ export function mountLibraryPage({
       rowErrorElement.setAttribute('aria-live', 'assertive');
       rowErrorElement.hidden = true;
       actions.append(rowErrorElement);
+      if (deleteRefusal?.id === id) showError(rowErrorElement, deleteRefusal.error, language);
       actionsCell.append(actions);
       row.append(materialCell, weightCell, share, actionsCell);
       tbody.append(row);
@@ -1223,16 +1229,21 @@ export function mountLibraryPage({
       const selection = libraryMaterialSelection(profile, category, getSelection(), row.dataset.paletteId);
       const changed = deleteLibraryMaterial(profile, getManual(), category, id, selection);
       const isManual = Boolean(changed.removedEntries.length);
-      await (isManual
+      const saved = await (isManual
         ? saveManual(changed.manual, changed.removedEntries)
         : saveProfile(changed.profile));
-      if (row.isConnected === false) return;
+      if (saved === false) throw new Error('保存失败，请重试。');
+      if (deleteId !== id || activeCategory !== category) return;
+      deleteRefusal = null;
       pendingUndo = {category, undo: changed.undo};
       deleteId = null;
       buildIndexAndContents();
       materials.querySelector('[data-library-action="undo-delete"]')?.focus();
     } catch (error) {
-      rowError(row, error.message || '保存失败，请重试。', getLanguage());
+      if (deleteId !== id || activeCategory !== category) return;
+      deleteRefusal = {id, error: error.message ? error : new Error('保存失败，请重试。')};
+      buildIndexAndContents();
+      materials.querySelector(`[data-material-id="${CSS.escape(id)}"] [data-library-action="cancel-delete"]`)?.focus();
     }
   }
 
@@ -1242,6 +1253,7 @@ export function mountLibraryPage({
     editId = null;
     adding = false;
     deleteId = null;
+    deleteRefusal = null;
     savedMaterialFeedback = null;
     setActive(button.dataset.libraryCategory);
     buildIndexAndContents();
@@ -1254,6 +1266,7 @@ export function mountLibraryPage({
     editId = null;
     adding = false;
     deleteId = null;
+    deleteRefusal = null;
     savedMaterialFeedback = null;
     buildIndexAndContents();
     const select = materials.querySelector('[data-library-palette]');
@@ -1271,6 +1284,7 @@ export function mountLibraryPage({
         adding = true;
         editId = null;
         deleteId = null;
+        deleteRefusal = null;
         savedMaterialFeedback = null;
         buildIndexAndContents();
         materials.querySelector('[data-library-form="add"] [name="zh"]')?.focus();
@@ -1279,12 +1293,14 @@ export function mountLibraryPage({
         editId = id;
         adding = false;
         deleteId = null;
+        deleteRefusal = null;
         savedMaterialFeedback = null;
         buildIndexAndContents();
         materials.querySelector(`[data-material-id="${CSS.escape(id)}"] [name="zh"]`)?.focus();
         break;
       case 'delete':
         deleteId = id;
+        deleteRefusal = null;
         editId = null;
         adding = false;
         buildIndexAndContents();
@@ -1302,6 +1318,7 @@ export function mountLibraryPage({
         }
       case 'cancel-delete':
         deleteId = null;
+        deleteRefusal = null;
         buildIndexAndContents();
         materials.querySelector(`[data-material-id="${CSS.escape(id)}"] [data-library-action="delete"]`)?.focus();
         break;
@@ -1360,6 +1377,7 @@ export function mountLibraryPage({
     editId = null;
     adding = false;
     deleteId = null;
+    deleteRefusal = null;
     setActive(category);
     buildIndexAndContents();
     if (activeCategory === 'rules' && focus) rulesHeading?.focus();
@@ -1373,6 +1391,7 @@ export function mountLibraryPage({
       editId = null;
       adding = false;
       deleteId = null;
+      deleteRefusal = null;
       buildIndexAndContents();
       placeIndicator(index, {instant: true});
     },

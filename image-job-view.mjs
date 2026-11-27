@@ -3,10 +3,10 @@ import {localizeAppError} from './app-errors.mjs';
 
 const labels = {
   queued: '排队中', running: '生成中', completed: '已完成', failed: '失败',
-  cancelled: '已取消', interrupted: '已中断',
+  partial: '部分完成', cancelled: '已取消', interrupted: '已中断',
 };
 const active = status => status === 'queued' || status === 'running';
-const retryable = status => ['failed', 'cancelled', 'interrupted'].includes(status);
+const retryable = status => ['partial', 'failed', 'cancelled', 'interrupted'].includes(status);
 const waitDelay = 300;
 
 export function formatImageJobElapsed(ms) {
@@ -52,8 +52,9 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     const actions = document.createElement('div');
     actions.className = 'image-job-actions';
     let endpointConfirmation = false;
+    let removeConfirmation = false;
     const buttons = [
-      ['取消', cancel], ['重试', retry], ['移除', remove],
+      ['取消', cancel], ['重试', retry], ['移除', remove], ['丢弃', remove], ['保留', remove],
     ].map(([label, handler]) => {
       const button = document.createElement('button');
       button.className = 'link';
@@ -63,7 +64,41 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       actions.append(button);
       return button;
     });
-    buttons[1].onclick = () => endpointConfirmation ? confirmEndpointChange(job.id) : retry(job.id);
+    buttons[1].onclick = () => {
+      if (view.retryPending) return;
+      view.retryPending = true;
+      buttons[1].disabled = true;
+      let result;
+      try {
+        result = endpointConfirmation ? confirmEndpointChange(job.id) : retry(job.id);
+      } catch (error) {
+        result = Promise.reject(error);
+      }
+      if (!result || typeof result.then !== 'function') {
+        view.retryPending = false;
+        viewAPI.update(view.job, view.message, view.error);
+        return;
+      }
+      return Promise.resolve(result)
+        .catch(() => {})
+        .finally(() => {
+          view.retryPending = false;
+          if (rows.get(job.id) === view) viewAPI.update(view.job, view.message, view.error);
+        });
+    };
+    buttons[2].onclick = () => {
+      if (!view.job.hasUnsavedFrames) {
+        remove(job.id);
+        return;
+      }
+      removeConfirmation = true;
+      viewAPI.update(view.job, view.message, view.error);
+    };
+    buttons[3].onclick = () => remove(job.id);
+    buttons[4].onclick = () => {
+      removeConfirmation = false;
+      viewAPI.update(view.job, view.message, view.error);
+    };
     row.onkeydown = event => {
       if (event.key === 'Escape' && !buttons[0].hidden) {
         event.preventDefault();
@@ -79,6 +114,13 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     detail.setAttribute('role', 'status');
     detail.setAttribute('aria-live', 'polite');
     detail.hidden = true;
+    const removeNotice = document.createElement('span');
+    removeNotice.className = 'note';
+    removeNotice.setAttribute('role', 'status');
+    removeNotice.setAttribute('aria-live', 'polite');
+    removeNotice.textContent = t('未保存的原图将被丢弃。');
+    removeNotice.hidden = true;
+    actions.append(removeNotice);
     const warning = document.createElement('p');
     warning.className = 'note';
     warning.setAttribute('role', 'status');
@@ -94,7 +136,10 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     const view = {row, status, time, buttons, frames, detail, warning, progress, waiting: false, job,
       get endpointConfirmation() { return endpointConfirmation; },
       set endpointConfirmation(value) { endpointConfirmation = value; },
-      message: '', error: false, warningMessage: ''};
+      get removeConfirmation() { return removeConfirmation; },
+      set removeConfirmation(value) { removeConfirmation = value; },
+      removeNotice,
+      message: '', error: false, warningMessage: '', retryPending: false};
     rows.set(job.id, view);
     return view;
   }
@@ -108,7 +153,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     }
     progress.hidden = !waiting;
     const frameLabels = job.frames.length > 1 ? job.frames.map((frame, i) => t('第 {n} 张 · {status}', {
-      n: i + 1,
+      n: Number.isInteger(frame.index) ? frame.index + 1 : i + 1,
       status: t(frame.partial && frame.status !== 'running' ? '部分结果'
         : frame.status === 'running' && !waiting ? labels.queued : labels[frame.status]),
     })) : [];
@@ -176,21 +221,54 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       progress.setAttribute('aria-label', t('生图进度'));
       buttons[0].textContent = t('取消');
       buttons[2].textContent = t('移除');
+      buttons[3].textContent = t('丢弃');
+      buttons[4].textContent = t('保留');
       if (changed) {
         if (!retryable(job.status)) view.endpointConfirmation = false;
         status.dataset.state = job.status;
-        const focused = buttons.find(button => button === document.activeElement);
-        buttons[0].hidden = !active(job.status);
-        buttons[1].hidden = !retryable(job.status);
-        buttons[2].hidden = job.status === 'running';
-        if (focused?.hidden) (buttons.find(button => !button.hidden && !button.disabled) ?? row).focus({preventScroll: true});
         row.classList.toggle('is-complete', job.status === 'completed');
       }
+      if (!job.hasUnsavedFrames || job.status === 'running') view.removeConfirmation = false;
+      const focused = buttons.find(button => button === document.activeElement);
+      buttons[0].hidden = !active(job.status);
+      buttons[1].hidden = !retryable(job.status);
+      buttons[2].hidden = job.status === 'running' || view.removeConfirmation;
+      buttons[3].hidden = !view.removeConfirmation;
+      buttons[4].hidden = !view.removeConfirmation;
+      view.removeNotice.hidden = !view.removeConfirmation;
+      if (focused?.hidden) {
+        const nextFocus = focused === buttons[4] ? buttons[2]
+          : focused === buttons[2] && view.removeConfirmation ? buttons[3]
+            : buttons.find(button => !button.hidden && !button.disabled) ?? row;
+        nextFocus.focus({preventScroll: true});
+      }
       buttons[1].textContent = t(view.endpointConfirmation ? '确认使用当前接口' : '重试');
-      buttons[1].disabled = Boolean(job.retryPending);
-      buttons[2].disabled = job.status === 'cancelled' && job.settled === false;
-      const detailMessage = view.endpointConfirmation ? t('目标接口已更改。确认使用当前接口重试？')
-        : job.status === 'failed' ? message || localizeAppError(job.error) : message;
+      buttons[0].disabled = Boolean(job.removing);
+      buttons[1].disabled = Boolean(view.retryPending || job.removing);
+      const removeDisabled = job.removing || (job.status === 'cancelled' && job.settled === false);
+      buttons[2].disabled = removeDisabled;
+      buttons[3].disabled = removeDisabled;
+      buttons[4].disabled = Boolean(job.removing);
+      const partialDone = job.frames.filter(frame => frame.status === 'completed').length;
+      const partialReasons = job.status === 'partial'
+        ? job.frames.flatMap((frame, index) => {
+          if (frame.status === 'completed') return [];
+          const frameIndex = Number.isInteger(frame.index) ? frame.index + 1 : index + 1;
+          if (frame.errorCode === 'missing-image') return [t('第 {index} 张未返回图片', {index: frameIndex})];
+          if (frame.errorCode === 'interrupted') return [t('第 {index} 张因页面重载中断', {index: frameIndex})];
+          const reason = frame.error ?? job.error;
+          return reason ? [localizeAppError(reason)] : [t('第 {index} 张生成失败', {index: frameIndex})];
+        })
+        : [];
+      const messageText = typeof message === 'function' ? message() : message;
+      const partialMessage = job.status === 'partial'
+        ? [t('{done}/{total} 张完成', {done: partialDone, total: job.frames.length}), ...partialReasons,
+          ...(error && messageText ? [messageText] : [])].join(' ')
+        : '';
+      const endpointMessage = view.endpointConfirmation ? t('目标接口已更改。确认使用当前接口重试？') : '';
+      const detailMessage = job.status === 'partial'
+        ? [partialMessage, endpointMessage].filter(Boolean).join(' ')
+        : endpointMessage || (job.status === 'failed' ? message || localizeAppError(job.error) : message);
       const detailText = typeof detailMessage === 'function' ? detailMessage() : detailMessage;
       detail.textContent = detailText;
       detail.hidden = !detailText;

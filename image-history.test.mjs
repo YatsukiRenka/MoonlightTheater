@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {imageJobResultId} from './image-jobs.mjs';
+import {migrateImageJobResultId} from './image-jobs.mjs';
 import {historyRecord, imageHistoryContainsOriginals, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory,
-  releaseStagedCloudImageHistory, retainImageHistory, saveImageHistory, stageCloudImageHistory,
+  readImageHistoryRecord, releaseStagedCloudImageHistory, retainImageHistory, saveImageHistory, saveImageJobHistory, stageCloudImageHistory,
   withCurrentImageHistoryOriginals} from './image-history.mjs';
 
 const cloud = {version: 1, manifestId: 'manifest', renditions: [{}]};
@@ -75,11 +75,12 @@ test('does not release an original if its History row is evicted or replaced dur
 test('reads legacy image-job IDs as gallery-safe batch IDs and matches the old local record', async () => {
   const legacy = {id: 'image-job:job-1:2', images: [new Blob(['original'])], imageIndices: [1]};
   const migrated = historyRecord(legacy);
-  const stableId = imageJobResultId({id: 'job-1', attempts: 2});
+  const migratedId = migrateImageJobResultId(legacy.id);
 
-  assert.equal(migrated.id, stableId);
+  assert.equal(migrated.id, migratedId);
+  assert.match(migrated.id, /-2$/);
   assert.match(migrated.id, /^[A-Za-z0-9_-]{1,256}$/);
-  assert.equal(await imageHistoryContainsOriginals({...legacy, id: stableId}, legacy), true);
+  assert.equal(await imageHistoryContainsOriginals({...legacy, id: migratedId}, legacy), true);
 });
 
 function keptIds(existing, result) {
@@ -154,6 +155,41 @@ test('ordinary save rejects a batch that cannot fit by itself', async () => {
     {message: '图片超过生图记录的存储上限。'});
 });
 
+test('job History upserts retry frames by index under the same ID and preserves row metadata', async t => {
+  const rows = memoryImageHistory(t);
+  const id = 'image-job-stable';
+  const first = new Blob(['first frame']);
+  const second = new Blob(['second frame']);
+  const capacity = {imageCount: 2, imageBytes: 100};
+
+  assert.deepEqual((await saveImageJobHistory({id, images: [first], imageIndices: [0], time: 1}, capacity))
+    .confirmedImageIndices, [0]);
+  rows.set(1, {...rows.get(1), feedback: {image: {rating: '喜欢'}}});
+  const retry = await saveImageJobHistory({id, images: [second], imageIndices: [1], time: 1}, capacity);
+
+  assert.deepEqual(retry.confirmedImageIndices, [1]);
+  const stored = await readImageHistoryRecord(id);
+  assert.deepEqual(stored.imageIndices, [0, 1]);
+  assert.deepEqual(await Promise.all(stored.images.map(image => image.text())), ['first frame', 'second frame']);
+  assert.deepEqual(rows.get(1).feedback, {image: {rating: '喜欢'}});
+});
+
+test('job History confirms each frame independently and leaves oversized frames pending', async t => {
+  const rows = memoryImageHistory(t);
+  const first = new Blob(['first']);
+  const second = new Blob(['second is too large']);
+  const capacity = {imageCount: 2, imageBytes: first.size};
+
+  assert.deepEqual((await saveImageJobHistory({id: 'job-capacity', images: [first], imageIndices: [0]}, capacity))
+    .confirmedImageIndices, [0]);
+  const result = await saveImageJobHistory({id: 'job-capacity', images: [first, second], imageIndices: [0, 1]}, capacity);
+
+  assert.deepEqual(result.confirmedImageIndices, [0]);
+  assert.equal(result.saved, false);
+  assert.deepEqual((await readImageHistoryRecord('job-capacity')).imageIndices, [0]);
+  assert.equal(rows.size, 1);
+});
+
 test('staging saves a new batch even when local originals already fill both limits', () => {
   const result = retainImageHistory([staged], [original], {imageCount: 1, imageBytes: 8},
     {activeUploads: new Set(['upload']), stageOriginal: true});
@@ -210,6 +246,67 @@ function replaceGlobal(t, name, value) {
   });
 }
 
+function memoryImageHistory(t, initial = []) {
+  const rows = new Map(initial.map((row, index) => [index + 1, row]));
+  let nextKey = rows.size + 1;
+  let created = false;
+  const database = {
+    close() {},
+    createObjectStore() {},
+    transaction() {
+      const transaction = {
+        objectStore: () => storeFor(transaction),
+        abort() { transaction.onabort?.(); },
+      };
+      return transaction;
+    },
+  };
+  function storeFor(transaction) {
+    return {
+      openCursor() {
+        const request = {};
+        const entries = [...rows.entries()];
+        let index = 0;
+        function advance() {
+          request.result = index < entries.length ? {
+            primaryKey: entries[index][0], value: entries[index++][1], continue: () => queueMicrotask(advance),
+          } : null;
+          request.onsuccess?.();
+          if (!request.result) transaction.oncomplete?.();
+        }
+        queueMicrotask(advance);
+        return request;
+      },
+      get(key) {
+        const request = {};
+        queueMicrotask(() => {
+          request.result = rows.get(key);
+          request.onsuccess?.();
+          transaction.oncomplete?.();
+        });
+        return request;
+      },
+      add(row) { rows.set(nextKey++, row); },
+      put(row, key) { rows.set(key, row); },
+      delete(key) { rows.delete(key); },
+    };
+  }
+  replaceGlobal(t, 'indexedDB', {
+    open() {
+      const request = {result: database};
+      queueMicrotask(() => {
+        if (!created) {
+          created = true;
+          request.onupgradeneeded?.();
+        }
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  });
+  return rows;
+}
+
 function backupRecord(id, size, time) {
   return {id, time, images: [new Blob([new Uint8Array(size)])]};
 }
@@ -243,8 +340,8 @@ function mockHistoryWithActiveUploads(t, {webLocks = true} = {}) {
     open() {
       const request = {result: {
         close() {},
-        transaction() {
-          assert.equal(++activeTransactions, 1, 'retention transactions start in order');
+        transaction(_storeName, mode) {
+          if (mode === 'readwrite') assert.equal(++activeTransactions, 1, 'retention writes start in order');
           const transaction = {objectStore: () => store};
           const store = {
             openCursor() {
@@ -257,12 +354,21 @@ function mockHistoryWithActiveUploads(t, {webLocks = true} = {}) {
                 };
                 scan.onsuccess();
                 if (next.done) {
-                  activeTransactions--;
-                  transaction.oncomplete();
+                  if (mode === 'readwrite') activeTransactions--;
+                  transaction.oncomplete?.();
                 }
               }
               queueMicrotask(advance);
               return scan;
+            },
+            get(key) {
+              const request = {};
+              queueMicrotask(() => {
+                request.result = rows.get(key);
+                request.onsuccess();
+                transaction.oncomplete?.();
+              });
+              return request;
             },
             add(row) { rows.set(nextKey++, row); },
             delete(key) { rows.delete(key); },

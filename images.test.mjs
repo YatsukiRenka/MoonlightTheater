@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {resolveObjectURL} from 'node:buffer';
 import test from 'node:test';
-import {imageHistoryContainsOriginals} from './image-history.mjs';
 import {imageEndpointIdentity, imageJobResultId} from './image-jobs.mjs';
 import {createImageResultSlots, dispatchImageJob} from './images.mjs';
 
@@ -16,10 +15,6 @@ class Element {
     for (const child of children) if (child instanceof Element) child.parent = this;
     this.children.push(...children);
   }
-  prepend(child) {
-    child.parent = this;
-    this.children.unshift(child);
-  }
   contains(element) {
     return this === element || this.children.some(child => child instanceof Element && child.contains(element));
   }
@@ -28,7 +23,7 @@ class Element {
   focus() { document.activeElement = this; }
 }
 
-function resultSlots(t, options) {
+function resultSlots(t) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
   Object.defineProperty(globalThis, 'document', {
     configurable: true, value: {createElement: tag => new Element(tag)},
@@ -40,12 +35,12 @@ function resultSlots(t, options) {
   const gallery = new Element('div');
   const empty = new Element('p');
   const generate = new Element('button');
-  const slots = createImageResultSlots({gallery, empty, focusAnchor: () => generate, ...options});
+  const slots = createImageResultSlots({gallery, empty, focusAnchor: () => generate});
   return {slots, gallery, empty, generate};
 }
 
-function attempt(attempts, frames) {
-  return {id: 'job', attempts, frames, snapshot: {options: {}}};
+function imageJob(id = 'job') {
+  return {id, resultId: imageJobResultId({id}), snapshot: {options: {}}};
 }
 
 function showDownload(t, slots, job) {
@@ -56,92 +51,43 @@ function showDownload(t, slots, job) {
   link.href = URL.createObjectURL(original);
   container.append(link);
   entry.deck = {dispose: () => URL.revokeObjectURL(link.href)};
-  entry.record = {id: imageJobResultId(job), images: [original], imageIndices: [0], partialIndices: []};
+  entry.record = {id: job.resultId, images: [original], imageIndices: [0], partialIndices: []};
   t.after(() => URL.revokeObjectURL(link.href));
-  return {container, link, record: entry.record};
+  return {entry, container, link};
 }
 
-function findHistoryOriginals(readHistory) {
-  return async (original, useOriginals) => {
-    const candidate = readHistory().find(record => record.id === original.id);
-    if (!await imageHistoryContainsOriginals(original, candidate)) return false;
-    useOriginals();
-    return true;
-  };
-}
-
-test('retry and failure keep the cancelled attempt’s unsaved original downloadable until discarded', async t => {
-  const discarded = [];
-  let discardAllowed = false;
-  const {slots, gallery, empty, generate} = resultSlots(t, {
-    withHistoryOriginals: findHistoryOriginals(() => []),
-    onDiscard(...args) { discarded.push(args); return discardAllowed; },
-  });
-  const first = attempt(1, [{image: {}}, {status: 'cancelled'}]);
-  const {container, link} = showDownload(t, slots, first);
-
-  // Saving was disabled, so the original is available only through this result.
-  await slots.prepareRetry(first);
-  const retry = attempt(2, [{status: 'running'}]);
-  const developing = slots.mount(retry).container;
-  assert.deepEqual(gallery.children, [container, developing]);
-  slots.remove(imageJobResultId(retry));
-  slots.removeJob(retry.id);
+test('Studio keeps one result slot and its original download across retry and partial failure', async t => {
+  const {slots, gallery, empty} = resultSlots(t);
+  const job = imageJob();
+  const {entry, container, link} = showDownload(t, slots, {...job, status: 'partial'});
+  assert.equal(slots.mount({...job, status: 'running'}), entry);
+  assert.equal(slots.mount({...job, status: 'partial'}), entry);
   assert.deepEqual(gallery.children, [container]);
   assert.equal(await resolveObjectURL(link.href).text(), 'finished frame');
   assert.equal(empty.hidden, true);
+});
 
-  const discard = container.children[0].children.find(child => child.tag === 'button');
-  discard.focus();
-  await discard.onclick();
-  assert.equal(await resolveObjectURL(link.href).text(), 'finished frame');
-  discardAllowed = true;
-  await discard.onclick();
-  assert.deepEqual(discarded, [[first.id, first.attempts], [first.id, first.attempts]]);
+test('removing a Studio job releases its result and preview URLs and leaves other jobs mounted', t => {
+  const {slots, gallery, empty, generate} = resultSlots(t);
+  const first = imageJob('first');
+  const second = imageJob('second');
+  const {entry, link} = showDownload(t, slots, first);
+  const other = showDownload(t, slots, second);
+  const preview = URL.createObjectURL(new Blob(['preview'], {type: 'image/png'}));
+  entry.sourceURL = preview;
+  t.after(() => URL.revokeObjectURL(preview));
+  link.focus();
+  slots.removeJob(first.id);
   assert.equal(document.activeElement, generate);
-  assert.deepEqual(gallery.children, []);
+  assert.equal(slots.get(first.resultId), undefined);
+  assert.equal(entry.record, undefined);
   assert.equal(resolveObjectURL(link.href), undefined);
+  assert.equal(resolveObjectURL(preview), undefined);
+  assert.deepEqual(gallery.children, [other.container]);
+  assert.ok(resolveObjectURL(other.link.href));
+  slots.removeJob(second.id);
+  assert.deepEqual(gallery.children, []);
   assert.equal(empty.hidden, false);
-});
-
-test('retry keeps a previously saved original after History evicts it', async t => {
-  let history;
-  const {slots, gallery} = resultSlots(t, {withHistoryOriginals: findHistoryOriginals(() => history)});
-  const first = attempt(1, [{image: {}}]);
-  const second = attempt(2, [{image: {}}]);
-  const original = showDownload(t, slots, first);
-  history = [original.record];
-  slots.markSaved(original.record.id);
-  // A subsequent batch uses the only slot in History before the cancelled job is retried.
-  history = [{...original.record, id: 'newer-batch'}];
-
-  await slots.prepareRetry(first);
-  const current = slots.mount(second);
-  assert.deepEqual(gallery.children, [original.container, current.container]);
-  assert.equal(await resolveObjectURL(original.link.href).text(), 'finished frame');
-  assert.equal(original.container.children[0].children.find(child => child.tag === 'button').type, 'button');
-});
-
-test('retry releases a previous download only when History has its matching original frames', async t => {
-  let history;
-  const {slots, gallery} = resultSlots(t, {withHistoryOriginals: findHistoryOriginals(() => history)});
-  const first = attempt(1, [{image: {}}]);
-  const second = attempt(2, [{image: {}}]);
-  const third = attempt(3, [{status: 'running'}]);
-  const original = showDownload(t, slots, first);
-  history = [{...original.record, images: [new Blob(['different data'], {type: 'image/png'})]}];
-  await slots.prepareRetry(first);
-  const saved = showDownload(t, slots, second);
-  // The partial preview is absent from History, where only original frames are stored.
-  saved.record.images.push(new Blob(['partial preview'], {type: 'image/png'}));
-  saved.record.imageIndices.push(1);
-  saved.record.partialIndices.push(1);
-  history = [{...saved.record, images: [saved.record.images[0].slice(0, undefined, 'image/png')], imageIndices: [0]}];
-  await slots.prepareRetry(second);
-  const current = slots.mount(third);
-  assert.deepEqual(gallery.children, [original.container, current.container]);
-  assert.equal(resolveObjectURL(saved.link.href), undefined);
-  assert.ok(resolveObjectURL(original.link.href));
 });
 
 test('retry sends the current key to the captured endpoint with the original request inputs', async () => {
@@ -163,9 +109,9 @@ test('retry sends the current key to the captured endpoint with the original req
       return {images: []};
     },
   };
-  await assert.rejects(dispatchImageJob({attempts: 1, snapshot}, dispatch), {status: 401});
+  await assert.rejects(dispatchImageJob({snapshot}, dispatch), {status: 401});
   current = {...captured, config: {...captured.config, key: 'replacement-key', model: 'new-default'}};
-  await dispatchImageJob({attempts: 2, snapshot}, dispatch);
+  await dispatchImageJob({retried: true, snapshot}, dispatch);
   assert.deepEqual(sent.map(({config}) => [config.url, config.key]), [
     [captured.config.url, 'expired-key'], [captured.config.url, 'replacement-key'],
   ]);
@@ -175,6 +121,6 @@ test('retry sends the current key to the captured endpoint with the original req
   }
 
   current = {...current, config: {...current.config, url: 'https://example.test/v1/changed'}};
-  await assert.rejects(dispatchImageJob({attempts: 3, snapshot}, dispatch));
+  await assert.rejects(dispatchImageJob({retried: true, snapshot}, dispatch));
   assert.equal(sent.length, 2, 'an endpoint change needs confirmation before any paid request');
 });

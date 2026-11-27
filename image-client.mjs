@@ -413,31 +413,26 @@ async function linkedImage(value, origin, send, providerOrigin, signal) {
 }
 
 async function extractImages(response, format, origin, send, output, providerOrigin, {
-  signal, firstImageIndex = 0, onImage = () => {},
+  signal, onImage = () => {},
 } = {}) {
-  const images = [];
-  function add(image, index) {
-    images.push(image);
-    onImage(image, index);
-  }
-
   if (format === 'openai') {
-    for (const [index, item] of array(response.data).entries()) {
+    const items = array(response.data);
+    for (const [index, item] of items.entries()) {
       let image = inline(item?.b64_json, output);
       if (!image && item?.url) image = await linkedImage(item.url, origin, send, providerOrigin, signal);
-      if (image) add(image, firstImageIndex + index);
+      if (image) onImage(image, index);
     }
-    return images;
+    return items.length;
   }
 
-  let index = firstImageIndex;
+  let index = 0;
   for (const candidate of array(response.candidates)) {
     for (const part of array(candidate?.content?.parts)) {
       const image = part && !part.thought && inline((part.inlineData || part.inline_data)?.data);
-      if (image) add(image, index++);
+      if (image) onImage(image, index++);
     }
   }
-  return images;
+  return index;
 }
 
 async function base64File(file) {
@@ -516,6 +511,10 @@ async function readStreamingImages(request, onPartial, receive, {
   }, maxResponse);
 }
 
+function missingImageError() {
+  return Object.assign(new Error(t('接口未返回可显示的图片，请检查模型或调整提示词。')), {code: 'missing-image'});
+}
+
 export async function generateImage({provider, model: requestedModel, aspect, prompt, options = {}, references = [], editLayer}, resources, authorization, {
   origin = location.origin, send = globalThis.fetch, signal, onPartial = () => {}, onImage = () => {}, onProgress = () => {},
   onRequestStart = () => {},
@@ -578,6 +577,7 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
   const sources = new Map();
   let warning;
   let warningStatus;
+  let warningCode;
   function recordImage(image, imageIndex) {
     const index = Number.isInteger(imageIndex) ? imageIndex : nextImageIndex;
     images.push({...image, index});
@@ -597,26 +597,27 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
     try {
       onProgress(index + 1, requests, null);
       throwIfAborted(signal);
-      onRequestStart(index, requests);
+      const firstImageIndex = nextImageIndex;
+      onRequestStart(firstImageIndex, requests);
       const initialCount = images.length;
       const timeout = streaming ? streamingTimeout : generationTimeout;
       request = await outbound(url, {method: 'POST', headers, body}, send, timeout, signal);
       if (streaming && request.response.headers.get('content-type')?.includes('text/event-stream')) {
         await readStreamingImages(request, onPartial, receive, {
-          imageIndex: index, requestIndex: index, requestCount: requests, partialCount: Number(partial_images), onProgress,
+          imageIndex: firstImageIndex, requestIndex: index, requestCount: requests, partialCount: Number(partial_images), onProgress,
         });
       } else {
         const result = await readAPIJSON(request);
         responseResult = result;
         const providerOrigin = new URL(url).origin;
-        await extractImages(result, format, origin, send, params.output_format, providerOrigin, {
+        const slots = await extractImages(result, format, origin, send, params.output_format, providerOrigin, {
           signal,
-          firstImageIndex: nextImageIndex,
           onImage: (image, imageIndex) => {
-            recordImage(image, imageIndex);
+            recordImage(image, firstImageIndex + imageIndex);
             responseImageCount++;
           },
         });
+        nextImageIndex = firstImageIndex + slots;
         if (responseImageCount) usages.push(summarizeImageUsage(result, format, rate, responseImageCount));
         responseUsageRecorded = true;
         onProgress(index + 1, requests, (index + 1) / requests);
@@ -626,7 +627,7 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
           for (const source of details.sources) sources.set(source.url, source);
         }
       }
-      if (images.length === initialCount) throw new Error(t('接口未返回可显示的图片，请检查模型或调整提示词。'));
+      if (images.length === initialCount) throw missingImageError();
     } catch (error) {
       if (responseResult && responseImageCount && !responseUsageRecorded) {
         usages.push(summarizeImageUsage(responseResult, format, rate, responseImageCount));
@@ -635,14 +636,15 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
       if (!images.length) throw error;
       warning = error.message;
       warningStatus = error.status;
+      warningCode = error.code;
       break;
     } finally {
       request?.dispose?.();
     }
   }
-  if (!images.length) throw new Error(t('接口未返回可显示的图片，请检查模型或调整提示词。'));
+  if (!images.length) throw missingImageError();
   const usage = combineImageUsage(usages);
   const extraCharges = Boolean(params.search || params.output_format === 'svg');
-  return {model, images, warning, warningStatus, text: texts.join('\n\n').slice(0, 5000), sources: [...sources.values()],
+  return {model, images, warning, warningStatus, warningCode, text: texts.join('\n\n').slice(0, 5000), sources: [...sources.values()],
     metrics: {...usage, extraCharges, elapsed: performance.now() - started}};
 }
