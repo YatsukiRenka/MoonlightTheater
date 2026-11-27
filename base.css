@@ -9,13 +9,14 @@
   [hidden] { display: none !important; }
 
   html {
+    --anchor-offset: calc(var(--masthead-height, var(--head)) + 1rem);
     min-width: 0;
     background-color: var(--paper);
     color: var(--ink);
     accent-color: var(--accent);
     scrollbar-color: var(--edge) var(--paper);
     scrollbar-gutter: stable;
-    scroll-padding-top: calc(var(--masthead-height, var(--head)) + 1rem);
+    scroll-padding-block-end: var(--dock-reserve, 0px);
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
@@ -76,6 +77,24 @@
     touch-action: manipulation;
   }
 
+  button {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  a { color: var(--accent); text-decoration: none; }
+
+  svg {
+    display: block;
+    flex: 0 0 auto;
+    width: 1.0625rem;
+    height: 1.0625rem;
+  }
+
   :is(button, a, input, select, textarea, summary) { -webkit-tap-highlight-color: transparent; }
 
   :where(button, a[href], input, select, textarea, summary, [role="option"]) {
@@ -107,6 +126,9 @@
     outline: var(--focus-w) solid var(--accent);
     outline-offset: var(--focus-gap);
   }
+
+  /* Headings, landmarks and regions focused by script (tabindex=-1) are focus targets, not controls: no ring. */
+  [tabindex="-1"]:not(button, a, input, select, textarea, [role="tab"], [role="option"]):focus-visible { outline: none; }
 
   /* Until prefs.mjs has translated the page, keep the Chinese source out of sight (with a fallback). */
   :root.i18n-pending body {

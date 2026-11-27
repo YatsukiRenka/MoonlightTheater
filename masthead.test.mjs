@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {focusPageHeading, placeIndicator, setupMenu, setupPageNavigation} from './masthead.mjs';
+import {focusPageHeading, setupMenu, setupPageNavigation} from './masthead.mjs';
+import {placeIndicator} from './moving-indicator.mjs';
 
 const activeStates = {'aria-current': 'page', 'aria-pressed': 'true', 'aria-selected': 'true', 'aria-checked': 'true'};
 
@@ -108,6 +109,17 @@ test('a row without an indicator, or no row at all, is left alone', () => {
   assert.doesNotThrow(() => placeIndicator(null));
 });
 
+test('the Library index uses the active item’s block position on a wide screen', () => {
+  const active = element({attributes: {'aria-pressed': 'true'}, width: 100, left: 0});
+  Object.assign(active, {offsetHeight: 40, offsetTop: 80});
+  const group = row([active]);
+  group.dataset = {indicatorAxis: 'block'};
+  placeIndicator(group);
+  assert.equal(group.indicator.classList.contains('indicator--block'), true);
+  assert.equal(group.indicator.style.height, '40px');
+  assert.equal(group.indicator.style.translate, '0 80px');
+});
+
 function menuFixture(hash) {
   const listeners = node => ({
     ...node,
@@ -157,7 +169,7 @@ test('activating the current menu link closes the sheet and restores focus to th
   assert.equal(doc.activeElement, toggle);
 });
 
-function navigationFixture(hash, {imageHidden = true} = {}) {
+function navigationFixture(hash, {imageHidden = true, onFragment} = {}) {
   const rendered = [];
   const frames = [];
   const positions = [];
@@ -171,7 +183,7 @@ function navigationFixture(hash, {imageHidden = true} = {}) {
     scrollIntoView(options) { positions.push({id, ...options}); },
     focus(options) { focused.push({id, ...options}); },
   });
-  const elementIds = ['studio', 'library', 'history', 'settings', 'historyBackup', 'imageStudio', 'toggleImageStudio'];
+  const elementIds = ['studio', 'library', 'libraryRules', 'history', 'settings', 'historyBackup', 'imageStudio', 'toggleImageStudio'];
   const elements = Object.fromEntries(elementIds.map(id => [id, target(id)]));
   for (const id of ['studio', 'library', 'history', 'settings']) {
     elements[id].querySelector = () => target(`${id} heading`);
@@ -183,7 +195,7 @@ function navigationFixture(hash, {imageHidden = true} = {}) {
     scrollTo(options) { positions.push(options); },
     requestAnimationFrame(callback) { frames.push(callback); },
   };
-  setupPageNavigation(key => rendered.push(key), doc, win);
+  setupPageNavigation(key => rendered.push(key), doc, win, onFragment);
   function visit(next) {
     win.location.hash = next;
     win.fire('hashchange');
@@ -217,22 +229,35 @@ test('loading a route resets scroll before and after the browser applies its ini
 });
 
 test('same-page fragment visits and repeated current-link clicks use the right scroll destination', () => {
-  const nav = navigationFixture('#historyBackup');
-  assert.deepEqual(nav.rendered, ['settings']);
+  const nav = navigationFixture('#libraryRules');
+  assert.deepEqual(nav.rendered, ['library']);
   nav.win.fire('pageshow', {persisted: false});
-  nav.visit('#settings');
-  nav.frames.shift()();
-  assert.deepEqual(nav.positions, [atAnchor('historyBackup'), atTop], 'late initial scroll must not interrupt newer navigation');
-  assert.equal(nav.click('#settings', {ctrlKey: true}), undefined);
-  assert.equal(nav.click('#settings'), true);
-  assert.equal(nav.click('#historyBackup'), undefined, 'a different link uses normal hash navigation');
-  nav.visit('#historyBackup');
-  assert.equal(nav.click('#historyBackup'), true);
-  assert.deepEqual(nav.positions, [atAnchor('historyBackup'), atTop, atTop, atAnchor('historyBackup'), atAnchor('historyBackup')]);
-  assert.deepEqual(nav.rendered, ['settings']);
   nav.visit('#library');
-  assert.deepEqual(nav.focused, [{id: 'library heading', preventScroll: true}]);
+  nav.frames.shift()();
+  assert.deepEqual(nav.positions, [atAnchor('libraryRules'), atTop], 'late initial scroll must not interrupt newer navigation');
+  assert.equal(nav.click('#library', {ctrlKey: true}), undefined);
+  assert.equal(nav.click('#library'), true);
+  assert.equal(nav.click('#libraryRules'), undefined, 'a different link uses normal hash navigation');
+  nav.visit('#libraryRules');
+  assert.equal(nav.click('#libraryRules'), true);
+  assert.deepEqual(nav.positions, [atAnchor('libraryRules'), atTop, atTop, atAnchor('libraryRules'), atAnchor('libraryRules')]);
+  assert.deepEqual(nav.rendered, ['library']);
+  nav.visit('#settings');
+  assert.deepEqual(nav.focused, [{id: 'settings heading', preventScroll: true}]);
   assert.deepEqual(nav.positions.at(-1), atTop);
+});
+
+test('old backup links open the drawer on History', () => {
+  const opened = [];
+  const nav = navigationFixture('#settings', {onFragment(anchor) {
+    if (anchor !== 'historyBackup') return false;
+    opened.push(anchor);
+    return true;
+  }});
+  nav.visit('#historyBackup');
+  assert.deepEqual(nav.rendered, ['settings', 'history']);
+  assert.deepEqual(opened, ['historyBackup']);
+  assert.deepEqual(nav.positions, [atTop]);
 });
 
 test('the image fragment sends visitors to the toggle until they show the studio', () => {

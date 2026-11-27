@@ -3,8 +3,6 @@
 @import "./cast-editor.css";
 
 @layer pages {
-  :root { scroll-padding-block-end: var(--dock-reserve, 0px); }
-
   #studio {
     --instrument-space: max(0px, 100svh - var(--masthead-height, var(--head)) - var(--studio-footer-space, 10rem) - var(--studio-legend-space, 3rem));
     --row-tool-size: var(--h-s);
@@ -1028,88 +1026,206 @@
   /* The image studio opens below the prompt in the same column. */
   #imageStudio { margin-block: 2.5rem 1rem; }
 
-  .studio-colophon {
-    position: relative;
+  .boot-curtain {
+    --boot-diameter: min(56vmin, 26rem);
+    --boot-center: 44%;
+    --boot-copy-gap: clamp(1rem, 4vh, 1.75rem);
+    --boot-wax-duration: 1100ms;
+    --boot-flight-duration: 900ms;
+    --boot-fade-duration: 400ms;
+    --boot-handoff: 300ms;
+    position: fixed;
+    z-index: 1000;
+    inset: 0;
     isolation: isolate;
-    display: grid;
-    align-items: center;
-    flex: 0 0 100%;
+    display: none;
     inline-size: 100%;
-    aspect-ratio: 5 / 1;
-    margin: clamp(3rem, 6vw, 5rem) 0 .75rem;
+    block-size: 100%;
+    margin: 0;
+    padding: 0;
     overflow: hidden;
-    border: 1px solid var(--line-2);
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .boot-ground {
+    position: absolute;
+    inset: 0;
+    isolation: isolate;
     background: var(--paper);
-    color: var(--ink);
   }
 
-  .studio-colophon img {
+  .boot-ground::before {
     position: absolute;
-    z-index: -1;
     inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-    max-inline-size: none;
-    object-fit: cover;
-    object-position: 78% 0%;
-    filter: saturate(.82) brightness(.9);
-  }
-
-  .studio-colophon::before {
-    position: absolute;
-    z-index: 0;
-    inset: 0;
-    background: linear-gradient(90deg,
-      var(--paper) 0%,
-      color-mix(in srgb, var(--paper) 94%, transparent) 28%,
-      color-mix(in srgb, var(--paper) 74%, transparent) 46%,
-      transparent 70%);
+    background: var(--grain);
+    mix-blend-mode: var(--grain-blend);
+    opacity: var(--grain-opacity);
     content: "";
-    pointer-events: none;
   }
 
-  :where(:root[data-theme="light"]) .studio-colophon img { filter: saturate(.72) contrast(.94); }
+  html[data-boot-state="visible"] .boot-curtain,
+  html[data-boot-state="lifting"] .boot-curtain { display: block; }
 
-  :where(:root[data-theme="light"]) .studio-colophon::before {
-    background: linear-gradient(90deg, color-mix(in srgb, var(--paper) 97%, transparent) 0%, color-mix(in srgb, var(--paper) 88%, transparent) 34%, transparent 61%);
+  :root.i18n-pending .boot-curtain { visibility: visible; }
+
+  .boot-mask {
+    position: absolute;
+    inline-size: 0;
+    block-size: 0;
   }
 
-  .studio-colophon figcaption {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: clamp(.75rem, 2vw, 1.75rem);
-    width: 58%;
-    padding-block: .5rem;
-    padding-inline: clamp(1rem, 4vw, 3.5rem);
+  .boot-aperture {
+    position: absolute;
+    inset-inline-start: 50%;
+    inset-block-start: var(--boot-center);
+    inline-size: var(--boot-diameter);
+    aspect-ratio: 1;
+    transform: translate(-50%, -50%);
   }
 
-  .colophon-name {
-    color: var(--ink);
+  .boot-aperture::after {
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-disc);
+    content: "";
+  }
+
+  .boot-portrait {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: var(--r-disc);
+  }
+
+  .boot-portrait img {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    object-position: 85% 35%;
+  }
+
+  .boot-image-failed .boot-portrait { visibility: hidden; }
+
+  .boot-progress {
+    /* One extra pixel keeps the stroke inside the SVG viewport. */
+    position: absolute;
+    inset: -9px;
+    inline-size: calc(100% + 18px);
+    block-size: calc(100% + 18px);
+    transform: rotate(-90deg);
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1px;
+  }
+
+  .boot-progress circle {
+    r: calc(50% - 1px);
+    transition: stroke-dashoffset var(--t2) var(--ease);
+  }
+
+  .boot-copy {
+    position: absolute;
+    inset-inline: min(1.25rem, 6vw);
+    inset-block-start: calc(var(--boot-center) + var(--boot-diameter) / 2 + var(--boot-copy-gap));
     font-family: var(--f-serif);
-    font-size: clamp(1.25rem, 1rem + 1vw, 2rem);
+    text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  .boot-title {
+    margin: 0;
+    font-size: var(--fs-3);
     font-weight: 500;
     line-height: 1.2;
     letter-spacing: var(--track-cjk);
-    white-space: nowrap;
   }
 
-  .colophon-return {
-    display: inline-flex;
-    align-items: center;
-    min-block-size: 2.5rem;
-    padding-block: .375rem;
-    border-block-end: 1px solid currentColor;
-    color: var(--ink-2);
+  .boot-subtitle {
+    margin: .5rem 0 0;
+    color: var(--ink-3);
     font-size: var(--fs-1);
-    line-height: var(--lh-label);
-    text-decoration: none;
-    text-underline-offset: .2em;
+    line-height: 1.4;
   }
 
-  .colophon-return:hover { color: var(--accent); }
+  .boot-copy [data-boot-lang] { display: none; }
+  :root:lang(zh) .boot-copy [data-boot-lang="zh"],
+  :root:lang(en) .boot-copy [data-boot-lang="en"],
+  :root:lang(ja) .boot-copy [data-boot-lang="ja"] { display: inline; }
+
+  @media (width < 56.25em) {
+    .boot-curtain { --boot-diameter: min(68vw, 18rem); }
+  }
+
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .boot-portrait { mask-image: url("#boot-wax"); }
+
+    /* Flatten the shadow to first quarter, then grow the lit ellipse on the left. */
+    .boot-wax-shadow, .boot-wax-light {
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+
+    .boot-wax-shadow { animation: boot-wax-shadow var(--boot-wax-duration) var(--ease-mech) both; }
+    .boot-wax-light { animation: boot-wax-light var(--boot-wax-duration) var(--ease-mech) both; }
+    .boot-portrait img { animation: boot-portrait-settle 2100ms linear both; }
+
+    @keyframes boot-wax-shadow {
+      from { transform: scaleX(.9); }
+      50%, to { transform: scaleX(0); }
+    }
+
+    @keyframes boot-wax-light {
+      from, 50% { transform: scaleX(0); }
+      to { transform: scaleX(1); }
+    }
+
+    @keyframes boot-portrait-settle {
+      from { transform: scale(1.06); }
+      to { transform: scale(1); }
+    }
+  }
+
+  html[data-boot-state="lifting"] .boot-curtain:not([data-boot-exit="eyepiece"]) {
+    animation: boot-fade var(--boot-fade-duration) var(--ease) both;
+  }
+
+  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-aperture {
+    animation: boot-flight var(--boot-flight-duration) var(--ease-mech) both;
+  }
+
+  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] :is(.boot-ground, .boot-copy, .boot-progress),
+  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-aperture::after {
+    animation: boot-fade var(--t3) var(--ease) var(--boot-handoff) both;
+  }
+
+  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-portrait {
+    animation: boot-fade var(--boot-handoff) var(--ease) var(--t3) both;
+  }
+
+  @keyframes boot-flight {
+    to {
+      transform: translate(calc(-50% + var(--boot-eye-x)), calc(-50% + var(--boot-eye-y)))
+        scale(var(--boot-eye-scale-x), var(--boot-eye-scale-y));
+    }
+  }
+
+  @keyframes boot-fade { to { opacity: 0; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .boot-progress { display: none; }
+  }
+
+  @media (forced-colors: active) {
+    .boot-ground { background: Canvas; }
+    .boot-ground::before, .boot-aperture, .boot-subtitle { display: none; }
+    .boot-copy { inset-block-start: 50%; transform: translateY(-50%); }
+    .boot-title { color: CanvasText; }
+  }
 
   /* The dock holds the same roll control when its pin leaves view on narrow or touch layouts. */
   .dock {
@@ -1120,7 +1236,8 @@
     display: flex;
     align-items: center;
     gap: .5rem;
-    padding: .375rem max(var(--margin), env(safe-area-inset-right, 0px)) max(.375rem, env(safe-area-inset-bottom, 0px)) max(var(--margin), env(safe-area-inset-left, 0px));
+    padding-block: .375rem calc(.375rem + env(safe-area-inset-bottom, 0px));
+    padding-inline: max(var(--margin), env(safe-area-inset-left, 0px)) max(var(--margin), env(safe-area-inset-right, 0px));
     border-top: 1px solid var(--line-2);
     background: var(--paper);
   }
@@ -1133,8 +1250,8 @@
     gap: .375rem;
     width: auto;
     min-width: 0;
-    height: var(--h-touch);
-    min-height: max(40px, var(--h-touch));
+    height: var(--h-l);
+    min-height: var(--h-l);
     padding-inline: .625rem;
     border-radius: var(--r-pill);
     white-space: nowrap;
@@ -1421,21 +1538,6 @@
       margin-block: .125rem .375rem;
     }
 
-    .studio-colophon { flex: 0 0 auto; aspect-ratio: 3 / 1; }
-
-    .studio-colophon figcaption {
-      width: 58%;
-      flex-direction: column;
-      align-items: flex-start;
-      justify-content: center;
-      gap: .25rem;
-      padding-inline: .75rem;
-    }
-
-    .colophon-name { font-size: clamp(1rem, 4.5vw, 1.375rem); white-space: normal; overflow-wrap: anywhere; }
-
-  .colophon-return { min-block-size: 2.5rem; padding-block: .125rem; font-size: .6875rem; }
-
     .ephem-main { min-height: 0; padding-block: 1.75rem .75rem; }
 
     .seed-btn { font-size: var(--fs-4); }
@@ -1469,10 +1571,10 @@
   }
 
   @media (pointer: coarse) {
-    #studio { --row-tool-size: clamp(40px, var(--h-touch), 44px); }
+    #studio { --row-tool-size: var(--h-l); }
 
     #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll, .dock-copy) {
-      min-block-size: max(40px, var(--h-touch));
+      min-block-size: var(--h-l);
     }
 
     .roll-pin .roll,
@@ -1556,16 +1658,6 @@
     .mirror mark { background: Highlight; forced-color-adjust: none; }
 
     .dock { border-color: CanvasText; }
-
-    .studio-colophon { border-color: CanvasText; background: Canvas; color: CanvasText; }
-
-    .studio-colophon img { filter: none; mix-blend-mode: normal; }
-
-    .studio-colophon::before { background: none; }
-
-    .colophon-name { color: CanvasText; }
-
-    .colophon-return { color: LinkText; }
 
     .recent-cast-tip { border-color: CanvasText; background: Canvas; color: CanvasText; }
   }

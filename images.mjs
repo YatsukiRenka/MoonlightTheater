@@ -9,6 +9,7 @@ import {
 } from './image-history.mjs';
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {money} from './image-usage.mjs';
+import {filterImageHistory, imageHistorySearchText} from './history-page.mjs';
 import {
   apiProviderNames, readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
 } from './api-resources.mjs';
@@ -80,7 +81,7 @@ function renderMetrics(container, metrics) {
   container.hidden = false;
 }
 
-export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
+export function initializeImages(getPrompt, cloud, {onResult = () => {}, imageRating = () => null} = {}) {
   const byId = id => document.getElementById(id);
   const form = byId('imageForm');
   const resourceSelect = byId('imageProvider');
@@ -116,6 +117,7 @@ export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
   let partialURL;
   let historyOpen = false;
   let historyRead = 0;
+  let historyCriteria = {rating: '', query: ''};
   let uploadQueue = Promise.resolve();
   let uploadsPending = 0;
 
@@ -139,6 +141,8 @@ export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
     },
     google: changeGoogle,
   });
+  const studioResource = byId('openStudioResource');
+  studioResource.onclick = () => imageSettings.openAdd(studioResource, status);
 
   function savePreferences() {
     try { sessionStorage.setItem(preferenceKey, JSON.stringify(preferences)); } catch {}
@@ -180,11 +184,11 @@ export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
         if (entry) {
           if (!uploaded && !entry.cloud) message += t('本机已保留原图。');
           if (local.length > limits.imageCount || local.reduce((sum, item) => sum + item.size, 0) > imageHistoryByteLimit(limits)) {
-            message += t('本机历史已超过设置上限，可在历史设置中整理原图或调高上限。');
+            message += t('本机历史已超过设置上限，可在保存与备份中整理原图或调高上限。');
             warning = true;
           }
         } else if (uploaded) {
-          message += t(limits.imageCount ? '本机历史未写入。可在历史设置中整理原图或调高上限，再同步缩略图。' : '本机生图历史已停用。');
+          message += t(limits.imageCount ? '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步缩略图。' : '本机生图历史已停用。');
           warning = Boolean(limits.imageCount) || warning;
         } else {
           message += t('本机未保存这一批原图。')
@@ -259,6 +263,7 @@ export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
     resourceSelect.value = availability?.has(preferences.resourceId) ? preferences.resourceId
       : (rows.find(row => row.ready) ?? rows[0])?.id ?? '';
     imageSettings.update(available);
+    studioResource.disabled = !available;
     refreshControls();
   }
 
@@ -387,7 +392,8 @@ export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
     releaseHistory();
   }
 
-  async function showHistory() {
+  async function showHistory(criteria) {
+    if (criteria) historyCriteria = {...historyCriteria, ...criteria};
     historyOpen = true;
     const read = ++historyRead;
     historyStatus.textContent = t('正在读取生图记录…');
@@ -400,15 +406,32 @@ export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
     }
     if (read !== historyRead) return;
     releaseHistory();
-    historyStatus.textContent = records.length ? '' : t('此浏览器还没有生图记录。');
-    for (const record of records) {
+    const filtered = filterImageHistory(records, {
+      ...historyCriteria,
+      searchText: record => imageHistorySearchText(record),
+      ratingForRecord: imageRating,
+    });
+    historyStatus.textContent = records.length
+      ? filtered.length ? '' : t('没有符合筛选条件的生图记录。')
+      : t('此浏览器还没有生图记录。');
+    for (const record of filtered) {
       const card = document.createElement('article');
-      card.className = 'panel image-history-record';
+      card.className = 'image-history-plate';
+      card.dataset.imageId = record.id;
       const title = document.createElement('h2');
-      title.textContent = t(apiProviderNames[record.provider] || record.provider) + ' · ' + record.model;
+      title.textContent = `Nº ${record.seed} · `
+        + t(apiProviderNames[record.provider] || record.provider) + ' · ' + record.model;
       const date = document.createElement('time');
-      date.dateTime = new Date(record.time).toISOString();
-      date.textContent = new Date(record.time).toLocaleString(document.documentElement.lang);
+      if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
+        const created = new Date(record.time);
+        date.dateTime = created.toISOString();
+        date.textContent = created.toLocaleString(document.documentElement.lang);
+      } else date.hidden = true;
+      const feedback = imageRating(record);
+      const rating = document.createElement('span');
+      rating.className = 'image-history-rating';
+      rating.textContent = feedback ? t(feedback.rating) : '';
+      rating.hidden = !feedback;
       const thumbnails = document.createElement('div');
       historyDecks.push(mountImageDeck(thumbnails, record, {compact: true, openPreview, cloud}));
       const metrics = document.createElement('div');
@@ -423,7 +446,7 @@ export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
       details.append(summary, prompt);
       const additional = document.createElement('div');
       renderDetails(additional, record);
-      card.append(title, date, thumbnails, metrics, details, additional);
+      card.append(title, date, rating, thumbnails, metrics, details, additional);
       history.append(card);
     }
   }
@@ -496,12 +519,12 @@ export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
         local = await saving;
         if (local.saved && historyOpen) void showHistory();
         if (!local.saved && !local.disabled && !upload) showStatus(completed
-          + t(' 本机历史容量已满。可等待正在上传的批次处理完毕、在历史设置调高上限，或下载当前原图。'), true);
+          + t(' 本机历史容量已满。可等待正在上传的批次处理完毕、在保存与备份调高上限，或下载当前原图。'), true);
       } catch {
-        showStatus(completed + t(' 此浏览器无法保存本次生图记录。可在历史设置检查容量，或下载当前原图。'), true);
+        showStatus(completed + t(' 此浏览器无法保存本次生图记录。可在保存与备份检查容量，或下载当前原图。'), true);
       }
       if (upload) queueCloudUpload(record, local, upload);
-      else if (autoSync) showCloudStatus(t('请在历史设置中解锁 Google Drive。'), true);
+      else if (autoSync) showCloudStatus(t('请在保存与备份中解锁 Google Drive。'), true);
       else if (!uploadsPending) showCloudStatus('');
     } catch (error) {
       showStatus(localizeAppError(error), true);

@@ -10,6 +10,7 @@ class ElementStub {
   hidden = false;
   checked = false;
   focusCount = 0;
+  attributes = new Map();
   classList = {toggle() {}};
 
   get valueAsNumber() {
@@ -21,6 +22,8 @@ class ElementStub {
   replaceChildren() {}
   focus() { this.focusCount++; }
   click() {}
+  setAttribute(name, value) { this.attributes.set(name, value); }
+  removeAttribute(name) { this.attributes.delete(name); }
   showModal() { this.open = true; }
   close() {
     this.open = false;
@@ -28,8 +31,10 @@ class ElementStub {
   }
 }
 
-function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: false, lock() {}, configure() {}}) {
+function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: false, lock() {}, configure() {}},
+  {storedClientId = '', loadOAuth} = {}) {
   const stored = new Map();
+  if (storedClientId) stored.set('moonlight-history-drive-client', storedClientId);
   const storage = {
     getItem: key => stored.get(key) ?? null,
     setItem: (key, value) => stored.set(key, String(value)),
@@ -44,7 +49,12 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
       return selector === 'button[type="submit"]' ? submitButton : drawnSelectButton;
     },
   });
-  const elements = new Map([['historyLimits', form]]);
+  const loginLabel = new ElementStub();
+  const loginSpinner = new ElementStub();
+  const connectButton = new ElementStub();
+  connectButton.querySelector = selector => selector === '[data-drive-login-label]' ? loginLabel
+    : selector === '.drive-login-spinner' ? loginSpinner : null;
+  const elements = new Map([['historyLimits', form], ['connectDrive', connectButton]]);
   const document = {
     documentElement: {lang: 'zh'},
     getElementById(id) {
@@ -68,15 +78,17 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
   }});
   overrideGlobal(t, 'window', window);
 
-  initializeHistoryBackup({
+  const options = {
     readPrompts: () => [],
     mergePrompts() {},
     applyPromptLimit: () => 0,
     refreshHistory() {},
     cloud,
-  });
+  };
+  if (loadOAuth) options.loadOAuth = loadOAuth;
+  initializeHistoryBackup(options);
 
-  return {elements, fields, form, storage, window, drawnSelectButton, submitButton};
+  return {elements, fields, form, storage, window, drawnSelectButton, submitButton, loginLabel, loginSpinner};
 }
 
 function overrideGlobal(t, name, value) {
@@ -162,4 +174,49 @@ test('history import focus waits until a busy operation enables its opener', asy
 
   assert.equal(importButton.disabled, false);
   assert.equal(importButton.focusCount, 1);
+});
+
+test('Drive sign-in requests Google Identity Services only after activation', async t => {
+  let finishLoad;
+  const loadOAuth = t.mock.fn(() => new Promise(resolve => { finishLoad = resolve; }));
+  const {elements, loginLabel, loginSpinner} = initializeFixture(t, undefined, {
+    storedClientId: 'client.apps.googleusercontent.com', loadOAuth,
+  });
+  overrideGlobal(t, 'google', undefined);
+  overrideGlobal(t, 'navigator', {userActivation: {isActive: false}});
+
+  const connect = elements.get('connectDrive');
+  assert.equal(connect.disabled, false);
+  assert.equal(loadOAuth.mock.callCount(), 0);
+
+  connect.onclick();
+
+  assert.equal(loadOAuth.mock.callCount(), 1);
+  assert.equal(connect.disabled, true);
+  assert.equal(loginSpinner.hidden, false);
+  assert.equal(connect.attributes.get('aria-busy'), 'true');
+  assert.equal(loginLabel.textContent, '正在加载 Google 登录…');
+
+  finishLoad();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(connect.disabled, false);
+  assert.equal(loginSpinner.hidden, true);
+  assert.equal(connect.attributes.has('aria-busy'), false);
+  assert.match(elements.get('driveLoginStatus').textContent, /Google 登录已就绪/);
+});
+
+test('blocked Google sign-in script shows translated retry feedback', async t => {
+  const loadOAuth = t.mock.fn(() => Promise.reject(new Error('无法加载 Google 登录，请检查网络后重试。')));
+  const {elements, loginLabel} = initializeFixture(t, undefined, {
+    storedClientId: 'client.apps.googleusercontent.com', loadOAuth,
+  });
+  overrideGlobal(t, 'google', undefined);
+
+  elements.get('connectDrive').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(loadOAuth.mock.callCount(), 1);
+  assert.match(elements.get('driveLoginStatus').textContent, /无法加载 Google 登录/);
+  assert.equal(loginLabel.textContent, '重试加载 Google 登录');
 });

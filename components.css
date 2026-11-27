@@ -1,6 +1,148 @@
 /* Components shared by every page. Three control shapes: pills to act, underline fields to type
    into, text with a growing underline to choose. Icon buttons are discs. No boxed cards. */
 @layer components {
+  :is(.primary, .copy, .ghost, .secondary) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: var(--h-m);
+    padding-inline: 1.25rem;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-pill);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    letter-spacing: 0;
+    text-align: center;
+    white-space: nowrap;
+    transition: translate var(--t2) var(--ease), background-color var(--t1) var(--ease),
+      border-color var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  :is(.primary, .copy) {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .primary { min-height: var(--h-l); padding-inline: 1.5rem; }
+
+  :is(.primary, .copy):hover:not(:disabled) {
+    border-color: var(--ink-hover);
+    background: var(--ink-hover);
+  }
+
+  :is(.ghost, .secondary):hover:not(:disabled) {
+    border-color: var(--ink-2);
+    color: var(--ink);
+  }
+
+  :is(.ghost, .secondary, .copy, .primary):disabled { box-shadow: none; }
+
+  .subtle {
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    min-height: var(--h-s);
+    padding: 0;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 calc(100% - .375rem) / 0 1px;
+    color: var(--ink-2);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: start;
+    transition: background-size var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  .subtle:focus-visible { background-size: 100% 1px; color: var(--ink); }
+
+  .note {
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+  }
+
+  .note a,
+  .legal-copy a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: .25em;
+  }
+
+  .note a:hover,
+  .legal-copy a:hover { color: var(--ink); }
+
+  /* Legacy labels remain used by the image form and native dialog forms. */
+  .settinglabel,
+  .field {
+    display: grid;
+    gap: .5rem;
+    align-content: start;
+    min-width: 0;
+  }
+
+  .settinglabel {
+    margin-block: 1rem;
+    color: var(--ink-2);
+    font-family: var(--f-sans);
+    font-size: var(--fs-1);
+    font-weight: 500;
+    letter-spacing: .02em;
+    line-height: var(--lh-body);
+  }
+
+  .image-form .settinglabel { margin: 0; }
+
+  .field-label,
+  .settinglabel > .fs-name {
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    letter-spacing: var(--track-cjk);
+  }
+
+  :is(.field, .settinglabel) input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]),
+  :is(.field, .settinglabel) textarea,
+  :is(.field, .settinglabel) select:not(.fs-native),
+  dialog input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--h-m);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--edge);
+    border-radius: var(--r-rule);
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
+    color: var(--ink);
+    font-family: var(--f-sans);
+    font-size: var(--fs-2);
+    letter-spacing: normal;
+    line-height: var(--lh-body);
+    transition: background-size var(--t2) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
+  }
+
+  :is(.field, .settinglabel) :is(input, textarea, select):focus { background-size: 100% 2px; }
+
+  :is(.field, .settinglabel) :is(input, textarea, select):disabled,
+  dialog input:disabled { border-bottom-color: var(--line); color: var(--ink-3); }
+
+  :is(.field, .settinglabel) input[type="number"] {
+    appearance: textfield;
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+
+  :is(.field, .settinglabel) input[type="number"]::-webkit-inner-spin-button,
+  :is(.field, .settinglabel) input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+
+  option { background: var(--paper-2); color: var(--ink); }
+
   .vh {
     position: absolute;
     width: 1px;
@@ -125,19 +267,34 @@
   .link:focus-visible { background-size: 100% 1px; color: var(--ink); }
 
   /* Underline fields: a hairline that fills with the accent while typing. */
-  .field { display: grid; gap: .5rem; align-content: start; min-width: 0; }
 
-  .field-label {
-    color: var(--ink-3);
-    font-size: var(--fs-1);
-    font-weight: 600;
-    line-height: var(--lh-label);
-    letter-spacing: var(--track-cjk);
+  /* Drawn select preserves the native select as its source of truth. */
+  .fs-native {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
-  .field :is(input, textarea) {
+  :is(.field, .settinglabel) select.fs-native {
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .fs-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
     width: 100%;
     min-height: var(--h-m);
+    margin: 0;
     padding: 0;
     border: 0;
     border-bottom: 1px solid var(--edge);
@@ -146,10 +303,239 @@
     color: var(--ink);
     font-family: var(--f-sans);
     font-size: var(--fs-2);
+    font-weight: 400;
+    font-variant-caps: normal;
+    letter-spacing: normal;
+    text-align: start;
     transition: background-size var(--t2) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
   }
 
-  .field :is(input, textarea):focus { background-size: 100% 2px; }
+  .fs-trigger:focus,
+  .fs-trigger.is-open { background-size: 100% 2px; }
+
+  .fs-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+  .fs-trigger svg {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+    fill: none;
+    stroke: var(--ink-3);
+    stroke-width: 1.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: rotate var(--t2) var(--ease), stroke var(--t1) var(--ease);
+  }
+
+  .fs-trigger.is-open svg { rotate: 180deg; stroke: var(--accent); }
+
+  .image-deck .cloud-image-action { min-height: var(--h-m); padding-inline: .5rem; font-size: var(--fs-1); }
+
+  .image-submit .image-add {
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 var(--h-m);
+    width: var(--h-m);
+    min-width: var(--h-m);
+    height: var(--h-m);
+    min-height: var(--h-m);
+    padding: 0;
+    border-radius: var(--r-disc);
+  }
+
+  .image-submit .image-add svg { width: 1.1875rem; height: 1.1875rem; }
+
+  .fs-menu {
+    position: fixed;
+    inset: auto;
+    max-height: 20rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: .375rem;
+    border: 1px solid var(--line-2);
+    border-radius: 0;
+    background: var(--paper-2);
+    color: var(--ink);
+    scrollbar-width: thin;
+  }
+
+  .fs-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: var(--h-m);
+    padding-inline: .625rem;
+    color: var(--ink-2);
+    font-size: var(--fs-2);
+    cursor: pointer;
+    transition: background-color var(--t1) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  .fs-option svg {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0;
+  }
+
+  .fs-option[aria-selected="true"] { color: var(--accent); }
+
+  .fs-option[aria-selected="true"] svg { opacity: 1; }
+
+  .fs-option[aria-disabled="true"] { cursor: default; }
+
+  input[type="checkbox"] {
+    position: relative;
+    flex: none;
+    width: 3.25rem;
+    height: var(--h-s);
+    margin: 0;
+    border: 1px solid var(--edge);
+    border-radius: var(--r-pill);
+    background: var(--paper-3);
+    cursor: pointer;
+    appearance: none;
+    transition: background-color var(--t2) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
+  }
+
+  input[type="checkbox"]::before {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: .25rem;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: var(--r-disc);
+    background: var(--ink-2);
+    content: "";
+    translate: 0 -50%;
+    transition: translate var(--t2) var(--ease), background-color var(--t2) var(--ease);
+  }
+
+  input[type="checkbox"]:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  input[type="checkbox"]:checked::before {
+    background: var(--paper);
+    translate: 1.5rem -50%;
+  }
+
+  input[type="checkbox"]:disabled { cursor: default; }
+
+  /* The image generator remains a line section until its later feature round. */
+  .panel {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .panel::before,
+  dialog::before { content: none; }
+
+  .section-heading {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    min-width: 0;
+    padding-block-end: .875rem;
+    border-block-end: 1px solid var(--line);
+    margin: 0 0 1.125rem;
+  }
+
+  .section-heading h2 {
+    min-width: 0;
+    margin: 0;
+    font-size: var(--fs-3);
+    font-weight: 600;
+    line-height: 1.2;
+  }
+
+  .section-heading .aside {
+    color: var(--ink-3);
+    font-family: var(--f-latin);
+    font-size: var(--fs-2);
+    font-style: italic;
+    line-height: 1.2;
+  }
+
+  .section-heading > .right { margin-inline-start: auto; }
+
+  .image-error,
+  .history-backup-error { color: var(--error); }
+
+  .dialoghead > button {
+    display: inline-grid;
+    flex: 0 0 var(--h-m);
+    place-items: center;
+    width: var(--h-m);
+    height: var(--h-m);
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-disc);
+    background: transparent;
+    color: var(--ink-2);
+  }
+
+  .dialoghead > button:hover { border-color: var(--ink-2); color: var(--ink); }
+
+  .dialoghead > button svg { width: 1rem; height: 1rem; }
+
+  .dialoghead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    margin-block-end: 1rem;
+  }
+
+  .dialoghead h2 {
+    min-width: 0;
+    margin: 0;
+    font-size: var(--fs-3);
+    font-weight: 600;
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+  }
+
+  #dialog,
+  #historyImportDialog {
+    position: fixed;
+    width: min(32rem, calc(100vw - 1.5rem));
+    max-height: min(90dvh, calc(100dvh - 1.5rem));
+    padding: 1.5rem;
+    border: 1px solid var(--line-2);
+    border-radius: 0;
+    background: var(--paper-2);
+    color: var(--ink);
+    overflow: auto;
+    box-shadow: var(--shadow);
+  }
+
+  :is(#dialog, #historyImportDialog)::backdrop { background: var(--scrim); }
+
+  .import-modes { display: grid; gap: .625rem; }
+
+  .import-modes > div {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .5rem;
+    min-width: 0;
+    padding: .75rem 0;
+    border: 0;
+    border-block-start: 1px solid var(--line);
+    border-radius: 0;
+  }
+
+  .import-modes p { margin: 0; color: var(--ink-2); line-height: var(--lh-body); }
 
   /* The sliding indicator shared by nav, language, tabs and segmented controls. masthead.mjs
      places it; it only travels once it has been placed. */
@@ -162,12 +548,21 @@
     pointer-events: none;
   }
 
-  .indicator.is-placed { transition: translate var(--t3) var(--ease-mech), width var(--t3) var(--ease-mech); }
+  .indicator--block {
+    inset-block-start: 0;
+    inset-block-end: auto;
+    width: 1px;
+    height: 0;
+  }
+
+  .indicator--block.is-placed { transition-property: translate, height; }
+
+  .indicator.is-placed { transition: translate var(--t3) var(--ease-mech), width var(--t3) var(--ease-mech), height var(--t3) var(--ease-mech); }
 
   .seg { position: relative; display: inline-flex; gap: 1.25rem; }
 
   .seg button {
-    min-height: var(--h-s);
+    min-height: var(--h-m);
     padding: 0;
     border: 0;
     background: none;
@@ -250,7 +645,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: var(--h-s);
+    min-height: var(--h-m);
     min-width: 0;
     padding: 0;
     color: var(--ink-3);
@@ -387,7 +782,7 @@
   .sheet-nav a {
     display: flex;
     align-items: center;
-    min-height: 4.5rem;
+    min-height: var(--h-l);
     border-bottom: 1px solid var(--line);
     color: var(--ink-2);
     font-size: var(--fs-4);
@@ -401,8 +796,8 @@
   .sheet-foot .langs { gap: 1.5rem; }
 
   .sheet-foot .langs button {
-    height: var(--h-touch);
-    min-height: var(--h-touch);
+    height: var(--h-m);
+    min-height: var(--h-m);
     font-size: var(--fs-2);
     letter-spacing: 0;
   }
@@ -429,6 +824,11 @@
 
     input[type="checkbox"]:hover:not(:disabled) { border-color: var(--ink-hover); }
 
+    :is(.field, .settinglabel) :is(input, textarea, select):hover:not(:disabled),
+    .fs-trigger:hover:not(:disabled) { border-bottom-color: var(--ink-2); }
+
+    .fs-option:hover { background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--ink); }
+
     .pill:hover { border-color: var(--ink-2); translate: 0 -1px; }
 
     .pill.primary:hover { border-color: var(--ink-hover); background: var(--ink-hover); }
@@ -436,6 +836,8 @@
     .icon-btn:hover { border-color: var(--line-2); color: var(--ink); }
 
     .link:hover { background-size: 100% 1px; color: var(--ink); }
+
+    .subtle:hover { background-size: 100% 1px; color: var(--ink); }
 
     .field :is(input, textarea):hover { border-bottom-color: var(--ink-2); }
 
@@ -460,10 +862,21 @@
     letter-spacing: var(--track-caps);
   }
 
-  :root:lang(en) :is(.field-label) {
+  :root:lang(en) :is(.field-label, .settinglabel > .fs-name) {
     font-size: var(--fs-2);
     font-variant-caps: all-small-caps;
     letter-spacing: var(--track-caps);
+  }
+
+  :root:lang(en) .settinglabel {
+    font-size: var(--fs-2);
+    font-variant-caps: all-small-caps;
+    letter-spacing: var(--track-caps);
+  }
+
+  :root:lang(en) .settinglabel :is(input, textarea, select) {
+    font-variant-caps: normal;
+    letter-spacing: normal;
   }
 
   @media (min-width: 80em) {
@@ -490,7 +903,7 @@
     .mark {
       grid-column: 1;
       align-items: center;
-      min-height: 44px;
+      min-height: var(--h-m);
     }
 
     .mark-name { line-height: 1; }
@@ -538,20 +951,21 @@
   }
 
   @media (pointer: coarse) {
-    .masthead .mark { min-height: 40px; }
+    :is(.pill.sm, .link, .subtle, .seg button, .nav a) { min-block-size: var(--h-m); }
+
+    .icon-btn.sm { width: var(--h-m); height: var(--h-m); min-height: var(--h-m); }
+
+    .masthead .mark { min-height: var(--h-m); }
 
     .masthead .icon-btn {
-      width: 44px;
-      height: 44px;
-      min-height: 44px;
+      width: var(--h-m);
+      height: var(--h-m);
+      min-height: var(--h-m);
     }
 
-    .masthead .langs button {
-      min-width: 40px;
-      min-height: 40px;
-    }
+    .masthead .langs button { min-width: var(--h-m); min-height: var(--h-m); }
 
-    .masthead .nav a { min-height: 40px; }
+    .masthead .nav a { min-height: var(--h-m); }
   }
 
   @media (forced-colors: active) {
@@ -568,10 +982,100 @@
 
     .indicator { background: Highlight; forced-color-adjust: none; }
 
+    :is(.field, .settinglabel) :is(input, textarea, select),
+    .fs-trigger { border-bottom-color: CanvasText; background: Canvas; color: CanvasText; }
+
+    .fs-menu { border-color: CanvasText; background: Canvas; color: CanvasText; }
+
+    .fs-option[aria-selected="true"] { outline: 2px solid Highlight; }
+
+    input[type="checkbox"] { appearance: auto; width: auto; height: auto; }
+
+    input[type="checkbox"]::before { content: none; }
+
+    .legal-copy a,
+    .site-footer-links a { color: LinkText; }
+
     .masthead,
     .sheet-nav a { border-color: CanvasText; }
 
     .ruler,
     .ruler i { border-color: CanvasText; }
+  }
+
+  .site-footer {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: baseline;
+    gap: 1rem;
+    margin-block-start: 4rem;
+    padding-block: 2rem 2.5rem;
+    border-block-start: 1px solid var(--line);
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+  }
+
+  .site-footer > span:first-child { color: var(--ink-2); font-family: var(--f-serif); }
+
+  .footer-moon { font-family: var(--f-symbol); }
+
+  .site-footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 1rem;
+  }
+
+  .site-footer-links a {
+    color: var(--ink-3);
+    text-decoration: underline;
+    text-underline-offset: .25em;
+  }
+
+  .site-footer-links a:hover { color: var(--ink); }
+
+  .site-footer > span:last-child {
+    justify-self: end;
+    min-inline-size: 0;
+    font-family: var(--f-latin);
+    font-size: var(--fs-2);
+    font-style: italic;
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+  }
+
+  @media (width < 56.25em) {
+    .site-footer { grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: .75rem; }
+
+    .site-footer-links { min-inline-size: 0; align-items: baseline; justify-content: flex-end; gap: .375rem .75rem; }
+
+    .site-footer > span:first-child { white-space: nowrap; }
+
+    .site-footer > span:last-child { grid-column: 1 / -1; justify-self: center; }
+  }
+
+  @media (max-width: 21.9999em) {
+    .site-footer { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: .5rem; }
+
+    .site-footer > span:first-child { white-space: normal; overflow-wrap: anywhere; }
+
+    .site-footer-links { gap: .25rem .5rem; }
+
+    .site-footer-links a { overflow-wrap: anywhere; }
+  }
+
+  @media (max-width: 24.9999em) {
+    #dialog,
+    #historyImportDialog { padding: 1rem; }
+
+    .dialoghead { flex-wrap: wrap; }
+  }
+
+  @media (max-width: 15.9999em) {
+    #dialog,
+    #historyImportDialog { padding: .875rem; }
+
+    .import-modes > div { padding: .5rem 0; }
   }
 }

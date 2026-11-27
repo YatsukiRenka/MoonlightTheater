@@ -3,17 +3,22 @@ import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
 import {importDesignLibrary} from './design-library.mjs';
+import {mountLibraryPage} from './library-page.mjs';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {readHistoryLimits} from './history-limits.mjs';
-import {feedbackForTarget, feedbackTargetsForRating, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, withFeedbackForTarget} from './prompt-history.mjs';
-import {sigil} from './stage.mjs';
+import {feedbackForTarget, makePromptBackup, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, withFeedbackForTarget} from './prompt-history.mjs';
+import {filterPromptHistory, findImageRating, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
+import {watchIndicator} from './moving-indicator.mjs';
+import {setupDrawer} from './drawer.mjs';
+import {mountToasts} from './toasts.mjs';
+import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
 import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
 import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, phraseRange, releaseCastLocks,
  seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {canRollCast,captureCast,createCastSession,restoreCapturedCast,setCastLock} from './cast-session.mjs';
+import {canRollCast,captureCast,createCastSession,restoreCapturedCast,setCastLock,undoShortcut} from './cast-session.mjs';
 import {mountCastEditor} from './cast-editor.mjs';
 import {t, lang, materialText, promptLanguage} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
@@ -21,6 +26,7 @@ import {localizeAppError} from './app-errors.mjs';
 import {setLiveRegionText} from './live-region.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
 import './fancy-select.mjs';
+const bootCurtain=startBootCurtain();
 const $=id=>document.getElementById(id),storage='yue-atelier-v1',base=validate(await (await fetch('./profile.json')).json());
 const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const label=k=>t(labels[k]);
@@ -36,7 +42,7 @@ validate(model.profiles[model.library]);
 const pref=model.prefs;
 // The prompt follows the page language.
 pref.lang=promptLanguage;
-let expanded=false,libKey='branch',messageTimer,dialogOpener;
+let expanded=false,dialogOpener,restoreMessage='',restoreTimer;
 const rowKeys=['palette','hair','expression','outfit','pose','silhouette','face','hairColor','eyeColor','headAccessory','nonhuman','legwear','footwear','prop','branch','style','presentation'];
 const leadKeys=rowKeys.slice(0,5);
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
@@ -60,10 +66,9 @@ function manualFor(selection, manual=model.manualMaterials) {
  }
  return selected;
 }
-const notify=m=>{const n=$('toast');setLiveRegionText(n,m,{repeat:true});n.classList.add('show');clearTimeout(messageTimer);messageTimer=setTimeout(()=>n.classList.remove('show'),3100)};
-const notifyStorageFailure=()=>notify(t('浏览器存储空间不足，当前修改仅在本页保留'));
-let storageFailed=false;
-function persist(){try{localStorage.setItem(storage,JSON.stringify(model));storageFailed=false;return true}catch{storageFailed=true;const dialog=$('dialog');if(dialog.open)dialog.addEventListener('close',notifyStorageFailure,{once:true});else notifyStorageFailure();return false}}
+const notify=mountToasts($('toastStack'),{polite:$('toastPolite'),assertive:$('toastAssertive')});
+const notifyStorageFailure=()=>notify(t('浏览器存储空间不足，当前修改仅在本页保留'),'error');
+function persist(){try{localStorage.setItem(storage,JSON.stringify(model));return true}catch{const dialog=$('dialog');if(dialog.open)dialog.addEventListener('close',notifyStorageFailure,{once:true});else notifyStorageFailure();return false}}
 function saveCurrent(){const i=model.history.findIndex(e=>e.id===cur().id);if(i>=0)model.history[i]=cur();return persist()}
 function profileId(){return 'profile-'+newSeed()}
 const libraryProfile=()=>model.profiles[model.library];
@@ -514,7 +519,7 @@ function renderRating(pulse){
 }
 function restoreButtonFocus(button) {
  if(!button?.matches('button')||button.isConnected)return;
- for(const attr of ['data-lock','data-roll','data-edit','data-lib','data-rate']){
+ for(const attr of ['data-lock','data-roll','data-edit','data-rate']){
   const value=button.getAttribute(attr);
   if(value!==null){document.querySelector('button['+attr+'="'+CSS.escape(value)+'"]')?.focus();return}
  }
@@ -564,70 +569,37 @@ function choose(key,opener) {
  if(opener.getAttribute('aria-expanded')==='true')castEditor=editor;
 }
 function dl(name,obj){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
-function libraryPalette(profile){
- const s=sel();
- return profile.palettes.some(entry=>entry.id===s.palette)||model.manualMaterials.palette?.some(entry=>entry.id===s.palette)?s:{palette:profile.palettes[0].id};
+function describeHistoryRecord(record){
+ const profile=model.profiles[record.profileId]??libraryProfile();
+ const selection=record.selection,manual=manualFor(selection);
+ return {
+  number:catalogueNumber(record),
+  character:leadKeys.map(key=>short(key,selection,profile,manual)).join(' · '),
+  style:short('style',selection,profile,manual),
+ };
 }
-function libraries(){const profile=libraryProfile();const keys=Object.keys(labels);$('libtabs').innerHTML=keys.map(k=>'<button class="'+(libKey===k?'selected':'')+'" data-lib="'+k+'" aria-pressed="'+(libKey===k)+'">'+esc(label(k))+'</button>').join('');
- const materials=$('materials');
- const rows=materialChoices(profile,libKey,libraryPalette(profile),model.manualMaterials).map((entry,index)=>{
-  const row=document.createElement('div');
-  row.className='material';
-  const description=document.createElement('div');
-  description.textContent=materialText(entry);
-  const detail=document.createElement('small');
-  detail.textContent=lang==='zh'
-   ? entry.manual?t('手动条目')+(entry.en!==entry.zh?' · '+entry.en:''):entry.en||entry.preferredTags?.join(' · ')||''
-   : entry.manual?t('手动条目'):entry.preferredTags?.join(' · ')||'';
-  description.append(detail);
-  row.append(description);
-  const weighted=!['style','presentation','hairColor','eyeColor'].includes(libKey);
-  if(weighted&&Number.isFinite(entry.weight)){
-   const labelElement=document.createElement('label');
-   labelElement.append(document.createTextNode(t('权重')+' '));
-   const input=document.createElement('input');
-   input.type='number';
-   input.min='0';
-   input.step='any';
-   input.setAttribute('aria-label',t('{name}权重',{name:materialText(entry)}));
-   input.dataset.weight=String(index);
-   input.value=String(entry.weight);
-   labelElement.append(input);
-   row.append(labelElement);
-  }
-  return row;
+function historySearchText(record){
+ const profile=model.profiles[record.profileId]??libraryProfile();
+ const selection=record.selection,manual=manualFor(selection);
+ const values=rowKeys.flatMap(key=>{
+  const entry=choicesFor(key,selection,profile,manual).find(item=>item.id===selection[key]);
+  return [entry?.zh,entry?.en,short(key,selection,profile,manual)];
  });
- materials.replaceChildren(...rows);
+ return [catalogueNumber(record),promptHistorySearchText(record),...values].join(' ');
 }
-function records({repeatEmpty=false}={}){const rating=$('ratingFilter').value,filtered=model.history.filter(e=>matchesRating(e,rating)).toReversed();
- $('records').replaceChildren(...filtered.map(e=>{
-  const cfg=model.profiles[e.profileId],s=e.selection,article=document.createElement('article');
-  article.className='record';
-  article.append(document.createRange().createContextualFragment(
-   sigil(e.seed)+'<div><strong>'+swatches(s.palette)+'</strong><p></p><small></small></div><button class="secondary">'+esc(t('恢复'))+'</button>'
-  ));
-  article.querySelector('strong').append(short('palette',s,cfg)+' · '+labelFor('branch',s,cfg));
-  article.querySelector('p').textContent=labelFor('hair',s,cfg)+' / '+labelFor('outfit',s,cfg);
-  const meta=article.querySelector('small');
-  const ratings=feedbackTargetsForRating(e,rating).flatMap(target=>{
-   const feedback=feedbackForTarget(e,target);
-   return feedback?[t(target==='design'?'设计':'成图')+' '+t(feedback.rating)]:[];
-  });
-  meta.textContent=new Date(e.time).toLocaleString(document.documentElement.lang)+' · '+catalogueNumber(e)
-   +(ratings.length?' · '+ratings.join(' · '):'');
-  if(e.variant){
-   const lineage=document.createElement('small');
-   lineage.textContent=t('派生 · 按种子重现得到原始角色');
-   meta.after(lineage);
-  }
-  article.querySelector('button').setAttribute('data-restore',e.id??'');
-  return article;
- }));
- const status=$('ratingFilterStatus'),message=model.history.length?(filtered.length?t('显示 {n} 条提示词记录。',{n:filtered.length}):t('没有符合筛选条件的提示词记录。')):'';
- setLiveRegionText(status,message,{repeat:repeatEmpty&&!filtered.length&&Boolean(message)});
+function records(){
+ const filtered=filterPromptHistory(model.history,{...historyFilter(),target:'design',searchText:historySearchText}).toReversed();
+ renderPromptHistory($('records'),filtered,{describe:describeHistoryRecord,locale:document.documentElement.lang});
+ const empty=!filtered.length;
+ $('promptHistoryEmpty').hidden=!empty;
+ const message=empty
+  ? t(model.history.length?'没有符合筛选条件的提示词记录。':'还没有提示词记录。')
+  : t('显示 {n} 条提示词记录。',{n:filtered.length});
+ setLiveRegionText($('ratingFilterStatus'),message);
+ $('promptHistoryEmpty').textContent=empty?message:'';
 }
 function page(key) {
- document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'设计库 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[key]);
+ document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'素材与规则 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[key]);
  for (const id of ['studio','library','history','settings']) $(id).hidden=id!==key;
  if(key!=='studio'){
   castEditor?.close();
@@ -642,18 +614,28 @@ function page(key) {
   else link.removeAttribute('aria-current');
  });
  // The odds follow the library, which may have changed on another page.
- if(key==='studio')updateRows();
+ if(key==='studio'){
+  updateRows();
+  clearTimeout(restoreTimer);
+  setLiveRegionText($('restoreStatus'),restoreMessage,{repeat:Boolean(restoreMessage)});
+  if(restoreMessage)restoreTimer=setTimeout(()=>setLiveRegionText($('restoreStatus'),''),3200);
+  restoreMessage='';
+ }
  measureStudioSpace();
  updateDock();
- if(key==='library')libraries();
- if(key==='history')showHistoryTab(historyIndex);
+ if(key==='library')libraryPage.refresh();
+ if(key==='history'){
+  $('historyBanner').loading='eager';
+  showHistoryTab(historyIndex);
+ }
  else imageViews.hideHistory();
 }
-function showError(message){if($('dialog').open)setLiveRegionText($('dstatus'),message,{repeat:true});else notify(message)}
+function showError(message){if($('dialog').open)setLiveRegionText($('dstatus'),message,{repeat:true});else notify(message,'error')}
 function attempt(fn){try{fn()}catch(error){showError(localizeAppError(error))}}
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(document.createRange().createContextualFragment(icon(el.dataset.icon))));
 document.querySelectorAll('[data-glyph]').forEach(el=>el.insertAdjacentHTML('afterbegin',glyph(el.dataset.glyph)));
-instrument=mountInstrument($('dial'),{keys:rowKeys,text:t,label});
+$('undoKey').textContent=undoShortcut(navigator.platform);
+instrument=mountInstrument($('dial'),{keys:rowKeys,text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
 const roll=()=>{
  const reason=rollBlockReason();
  if(reason)announce(t(reason));
@@ -696,7 +678,7 @@ $('replay').onclick=()=>{
  catch(error){
   const message=localizeAppError(error);
   $('seed').setAttribute('aria-invalid','true');seedHint.classList.add('is-error');seedHint.textContent=message;
-  if(seedForm.hidden)notify(message);else $('seed').focus();
+  if(seedForm.hidden)notify(message,'error');else $('seed').focus();
  }
 };
 seedForm.onsubmit=event=>{event.preventDefault();$('replay').click()};
@@ -876,16 +858,12 @@ function updateDock(){
  if(!visible&&studioVisible&&active===$('dockCopy'))rollButton.focus({preventScroll:true});
  rootStyles.setProperty('--dock-reserve',dock.offsetHeight+'px');
 }
-$('colophonBack').addEventListener('click',event=>{
- if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
- event.preventDefault();
- rollButton.focus({preventScroll:true});
- window.scrollTo({top:0,behavior:reduced()?'instant':'smooth'});
-});
 // A pin tucked under the sticky masthead counts as gone.
-let pinObserver;
+let pinObserver,mastheadHeight;
 function observePin(){
  const height=masthead.offsetHeight;
+ if(height===mastheadHeight)return;
+ mastheadHeight=height;
  rootStyles.setProperty('--masthead-height',height+'px');
  pinObserver?.disconnect();
  pinObserver=new IntersectionObserver(([entry])=>{
@@ -894,14 +872,13 @@ function observePin(){
  },{rootMargin:`-${height}px 0px 0px 0px`});
  pinObserver.observe(rollPin);
 }
+observePin();
 new ResizeObserver(observePin).observe(masthead);
-new ResizeObserver(updateDock).observe(dock);
+new ResizeObserver(updateDock).observe(dock,{box:'border-box'});
 const studioSpaceObserver=new ResizeObserver(measureStudioSpace);
 studioSpaceObserver.observe(studioFooter);
 studioSpaceObserver.observe(legend);
 dockMedia.addEventListener('change',updateDock);
-$('libtabs').onclick=e=>{const b=e.target.closest('[data-lib]');if(b){libKey=b.dataset.lib;libraries();restoreButtonFocus(b)}};
-$('materials').onchange=e=>{if(!e.target.matches('[data-weight]'))return;try{const next=structuredClone(libraryProfile());const v=e.target.valueAsNumber;pool(next,libKey,libraryPalette(next))[+e.target.dataset.weight].weight=v;if(saveLibrary(validate(next)))notify(t('抽取权重已保存，将用于后续生成'))}catch(error){notify(localizeAppError(error));libraries()}};
 $('exportConfig').onclick=()=>{
  const {schemaVersion,profileVersion,note,branches,palettes,styles,presentations,pools,settings,rules}=libraryProfile();
  dl('moonlight-theater-design-library.json',{schemaVersion,profileVersion,note,branches,palettes,styles,presentations,pools,settings,rules,manualMaterials:model.manualMaterials});
@@ -937,43 +914,24 @@ $('file').onchange=async()=>{
      pref.branch='';pref.style=profile.settings.defaultStyle;pref.exploration=profile.settings.exploration;model.locks=[];
      saved=commit(seed,result);
     }
-    libraries();closeDialog();
-    if(saved)notify(t(mode==='merge'?'已合并设计库':'已替换设计库'));
+    libraryPage.refresh({clearUndo:true});closeDialog();
+    if(saved)notify(t(mode==='merge'?'已合并设计库':'已替换设计库'),'success');
    });
   };
  }catch(error){showError(t('导入失败：{message}',{message:localizeAppError(error)}))}
 };
-$('ratingFilter').onchange=()=>records({repeatEmpty:true});
 $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;
  const record=model.history.find(entry=>entry.id===button.dataset.restore);
+ if(!record)return;
  clearEditReceipt();
  model.current=structuredClone(record);model.active=record.profileId;
  promptUndo=null;
  if(choicesFor('style',sel(),libraryProfile()).some(entry=>entry.id===sel().style))pref.style=sel().style;
  pref.branch='';model.locks=[];similar=false;
- const saved=persist();draw('cast');announceCast();location.hash='studio';if(saved)notify(t('已恢复角色设定和编辑文本'));
-};
-$('moreSettings').onclick=event=>{
- // Exploration lives in the prefs; the probabilities and the threshold in the library.
- const keys={exploration:'探索度',accessoryProbability:'头饰出现概率',nonhumanProbability:'非人特征出现概率',propProbability:'道具出现概率',similarityThreshold:'历史相似度阈值'};
- const settings={...libraryProfile().settings,exploration:pref.exploration};
- showDialog(t('高级设置'),'<form id="settingsForm" method="post">'+Object.entries(keys).map(([k,name])=>'<label class="settinglabel">'+esc(t('{label}（%）',{label:t(name)}))+'<input type="number" min="0" max="100" required step="any" value="'+Math.round(settings[k]*1e4)/100+'" id="'+k+'"></label>').join('')+'<p class="note">'+esc(t(seedReplayHint))+'</p><button type="submit" id="saveSettings" class="copy">'+esc(t('保存设置'))+'</button></form>',event.currentTarget);
- const form=$('settingsForm'),edited=new Set();
- form.oninput=event=>edited.add(event.target.id);
- const changed=k=>edited.has(k)&&$(k).valueAsNumber/100!==settings[k];
- form.onsubmit=event=>{
-  event.preventDefault();
-  if(!Object.keys(keys).some(changed)){if(storageFailed)persist();closeDialog();return}
-  attempt(()=>{
-   const edits=Object.keys(keys).filter(changed),next=structuredClone(libraryProfile());
-   for(const k of edits)if(k!=='exploration')next.settings[k]=$(k).valueAsNumber/100;
-   validate(next);
-   if(edits.includes('exploration'))pref.exploration=$('exploration').valueAsNumber/100;
-   const saved=edits.some(k=>k!=='exploration')?saveLibrary(next):persist();
-   closeDialog();if(saved)notify(t('生成设置已保存'));
-  });
- };
+ const saved=persist();draw('cast');announceCast();
+ restoreMessage=saved?t('已恢复角色设定和编辑文本'):'';
+ location.hash='studio';
 };
 const dialog=$('dialog');
 $('close').onclick=closeDialog;
@@ -1000,6 +958,18 @@ if(!('closedBy' in HTMLDialogElement.prototype)){
  dialog.onpointercancel=e=>{if(e.pointerId===outsidePointer)outsidePointer=undefined};
 }
 if(!cur())make('new');else draw();
+const libraryPage=mountLibraryPage({
+ index:$('libraryIndex'),materials:$('libraryMaterials'),rules:$('libraryRules'),
+ getProfile:libraryProfile,getManual:()=>model.manualMaterials,getSelection:sel,getExploration:()=>pref.exploration,
+ saveProfile:saveLibrary,
+ saveManual(manual,removedEntries=[]){
+  const archived=model.archivedManualMaterials??=Object.create(null);
+  for(const {entry} of removedEntries)archived[entry.id]=entry;
+  model.manualMaterials=manual;
+  return persist();
+ },
+ saveExploration(value){pref.exploration=value;return persist()},
+});
 const cloudHistory=createCloudHistory();
 const imageViews=initializeImages(()=>({prompt:$('output').value,seed:cur().seed,language:pref.lang,castId:cur().id}),cloudHistory,{
  onResult(record,{castId}){
@@ -1008,9 +978,21 @@ const imageViews=initializeImages(()=>({prompt:$('output').value,seed:cur().seed
   if(replaced&&rateUndo?.target==='image'){rateUndo=null;$('noteForm').hidden=true}
   renderRating();
  },
+ imageRating:record=>findImageRating(model.history,record),
 });
 const historyTabs=[$('promptHistoryTab'),$('imageHistoryTab')];
+const filterButtons=[...$('ratingFilter').querySelectorAll('[data-history-rating]')];
 let historyIndex=0;
+function historyFilter(){
+ return {rating:filterButtons.find(button=>button.getAttribute('aria-pressed')==='true').dataset.historyRating,query:$('historySearch').value};
+}
+function refreshHistory(){
+ if($('history').hidden)return;
+ if(historyIndex===0)records();
+ else void imageViews.showHistory(historyFilter());
+}
+watchIndicator($('historyTabs'));
+watchIndicator($('ratingFilter'));
 function showHistoryTab(index, focus=false) {
  historyIndex=index;
  historyTabs.forEach((tab,i)=>{
@@ -1021,10 +1003,8 @@ function showHistoryTab(index, focus=false) {
   $(tab.getAttribute('aria-controls')).hidden=!active;
  });
  if(focus)historyTabs[index].focus();
- if(index===0) {
-  imageViews.hideHistory();
-  records();
- } else void imageViews.showHistory();
+ if(index===0)imageViews.hideHistory();
+ refreshHistory();
 }
 historyTabs.forEach((tab,index)=>{
  tab.onclick=()=>showHistoryTab(index);
@@ -1036,9 +1016,21 @@ historyTabs.forEach((tab,index)=>{
   showHistoryTab(target,true);
  };
 });
+for(const button of filterButtons)button.onclick=()=>{
+ for(const option of filterButtons)option.setAttribute('aria-pressed',String(option===button));
+ refreshHistory();
+};
+$('historySearch').addEventListener('input',refreshHistory);
+
+const backupDialog=$('historyBackup');
+const backupDrawer=setupDrawer(backupDialog);
+$('openHistoryBackup').onclick=event=>backupDrawer.open(event.currentTarget);
+backupDialog.addEventListener('close',()=>{
+ if(location.hash==='#historyBackup')history.replaceState(history.state,'','#history');
+});
 
 function persistPromptPatch(patch) {
- try{localStorage.setItem(storage,JSON.stringify({...model,...patch}));storageFailed=false;}
+ try{localStorage.setItem(storage,JSON.stringify({...model,...patch}));}
  catch(error){throw new Error(t('当前浏览器没有足够空间写入提示词历史。'),{cause:error});}
  Object.assign(model,patch);
 }
@@ -1055,7 +1047,7 @@ initializeHistoryBackup({
   if(before>limit)persistPromptPatch(trimPromptHistory(model,limit));
   return before-model.history.length;
  },
- refreshHistory(){if(location.hash==='#history')showHistoryTab(historyIndex);},
+ refreshHistory,
 });
 
 const visibilityKey='moonlight-image-studio-hidden';
@@ -1073,4 +1065,24 @@ $('toggleImageStudio').onclick=()=>{
  if(visible)$('imageStudio').scrollIntoView({behavior:reduced()?'auto':'smooth',block:'nearest'});
  if(!visible&&location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
 };
-setupPageNavigation(page);
+setupPageNavigation(page,document,window,(anchor,{focus})=>{
+ if(anchor!=='historyBackup')backupDrawer.close();
+ if(anchor==='historyBackup'){
+  window.scrollTo({top:0,left:0,behavior:'instant'});
+  backupDrawer.open($('openHistoryBackup'));
+  return true;
+ }
+ if(anchor==='libraryRules'){
+  libraryPage.show('rules');
+  const rules=$('libraryRules');
+  rules.scrollIntoView({block:'start',behavior:'instant'});
+  if(focus)rules.querySelector('h2')?.focus({preventScroll:true});
+  return true;
+ }
+ return false;
+});
+bootCurtain.milestone('app');
+const initialEyepiece=document.querySelector('#studio .aperture').getBoundingClientRect();
+if($('studio').hidden||!initialEyepiece.width||initialEyepiece.bottom<=0||initialEyepiece.top>=innerHeight){
+ requestAnimationFrame(()=>requestAnimationFrame(()=>bootCurtain.milestone('moon')));
+}

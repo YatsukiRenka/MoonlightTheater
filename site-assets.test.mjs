@@ -84,6 +84,12 @@ test('the legal pages carry no inline styles, which their CSP forbids', () => {
   }
 });
 
+test('only the app page permits the exact Google Identity Services script URL', () => {
+  const scriptSources = page => read(page).match(/\bscript-src ([^;\"]+)/)?.[1].trim().split(/\s+/);
+  assert.deepEqual(scriptSources('index.html'), ["'self'", 'https://accounts.google.com/gsi/client']);
+  for (const page of ['privacy.html', 'terms.html']) assert.deepEqual(scriptSources(page), ["'self'"]);
+});
+
 test('every page establishes the required precedence before applying layered styles', () => {
   const precedence = ['tokens', 'base', 'legacy', 'components', 'pages'];
   for (const page of pages) {
@@ -165,7 +171,7 @@ test('the build preloads each page module graph exactly once', async () => {
 
   for (const page of ['privacy.html', 'terms.html']) {
     const {modules} = await addModulePreloads(page, read(page), path => read(path));
-    assert.deepEqual(new Set(modules), new Set(['prefs.mjs', 'masthead.mjs', 'i18n.mjs', 'i18n-dict.mjs']), page);
+    assert.deepEqual(new Set(modules), new Set(['prefs.mjs', 'masthead.mjs', 'moving-indicator.mjs', 'i18n.mjs', 'i18n-dict.mjs']), page);
     assert.ok(!modules.includes('app.mjs'), `${page} must not preload the Studio app`);
   }
 });

@@ -2,7 +2,6 @@ import {requestGoogleToken, validGoogleClientId} from './google-oauth.mjs';
 import {archiveIsEncrypted} from './history-archive.mjs';
 import {t} from './i18n.mjs';
 
-export {loadGoogleOAuth as preloadDriveAuthorization} from './google-oauth.mjs';
 export const maxDriveBackupBytes = 544 * 1024 * 1024;
 export const driveImageHeader = 'MLCIMG01';
 

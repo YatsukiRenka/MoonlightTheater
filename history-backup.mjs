@@ -1,10 +1,10 @@
 import {archiveIsEncrypted, createHistoryArchive, decryptHistoryArchive, encryptHistoryArchive, readHistoryArchive} from './history-archive.mjs';
-import {authorizeDrive, downloadDriveBackup, listDriveBackups, preloadDriveAuthorization, uploadDriveBackup} from './drive-history.mjs';
+import {authorizeDrive, downloadDriveBackup, listDriveBackups, uploadDriveBackup} from './drive-history.mjs';
 import {formatImageCapacity, historyLimitRanges, minimumImageCapacity, parseImageCapacityInput, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
 import {mergeImageHistory, pruneImageHistory, readImageHistory} from './image-history.mjs';
 import {validatePromptBackup} from './prompt-history.mjs';
 import {isSafeHistoryImage} from './image-file.mjs';
-import {validGoogleClientId} from './google-oauth.mjs';
+import {loadGoogleOAuth, validGoogleClientId} from './google-oauth.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {setLiveRegionText} from './live-region.mjs';
 import {t} from './i18n.mjs';
@@ -50,7 +50,8 @@ async function saveBackup(blob, filename, destination) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptLimit, refreshHistory, cloud}) {
+export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptLimit, refreshHistory, cloud,
+  loadOAuth = loadGoogleOAuth}) {
   const byId = id => document.getElementById(id);
   const exportButton = byId('exportHistory');
   const importButton = byId('importHistory');
@@ -62,10 +63,12 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const imageUnitInput = limitsForm.elements.namedItem('imageUnit');
   const limitsSubmit = limitsForm.querySelector('button[type="submit"]');
   const connect = byId('connectDrive');
+  const connectLabel = connect.querySelector('[data-drive-login-label]');
+  const connectSpinner = connect.querySelector('.drive-login-spinner');
   const disconnect = byId('disconnectDrive');
   const loginHelp = byId('driveLoginHelp');
+  const loginStatus = byId('driveLoginStatus');
   const advanced = byId('driveAdvanced');
-  const driveCard = byId('driveHistoryCard');
   const useCustomClient = byId('driveUseCustomClient');
   const customFields = byId('driveCustomClientFields');
   const clientId = byId('driveClientId');
@@ -126,31 +129,29 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     return validGoogleClientId(value) ? value : '';
   }
 
-  function preloadLogin() {
-    if (!selectedClientId() || googleLogin === 'loading' || googleLogin === 'ready') return;
-    googleLogin = 'loading';
-    render();
-    void preloadDriveAuthorization().then(() => { googleLogin = 'ready'; })
-      .catch(() => { googleLogin = 'failed'; }).finally(render);
-  }
-
   function render() {
     importDialog.closedBy = busy ? 'none' : 'closerequest';
     const connected = Boolean(auth && auth.expires > Date.now());
     byId('driveHistoryState').textContent = connected ? t('已连接') : t('未连接');
     byId('driveHistoryState').classList.toggle('resource-ready', connected);
     const canConnect = Boolean(selectedClientId());
-    connect.disabled = busy || !canConnect || googleLogin === 'idle' || googleLogin === 'loading';
-    connect.textContent = connected ? t('切换 Google 账号') : googleLogin === 'failed' ? t('重试加载 Google 登录') : t('使用 Google 登录');
+    connect.disabled = busy || !canConnect || googleLogin === 'loading';
+    const connectText = googleLogin === 'loading' ? t('正在加载 Google 登录…')
+      : connected ? t('切换 Google 账号') : googleLogin === 'failed' ? t('重试加载 Google 登录') : t('使用 Google 登录');
+    if (connectLabel) connectLabel.textContent = connectText;
+    else connect.textContent = connectText;
+    if (connectSpinner) connectSpinner.hidden = googleLogin !== 'loading';
+    if (googleLogin === 'loading') connect.setAttribute('aria-busy', 'true');
+    else connect.removeAttribute('aria-busy');
     loginHelp.textContent = !hostedClientId && !canConnect ? t('此站点尚未配置 Google 登录。可在高级设置使用自己的 OAuth 客户端。')
       : !canConnect ? t('请填写有效的 Web 应用 Client ID，或切回使用站点的 Google 登录。')
-      : googleLogin === 'loading' ? t('正在加载 Google 登录…') : useCustomClient.checked ? t('当前使用你自己的 Google OAuth 客户端。') : '';
+      : googleLogin === 'loading' || connected ? '' : useCustomClient.checked ? t('当前使用你自己的 Google OAuth 客户端。') : '';
     loginHelp.hidden = !loginHelp.textContent;
     disconnect.disabled = busy;
     disconnect.hidden = !connected;
-    useCustomClient.disabled = busy || !hostedClientId;
+    useCustomClient.disabled = busy || googleLogin === 'loading' || !hostedClientId;
     customFields.hidden = !useCustomClient.checked;
-    clientId.disabled = busy;
+    clientId.disabled = busy || googleLogin === 'loading';
     driveActions.disabled = busy || !connected;
     restore.disabled = !backupList.value;
     cloudEnabled.disabled = busy;
@@ -192,7 +193,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       const message = await action();
       status(element, message || '', false, true);
     } catch (error) {
-      if (element === driveStatus && (error.status === 401 || (auth && auth.expires <= Date.now()))) disconnectDrive();
+      if ((element === driveStatus || element === loginStatus)
+        && (error.status === 401 || (auth && auth.expires <= Date.now()))) disconnectDrive();
       status(element, error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
     } finally {
       busy = false;
@@ -348,18 +350,13 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     disconnectDrive();
     try { localStorage.setItem(driveModeKey, useCustomClient.checked ? 'custom' : 'hosted'); } catch {}
     if (useCustomClient.checked && !selectedClientId()) clientId.focus();
-    preloadLogin();
   };
   clientId.oninput = () => {
     disconnectDrive();
-    preloadLogin();
   };
   backupList.onchange = render;
-  connect.onclick = () => {
-    if (googleLogin === 'failed') { preloadLogin(); return; }
-    const id = selectedClientId();
-    if (!id || googleLogin !== 'ready') return;
-    void run(driveStatus, async () => {
+  function connectDrive(id) {
+    void run(loginStatus, async () => {
       const authorization = await authorizeDrive(id);
       const backups = await listDriveBackups(authorization);
       rememberDrive(authorization);
@@ -370,6 +367,29 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       }
       return t('已连接 Google Drive。');
     });
+  }
+  connect.onclick = () => {
+    const id = selectedClientId();
+    if (!id || busy || googleLogin === 'loading') return;
+    if (globalThis.google?.accounts?.oauth2) {
+      googleLogin = 'ready';
+      connectDrive(id);
+      return;
+    }
+    googleLogin = 'loading';
+    render();
+    status(loginStatus, t('正在加载 Google 登录…'));
+    void loadOAuth().then(() => {
+      googleLogin = 'ready';
+      if (selectedClientId() !== id || !globalThis.navigator?.userActivation?.isActive) {
+        status(loginStatus, t('Google 登录已就绪，请再次点击以继续。'), false, true);
+        return;
+      }
+      connectDrive(id);
+    }).catch(error => {
+      googleLogin = 'failed';
+      status(loginStatus, localizeAppError(error), true);
+    }).finally(render);
   };
   disconnect.onclick = () => {
     disconnectDrive();
@@ -461,16 +481,5 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   renderLimits(true);
   showBackups([]);
   render();
-  driveCard.addEventListener('pointerenter', preloadLogin, {once: true});
-  driveCard.addEventListener('focusin', preloadLogin, {once: true});
-  if (typeof IntersectionObserver === 'function') {
-    const driveObserver = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        driveObserver.disconnect();
-        preloadLogin();
-      }
-    }, {rootMargin: '200px 0px'});
-    driveObserver.observe(driveCard);
-  }
   window.addEventListener('storage', () => renderLimits());
 }

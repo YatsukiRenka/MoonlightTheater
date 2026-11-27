@@ -1,38 +1,7 @@
 // The masthead on every page: sliding indicators under the current page and language, and the
 // sheet menu that carries both in the compact masthead layout.
 import {t} from './i18n.mjs';
-
-const activeItem = ':scope > :is([aria-current="page"], [aria-pressed="true"], [aria-selected="true"], [aria-checked="true"])';
-
-// Lay the indicator under the container's active item; with none shown, it collapses. A new
-// selection travels; the first placement and layout changes (resize, fonts, breakpoints) land in place.
-export function placeIndicator(container, {instant = false} = {}) {
-  const indicator = container?.querySelector(':scope > .indicator');
-  if (!indicator) return;
-  const active = container.querySelector(activeItem);
-  if (!active?.offsetWidth) {
-    indicator.style.width = '0px';
-    return;
-  }
-  const travel = !instant && indicator.classList.contains('is-placed');
-  if (!travel) indicator.classList.remove('is-placed');
-  indicator.style.width = `${active.offsetWidth}px`;
-  indicator.style.translate = `${active.offsetLeft}px 0`;
-  if (travel) return;
-  // Commit the new geometry before the transition returns, so it does not animate.
-  void indicator.offsetWidth;
-  indicator.classList.add('is-placed');
-}
-
-// Keep a container's indicator under its active item as the selection, layout or fonts change.
-export function watchIndicator(container) {
-  if (!container?.querySelector(':scope > .indicator')) return;
-  new MutationObserver(() => placeIndicator(container))
-    .observe(container, {subtree: true, attributeFilter: ['aria-current', 'aria-pressed', 'aria-selected', 'aria-checked']});
-  const resize = new ResizeObserver(() => placeIndicator(container, {instant: true}));
-  resize.observe(container);
-  for (const item of container.children) if (!item.classList.contains('indicator')) resize.observe(item);
-}
+import {watchIndicator} from './moving-indicator.mjs';
 
 const plainClick = event => !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
@@ -44,18 +13,20 @@ export function focusPageHeading(section) {
 }
 
 function pageFragment(hash) {
-  if (hash === '#historyBackup') return {key: 'settings', anchor: 'historyBackup'};
+  if (hash === '#historyBackup') return {key: 'history', anchor: 'historyBackup'};
+  if (hash === '#libraryRules') return {key: 'library', anchor: 'libraryRules'};
   if (hash === '#imageStudio') return {key: 'studio', anchor: 'imageStudio'};
   const key = hash.slice(1);
   return {key: ['library', 'history', 'settings'].includes(key) ? key : 'studio'};
 }
 
-export function setupPageNavigation(render, doc = document, win = window) {
+export function setupPageNavigation(render, doc = document, win = window, onFragment = () => false) {
   const initialHash = win.location.hash;
   let shownPage;
   let navigated = false;
 
   function scrollToFragment(anchor, focus) {
+    if (onFragment(anchor, {focus})) return;
     if (!anchor) {
       win.scrollTo({top: 0, left: 0, behavior: 'instant'});
       return;
@@ -67,7 +38,7 @@ export function setupPageNavigation(render, doc = document, win = window) {
       if (focus) toggle.focus({preventScroll: true});
       return;
     }
-    target.scrollIntoView({block: 'start', behavior: 'instant'});
+    target?.scrollIntoView({block: 'start', behavior: 'instant'});
   }
 
   function show({key, anchor}, focus = false) {
@@ -153,8 +124,5 @@ export function setupMenu(doc = document, win = window) {
 
 if (typeof document !== 'undefined') {
   for (const container of document.querySelectorAll('.masthead .nav, .langs')) watchIndicator(container);
-  document.fonts?.ready.then(() => {
-    for (const container of document.querySelectorAll('.masthead .nav, .langs')) placeIndicator(container, {instant: true});
-  });
   setupMenu();
 }

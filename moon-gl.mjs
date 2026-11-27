@@ -378,7 +378,7 @@ const mixTones = (from, to, amount) => Object.fromEntries(Object.keys(to).map(na
 
 // Mount the moon in an eyepiece element holding a <canvas>. `pointer` is the area whose pointer
 // leans the moon. show({phase, colors, style}, kind) with kind 'instant' | 'lunation' | 'retint'.
-export function mountMoon(aperture, {pointer, onPhase} = {}) {
+export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
   let canvas = aperture.querySelector('canvas');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const fine = matchMedia('(hover: hover) and (pointer: fine)');
@@ -388,6 +388,7 @@ export function mountMoon(aperture, {pointer, onPhase} = {}) {
 
   const view = {phase: Math.PI, tones: tritone(), style: weights.cel};
   let notifiedPhase = null;
+  let notifiedFirstFrame = false;
   let shown = false;
   let move = null;
   const lean = {x: 0, y: 0};
@@ -559,6 +560,10 @@ export function mountMoon(aperture, {pointer, onPhase} = {}) {
       settle();
       paint();
       notifyPhase();
+      if (!notifiedFirstFrame) {
+        notifiedFirstFrame = true;
+        onFirstFrame?.();
+      }
       lastPaintAt = now;
       pendingPaint = false;
     }

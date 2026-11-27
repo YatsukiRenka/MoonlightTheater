@@ -1,10 +1,12 @@
 @layer pages {
-  .cast-table .val[data-edit],
-  .cast-table .val[data-edit] .val-text {
-    text-decoration-line: underline;
-    text-decoration-color: var(--line-2);
-    text-decoration-thickness: 1px;
-    text-underline-offset: .25em;
+  @media (hover: none) {
+    .cast-table .val[data-edit],
+    .cast-table .val[data-edit] .val-text {
+      text-decoration-line: underline;
+      text-decoration-color: var(--line-2);
+      text-decoration-thickness: 1px;
+      text-underline-offset: .25em;
+    }
   }
 
   .cast-editor {
@@ -19,7 +21,6 @@
     border: 1px solid var(--line-2);
     background: var(--paper-2);
     color: var(--ink);
-    box-shadow: var(--shadow);
     opacity: 0;
     transform: translateY(-.375rem);
     transition: opacity var(--t2) var(--ease), transform var(--t2) var(--ease);
@@ -35,10 +36,17 @@
   .cast-editor__search {
     display: block;
     min-width: 0;
-    min-height: var(--h-touch);
+    min-height: var(--h-m);
     margin: 0;
     appearance: none;
     line-height: 1.4;
+  }
+
+  .cast-editor .cast-editor__search {
+    border: 0;
+    border-radius: 0;
+    border-block-end: 1px solid var(--line-2);
+    background: transparent;
   }
 
   .cast-editor__search:focus-visible,
@@ -92,7 +100,7 @@
   }
 
   .cast-editor__manual-option {
-    min-height: var(--h-touch);
+    min-height: var(--h-l);
     margin-block-start: .25rem;
     border-top: 1px solid var(--line-2);
     border-bottom: 0;
@@ -129,7 +137,7 @@
 
   .cast-editor__back {
     justify-self: start;
-    min-height: var(--h-touch);
+    min-height: var(--h-l);
     padding-inline: .25rem;
     border: 0;
     background: transparent;
@@ -144,8 +152,13 @@
   .cast-editor__manual input {
     width: 100%;
     min-width: 0;
-    min-height: var(--h-touch);
+    min-height: var(--h-m);
     box-sizing: border-box;
+    padding-inline: 0;
+    border: 0;
+    border-radius: 0;
+    border-block-end: 1px solid var(--line-2);
+    background: transparent;
   }
 
   .cast-editor__manual input[aria-invalid="true"] {
@@ -167,7 +180,7 @@
   }
 
   .edit-feedback .link {
-    min-height: var(--h-touch);
+    min-height: var(--h-l);
     padding-inline: .25rem;
     white-space: nowrap;
   }
@@ -220,13 +233,13 @@
 
   .cast-editor__close {
     flex: none;
-    width: var(--h-touch);
-    height: var(--h-touch);
+    width: var(--h-l);
+    height: var(--h-l);
   }
 
   .cast-editor[data-sheet="true"] .cast-editor__search-label { flex: none; }
 
-  .cast-editor[data-sheet="true"] .cast-editor__option { min-height: var(--h-touch); }
+  .cast-editor[data-sheet="true"] .cast-editor__option { min-height: var(--h-l); }
 
   .cast-editor[data-sheet="true"] .cast-editor__manual { padding: .375rem; }
 

@@ -1,0 +1,297 @@
+/* History is a ruled archive. Its records use tables and image plates, not cards. */
+@layer pages {
+  #history { --history-copy-inset: clamp(1rem, 4vw, 3.5rem); }
+
+  .history-frontispiece {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    align-items: center;
+    inline-size: 100%;
+    aspect-ratio: 3 / 1;
+    margin-block: 2.5rem 1.5rem;
+    overflow: hidden;
+    border: 1px solid var(--line-2);
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  .history-frontispiece img {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    max-inline-size: none;
+    object-fit: cover;
+    object-position: 78% center;
+    filter: saturate(.82) brightness(.9);
+  }
+
+  /* Paper mask keeps the left copy space legible while the figure remains visible. */
+  .history-frontispiece::before {
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+    inline-size: 72%;
+    background: var(--paper);
+    mask-image: linear-gradient(90deg, #000 0%, #000 48%, transparent 100%);
+    content: "";
+    pointer-events: none;
+  }
+
+  :where(:root[data-theme="light"]) .history-frontispiece img { filter: saturate(.72) contrast(.94); }
+
+  .history-copy {
+    position: relative;
+    z-index: 1;
+    inline-size: min(58%, 36rem);
+    padding-inline: var(--history-copy-inset);
+  }
+
+  .history-copy h1 {
+    margin: 0;
+    font-family: var(--f-serif);
+    font-size: clamp(2rem, 4vw, var(--fs-5));
+    font-weight: 500;
+    line-height: 1.08;
+    letter-spacing: var(--track-cjk);
+    overflow-wrap: anywhere;
+  }
+
+  .history-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .5rem .75rem;
+    margin-block-end: 1.25rem;
+  }
+
+  .history-tabs {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: clamp(1.25rem, 4vw, 2.5rem);
+    inline-size: max-content;
+    max-inline-size: 100%;
+    margin-block-end: 1.25rem;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .history-tabs button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-block-size: var(--h-m);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-3);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .history-tabs button:is([aria-selected="true"], [aria-pressed="true"]) { color: var(--ink); }
+  .history-tabs .indicator { inset-block-end: -1px; }
+
+  .history-controls {
+    display: grid;
+    grid-template-columns: minmax(12rem, 1fr) auto;
+    align-items: end;
+    gap: 1rem 2rem;
+    margin-block: 1rem 1.25rem;
+  }
+
+  .history-search { max-inline-size: 32rem; }
+  .history-ratings { gap: clamp(.75rem, 2vw, 1.25rem); }
+  .history-ratings button { min-block-size: var(--h-m); }
+  .history-ratings .indicator { inset-block-end: 0; }
+
+  .history-ledger {
+    inline-size: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  .history-ledger thead th:nth-child(1) { width: 15%; }
+  .history-ledger thead th:nth-child(2) { width: 26%; }
+  .history-ledger thead th:nth-child(3) { width: 17%; }
+  .history-ledger thead th:nth-child(4) { width: 20%; }
+  .history-ledger thead th:nth-child(5) { width: 12%; }
+  .history-ledger thead th:nth-child(6) { width: 10%; }
+
+  .history-ledger th {
+    padding: .5rem .625rem;
+    border-block-end: 1px solid var(--line-2);
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    letter-spacing: var(--track-cjk);
+    text-align: start;
+  }
+
+  .history-ledger tbody tr { block-size: var(--h-m); }
+
+  .history-ledger td {
+    padding: .1875rem .625rem;
+    border-block-end: 1px solid var(--line);
+    color: var(--ink-2);
+    font-size: var(--fs-2);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    vertical-align: middle;
+  }
+
+  .history-ledger tbody th {
+    padding: .1875rem .625rem;
+    border-block-end: 1px solid var(--line);
+    color: var(--ink);
+    font-size: var(--fs-1);
+    font-weight: 500;
+    line-height: 1.35;
+    font-family: var(--f-mono);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    vertical-align: middle;
+  }
+
+  .history-ledger td:nth-child(4) {
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .history-ledger td:last-child { text-align: end; }
+  .history-ledger time { font-variant-numeric: tabular-nums; }
+  .history-restore { min-block-size: var(--h-s); white-space: nowrap; }
+
+  .history-file-feedback:empty,
+  .history-result-status:empty { display: none; }
+
+  .image-history-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    align-items: start;
+    gap: 1rem;
+  }
+
+  .image-history-plate {
+    min-inline-size: 0;
+    padding: 1rem;
+    border: 1px solid var(--line-2);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .image-history-plate h2 {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--f-serif);
+    font-size: var(--fs-3);
+    font-weight: 500;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .image-history-plate time,
+  .image-history-rating {
+    display: block;
+    margin-block-start: .25rem;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .image-history-plate .image-deck { margin-block: .75rem; }
+  .image-history-plate details { margin-block-start: .75rem; border-block-start: 1px solid var(--line); }
+  .image-history-plate summary { min-block-size: var(--h-m); padding-block: .625rem; color: var(--ink-2); cursor: pointer; }
+  .image-history-plate pre { margin: 0 0 .75rem; color: var(--ink-2); font: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+  @media (max-width: 56.249em) {
+    #history { --history-copy-inset: .875rem; }
+    .history-frontispiece { margin-block-start: 1.5rem; }
+    .history-copy { inline-size: 62%; }
+    .history-copy h1 { font-size: clamp(1.5rem, 7vw, 2.25rem); }
+    .history-actions { justify-content: flex-start; }
+    .history-controls { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+    .history-search { max-inline-size: none; }
+
+    .history-ledger,
+    .history-ledger tbody { display: block; }
+
+    .history-ledger thead {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .history-ledger tbody tr {
+      display: grid;
+      block-size: auto;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 2fr) minmax(0, 2fr);
+      border-block-end: 1px solid var(--line);
+    }
+
+    .history-ledger td,
+    .history-ledger tbody th {
+      display: block;
+      min-inline-size: 0;
+      width: auto;
+      padding: .5rem .375rem;
+      border: 0;
+      font-size: var(--fs-1);
+    }
+
+    .history-ledger td::before,
+    .history-ledger tbody th::before {
+      display: block;
+      margin-block-end: .125rem;
+      color: var(--ink-3);
+      font-family: var(--f-serif-cjk);
+      font-size: .625rem;
+      letter-spacing: .08em;
+      content: attr(data-label);
+    }
+
+    .history-ledger tbody th { white-space: normal; }
+    .history-ledger td:nth-child(4) { font-size: var(--fs-1); }
+    .history-ledger td:last-child { text-align: start; }
+  }
+
+  @media (max-width: 21.999em) {
+    #history { --history-copy-inset: .5rem; }
+    .history-frontispiece {
+      min-block-size: 6.5rem;
+      aspect-ratio: auto;
+    }
+
+    .history-copy { inline-size: 72%; }
+    .history-copy h1 { font-size: 1.25rem; letter-spacing: .08em; }
+    .history-ratings {
+      inline-size: 100%;
+      max-inline-size: 100%;
+      overflow-x: auto;
+      overscroll-behavior-inline: contain;
+      justify-content: flex-start;
+      padding-block: .25rem;
+    }
+
+    .history-ratings button { flex: 0 0 auto; padding-inline: .25rem; }
+  }
+
+  @media (forced-colors: active) {
+    .history-frontispiece,
+    .image-history-plate { border-color: CanvasText; background: Canvas; color: CanvasText; }
+    .history-frontispiece img { filter: none; mix-blend-mode: normal; }
+    .history-frontispiece::before { background: none; }
+  }
+}

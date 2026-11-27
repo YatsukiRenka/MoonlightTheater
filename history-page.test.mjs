@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {filterImageHistory, filterPromptHistory, findImageRating, imageHistorySearchText, promptHistorySearchText} from './history-page.mjs';
+
+function promptRecord(id, seed, metadata = {}) {
+  return {
+    id,
+    seed,
+    time: 1,
+    profileId: 'initial',
+    selection: {hair: 'Silver braid', outfit: 'Star coat'},
+    prompt: {zh: '银色发辫与星空外套', en: 'silver braid and star coat'},
+    edits: {},
+    ...metadata,
+  };
+}
+
+const records = [
+  promptRecord('cast-a', 'A42', {variant: 2, feedbackByTarget: {
+    design: {rating: '喜欢', target: 'design'},
+    image: {rating: '一般', target: 'image', imageResultId: 'image-a'},
+  }}),
+  promptRecord('cast-b', 'B14', {feedback: {rating: '不喜欢', target: 'design'}}),
+  promptRecord('cast-c', 'C9'),
+];
+
+test('prompt history search matches Nº, selected values, prompt text, and edits case-insensitively', () => {
+  const edited = promptRecord('cast-edit', 'E1', {edits: {en: 'Moonlit cape'}});
+  const searchable = [...records, edited];
+  assert.deepEqual(filterPromptHistory(searchable, {query: 'Nº A42·2'}).map(record => record.id), ['cast-a']);
+  assert.deepEqual(filterPromptHistory(searchable, {query: 'Nº'}), searchable);
+  assert.deepEqual(filterPromptHistory(searchable, {query: 'SILVER BRAID'}), searchable);
+  assert.deepEqual(filterPromptHistory(searchable, {query: '星空外套'}), searchable);
+  assert.deepEqual(filterPromptHistory(searchable, {query: 'moonlit cape'}).map(record => record.id), ['cast-edit']);
+  assert.match(promptHistorySearchText(records[0]), /A42·2/);
+});
+
+test('an empty prompt search does not read searchable record fields', () => {
+  assert.deepEqual(filterPromptHistory(records, {searchText() { throw new Error('unexpected search'); }}), records);
+});
+
+test('prompt rating filters use only selected target and preserve all records for All', () => {
+  assert.deepEqual(filterPromptHistory(records, {target: 'design', rating: '喜欢'}).map(record => record.id), ['cast-a']);
+  assert.deepEqual(filterPromptHistory(records, {target: 'design', rating: '一般'}), []);
+  assert.deepEqual(filterPromptHistory(records, {target: 'image', rating: '一般'}).map(record => record.id), ['cast-a']);
+  assert.deepEqual(filterPromptHistory(records, {target: 'image', rating: '喜欢'}), []);
+  assert.deepEqual(filterPromptHistory(records, {rating: ''}), records);
+});
+
+test('image history search matches seed and generated prompt', () => {
+  const images = [
+    {id: 'image-a', seed: 'A42', prompt: 'Draw a silver braid', model: 'image-model'},
+    {id: 'image-b', seed: 'B14', prompt: 'Draw a moonlit cape', model: 'image-model'},
+  ];
+  assert.deepEqual(filterImageHistory(images, {query: 'A42'}).map(record => record.id), ['image-a']);
+  assert.deepEqual(filterImageHistory(images, {query: 'MOONLIT CAPE'}).map(record => record.id), ['image-b']);
+  assert.match(imageHistorySearchText(images[0]), /image-model/);
+});
+
+test('image rating filter uses feedback supplied for each image batch', () => {
+  const images = [{id: 'image-a'}, {id: 'image-b'}];
+  const matched = filterImageHistory(images, {
+    rating: '不喜欢',
+    ratingForRecord: record => record.id === 'image-a' ? {rating: '不喜欢'} : {rating: '喜欢'},
+  });
+  assert.deepEqual(matched.map(record => record.id), ['image-a']);
+});
+
+test('image rating lookup follows image result ID', () => {
+  const unrelated = promptRecord('cast-old', 'A42', {feedbackByTarget: {
+    image: {rating: '喜欢', target: 'image', imageResultId: 'image-old'},
+  }});
+  const related = promptRecord('cast-new', 'A42', {feedbackByTarget: {
+    image: {rating: '不喜欢', target: 'image', imageResultId: 'image-a'},
+  }});
+  assert.equal(findImageRating([unrelated, related], {id: 'image-a'}), related.feedbackByTarget.image);
+  assert.equal(findImageRating([unrelated, related], {id: 'image-missing'}), null);
+  assert.equal(findImageRating([related], null), null);
+});
+
+test('legacy image ratings match an unambiguous seed and prompt without rewriting history', () => {
+  const old = promptRecord('cast-old', 'A42', {feedback: {rating: '喜欢', target: 'image'}});
+  const duplicate = promptRecord('cast-copy', 'A42', {feedback: {rating: '不喜欢', target: 'image'}});
+  const image = {id: 'image-a', seed: 'A42', language: 'en', prompt: old.prompt.en, time: 2};
+  assert.equal(findImageRating([old], image), old.feedback);
+  assert.equal(findImageRating([old, duplicate], image), null);
+  assert.equal(findImageRating([old], {...image, prompt: 'Another prompt'}), null);
+});

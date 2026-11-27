@@ -1,3 +1,4 @@
+import {setupDrawer} from './drawer.mjs';
 import {apiProviderNames} from './api-resources.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
@@ -16,14 +17,40 @@ export function setModelOptions(select, ids, value, placeholder) {
   if (select.value !== choice) select.value = choice;
 }
 
+export function resourceEditorInitialFocus(row, providerInput, nameInput) {
+  if (row) return nameInput;
+  const trigger = providerInput.nextElementSibling;
+  return trigger?.matches?.('button.fs-trigger') ? trigger : nameInput;
+}
+
+export function syncDrawnSelectDisabled(select) {
+  const trigger = select.nextElementSibling;
+  if (trigger?.matches?.('button.fs-trigger')) trigger.disabled = select.disabled;
+}
+
+export function resolveResourceOpener(list, id, add) {
+  if (!id) return add;
+  const row = Array.from(list.children).find(item => item.dataset.resource === id);
+  return row?.querySelector('[data-edit-resource]') ?? add;
+}
+
+export function resourceListState(rows) {
+  const available = Array.isArray(rows);
+  const empty = available && rows.length === 0;
+  return {available, empty, tableVisible: available && !empty};
+}
+
 export function initializeImageSettings({verify, save, remove, google}) {
   const byId = id => document.getElementById(id);
   const list = byId('apiResourceList');
   const empty = byId('apiResourceEmpty');
   const add = byId('addApiResource');
+  const pageActions = add.parentElement;
+  const table = byId('apiResourceTable');
   const connection = byId('resourceConnection');
   const listFeedback = byId('resourceFeedback');
   const dialog = byId('apiResourceEditor');
+  const drawer = setupDrawer(dialog);
   const close = byId('closeApiResource');
   const form = byId('apiResourceForm');
   const fields = form.querySelector('[data-resource-fields]');
@@ -44,12 +71,13 @@ export function initializeImageSettings({verify, save, remove, google}) {
   const keyFields = form.querySelector('[data-provider-fields="key"]');
   const oauthFields = form.querySelector('[data-provider-fields="oauth"]');
   let rows;
-  let busy = false;
+  let operation;
   let editingId;
   let selectedModel = '';
   let verification;
   let connectionChanged = false;
-  let opener;
+  let saveFeedback = listFeedback;
+  let confirmingDeleteId;
 
   origin.defaultValue = location.origin;
   const providerPlaceholder = new Option(t('选择接口类型'), '');
@@ -64,57 +92,111 @@ export function initializeImageSettings({verify, save, remove, google}) {
   function action(label, handler, accessibleLabel = label) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'secondary';
+    button.className = 'link';
     button.textContent = label;
     button.setAttribute('aria-label', accessibleLabel);
-    button.disabled = busy;
     button.onclick = handler;
     return button;
   }
 
-  function resourceRow(row) {
-    const item = document.createElement('li');
-    item.className = 'panel resource-row';
-    item.dataset.resource = row.id;
-    item.dataset.provider = row.provider;
-    const info = document.createElement('div');
-    info.className = 'resource-row-info';
-    const title = document.createElement('h2');
-    title.textContent = row.name === apiProviderNames[row.provider] ? t(row.name) : row.name;
-    const details = document.createElement('p');
-    details.className = 'resource-row-details';
-    const label = t(apiProviderNames[row.provider] || row.provider);
-    details.textContent = row.model ? t('{provider} · 默认模型 {model}', {provider: label, model: row.model}) : label;
-    info.append(title, details);
-    const status = document.createElement('span');
-    status.className = 'resource-state';
-    const oauth = row.provider === 'gemini-oauth';
-    status.textContent = t(row.ready ? oauth ? (row.connected ? '已授权' : '待授权') : '可用' : '待验证');
-    status.classList.toggle('resource-ready', row.ready && (!oauth || row.connected));
-    const actions = document.createElement('div');
+  function resourceRow() {
+    const item = document.createElement('tr');
+    item.className = 'resource-row';
+    item.setAttribute('role', 'row');
+    const name = document.createElement('th');
+    name.className = 'resource-row-name';
+    name.scope = 'row';
+    name.setAttribute('role', 'rowheader');
+    const provider = document.createElement('td');
+    provider.className = 'resource-row-provider';
+    const models = document.createElement('td');
+    models.className = 'resource-row-models';
+    const status = document.createElement('td');
+    status.className = 'resource-row-status';
+    const actions = document.createElement('td');
     actions.className = 'resource-row-actions';
-    actions.append(action(t('编辑'), event => edit(row, event.currentTarget), t('编辑资源 {name}', {name: row.name})));
-    if (oauth && row.ready) {
-      const text = t(row.connected ? '断开 Google 授权' : '连接 Google');
-      actions.append(action(text, () => run(listFeedback, () => google(row.id)), text + ' · ' + row.name));
-    }
-    actions.append(action(t('移除'), () => {
-      if (!window.confirm(t('移除「{name}」的本地资源配置？', {name: row.name}))) return;
-      void run(listFeedback, async () => {
-        await remove(row.id);
-        return t('已移除「{name}」。', {name: row.name});
-      });
-    }, t('移除资源 {name}', {name: row.name})));
-    item.append(info, status, actions);
+    for (const cell of [provider, models, status, actions]) cell.setAttribute('role', 'cell');
+    const editButton = action('', () => edit(item._resource));
+    editButton.dataset.editResource = '';
+    const googleButton = action('', () => {});
+    const removeButton = action('', () => beginRemove(item._resource));
+    removeButton.dataset.confirmRemove = '';
+    const cancelButton = action('', () => cancelRemove(item._resource.id));
+    cancelButton.hidden = true;
+    actions.append(editButton, googleButton, removeButton, cancelButton);
+    item.append(name, provider, models, status, actions);
     return item;
   }
 
+  function updateResourceRow(item, row) {
+    item._resource = row;
+    item.dataset.resource = row.id;
+    const [name, provider, models, status, actions] = item.children;
+    name.textContent = row.name === apiProviderNames[row.provider] ? t(row.name) : row.name;
+    provider.textContent = t(apiProviderNames[row.provider] || row.provider);
+
+    const modelName = document.createElement('span');
+    modelName.className = 'resource-model-name';
+    modelName.textContent = row.model || t('未配置');
+    const modelCount = document.createElement('span');
+    modelCount.className = 'resource-model-count';
+    modelCount.textContent = row.models?.length
+      ? t('{n} 个模型可用', {n: row.models.length})
+      : t('验证后获取模型');
+    models.replaceChildren(modelName, modelCount);
+
+    const oauth = row.provider === 'gemini-oauth';
+    status.className = 'resource-row-status';
+    status.textContent = t(row.ready ? oauth ? (row.connected ? '已授权' : '待授权') : '可用' : '待验证');
+    status.classList.toggle('resource-ready', row.ready && (!oauth || row.connected));
+
+    const [editButton, googleButton, removeButton, cancelButton] = actions.children;
+    const editLabel = t('编辑');
+    editButton.textContent = editLabel;
+    editButton.setAttribute('aria-label', t('编辑资源 {name}', {name: row.name}));
+    editButton.onclick = () => edit(row);
+    googleButton.hidden = !oauth || !row.ready;
+    googleButton.disabled = !row.ready;
+    googleButton.textContent = t(row.connected ? '断开 Google 授权' : '连接 Google');
+    googleButton.setAttribute('aria-label', googleButton.textContent + ' · ' + row.name);
+    googleButton.onclick = () => {
+      if (operation) return;
+      void run(listFeedback, 'google', async () => {
+        const message = await google(row.id);
+        if (message) feedback(listFeedback, message);
+      });
+    };
+    const confirming = confirmingDeleteId === row.id;
+    removeButton.textContent = t(confirming ? '确认移除' : '移除');
+    removeButton.setAttribute('aria-label', t(confirming ? '确认移除资源 {name}' : '移除资源 {name}', {name: row.name}));
+    removeButton.onclick = () => beginRemove(row);
+    cancelButton.hidden = !confirming;
+    cancelButton.textContent = t('取消');
+    cancelButton.setAttribute('aria-label', t('取消移除资源 {name}', {name: row.name}));
+    cancelButton.onclick = () => cancelRemove(row.id);
+  }
+
   function renderList() {
-    connection.hidden = Array.isArray(rows);
+    const state = resourceListState(rows);
+    connection.hidden = state.available;
     connection.textContent = connection.hidden ? '' : t('浏览器未允许本站使用本地存储。');
-    add.disabled = busy || !Array.isArray(rows);
-    empty.hidden = !rows || rows.length > 0;
-    list.replaceChildren(...(rows || []).map(resourceRow));
+    add.disabled = !state.available;
+    empty.hidden = !state.empty;
+    table.hidden = !state.tableVisible;
+    pageActions.hidden = state.empty;
+    const destination = state.empty ? empty : pageActions;
+    if (add.parentElement !== destination) destination.append(add);
+    const existing = new Map(Array.from(list.children, item => [item.dataset.resource, item]));
+    const next = (rows || []).map(row => {
+      const item = existing.get(row.id) ?? resourceRow();
+      existing.delete(row.id);
+      updateResourceRow(item, row);
+      return item;
+    });
+    for (const item of existing.values()) item.remove();
+    if (next.length !== list.children.length || next.some((item, index) => list.children[index] !== item)) {
+      list.append(...next);
+    }
   }
 
   function renderEditor() {
@@ -123,8 +205,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const custom = provider === 'custom';
     const oauth = provider === 'gemini-oauth';
     const usesKey = custom || provider === 'openai' || provider === 'gemini';
-    fields.disabled = busy || !Array.isArray(rows) || Boolean(editingId && !row);
-    close.disabled = busy;
+    fields.disabled = !Array.isArray(rows) || Boolean(editingId && !row);
     providerInput.disabled = Boolean(editingId);
     customFields.hidden = customFields.disabled = !custom;
     keyFields.hidden = keyFields.disabled = !usesKey;
@@ -140,43 +221,50 @@ export function initializeImageSettings({verify, save, remove, google}) {
     clearKey.closest('label').hidden = clearKey.disabled = !custom || !row?.hasSecret;
     keyInput.disabled = !clearKey.disabled && clearKey.checked;
 
-    const models = verification?.models ?? (!connectionChanged && row?.ready ? row.models : []) ?? [];
-    setModelOptions(model, models, selectedModel, t(models.length ? '请选择模型' : '验证后获取模型'));
-    model.disabled = !models.length;
-    verifyButton.textContent = t(oauth ? '授权并获取模型' : '验证并获取模型');
+    const availableModels = verification?.models ?? (!connectionChanged && row?.ready ? row.models : []) ?? [];
+    setModelOptions(model, availableModels, selectedModel, t(availableModels.length ? '请选择模型' : '验证后获取模型'));
+    model.disabled = !availableModels.length;
+    for (const select of form.querySelectorAll('select')) syncDrawnSelectDisabled(select);
+    if (operation?.kind === 'save' && document.activeElement === saveButton) close.focus();
+    verifyButton.textContent = t(operation?.kind === 'verify' ? '正在验证并获取模型…' : oauth ? '授权并获取模型' : '验证并获取模型');
     verifyButton.disabled = !provider;
-    saveButton.disabled = !model.value;
+    verifyButton.setAttribute('aria-busy', String(operation?.kind === 'verify'));
+    saveButton.textContent = t('保存资源');
+    saveButton.disabled = Boolean(operation) || !model.value;
+    saveButton.setAttribute('aria-busy', String(operation?.kind === 'save'));
     price.hidden = !model.value;
     price.textContent = model.value ? priceLabel(modelPrice(provider, model.value, verification?.prices || row?.prices)) : '';
   }
 
   function render() {
-    dialog.closedBy = busy ? 'none' : 'closerequest';
     renderList();
     if (dialog.open) renderEditor();
   }
 
-  async function run(element, work) {
-    if (busy) return;
-    busy = true;
+  async function run(element, kind, work) {
+    if (operation) return;
+    const current = {kind};
+    operation = current;
     feedback(element, '');
     render();
     try {
-      const message = await work();
-      if (message) feedback(element, message);
+      await work(current);
     } catch (error) {
-      feedback(element, localizeAppError(error), true);
+      if (operation === current) feedback(element, localizeAppError(error), true);
     } finally {
-      busy = false;
-      render();
+      if (operation === current && !dialog.classList.contains('is-closing')) {
+        operation = undefined;
+        render();
+      }
     }
   }
 
-  function edit(row, button) {
+  function edit(row, opener = add, completion = listFeedback) {
+    if (operation) return;
     editingId = row?.id;
-    opener = button;
     verification = undefined;
     connectionChanged = false;
+    saveFeedback = completion;
     selectedModel = row?.model || '';
     form.reset();
     nameInput.value = row?.name || '';
@@ -185,8 +273,9 @@ export function initializeImageSettings({verify, save, remove, google}) {
     byId('apiResourceEditorTitle').textContent = t(row ? '编辑 API 资源' : '添加 API 资源');
     feedback(formFeedback, '');
     renderEditor();
-    dialog.showModal();
-    (row ? nameInput : providerInput).focus();
+    const focus = resourceEditorInitialFocus(row, providerInput, nameInput);
+    const openerId = row?.id;
+    drawer.open(row ? () => resolveResourceOpener(list, openerId, add) : opener, focus);
   }
 
   function values() {
@@ -204,6 +293,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
   }
 
   form.oninput = event => {
+    if (operation?.kind === 'save') return;
     const {target} = event;
     if (target === providerInput) {
       for (const field of transportFields) form.elements.namedItem(field).value = field === 'format' ? 'openai' : '';
@@ -216,33 +306,73 @@ export function initializeImageSettings({verify, save, remove, google}) {
     renderEditor();
   };
   verifyButton.onclick = () => {
-    if (!form.reportValidity() || busy) return;
+    if (!dialog.open || dialog.classList.contains('is-closing') || !form.reportValidity() || operation) return;
     const input = values();
-    void run(formFeedback, async () => {
+    const provider = providerInput.value;
+    const targetId = editingId;
+    const snapshot = JSON.stringify(input);
+    void run(formFeedback, 'verify', async current => {
+      verification = undefined;
       feedback(formFeedback, t('正在验证并获取模型…'));
-      verification = await verify(providerInput.value, input, editingId);
-      return t('已获取 {n} 个模型。', {n: verification.models.length});
+      const verified = await verify(provider, input, targetId);
+      if (operation !== current || !dialog.open || dialog.classList.contains('is-closing')) return;
+      if (editingId !== targetId || providerInput.value !== provider || JSON.stringify(values()) !== snapshot) {
+        feedback(formFeedback, t('设置已更改，请重新验证'));
+        return;
+      }
+      verification = verified;
+      selectedModel = verified.models.includes(selectedModel) ? selectedModel : '';
+      feedback(formFeedback, t('已获取 {n} 个模型。', {n: verified.models.length}));
     });
   };
   form.onsubmit = event => {
     event.preventDefault();
-    if (saveButton.disabled || fields.disabled || busy) return;
+    if (!dialog.open || dialog.classList.contains('is-closing') || saveButton.disabled || fields.disabled || operation) return;
     const resource = {id: editingId, provider: providerInput.value, name: nameInput.value.trim(), values: values(), verification};
-    void run(formFeedback, async () => {
+    const completion = saveFeedback;
+    void run(formFeedback, 'save', async current => {
       const saved = await save(resource);
-      feedback(listFeedback, t('已保存「{name}」。', {name: saved?.name || resource.name || t(apiProviderNames[resource.provider])}));
-      dialog.close();
+      feedback(completion, t('已保存「{name}」。', {name: saved?.name || resource.name || t(apiProviderNames[resource.provider])}));
+      if (operation === current && dialog.open && editingId === resource.id) drawer.close();
     });
   };
-  add.onclick = event => edit(undefined, event.currentTarget);
-  close.onclick = () => dialog.close();
-  dialog.oncancel = event => { if (busy) event.preventDefault(); };
-  dialog.onclose = () => {
+  add.onclick = () => edit(undefined);
+  close.onclick = () => drawer.close();
+
+  function cancelRemove(id) {
+    if (operation) return;
+    confirmingDeleteId = undefined;
+    renderList();
+    const row = Array.from(list.children).find(item => item.dataset.resource === id);
+    row?.querySelector('[data-confirm-remove]')?.focus();
+  }
+
+  function beginRemove(row) {
+    if (operation) return;
+    if (confirmingDeleteId !== row.id) {
+      confirmingDeleteId = row.id;
+      renderList();
+      const item = Array.from(list.children).find(node => node.dataset.resource === row.id);
+      item?.querySelector('[data-confirm-remove]')?.focus();
+      return;
+    }
+    const rowIndex = rows.findIndex(item => item.id === row.id);
+    const nextId = rows[rowIndex + 1]?.id ?? rows[rowIndex - 1]?.id;
+    confirmingDeleteId = undefined;
+    void run(listFeedback, 'remove', async () => {
+      await remove(row.id);
+      resolveResourceOpener(list, nextId, add)?.focus();
+      feedback(listFeedback, t('已移除「{name}」。', {name: row.name}));
+    });
+  }
+
+  dialog.addEventListener('close', () => {
+    if (operation?.kind === 'verify' || operation?.kind === 'save') operation = undefined;
     keyInput.value = '';
     verification = undefined;
-    if (opener?.isConnected) opener.focus();
-    else add.focus();
-  };
+    editingId = undefined;
+    connectionChanged = false;
+  });
   byId('copyOAuthOrigin').onclick = async () => {
     try {
       await navigator.clipboard.writeText(origin.value);
@@ -255,6 +385,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
   };
 
   return {
+    openAdd(opener, completion) { if (Array.isArray(rows)) edit(undefined, opener, completion); },
     update(value) { rows = value; render(); },
   };
 }

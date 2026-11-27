@@ -113,10 +113,9 @@ function cloudBacked(record) {
     && Array.isArray(cloud.renditions) && cloud.renditions.length > 0;
 }
 
-export function retainImageHistory(existing, incoming, limits, {preserveOriginals, activeUploads, cloudOnly, stageOriginal} = {}) {
-  // Cloud sync may only reclaim space from the cache. Local originals can be the only copy.
-  const protectedRows = existing.filter(entry => (preserveOriginals && !cloudBacked(entry.record))
-    || (entry.stagedOriginal && activeUploads?.has(entry.record.id)));
+export function retainImageHistory(existing, incoming, limits, {activeUploads, cloudOnly, stageOriginal} = {}) {
+  // Keep originals only while their upload lock is held.
+  const protectedRows = existing.filter(entry => entry.stagedOriginal && activeUploads?.has(entry.record.id));
   const kept = new Set(protectedRows);
   const byId = new Map(protectedRows.map(entry => [entry.record.id, entry]));
   // When a backup contains an existing generation, preserve the local version.
@@ -235,7 +234,7 @@ export async function stageCloudImageHistory(record, limits = readHistoryLimits(
   if (!await holdStagedCloudImage(entry.id)) return {saved: false, disabled: false, overLimit: false, removed: 0};
   let saved = false;
   try {
-    const result = await writeImageHistory([entry], limits, {preserveOriginals: true, stageOriginal: true});
+    const result = await writeImageHistory([entry], limits, {stageOriginal: true});
     saved = result.added === 1;
     return {saved, disabled: false, overLimit: result.overLimit, removed: result.removed};
   } finally {
@@ -248,7 +247,7 @@ export function mergeImageHistory(records, limits = readHistoryLimits()) {
 }
 
 export function mergeCloudImageHistory(records, limits = readHistoryLimits()) {
-  return writeImageHistory(records.map(historyRecord), limits, {preserveOriginals: true, cloudOnly: true});
+  return writeImageHistory(records.map(historyRecord), limits, {cloudOnly: true});
 }
 
 export function pruneImageHistory(limits = readHistoryLimits()) {

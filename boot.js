@@ -1,6 +1,21 @@
 // Runs before the first paint so the page never flashes the wrong theme.
 (() => {
   const root = document.documentElement;
+  const isStudio = root.hasAttribute('data-boot-page');
+  if (isStudio) {
+    let mode = 'first';
+    try {
+      if (sessionStorage.getItem('moonlight-boot-skip') === '1') mode = 'skip';
+      else {
+        mode = sessionStorage.getItem('moonlight-boot-seen') === '1' ? 'repeat' : 'first';
+        sessionStorage.setItem('moonlight-boot-seen', '1');
+      }
+    } catch {}
+    root.dataset.bootMode = mode;
+    root.dataset.bootState = {first: 'visible', repeat: 'pending', skip: 'done'}[mode];
+    root.dataset.bootStartedAt = String(performance.now());
+  }
+
   let theme = null;
   try {
     theme = localStorage.getItem('moonlight-theme');

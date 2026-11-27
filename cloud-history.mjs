@@ -16,7 +16,7 @@ export function createCloudHistory() {
   } catch {}
 
   function connected() {
-    if (!store) throw new Error(t('请先在历史设置中连接并解锁 Google Drive。'));
+    if (!store) throw new Error(t('请先在保存与备份中连接并解锁 Google Drive。'));
     return store;
   }
 

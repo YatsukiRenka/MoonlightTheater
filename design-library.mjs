@@ -31,13 +31,24 @@ function stripUnknownMaterialFields(profile) {
     branches: copyEntries(profile.branches, ['id', 'zh', 'en', 'weight', 'preferredTags']),
     palettes: profile.palettes.map(entry => ({
       ...onlyFields(entry, weightedFields),
-      hairColors: copyEntries(entry.hairColors, ['zh', 'en']),
-      eyeColors: copyEntries(entry.eyeColors, ['zh', 'en']),
+      hairColors: stripColorWeights(entry.hairColors),
+      eyeColors: stripColorWeights(entry.eyeColors),
     })),
     styles: copyEntries(profile.styles, ['id', 'zh', 'en']),
     presentations: copyEntries(profile.presentations, ['id', 'zh', 'en']),
     pools,
   };
+}
+
+function stripColorWeights(colors) {
+  const valid = colors.every(color => !Object.hasOwn(color, 'weight') || (Number.isFinite(color.weight) && color.weight >= 0));
+  const hasPositive = colors.some(color => !Object.hasOwn(color, 'weight') || color.weight > 0);
+  const preserveWeights = valid && hasPositive;
+  return colors.map(color => {
+    const safe = onlyFields(color, ['zh', 'en']);
+    if (preserveWeights && Number.isFinite(color.weight) && color.weight >= 0) safe.weight = color.weight;
+    return safe;
+  });
 }
 
 export function importDesignLibrary(current, manual, file, mode) {

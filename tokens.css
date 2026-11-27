@@ -99,11 +99,10 @@
     --f-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
     --f-symbol: "Segoe UI Symbol", "Apple Symbols", serif;
 
-    /* Heights: primary roll, standard, compact; touch layouts use at least 44px. */
+    /* Heights: primary roll, standard, compact. Use standard or primary for touch. */
     --h-l: 3rem;
     --h-m: 2.5rem;
     --h-s: 2rem;
-    --h-touch: 2.75rem;
 
     /* Shapes: pills to act, rules to read and type into, discs for icon buttons. */
     --r-pill: 999px;

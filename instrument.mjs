@@ -343,7 +343,7 @@ function phaseMoonMarkup() {
 
 // Bind the instrument to its markup: `.dial` holds `.dial-art` (the drawing, with `.aperture` and
 // its canvas) and `.reading`. text(key, params) translates; label(key) names an attribute.
-export function mountInstrument(dial, {keys, text, label}) {
+export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {}}) {
   const art = dial.querySelector('.dial-art');
   const aperture = art.querySelector('.aperture');
   const reading = dial.querySelector('.reading');
@@ -361,6 +361,12 @@ export function mountInstrument(dial, {keys, text, label}) {
   const forcedColors = matchMedia('(forced-colors: active)');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let moon = null;
+  let firstFrameReported = false;
+  const reportFirstFrame = () => {
+    if (firstFrameReported) return;
+    firstFrameReported = true;
+    onFirstFrame();
+  };
   const angles = {rete: 0, rule: 0};
   let seed = '';
   let active = null;
@@ -380,7 +386,7 @@ export function mountInstrument(dial, {keys, text, label}) {
     }
   }
 
-  if (!forcedColors.matches) moon = mountMoon(aperture, {pointer: dial, onPhase: renderPhase});
+  if (!forcedColors.matches) moon = mountMoon(aperture, {pointer: dial, onPhase: renderPhase, onFirstFrame: reportFirstFrame});
 
   forcedColors.addEventListener('change', () => {
     if (forcedColors.matches || moon) return;
@@ -457,6 +463,7 @@ export function mountInstrument(dial, {keys, text, label}) {
       turn(rule, angles.rule);
       renderPhase(phase);
       showMoon({phase, colors, style}, 'instant');
+      if (forcedColors.matches) requestAnimationFrame(() => requestAnimationFrame(reportFirstFrame));
       // Commit the first placement before the transitions are allowed to run.
       void dial.offsetWidth;
       dial.classList.add('is-placed');

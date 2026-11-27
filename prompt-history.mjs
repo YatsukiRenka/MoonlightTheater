@@ -117,9 +117,43 @@ function referencedRecords(state) {
   return state.current ? [...state.history, state.current] : state.history;
 }
 
-export function matchesRating(record, filter) {
-  if (filter === 'none') return feedbackTargetsForRating(record).length === 0;
-  return !feedbackRatings.includes(filter) || feedbackTargetsForRating(record, filter).length > 0;
+export function matchesRating(record, filter, target) {
+  if (filter !== 'none' && !feedbackRatings.includes(filter)) return true;
+  const targets = feedbackTargetsForRating(record, filter === 'none' ? '' : filter);
+  const rated = target ? targets.includes(target) : targets.length > 0;
+  return filter === 'none' ? !rated : rated;
+}
+
+function normalizedSearchText(value) {
+  return String(value ?? '').trim().toLocaleLowerCase();
+}
+
+export function promptHistorySearchText(record) {
+  return [
+    record.number,
+    `Nº ${record.seed ?? ''}${record.variant ? `·${record.variant}` : ''}`,
+    record.seed,
+    record.variant,
+    ...Object.values(record.selection ?? {}),
+    ...Object.values(record.parentCast?.selection ?? {}),
+    record.prompt?.zh,
+    record.prompt?.en,
+    record.edits?.zh,
+    record.edits?.en,
+  ].filter(value => value !== undefined && value !== null).join(' ');
+}
+
+export function filterPromptHistory(records, {
+  rating = '',
+  target = 'design',
+  query = '',
+  searchText = promptHistorySearchText,
+} = {}) {
+  const needle = normalizedSearchText(query);
+  return records.filter(record => {
+    if (!matchesRating(record, rating, target)) return false;
+    return !needle || normalizedSearchText(searchText(record)).includes(needle);
+  });
 }
 
 export function feedbackTargetsForRating(record, filter) {

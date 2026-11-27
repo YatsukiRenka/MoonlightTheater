@@ -1,13 +1,15 @@
 // Every file the static site ships. build-site.mjs copies exactly these, and site-assets.test.mjs
 // checks that each page, stylesheet and module only references files on this list.
 export const assets = [
-  'index.html', 'privacy.html', 'terms.html', 'favicon.svg', 'profile.json', 'boot.js',
+  'index.html', 'privacy.html', 'terms.html', 'favicon.svg', 'profile.json', 'boot.js', 'boot-curtain.js', 'boot-controller.mjs', 'boot-state.mjs',
   'tokens.css', 'base.css', 'style.css', 'components.css', 'pages.css', 'studio.css', 'cast-editor.css',
-  'app.mjs', 'app-errors.mjs', 'live-region.mjs', 'image-url.mjs', 'stage.mjs', 'instrument.mjs', 'ephemeris.mjs', 'engine.mjs', 'icons.mjs', 'images.mjs',
+  'library.css', 'history.css', 'settings.css', 'backup.css',
+  'app.mjs', 'app-errors.mjs', 'live-region.mjs', 'image-url.mjs', 'instrument.mjs', 'ephemeris.mjs', 'engine.mjs', 'icons.mjs', 'images.mjs',
   'cast-editor.mjs', 'cast-session.mjs',
   'image-settings.mjs', 'image-client.mjs', 'api-resources.mjs', 'image-history.mjs', 'image-usage.mjs', 'manual-materials.mjs',
   'image-options.mjs', 'image-controls.mjs', 'image-stream.mjs', 'image-deck.mjs', 'design-library.mjs',
   'history-limits.mjs', 'history-archive.mjs', 'history-backup.mjs', 'prompt-history.mjs', 'google-oauth.mjs', 'drive-history.mjs', 'image-file.mjs',
+  'library-page.mjs', 'history-page.mjs', 'drawer.mjs', 'moving-indicator.mjs', 'toasts.mjs',
   'cloud-history.mjs', 'cloud-image-store.mjs', 'image-renditions.mjs', 'vendor/noble-sha256.mjs',
   'prefs.mjs', 'masthead.mjs', 'i18n.mjs', 'i18n-dict.mjs', 'fancy-select.mjs', 'moon-gl.mjs', 'moon-surface.mjs', 'gl-kit.mjs',
   'assets/grain.svg', 'assets/banner.webp',
