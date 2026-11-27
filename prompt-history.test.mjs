@@ -51,6 +51,85 @@ test('prompt export includes only relevant profiles and saved manual entries and
   assert.equal(backup.manualMaterials.hair[0].id, manualId);
 });
 
+test('Japanese prompt, edit, parent, profile and material text round-trip without migrating old records', () => {
+  const profileWithJapanese = structuredClone(profile);
+  profileWithJapanese.branches[0].ja = '甘くてふんわり';
+  profileWithJapanese.palettes[0].hairColors[0].ja = '黒髪';
+  const base = record('ja-parent', 1, {prompt: {zh: '中文', en: 'English', ja: '日本語'}});
+  const japaneseRecord = record('ja-record', 2, {
+    language: 'ja',
+    seed: base.seed,
+    selection: {...base.selection, hair: manualId},
+    prompt: {zh: '中文提示', en: 'English prompt', ja: '月明かりの庭'},
+    edits: {ja: '手動で編集したプロンプト'},
+    variant: 1,
+    parentCast: {
+      id: base.id,
+      seed: base.seed,
+      profileId: 'initial',
+      profileVersion: profileWithJapanese.profileVersion,
+      language: 'ja',
+      selection: {...base.selection},
+      prompt: {zh: '親の中文', en: 'Parent English', ja: '親の日本語'},
+    },
+  });
+  const material = {id: manualId, zh: '手动发型', en: 'Manual hairstyle', ja: '手動の髪型'};
+  const legacyOwner = {
+    id: 'ja-pruned-owner',
+    seed: 'owner-seed',
+    time: 4,
+    language: 'ja',
+    selection: {...base.selection},
+    prompt: {zh: '旧中文', en: 'Old English', ja: '古い日本語'},
+    edits: {ja: '古い手動編集'},
+    legacyImageFeedback: {rating: '喜欢', target: 'image', time: 4, selection: {...base.selection}},
+  };
+  const backup = makePromptBackup(state({
+    profiles: {initial: profileWithJapanese},
+    history: [japaneseRecord],
+    manualMaterials: {hair: [material]},
+    imageRatingOwners: {[legacyOwner.id]: legacyOwner},
+  }));
+  const restored = validatePromptBackup(backup);
+
+  assert.equal(restored.records[0].prompt.ja, japaneseRecord.prompt.ja);
+  assert.equal(restored.records[0].language, 'ja');
+  assert.equal(restored.records[0].edits.ja, japaneseRecord.edits.ja);
+  assert.equal(restored.records[0].parentCast.prompt.ja, '親の日本語');
+  assert.equal(restored.records[0].parentCast.language, 'ja');
+  assert.equal(restored.profiles.get('initial').branches[0].ja, '甘くてふんわり');
+  assert.equal(restored.profiles.get('initial').palettes[0].hairColors[0].ja, '黒髪');
+  assert.equal(restored.manualMaterials.get(manualId).ja, '手動の髪型');
+  assert.equal(restored.imageRatingOwners[legacyOwner.id].prompt.ja, '古い日本語');
+  assert.equal(restored.imageRatingOwners[legacyOwner.id].language, 'ja');
+  assert.equal(restored.imageRatingOwners[legacyOwner.id].edits.ja, '古い手動編集');
+
+  const oldRecord = record('legacy-no-ja', 3);
+  const legacyBackup = validatePromptBackup(makePromptBackup(state({history: [oldRecord]})));
+  assert.deepEqual(legacyBackup.records[0].prompt, oldRecord.prompt);
+  assert.equal(Object.hasOwn(legacyBackup.records[0].prompt, 'ja'), false);
+  assert.equal(Object.hasOwn(legacyBackup.records[0], 'language'), false);
+});
+
+test('manual material merge keeps a conflicting Japanese translation under a remapped ID', () => {
+  const existing = record('local-ja-material', 1, {selection: {...generate(profile, 'local-ja-material').selection, hair: manualId}});
+  const incoming = record('incoming-ja-material', 2, {selection: {...existing.selection}});
+  const local = state({history: [existing], manualMaterials: {
+    hair: [{id: manualId, zh: '发型', en: 'Hair', ja: '髪型 A'}],
+  }});
+  const imported = {
+    records: [incoming],
+    profiles: new Map([['initial', structuredClone(profile)]]),
+    manualMaterials: new Map([[manualId, {id: manualId, zh: '发型', en: 'Hair', ja: '髪型 B', manual: true}]]),
+  };
+
+  const result = mergePromptBackup(local, imported, 10);
+  const importedRecord = result.patch.history.find(entry => entry.id === incoming.id);
+  const remappedId = importedRecord.selection.hair;
+  assert.notEqual(remappedId, manualId);
+  assert.equal(result.patch.archivedManualMaterials[remappedId].ja, '髪型 B');
+});
+
 test('restoring deduplicates recorded prompts and remaps conflicting library and manual IDs', () => {
   const first = record('existing', 10);
   first.selection.hair = manualId;

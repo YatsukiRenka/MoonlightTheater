@@ -154,7 +154,19 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    dialog.drawer { --drawer-time: 120ms; --drawer-x: 0%; --drawer-y: 0%; }
+    dialog.drawer,
+    dialog.drawer::backdrop { --drawer-time: 0ms; --drawer-x: 0%; --drawer-y: 0%; transition: none; }
+
+    dialog.drawer.is-closing,
+    .toast,
+    .toast.is-closing { animation: none; }
+
+    ::view-transition-old(root),
+    ::view-transition-new(root),
+    ::view-transition-group(masthead),
+    ::view-transition-old(masthead),
+    ::view-transition-new(masthead) { animation: none; }
+
   }
 
   @media (pointer: coarse) {
@@ -163,6 +175,10 @@
 
   /* ---------- Legal pages ---------- */
   .legal-page { padding-block: 2.5rem 0; }
+
+  :root[data-legal-language="zh"] .legal-copy:not(#zh, :target),
+  :root[data-legal-language="en"] .legal-copy:not(#en, :target),
+  :root[data-legal-language="ja"] .legal-copy:not(#ja, :target) { display: none; }
 
   .legal-nav {
     display: flex;
@@ -188,9 +204,11 @@
   .legal-nav a:hover,
   .legal-nav a:focus-visible { background-size: 100% 1px; color: var(--ink); }
 
+  .legal-nav a[aria-current="location"] { background-size: 100% 1px; color: var(--ink); }
+
   /* Each language is a hairline-ruled region of the same sheet, not a boxed card. */
   .legal-copy {
-    max-width: none;
+    min-inline-size: 0;
     margin: 0;
     padding: 2.5rem 0 3rem;
     border: 0;
@@ -200,6 +218,7 @@
     color: var(--ink-2);
     font-size: var(--fs-2);
     line-height: var(--lh-prompt);
+    overflow-wrap: anywhere;
   }
 
   .legal-copy::before { content: none; }
@@ -223,7 +242,7 @@
 
   .legal-copy .note { margin: 0 0 1.5rem; }
 
-  @media (min-width: 900px) {
+  @media (min-width: 56.25em) {
     .legal-page:not([hidden]) {
       display: grid;
       grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -266,12 +285,30 @@
     :root.theme-switching::view-transition-new(root) { animation: terminator 900ms var(--ease-mech) both; }
 
     @keyframes terminator {
-      from { clip-path: ellipse(0% 120% at 100% 50%); }
-      to { clip-path: ellipse(180% 160% at 100% 50%); }
+      from { clip-path: ellipse(0% 0% at 100% 50%); }
+      to { clip-path: ellipse(var(--theme-terminator-rx) var(--theme-terminator-ry) at 100% 50%); }
     }
   }
 
+  :root.theme-crossfade-out body,
+  :root.theme-crossfade-in body {
+    transition: opacity calc(var(--t2) / 2) var(--ease);
+  }
+
+  :root.theme-crossfade-out body { opacity: .35; }
+  :root.theme-crossfade-in body { opacity: 1; }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root.theme-crossfade-out body,
+    :root.theme-crossfade-in body { opacity: 1; transition: none; }
+  }
+
   @media (forced-colors: active) {
+    .legal-nav a[aria-current="location"] {
+      text-decoration: underline;
+      text-underline-offset: .25em;
+    }
+
     .legal-copy { border-color: CanvasText; }
   }
 }

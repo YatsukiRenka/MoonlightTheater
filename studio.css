@@ -273,7 +273,7 @@
     transform-origin: center;
   }
 
-  .star.ping .star-ping { animation: star-ping 900ms var(--ease) both; }
+  .star.ping .star-ping { animation: star-ping var(--t3) var(--ease) both; }
 
   @keyframes star-ping {
     from { opacity: .9; scale: 1; }
@@ -746,13 +746,13 @@
 
   .tool[aria-pressed="true"] rect { fill: currentColor; }
 
-  .tool.spin svg { animation: spin 520ms var(--ease); }
+  .tool.spin svg { animation: spin var(--t2) var(--ease); }
 
   @keyframes spin { to { rotate: 360deg; } }
 
   .cast-table tr.enter {
     animation: row-in var(--t3) var(--ease) backwards;
-    animation-delay: calc(var(--i, 0) * 28ms);
+    animation-delay: calc(var(--i, 0) * var(--t1) * .28);
   }
 
   @keyframes row-in { from { opacity: 0; translate: 0 -.25rem; } }
@@ -829,7 +829,7 @@
     opacity: 0;
     stroke-dasharray: 1;
     stroke-dashoffset: 1;
-    transition: opacity var(--t1) var(--ease), stroke-dashoffset var(--t2) var(--ease) 80ms;
+    transition: opacity var(--t1) var(--ease), stroke-dashoffset var(--t2) var(--ease) calc(var(--t1) * .5);
   }
 
   .is-done .copy-icon .copy-sheet { opacity: 0; scale: .6; }
@@ -978,7 +978,7 @@
 
   .rate[aria-pressed="true"] svg { fill: currentColor; }
 
-  .rate.pulse { animation: pulse 420ms var(--ease); }
+  .rate.pulse { animation: pulse var(--t2) var(--ease); }
 
   @keyframes pulse { 40% { scale: 1.06; } }
 
@@ -1027,10 +1027,9 @@
     --boot-diameter: min(56vmin, 26rem);
     --boot-center: 44%;
     --boot-copy-gap: clamp(1rem, 4vh, 1.75rem);
-    --boot-wax-duration: 1100ms;
-    --boot-flight-duration: 900ms;
-    --boot-fade-duration: 400ms;
-    --boot-handoff: 300ms;
+    --boot-wax-duration: var(--t3);
+    --boot-flight-duration: var(--t4);
+    --boot-fade-duration: var(--t2);
     position: fixed;
     z-index: 1000;
     inset: 0;
@@ -1154,7 +1153,7 @@
   :root:lang(en) .boot-copy [data-boot-lang="en"],
   :root:lang(ja) .boot-copy [data-boot-lang="ja"] { display: inline; }
 
-  @media (width < 56.25em) {
+  @media (max-width: 56.249em) {
     .boot-curtain { --boot-diameter: min(68vw, 18rem); }
   }
 
@@ -1169,7 +1168,7 @@
 
     .boot-wax-shadow { animation: boot-wax-shadow var(--boot-wax-duration) var(--ease-mech) both; }
     .boot-wax-light { animation: boot-wax-light var(--boot-wax-duration) var(--ease-mech) both; }
-    .boot-portrait img { animation: boot-portrait-settle 2100ms linear both; }
+    .boot-portrait img { animation: boot-portrait-settle var(--t4) var(--ease) both; }
 
     @keyframes boot-wax-shadow {
       from { transform: scaleX(.9); }
@@ -1197,11 +1196,11 @@
 
   html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] :is(.boot-ground, .boot-copy, .boot-progress),
   html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-aperture::after {
-    animation: boot-fade var(--t3) var(--ease) var(--boot-handoff) both;
+    animation: boot-fade var(--boot-flight-duration) var(--ease) both;
   }
 
   html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-portrait {
-    animation: boot-fade var(--boot-handoff) var(--ease) var(--t3) both;
+    animation: boot-fade var(--boot-flight-duration) var(--ease) both;
   }
 
   @keyframes boot-flight {
@@ -1421,7 +1420,7 @@
   }
 
   /* ---------- 900px and wider: a centred instrument and ephemeris ---------- */
-  @media (min-width: 900px) {
+  @media (min-width: 56.25em) {
     #studio:not([hidden]) {
       --ephemeris-width: min(100%, clamp(36rem, calc(30vw + 12rem), 46rem));
       --instrument-width: max(0px, min(86vh, 60rem, var(--instrument-space), calc(100% - var(--ephemeris-width) - var(--gutter))));
@@ -1475,7 +1474,7 @@
   }
 
   /* Short screens preserve the catalogue title and make room for the prompt. */
-  @media (min-width: 900px) and (max-height: 50rem) {
+  @media (min-width: 56.25em) and (max-height: 50rem) {
     :is(.script-body, #output) { min-height: 5rem; }
 
     .ephem-main { padding-block-start: .75rem; }
@@ -1490,7 +1489,7 @@
   }
 
   /* ---------- Below 900px: the instrument cropped at its horizon ---------- */
-  @media (max-width: 899.98px) {
+  @media (max-width: 56.249em) {
     #studio:not([hidden]) {
       display: flex;
       flex-direction: column;
@@ -1582,18 +1581,17 @@
     .legend .keys { display: none; }
   }
 
-  @media (min-width: 100rem) {
-    .ephemeris {
-      --fs-2: clamp(.9375rem, calc(.75rem + .3125vw), 1.0625rem);
-      --fs-3: clamp(1.125rem, calc(1rem + .5vw), 1.25rem);
-    }
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .cast-table tr.enter,
     .star.ping .star-ping,
     .tool.spin svg,
     .rate.pulse { animation: none; }
+
+    .dial.is-placed .rete,
+    .dial.is-placed .rule { transition: none; }
+
+    html[data-boot-state="lifting"] .boot-curtain,
+    html[data-boot-state="lifting"] .boot-curtain * { animation: none; transition: none; }
   }
 
   @media (forced-colors: active) {

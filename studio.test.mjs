@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {availableSelection, generate, labels, materialChoices, renderPrompt, validate} from './engine.mjs';
+import {availableSelection, generate, labels, materialChoices, promptValue, renderPrompt, validate, withBuiltInJapanese} from './engine.mjs';
 import {importManualMaterials, resolveManualMaterial} from './manual-materials.mjs';
 import {catalogPrice, modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {importDesignLibrary} from './design-library.mjs';
@@ -26,6 +26,64 @@ test('all seventeen design fields support reusable bilingual choices and survive
   }
 });
 
+test('Japanese prompts localize built-in text and all eight golden seed selections', () => {
+  const builtInEntries = [
+    ...Object.values(profile.pools).flat(),
+    ...profile.palettes,
+    ...profile.palettes.flatMap(palette => [...palette.hairColors, ...palette.eyeColors]),
+    ...profile.styles,
+    ...profile.presentations,
+  ];
+  assert(builtInEntries.every(entry => typeof entry.ja === 'string' && entry.ja.trim()));
+
+  const seeds = ['TESTSEED', '0000AAAA', 'MOONLIT1', '7F3A9C21', 'DEADBEEF', 'C0FFEE42', '12345678', 'ABCDEF01'];
+  for (const seed of seeds) {
+    const selection = generate(profile, seed).selection;
+    const prompt = renderPrompt(profile, selection, 'ja');
+    assert.match(prompt, /[ぁ-ヿ一-龯]/);
+    assert.doesNotMatch(prompt, /[A-Za-z]/);
+  }
+});
+
+test('Japanese prompt values fall back per entry for imported and manual materials', () => {
+  const selection = generate(profile, 'ja-fallback').selection;
+  const partial = structuredClone(profile);
+  const builtInHair = partial.pools.hair.find(entry => entry.id === selection.hair);
+  delete builtInHair.ja;
+  assert.equal(promptValue(partial, selection, 'hair', 'ja'), builtInHair.en);
+  assert(renderPrompt(partial, selection, 'ja').includes(builtInHair.en));
+
+  const manual = {hair: [{id: 'custom-hair', zh: '手绘发型', en: 'customly styled hair'}]};
+  const manualSelection = {...selection, hair: 'custom-hair'};
+  assert.equal(promptValue(profile, manualSelection, 'hair', 'ja', manual), 'customly styled hair');
+  const zhFallback = {hair: [{id: 'custom-hair', zh: '手绘发型', en: ''}]};
+  assert.equal(promptValue(profile, manualSelection, 'hair', 'ja', zhFallback), '手绘发型');
+});
+
+test('built-in Japanese text enriches old profiles in memory while preserving custom edits', () => {
+  const oldProfile = structuredClone(profile);
+  const removeJapanese = value => {
+    if (Array.isArray(value)) return value.forEach(removeJapanese);
+    if (!value || typeof value !== 'object') return;
+    if (typeof value.zh === 'string' && typeof value.en === 'string') delete value.ja;
+    Object.values(value).forEach(removeJapanese);
+  };
+  removeJapanese(oldProfile);
+  assert.doesNotThrow(() => validate(oldProfile));
+  oldProfile.pools.hair[0].ja = '明示した日本語';
+  oldProfile.pools.hair[1].en += ' (customized)';
+  oldProfile.pools.hair.push({id: 'custom-hair', zh: '自定义发型', en: 'custom hair'});
+
+  const enriched = withBuiltInJapanese(oldProfile, profile);
+  assert.equal(enriched.pools.hair[0].ja, '明示した日本語');
+  assert.equal(enriched.pools.hair[1].ja, undefined);
+  assert.equal(enriched.pools.hair[2].ja, profile.pools.hair[2].ja);
+  assert.equal(enriched.pools.hair[enriched.pools.hair.length - 1].ja, undefined);
+  assert.equal(oldProfile.pools.hair[2].ja, undefined);
+  assert.equal(enriched.rules, oldProfile.rules);
+  assert.strictEqual(withBuiltInJapanese(profile, profile), profile);
+});
+
 test('local designs deduplicate normalized input and import keeps existing entries', () => {
   const {entry} = resolveManualMaterial([], '银白  波浪', 'Silver wave');
   assert.equal(resolveManualMaterial([entry], ' SILVER　ＷＡＶＥ ').entry, entry);
@@ -38,6 +96,30 @@ test('local designs deduplicate normalized input and import keeps existing entri
   assert.deepEqual(imported.hair, [entry]);
   assert.equal(imported.pose[0].en, 'Turning');
   assert.throws(() => importManualMaterials({}, {hair: [{zh: 'Invalid'}]}), /文字无效/);
+});
+
+test('manual imports preserve optional Japanese text without replacing existing IDs or translations', () => {
+  const imported = {hair: [{zh: '银白长发', en: 'silver hair', ja: '銀色のロングヘア'}]};
+  const added = importManualMaterials({}, imported);
+  assert.equal(added.hair[0].ja, '銀色のロングヘア');
+
+  const local = {id: 'manual-stable-local', zh: '银白长发', en: 'silver hair', manual: true};
+  const merged = importManualMaterials({hair: [local]}, imported);
+  assert.equal(merged.hair[0].id, local.id);
+  assert.equal(merged.hair[0].ja, '銀色のロングヘア');
+  const translatedLocal = {...local, ja: '既存の訳'};
+  const preserved = importManualMaterials({hair: [translatedLocal]}, {
+    hair: [{...imported.hair[0], ja: '別の訳'}],
+  });
+  assert.equal(preserved.hair[0].ja, '既存の訳');
+
+  const invalidTranslation = importManualMaterials({}, {
+    hair: [{zh: '黑发', en: 'black hair', ja: {markup: true}}],
+  });
+  assert.equal(invalidTranslation.hair[0].ja, undefined);
+  const updated = resolveManualMaterial([{...local, ja: '既存の訳'}], local.zh, 'updated English');
+  assert.equal(updated.entry.id, local.id);
+  assert.equal(updated.entry.ja, '既存の訳');
 });
 
 test('Google image estimates honor modality and thinking charges and report missing usage', () => {

@@ -41,6 +41,9 @@ export function initializeImageControls(initialPreferences, save) {
   let canAttach = false;
   const items = [];
   let current = {};
+  let presetStatusMessage = '';
+  let presetStatusError = false;
+  let noticeMessage = '';
 
   function control(field, disabled = false) {
     const label = document.createElement('label');
@@ -58,7 +61,7 @@ export function initializeImageControls(initialPreferences, save) {
     input.oninput = () => {
       if (disabled) return;
       preferences = updateImagePreference(preferences, key, field.key, input.value, caps);
-      if (!save(preferences)) showPresetStatus(t('浏览器存储空间不足，当前修改仅在本页保留'), true);
+      if (!save(preferences)) showPresetStatus(() => t('浏览器存储空间不足，当前修改仅在本页保留'), true);
       refreshValues();
     };
     if (['size', 'output_format', 'mimeType'].includes(field.key)) {
@@ -84,7 +87,7 @@ export function initializeImageControls(initialPreferences, save) {
     const changes = resolved.adjusted.map(({key, label, to}) => {
       const field = fields.find(field => field.key === key);
       const value = field?.values?.find(([value]) => value === String(to))?.[1] ?? to ?? t('不适用');
-      return t('{label} → {value}', {label: label ?? field?.label ?? key, value});
+      return t('{label}：{value}', {label: label ?? field?.label ?? key, value});
     });
     adjustments.textContent = changes.length ? t('已调整：{changes}', {changes: changes.join(t('、'))}) : '';
     adjustments.hidden = !changes.length;
@@ -129,9 +132,11 @@ export function initializeImageControls(initialPreferences, save) {
   }
 
   function showPresetStatus(message = '', error = false) {
-    presetStatus.textContent = message;
+    presetStatusMessage = message;
+    presetStatusError = error;
+    presetStatus.textContent = typeof message === 'function' ? message() : message;
     presetStatus.classList.toggle('image-error', error);
-    presetStatus.hidden = !message;
+    presetStatus.hidden = !presetStatus.textContent;
   }
 
   function updatePresetActions() {
@@ -156,9 +161,9 @@ export function initializeImageControls(initialPreferences, save) {
       preferences = change();
       const saved = save(preferences);
       renderPresets(selected);
-      showPresetStatus(t(saved ? message : '浏览器存储空间不足，当前修改仅在本页保留'), !saved);
+      showPresetStatus(() => t(saved ? message : '浏览器存储空间不足，当前修改仅在本页保留'), !saved);
     } catch (error) {
-      showPresetStatus(presetErrors[error.code] ? t(presetErrors[error.code]) : localizeAppError(error), true);
+      showPresetStatus(() => presetErrors[error.code] ? t(presetErrors[error.code]) : localizeAppError(error), true);
     }
   }
 
@@ -187,13 +192,20 @@ export function initializeImageControls(initialPreferences, save) {
   renderPresets();
 
   function showNotice(message = '') {
-    notice.hidden = !message;
-    notice.textContent = message;
+    noticeMessage = message;
+    notice.textContent = typeof message === 'function' ? message() : message;
+    notice.hidden = !notice.textContent;
+  }
+
+  function updateReferenceLabels() {
+    add.title = t(!canAttach && caps ? '请在设置中配置参考图接口' : '添加参考图片');
+    Array.from(list.querySelectorAll('button')).forEach((remove, index) => {
+      remove.setAttribute('aria-label', t('移除参考图片 {n}', {n: index + 1}));
+    });
   }
 
   function renderReferences() {
     add.disabled = !canAttach || (caps && items.length >= caps.maxReferences);
-    add.title = t(!canAttach && caps ? '请在设置中配置参考图接口' : '添加参考图片');
     list.hidden = !items.length;
     list.replaceChildren(...items.map(({file, url}, index) => {
       const item = document.createElement('li');
@@ -204,7 +216,6 @@ export function initializeImageControls(initialPreferences, save) {
       remove.type = 'button';
       remove.className = 'image-remove-reference';
       remove.innerHTML = icon('x');
-      remove.setAttribute('aria-label', t('移除参考图片 {n}', {n: index + 1}));
       remove.onclick = () => {
         URL.revokeObjectURL(url);
         items.splice(index, 1);
@@ -217,6 +228,7 @@ export function initializeImageControls(initialPreferences, save) {
       item.append(image, remove);
       return item;
     }));
+    updateReferenceLabels();
   }
 
   add.onclick = () => picker.click();
@@ -227,10 +239,10 @@ export function initializeImageControls(initialPreferences, save) {
     try {
       validateReferenceImages([...items.map(item => item.file), ...selected], caps);
       items.push(...selected.map(file => ({file, url: URL.createObjectURL(file)})));
-      showNotice(t('已添加 {n} 张参考图。', {n: items.length}));
+      showNotice(() => t('已添加 {n} 张参考图。', {n: items.length}));
       renderSettings();
       renderReferences();
-    } catch (error) { showNotice(localizeAppError(error)); }
+    } catch (error) { showNotice(() => localizeAppError(error)); }
   };
   layerType.onchange = () => {
     layerFile.value = '';
@@ -239,6 +251,41 @@ export function initializeImageControls(initialPreferences, save) {
   };
 
   return {
+    refreshLanguage() {
+      const active = document.activeElement;
+      const fields = [size, count, advancedFields].flatMap(container =>
+        Array.from(container.querySelectorAll('input, select')));
+      const activeSelect = fields.find(field => field === active || field.nextElementSibling === active);
+      const activeName = activeSelect?.name;
+      const drawnSelect = activeSelect && active !== activeSelect;
+      const drafts = new Map(fields.map(field => [field.name, field.value]));
+      const selectedPreset = preset.value;
+      const presetNameDraft = presetName.value;
+
+      renderSettings();
+      const refreshedFields = [size, count, advancedFields].flatMap(container =>
+        Array.from(container.querySelectorAll('input, select')));
+      for (const field of refreshedFields) {
+        if (!drafts.has(field.name)) continue;
+        const draft = drafts.get(field.name);
+        if (field.tagName !== 'SELECT' || Array.from(field.options).some(option => option.value === draft)) {
+          field.value = draft;
+        }
+      }
+      renderPresets(selectedPreset);
+      presetName.value = presetNameDraft;
+      updatePresetActions();
+      updateReferenceLabels();
+      showPresetStatus(presetStatusMessage, presetStatusError);
+      showNotice(noticeMessage);
+
+      if (activeName) queueMicrotask(() => {
+        const field = [size, count, advancedFields].flatMap(container =>
+          Array.from(container.querySelectorAll('input, select'))).find(candidate => candidate.name === activeName);
+        const target = drawnSelect ? field?.nextElementSibling ?? field : field;
+        target?.focus({preventScroll: true});
+      });
+    },
     update(provider, format, model, supportsReferences) {
       const next = model ? provider + ':' + format + ':' + model : '';
       const nextCanAttach = Boolean(next && supportsReferences);

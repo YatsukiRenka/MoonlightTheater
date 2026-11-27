@@ -15,7 +15,8 @@ import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {money} from './image-usage.mjs';
 import {filterImageHistory, imageHistorySearchText} from './history-page.mjs';
 import {
-  apiProviderNames, readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
+  apiProviderNames, localizedAPIProviderName, localizedAPIResourceName,
+  readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
 } from './api-resources.mjs';
 import {authorizeGoogle, currentGoogleToken, describeImageResources, generateImage} from './image-client.mjs';
 import {safeExternalLink} from './image-url.mjs';
@@ -84,6 +85,21 @@ function renderMetrics(container, metrics) {
   container.hidden = false;
 }
 
+function imageLanguageLabel(language) {
+  return t(language === 'en' ? '英语' : language === 'ja' ? '日语' : '中文');
+}
+
+function imageLanguageCode(language) {
+  return language === 'en' ? 'en' : language === 'ja' ? 'ja' : 'zh-CN';
+}
+
+function refreshDetailsLanguage(container) {
+  const summary = container.querySelector('details summary');
+  if (summary) summary.textContent = t('模型附带文字');
+  const sources = container.querySelector('.image-sources');
+  if (sources?.firstChild?.nodeType === 3) sources.firstChild.nodeValue = t('Google 搜索来源');
+}
+
 export function initializeImages(getPrompt, cloud, {
   notify = () => {}, imageRating = () => null, imageRatings = imageRating, ratingForImage, onRateImage, canRate,
 } = {}) {
@@ -115,12 +131,20 @@ export function initializeImages(getPrompt, cloud, {
   const entries = new Map();
   const jobStates = new Map();
   let historyDecks = [];
+  const historyEntries = new Map();
+  let historyRecords = [];
   let activePreview;
   let historyOpen = false;
   let historyRead = 0;
   let historyCriteria = {rating: '', query: ''};
   let uploadQueue = Promise.resolve();
   let uploadsPending = 0;
+  let statusMessage = '';
+  let statusError = false;
+  let cloudStatusMessage = '';
+  let cloudStatusError = false;
+  let historyStatusMessage = '';
+  let historyStatusError = false;
   const jobQueue = new ImageJobQueue({
     run: runJob,
     concurrencyForResource: (id, requested) => resources.get(id)?.concurrency ?? requested ?? 1,
@@ -159,7 +183,7 @@ export function initializeImages(getPrompt, cloud, {
   function openSetup(opener, {onlyWhenEmpty = false} = {}) {
     if (!availability || (onlyWhenEmpty && availability.size)) return false;
     showStatus('');
-    imageSettings.openAdd(opener, status, {
+    imageSettings.openAdd(opener, (message, error) => showStatus(message, error), {
       provider: availability.get(resourceSelect.value)?.provider ?? 'custom',
       onSaved({id, model: savedModel}) {
         selection.resourceId = id;
@@ -173,21 +197,53 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   function showStatus(message, error = false) {
-    status.textContent = message;
+    statusMessage = message;
+    statusError = error;
+    const text = typeof message === 'function' ? message() : message;
+    status.textContent = text;
+    status.setAttribute('role', error ? 'alert' : 'status');
+    status.setAttribute('aria-live', error ? 'assertive' : 'polite');
     status.classList.toggle('image-error', error);
   }
 
   function showCloudStatus(message, error = false) {
-    cloudStatus.textContent = (uploadsPending ? t('正在同步 {n} 批图片到云图库。', {n: uploadsPending}) : '') + message;
+    cloudStatusMessage = message;
+    cloudStatusError = error;
+    const text = typeof message === 'function' ? message() : message;
+    const syncing = uploadsPending ? t('正在同步 {n} 批图片到云图库。', {n: uploadsPending}) : '';
+    cloudStatus.textContent = syncing && text ? `${syncing} ${text}` : syncing + text;
+    cloudStatus.setAttribute('role', error ? 'alert' : 'status');
+    cloudStatus.setAttribute('aria-live', error ? 'assertive' : 'polite');
     cloudStatus.classList.toggle('image-error', error);
     cloudStatus.hidden = !cloudStatus.textContent;
   }
 
+  function showHistoryStatus(message, error = false, busy = false) {
+    historyStatusMessage = message;
+    historyStatusError = error;
+    historyStatus.textContent = typeof message === 'function' ? message() : message;
+    historyStatus.setAttribute('role', error ? 'alert' : 'status');
+    historyStatus.setAttribute('aria-live', error ? 'assertive' : 'polite');
+    if (busy) history.setAttribute('aria-busy', 'true');
+    else history.removeAttribute('aria-busy');
+  }
+
+  function jobMessage(job) {
+    if (job.status === 'failed') return () => localizeAppError(job.error);
+    if (job.status === 'cancelled' && job.startedAt != null) return () => t('已发送的请求仍可能计费。');
+    if (job.status !== 'completed') return '';
+    return () => {
+      let message = t('已生成 {n} 张图片。', {n: job.result.images.length}).trim();
+      if (job.result.warning) message += ' ' + t('后续请求未完成。').trim() + ' ' + localizeAppError(job.result.warning);
+      return message;
+    };
+  }
+
   function queueCloudUpload(record, staged, upload) {
     uploadsPending++;
-    showCloudStatus(staged?.overLimit ? t('本机历史已超过设置上限，新生成的原图已保留。') : '');
+    showCloudStatus(staged?.overLimit ? () => t('本机历史已超过设置上限，新生成的原图已保留。') : '');
     uploadQueue = uploadQueue.then(async () => {
-      let message = t('图片已保存到云图库。');
+      let messages = [];
       let warning = false;
       let uploaded = false;
       try {
@@ -195,8 +251,11 @@ export function initializeImages(getPrompt, cloud, {
         uploaded = true;
         const replaced = staged?.saved && await replaceImageHistoryWithCloud(record, thin);
         if (!replaced) await mergeCloudImageHistory([thin]);
+        messages.push(() => t('图片已保存到云图库。'));
       } catch (error) {
-        message = uploaded ? message + t('暂时无法更新本机历史。') : t('云图库同步失败。') + localizeAppError(error);
+        messages = uploaded
+          ? [() => `${t('图片已保存到云图库。')} ${t('暂时无法更新本机历史。')}`]
+          : [() => `${t('云图库同步失败。')} ${localizeAppError(error)}`];
         warning = true;
       } finally {
         if (staged?.saved) await releaseStagedCloudImageHistory(record.id);
@@ -206,25 +265,27 @@ export function initializeImages(getPrompt, cloud, {
         const limits = readHistoryLimits();
         const entry = local.find(item => item.id === record.id);
         if (entry) {
-          if (!uploaded && !entry.cloud) message += t('本机已保留原图。');
+          if (!uploaded && !entry.cloud) messages.push(() => t('本机已保留原图。'));
           if (local.length > limits.imageCount || local.reduce((sum, item) => sum + item.size, 0) > imageHistoryByteLimit(limits)) {
-            message += t('本机历史已超过设置上限，可在保存与备份中整理原图或调高上限。');
+            messages.push(() => t('本机历史已超过设置上限，可在保存与备份中整理原图或调高上限。'));
             warning = true;
           }
         } else if (uploaded) {
-          message += t(limits.imageCount ? '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步缩略图。' : '本机生图历史已停用。');
+          messages.push(() => t(limits.imageCount
+            ? '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步缩略图。' : '本机生图历史已停用。'));
           warning = Boolean(limits.imageCount) || warning;
         } else {
-          message += t('本机未保存这一批原图。')
-            + ([...entries.values()].some(entry => entry.record?.id === record.id) ? t('可从当前生图结果下载。') : '');
+          const available = [...entries.values()].some(entry => entry.record?.id === record.id);
+          messages.push(() => t('本机未保存这一批原图。')
+            + (available ? ` ${t('可从当前生图结果下载。')}` : ''));
         }
       } catch {
-        message += t('暂时无法确认本机历史。');
+        messages.push(() => t('暂时无法确认本机历史。'));
         warning = true;
       }
       if (historyOpen) void showHistory();
       uploadsPending--;
-      showCloudStatus(message, warning);
+      showCloudStatus(() => messages.map(message => message()).join(' '), warning);
     });
   }
 
@@ -241,6 +302,13 @@ export function initializeImages(getPrompt, cloud, {
     connect.textContent = t(resource?.connected ? '断开 Google 授权' : '使用 Google 登录');
     resourceSelect.disabled = !availability?.size;
     connect.disabled = authenticating;
+    if (authenticating) {
+      form.setAttribute('aria-busy', 'true');
+      connect.setAttribute('aria-busy', 'true');
+    } else {
+      form.removeAttribute('aria-busy');
+      connect.removeAttribute('aria-busy');
+    }
     model.disabled = !models.length;
     generate.disabled = !ready || !model.value;
     updateModelControls();
@@ -254,6 +322,29 @@ export function initializeImages(getPrompt, cloud, {
     else if (resource.provider === 'custom') connection.textContent = t(resource.format === 'gemini' ? 'Gemini 兼容协议' : 'OpenAI Images 兼容协议');
     else connection.textContent = '';
     connection.hidden = !connection.textContent;
+  }
+
+  function refreshResourceOptions(rows, preferred = selection.resourceId) {
+    const labels = rows.map(({id, name, provider}) => {
+      const resourceName = localizedAPIResourceName({name, provider});
+      const providerName = localizedAPIProviderName(provider);
+      return [id, resourceName === providerName ? providerName
+        : t('{label}：{value}', {label: resourceName, value: providerName})];
+    });
+    const placeholderText = t('请先添加 API 资源');
+    if (resourceSelect.options.length !== labels.length + 1 || resourceSelect.options[0]?.value !== ''
+      || resourceSelect.options[0]?.text !== placeholderText
+      || resourceSelect.options[0]?.disabled !== Boolean(labels.length) || labels.some(([id, label], index) => {
+      const option = resourceSelect.options[index + 1];
+      return option.value !== id || option.text !== label;
+    })) {
+      const placeholder = new Option(placeholderText, '');
+      placeholder.disabled = Boolean(labels.length);
+      resourceSelect.replaceChildren(placeholder, ...labels.map(([id, label]) => new Option(label, id)));
+    }
+    const selected = rows.some(({id}) => id === preferred) ? preferred
+      : (rows.find(row => row.ready) ?? rows[0])?.id ?? '';
+    if (resourceSelect.value !== selected) resourceSelect.value = selected;
   }
 
   function refreshAvailability() {
@@ -276,21 +367,17 @@ export function initializeImages(getPrompt, cloud, {
     }
     availability = available && new Map(available.map(row => [row.id, row]));
     const rows = available ?? [];
-    const labels = rows.map(({id, name, provider}) => [id, name === apiProviderNames[provider] ? t(name) : name + ' · ' + t(apiProviderNames[provider])]);
-    if (resourceSelect.options.length !== labels.length + 1 || labels.some(([id, label], index) => {
-      const option = resourceSelect.options[index + 1];
-      return option.value !== id || option.text !== label;
-    })) {
-      const placeholder = new Option(t('请先添加 API 资源'), '');
-      placeholder.disabled = Boolean(labels.length);
-      resourceSelect.replaceChildren(placeholder, ...labels.map(([id, label]) => new Option(label, id)));
-    }
-    resourceSelect.value = availability?.has(selection.resourceId) ? selection.resourceId
-      : (rows.find(row => row.ready) ?? rows[0])?.id ?? '';
+    refreshResourceOptions(rows);
     imageSettings.update(available);
     studioResource.disabled = !available;
     refreshControls();
     jobQueue.refresh();
+  }
+
+  function updateQueueBusy() {
+    const isBusy = jobQueue.jobs.some(job => job.status === 'queued' || job.status === 'running');
+    if (isBusy) generate.setAttribute('aria-busy', 'true');
+    else generate.removeAttribute('aria-busy');
   }
 
   async function changeGoogle(id) {
@@ -302,10 +389,10 @@ export function initializeImages(getPrompt, cloud, {
     try {
       if (resource.connected) {
         authorizations.delete(id);
-        return t('已断开 Google 授权。');
+        return () => t('已断开 Google 授权。');
       }
       authorizations.set(id, await authorizeGoogle(resources.get(id).config));
-      return t('Google 授权成功。');
+      return () => t('Google 授权成功。');
     } finally {
       authenticating = false;
       refreshAvailability();
@@ -390,7 +477,8 @@ export function initializeImages(getPrompt, cloud, {
     entry.deck?.dispose();
     if (entry.sourceURL) URL.revokeObjectURL(entry.sourceURL);
     entry.container.replaceChildren();
-    entry.deck = entry.stage = entry.preview = entry.sourceImage = entry.sourceURL = entry.record = undefined;
+      entry.deck = entry.stage = entry.preview = entry.sourceImage = entry.sourceURL = entry.record = undefined;
+      entry.metrics = entry.details = undefined;
   }
 
   function removeResultSlot(id) {
@@ -450,6 +538,8 @@ export function initializeImages(getPrompt, cloud, {
     const details = document.createElement('div');
     renderDetails(details, record);
     entry.container.append(metrics, details);
+    entry.metrics = metrics;
+    entry.details = details;
     return record;
   }
 
@@ -472,7 +562,7 @@ export function initializeImages(getPrompt, cloud, {
         t(' 此浏览器无法保存本次生图记录。可在保存与备份检查容量，或下载当前原图。').trim());
     }
     if (upload) queueCloudUpload(original, local, upload);
-    else if (autoSync) showCloudStatus(t('请在保存与备份中解锁 Google Drive。'), true);
+    else if (autoSync) showCloudStatus(() => t('请在保存与备份中解锁 Google Drive。'), true);
     else if (!uploadsPending) showCloudStatus('');
   }
 
@@ -481,6 +571,7 @@ export function initializeImages(getPrompt, cloud, {
       jobStates.delete(id);
       jobsView.remove(id);
       removeResultSlot(id);
+      updateQueueBusy();
       return;
     }
     const previous = jobStates.get(job.id);
@@ -488,16 +579,10 @@ export function initializeImages(getPrompt, cloud, {
     if (job.status === 'running') develop(job);
     const result = job.result;
     const failed = job.status === 'failed';
-    const cancelled = job.status === 'cancelled';
-    let message = '';
-    if (failed) message = localizeAppError(job.error);
-    else if (cancelled && job.startedAt != null) message = t('已发送的请求仍可能计费。');
-    else if (job.status === 'completed') {
-      message = t('已生成 {n} 张图片。', {n: result.images.length}).trim();
-      if (result.warning) message += ' ' + t(' 后续请求未完成。').trim() + ' ' + localizeAppError(result.warning);
-    }
+    const message = jobMessage(job);
     jobsView.update(job, job.status === 'completed' && !result.warning ? '' : message, failed || Boolean(result?.warning));
-    if (job.persistenceError) jobsView.warn(job.id, t('此任务无法在刷新后恢复。'));
+    if (job.persistenceError) jobsView.warn(job.id, () => t('此任务无法在刷新后恢复。'));
+    updateQueueBusy();
     if (previous === job.status) return;
     if (job.status === 'running' && !job.persistenceError) jobsView.warn(job.id, '');
     else if (result?.images?.length) {
@@ -505,8 +590,10 @@ export function initializeImages(getPrompt, cloud, {
       if (job.status !== 'interrupted') void saveJobHistory(job, record);
     } else if (previous === 'running') removeResultSlot(job.id);
     if ((job.status === 'completed' || failed) && !isImagePlateOnScreen(plate)) {
-      notify(t('生图 · Nº {seed} · {message}', {seed: job.snapshot.context.castNo ?? job.snapshot.context.seed, message}),
-        failed ? 'error' : result.warning ? 'warning' : 'success');
+      const seed = job.snapshot.context.castNo ?? job.snapshot.context.seed;
+      notify(() => t('生图 · Nº {seed} · {message}', {
+        seed, message: typeof message === 'function' ? message() : message,
+      }), failed ? 'error' : result.warning ? 'warning' : 'success');
     }
   }
 
@@ -536,6 +623,8 @@ export function initializeImages(getPrompt, cloud, {
   function releaseHistory() {
     historyDecks.forEach(deck => deck.dispose());
     historyDecks = [];
+    historyEntries.clear();
+    historyRecords = [];
     history.replaceChildren();
   }
 
@@ -549,12 +638,12 @@ export function initializeImages(getPrompt, cloud, {
     if (criteria) historyCriteria = {...historyCriteria, ...criteria};
     historyOpen = true;
     const read = ++historyRead;
-    historyStatus.textContent = t('正在读取生图记录…');
+    showHistoryStatus(() => t('正在读取生图记录…'), false, true);
     let records;
     try {
       records = await readImageHistory();
     } catch {
-      if (read === historyRead) historyStatus.textContent = t('无法读取此浏览器的生图记录。');
+      if (read === historyRead) showHistoryStatus(() => t('无法读取此浏览器的生图记录。'), true);
       return;
     }
     if (read !== historyRead) return;
@@ -564,16 +653,17 @@ export function initializeImages(getPrompt, cloud, {
       searchText: record => imageHistorySearchText(record),
       ratingForRecord: imageRatings,
     });
-    historyStatus.textContent = records.length
-      ? filtered.length ? '' : t('没有符合筛选条件的生图记录。')
-      : t('此浏览器还没有生图记录。');
+    historyRecords = filtered;
+    showHistoryStatus(records.length
+      ? filtered.length ? '' : () => t('没有符合筛选条件的生图记录。')
+      : () => t('此浏览器还没有生图记录。'));
     for (const record of filtered) {
       const card = document.createElement('article');
       card.className = 'image-history-plate';
       card.dataset.imageId = record.id;
       const title = document.createElement('h2');
       title.textContent = `Nº ${record.seed} · `
-        + t(apiProviderNames[record.provider] || record.provider) + ' · ' + record.model;
+        + localizedAPIProviderName(record.provider) + ' · ' + record.model;
       const date = document.createElement('time');
       if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
         const created = new Date(record.time);
@@ -586,22 +676,64 @@ export function initializeImages(getPrompt, cloud, {
       rating.textContent = feedback ? t(feedback.rating) : '';
       rating.hidden = !feedback;
       const thumbnails = document.createElement('div');
-      historyDecks.push(mountImageDeck(thumbnails, record, {compact: true, openPreview, cloud, ...ratingOptions}));
+      const deck = mountImageDeck(thumbnails, record, {compact: true, openPreview, cloud, ...ratingOptions});
+      historyDecks.push(deck);
       const metrics = document.createElement('div');
       metrics.className = 'image-metrics';
       metrics.hidden = true;
       renderMetrics(metrics, record.metrics);
       const details = document.createElement('details');
       const summary = document.createElement('summary');
-      summary.textContent = t('查看生成时的提示词 · {language}', {language: record.language === 'en' ? 'EN' : t('中文')});
+      summary.textContent = t('查看生成时的提示词 · {language}', {language: imageLanguageLabel(record.language)});
       const prompt = document.createElement('pre');
+      prompt.lang = imageLanguageCode(record.language);
       prompt.textContent = record.prompt;
       details.append(summary, prompt);
       const additional = document.createElement('div');
       renderDetails(additional, record);
       card.append(title, date, rating, thumbnails, metrics, details, additional);
       history.append(card);
+      historyEntries.set(record.id, {record, title, date, rating, deck, metrics, summary, prompt, additional});
     }
+  }
+
+  function refreshLanguage() {
+    imageSettings.refreshLanguage();
+    refreshResourceOptions(availability ? [...availability.values()] : [], resourceSelect.value);
+    refreshControls();
+    controls.refreshLanguage();
+    jobsView.refreshLanguage(job => job.status === 'completed' && !job.result?.warning ? '' : jobMessage(job));
+    for (const entry of entries.values()) {
+      entry.deck?.refreshLanguage();
+      if (entry.metrics) renderMetrics(entry.metrics, entry.record?.metrics);
+      if (entry.details) refreshDetailsLanguage(entry.details);
+      if (entry.preview) entry.preview.alt = t('生成中的图片预览');
+    }
+    activePreview?.deck.refreshLanguage();
+    for (const {record, title, date, rating, deck, metrics, summary, prompt, additional} of historyEntries.values()) {
+      title.textContent = `Nº ${record.seed} · `
+        + localizedAPIProviderName(record.provider) + ' · ' + record.model;
+      if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
+        const created = new Date(record.time);
+        date.dateTime = created.toISOString();
+        date.textContent = created.toLocaleString(document.documentElement.lang);
+        date.hidden = false;
+      } else {
+        date.removeAttribute('datetime');
+        date.hidden = true;
+      }
+      const feedback = imageRating(record);
+      rating.textContent = feedback ? t(feedback.rating) : '';
+      rating.hidden = !feedback;
+      deck.refreshLanguage();
+      if (metrics) renderMetrics(metrics, record.metrics);
+      summary.textContent = t('查看生成时的提示词 · {language}', {language: imageLanguageLabel(record.language)});
+      prompt.lang = imageLanguageCode(record.language);
+      refreshDetailsLanguage(additional);
+    }
+    showStatus(statusMessage, statusError);
+    showCloudStatus(cloudStatusMessage, cloudStatusError);
+    showHistoryStatus(historyStatusMessage, historyStatusError, history.hasAttribute('aria-busy'));
   }
 
   resourceSelect.onchange = () => {
@@ -616,10 +748,12 @@ export function initializeImages(getPrompt, cloud, {
   preview.onclose = () => { if (!preview.open) closePreviewDeck(); };
 
   connect.onclick = async () => {
+    const id = resourceSelect.value;
     try {
-      showStatus(await changeGoogle(resourceSelect.value));
+      const message = await changeGoogle(id);
+      showStatus(message || '');
     } catch (error) {
-      showStatus(localizeAppError(error), true);
+      showStatus(() => localizeAppError(error), true);
     }
   };
 
@@ -629,7 +763,7 @@ export function initializeImages(getPrompt, cloud, {
     if (generate.disabled) return;
     const context = getPrompt();
     if (!context.prompt.trim()) {
-      showStatus(t('请先填写完整提示词。'), true);
+      showStatus(() => t('请先填写完整提示词。'), true);
       return;
     }
     const selected = resources.get(resourceSelect.value);
@@ -642,17 +776,17 @@ export function initializeImages(getPrompt, cloud, {
         model: model.value, context, ...inputs,
       });
     } catch (error) {
-      showStatus(localizeAppError(error), true);
+      showStatus(() => localizeAppError(error), true);
     }
   };
 
   refreshAvailability();
   void jobQueue.restore().then(() => {
-    if (jobQueue.restoreError) showStatus(t('无法恢复中断的生图任务。'), true);
+    if (jobQueue.restoreError) showStatus(() => t('无法恢复中断的生图任务。'), true);
   });
   window.addEventListener('storage', refreshAvailability);
   window.addEventListener('hashchange', () => {
     if (location.hash === '#settings') refreshAvailability();
   });
-  return {showHistory, hideHistory, openSetup};
+  return {showHistory, hideHistory, openSetup, refreshLanguage};
 }

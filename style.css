@@ -37,14 +37,34 @@
   min-inline-size: min(100%, 10rem);
 }
 
-.image-control-row > #imageCountField {
-  flex: 1 1 5rem;
+.image-control-row > .image-count-actions {
+  display: flex;
+  flex: 0 1 12rem;
+  align-items: flex-end;
+  gap: .5rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.image-count-actions > #imageCountField {
+  flex: 0 1 6rem;
+  inline-size: 6rem;
   min-inline-size: min(100%, 5rem);
+  max-inline-size: 6rem;
+}
+
+.image-count-actions > #imageGenerate {
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .image-control-row .fs-trigger { white-space: nowrap; }
 
-.image-control-row > #imageGenerate { flex: none; }
+@media (max-width: 20rem) {
+  .image-control-row > .image-count-actions { flex-wrap: wrap; }
+}
 
 .image-form .note {
   margin: .5rem 0 0;
@@ -75,12 +95,12 @@
 
 .image-metrics dt {
   color: var(--ink-3);
-  font-size: 0.6875rem;
+  font-size: var(--fs-1);
 }
 
 .image-metrics dd {
   margin: 0.25rem 0 0;
-  font-size: 0.75rem;
+  font-size: var(--fs-1);
   overflow-wrap: anywhere;
 }
 
@@ -258,11 +278,11 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .image-studio.is-on-screen .image-developing.is-waiting::after {
-    animation: plate-exposure 4.2s var(--ease) infinite alternate;
+    animation: plate-exposure var(--t4) var(--ease) infinite alternate;
   }
 
   .image-studio.is-on-screen .image-job-progress:not([aria-valuenow])::after {
-    animation: plate-travel 1.4s var(--ease-mech) infinite alternate;
+    animation: plate-travel var(--t4) var(--ease-mech) infinite alternate;
   }
 
   .image-job.is-complete::before {
@@ -495,7 +515,7 @@
   gap: 0.375rem 0.75rem;
   padding: 0.625rem 0.8125rem;
   color: var(--ink-3);
-  font-size: 0.75rem;
+  font-size: var(--fs-1);
   overflow-wrap: anywhere;
 }
 
@@ -510,7 +530,7 @@
 .image-deck-count {
   font-family: var(--f-latin);
   font-style: italic;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .image-deck a,
@@ -534,7 +554,7 @@
 }
 
 #imageResultDetails {
-  font-size: 0.8125rem;
+  font-size: var(--fs-1);
   color: var(--ink-3);
   margin: 0.75rem 0 0;
   overflow-wrap: anywhere;
@@ -594,6 +614,7 @@ dialog.image-preview:has(.image-deck-nav) {
 
 @media (pointer: coarse) {
   .image-deck-nav { width: var(--h-l); height: var(--h-l); min-height: var(--h-l); }
+  .image-remove-reference { width: var(--h-m); height: var(--h-m); min-height: var(--h-m); }
 }
 
 @media (prefers-reduced-motion: no-preference) {

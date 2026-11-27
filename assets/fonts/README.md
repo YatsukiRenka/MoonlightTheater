@@ -1,6 +1,6 @@
 # Self-hosted fonts
 
-These fonts are subsets of the variable fonts in the Google Fonts repository.
+These fonts are subsets of the variable fonts in the Google Fonts repository. The Noto Serif SC subsets are covered by `OFL-NotoSerifSC.txt`. The upright and italic Cormorant Garamond subsets are covered by `OFL-CormorantGaramond.txt`.
 
 - Noto Serif SC comes from `google/fonts/ofl/notoserifsc/NotoSerifSC[wght].ttf`.
 - Cormorant Garamond comes from `google/fonts/ofl/cormorantgaramond/CormorantGaramond[wght].ttf`.
@@ -14,7 +14,7 @@ All fonts are licensed under the SIL Open Font License 1.1. The accompanying `OF
 
 `cormorant.woff2` and `cormorant-italic.woff2` are subset from their respective upright and italic faces with `wght` limited to 400–600. The Unicode input for both subsets is ASCII U+0020–U+007E plus `º`, `ª`, `·`, `æ`, `Æ`, `œ`, `é`, `è`, `–`, `—`, `‘`, `’`, `“`, `”`, `…`, and `№`.
 
-`noto-serif-sc-text.woff2` is the Noto Serif SC reading face, with `wght` limited to 400–900. It contains the CJK ideographs, CJK punctuation and full-width forms used by the UI, plus all kana (U+3040–30FF), digits and `·`. Rebuild this subset whenever UI strings change. Collect the current characters from `index.html`, `profile.json`, and the non-test `.mjs` files into `chars.txt`, then run:
+`noto-serif-sc-text.woff2` is the Noto Serif SC reading face, with `wght` limited to 400–900. It contains the CJK ideographs, CJK punctuation and full-width forms used by the UI, plus all kana (U+3040–30FF) and digits. Rebuild this subset whenever UI strings change. Collect current characters from `index.html`, `privacy.html`, `terms.html`, `profile.json`, `i18n-dict.mjs`, every non-test `.mjs` file, and every `.css` file into `chars.txt`, then run:
 
 ```sh
 python -m fontTools.varLib.instancer "NotoSerifSC[wght].ttf" wght=400:900 -o limited.ttf

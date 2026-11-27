@@ -53,7 +53,7 @@
   .history-copy h1 {
     margin: 0;
     font-family: var(--f-serif);
-    font-size: clamp(2rem, 4vw, var(--fs-5));
+    font-size: var(--fs-5);
     font-weight: 500;
     line-height: 1.08;
     letter-spacing: var(--track-cjk);
@@ -161,7 +161,7 @@
 
   .history-ledger-designation {
     color: var(--ink-3);
-    font-size: .875em;
+    font-size: var(--fs-1);
     font-style: italic;
     font-weight: 500;
   }
@@ -169,11 +169,11 @@
   .history-ledger td:nth-child(4) {
     color: var(--ink-3);
     font-size: var(--fs-1);
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: lining-nums tabular-nums;
   }
 
   .history-ledger td:last-child { text-align: end; }
-  .history-ledger time { font-variant-numeric: tabular-nums; }
+  .history-ledger time { font-variant-numeric: lining-nums tabular-nums; }
   .history-restore { min-block-size: var(--h-s); white-space: nowrap; }
 
   .history-file-feedback:empty,
@@ -210,7 +210,7 @@
     margin-block-start: .25rem;
     color: var(--ink-3);
     font-size: var(--fs-1);
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: lining-nums tabular-nums;
   }
 
   .image-history-plate .image-deck { margin-block: .75rem; }
@@ -222,7 +222,7 @@
     #history { --history-copy-inset: .875rem; }
     .history-frontispiece { margin-block-start: 1.5rem; }
     .history-copy { inline-size: 62%; }
-    .history-copy h1 { font-size: clamp(1.5rem, 7vw, 2.25rem); }
+    .history-copy h1 { font-size: var(--fs-4); }
     .history-actions { justify-content: flex-start; }
     .history-controls { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
     .history-search { max-inline-size: none; }
@@ -264,9 +264,14 @@
       margin-block-end: .125rem;
       color: var(--ink-3);
       font-family: var(--f-serif-cjk);
-      font-size: .625rem;
-      letter-spacing: .08em;
+      font-size: var(--fs-1);
+      letter-spacing: var(--track-cjk);
       content: attr(data-label);
+    }
+
+    :root:lang(en) .history-ledger :is(td, tbody th)::before {
+      font-variant-caps: all-small-caps;
+      letter-spacing: var(--track-caps);
     }
 
     .history-ledger tbody th { white-space: normal; font-size: var(--fs-2); }
@@ -283,7 +288,7 @@
     }
 
     .history-copy { inline-size: 72%; }
-    .history-copy h1 { font-size: 1.25rem; letter-spacing: .08em; }
+    .history-copy h1 { font-size: var(--fs-3); letter-spacing: 0; }
     .history-ratings {
       inline-size: 100%;
       max-inline-size: 100%;

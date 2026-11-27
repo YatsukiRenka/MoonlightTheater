@@ -16,26 +16,33 @@ const byColor = entry => entry.zh;
 const union = (a, b) => [...new Set([...a, ...b])];
 
 function onlyFields(entry, fields) {
-  return Object.fromEntries(fields.filter(field => Object.hasOwn(entry, field)).map(field => [field, entry[field]]));
+  return Object.fromEntries(fields.filter(field => Object.hasOwn(entry, field)
+    && (field !== 'ja' || typeof entry.ja === 'string')).map(field => [field, entry[field]]));
+}
+
+function fillMissingJapanese(local, incoming) {
+  if (typeof local.ja === 'string' || typeof incoming.ja !== 'string'
+    || local.zh !== incoming.zh || local.en !== incoming.en) return local;
+  return {...local, ja: incoming.ja};
 }
 
 function stripUnknownMaterialFields(profile) {
   const copyEntries = (entries, fields) => entries.map(entry => onlyFields(entry, fields));
-  const weightedFields = ['id', 'zh', 'en', 'weight', 'tags'];
+  const weightedFields = ['id', 'zh', 'en', 'ja', 'weight', 'tags'];
   const poolNames = ['silhouette', 'face', 'hair', 'expression', 'outfit', 'headAccessory', 'nonhuman',
     'legwear', 'footwear', 'prop', 'pose'];
   const pools = {...profile.pools};
   for (const key of poolNames) pools[key] = copyEntries(profile.pools[key], weightedFields);
   return {
     ...profile,
-    branches: copyEntries(profile.branches, ['id', 'zh', 'en', 'weight', 'preferredTags']),
+    branches: copyEntries(profile.branches, ['id', 'zh', 'en', 'ja', 'weight', 'preferredTags']),
     palettes: profile.palettes.map(entry => ({
       ...onlyFields(entry, weightedFields),
       hairColors: stripColorWeights(entry.hairColors),
       eyeColors: stripColorWeights(entry.eyeColors),
     })),
-    styles: copyEntries(profile.styles, ['id', 'zh', 'en']),
-    presentations: copyEntries(profile.presentations, ['id', 'zh', 'en']),
+    styles: copyEntries(profile.styles, ['id', 'zh', 'en', 'ja']),
+    presentations: copyEntries(profile.presentations, ['id', 'zh', 'en', 'ja']),
     pools,
   };
 }
@@ -45,7 +52,7 @@ function stripColorWeights(colors) {
   const hasPositive = colors.some(color => !Object.hasOwn(color, 'weight') || color.weight > 0);
   const preserveWeights = valid && hasPositive;
   return colors.map(color => {
-    const safe = onlyFields(color, ['zh', 'en']);
+    const safe = onlyFields(color, ['zh', 'en', 'ja']);
     if (preserveWeights && Number.isFinite(color.weight) && color.weight >= 0) safe.weight = color.weight;
     return safe;
   });
@@ -70,16 +77,18 @@ export function importDesignLibrary(current, manual, file, mode) {
   }
   const profile = validate({
     ...current,
-    branches: addUnique(current.branches, safeIncoming.branches, byId),
-    styles: addUnique(current.styles, safeIncoming.styles, byId),
-    presentations: addUnique(current.presentations, safeIncoming.presentations, byId),
+    branches: addUnique(current.branches, safeIncoming.branches, byId, fillMissingJapanese),
+    styles: addUnique(current.styles, safeIncoming.styles, byId, fillMissingJapanese),
+    presentations: addUnique(current.presentations, safeIncoming.presentations, byId, fillMissingJapanese),
     palettes: addUnique(current.palettes, safeIncoming.palettes, byId, (local, added) => ({
-      ...local,
-      hairColors: addUnique(local.hairColors, added.hairColors, byColor),
-      eyeColors: addUnique(local.eyeColors, added.eyeColors, byColor),
+      ...fillMissingJapanese(local, added),
+      hairColors: addUnique(local.hairColors, added.hairColors, byColor, fillMissingJapanese),
+      eyeColors: addUnique(local.eyeColors, added.eyeColors, byColor, fillMissingJapanese),
     })),
     pools: Object.fromEntries(Object.keys(current.pools).map(key => [
-      key, Array.isArray(safeIncoming.pools[key]) ? addUnique(current.pools[key], safeIncoming.pools[key], byId) : current.pools[key],
+      key, Array.isArray(safeIncoming.pools[key])
+        ? addUnique(current.pools[key], safeIncoming.pools[key], byId, fillMissingJapanese)
+        : current.pools[key],
     ])),
     rules,
   });

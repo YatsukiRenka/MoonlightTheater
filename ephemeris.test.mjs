@@ -3,11 +3,21 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {generate, optional, pool, renderPrompt, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
-import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, phraseRange, releaseCastLocks,
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, languagePromptDraft, phraseRange, releaseCastLocks,
   seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {dictionary} from './i18n-dict.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
+
+test('a locale change replaces generated text and preserves a hand-edited prompt', () => {
+  const original = 'Original prompt';
+  const japanese = '新しいプロンプト';
+  assert.equal(languagePromptDraft(original, original, undefined, japanese), null);
+  assert.equal(languagePromptDraft('Half-written edit', original, undefined, japanese), 'Half-written edit');
+  assert.equal(languagePromptDraft('', original, undefined, japanese), '');
+  assert.equal(languagePromptDraft('English edit', original, '日本語での編集', japanese), '日本語での編集');
+  assert.equal(languagePromptDraft(japanese, original, undefined, japanese), null);
+});
 
 test('a seed displays exactly as the engine receives it', () => {
   assert.equal(formatSeed('3F2A9C21'), '3F2A9C21');

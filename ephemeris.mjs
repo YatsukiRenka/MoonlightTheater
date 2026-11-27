@@ -27,6 +27,7 @@ function castSnapshot(record) {
     profileVersion: record.profileVersion,
     selection: {...record.selection},
     prompt: {...record.prompt},
+    ...(record.language && {language: record.language}),
   };
 }
 
@@ -68,6 +69,11 @@ export function supersededPromptEdit(previous, nextPrompt, language, pending = n
   const edited = previous?.edits?.[language];
   const undo = typeof edited === 'string' && edited !== previous.prompt[language] ? edited : pending;
   return undo === nextPrompt[language] ? null : undo;
+}
+
+export function languagePromptDraft(previousText, previousGenerated, nextEdit, nextGenerated) {
+  if (typeof nextEdit === 'string' && nextEdit !== nextGenerated) return nextEdit;
+  return previousText !== previousGenerated && previousText !== nextGenerated ? previousText : null;
 }
 
 // The base weight share of the current value: its weight over the pool's total, scaled by the

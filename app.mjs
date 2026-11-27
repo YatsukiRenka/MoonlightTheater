@@ -1,4 +1,4 @@
-import {labels,optional,pool,materialChoices,availableSelection,generate,validate,renderPrompt} from './engine.mjs';
+import {labels,optional,pool,materialChoices,availableSelection,generate,validate,promptValue,renderPrompt,withBuiltInJapanese} from './engine.mjs';
 import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
@@ -16,11 +16,11 @@ import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
 import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
-import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, phraseRange, releaseCastLocks,
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, languagePromptDraft, phraseRange, releaseCastLocks,
  seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {canRollCast,captureCast,createCastSession,restoreCapturedCast,setCastLock,undoShortcut} from './cast-session.mjs';
 import {mountCastEditor} from './cast-editor.mjs';
-import {t, lang, materialText, promptLanguage} from './i18n.mjs';
+import {t, lang, languages, materialText, onLanguageChange, setLanguage} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {setLiveRegionText} from './live-region.mjs';
@@ -34,16 +34,14 @@ const styleNames={clean_cel:'干净日系平涂',soft_pastel:'清透水色粉彩
 const paletteNames={strawberry:'草莓奶白',soda:'奶蓝苏打',lilac:'薰衣草紫',mint:'薄荷奶绿',ink_rose:'墨黑玫瑰',porcelain:'黑白瓷釉',apricot:'奶油杏黄',navy:'海军灰蓝',black_red:'黑白朱红',pearl:'雾紫珍珠',pop_coral:'珊瑚浅蓝',forest:'松石米白'};
 const colors={strawberry:['#fff3e0','#f2a9c6','#9b3557'],soda:['#afd6ea','#fff3de','#283d64'],lilac:['#cbb4de','#fffaee','#684d78'],mint:['#bde2cd','#fff8e9','#ebd993'],ink_rose:['#2e2935','#c77e9b','#fff5de'],porcelain:['#faf5e4','#39363f','#c9af73'],apricot:['#f5e5a7','#f5c2a1','#afcbdf'],navy:['#343e5e','#dedee0','#b58567'],black_red:['#302d34','#f2efeb','#c64a47'],pearl:['#faf4ec','#cfc2df','#dbc89e'],pop_coral:['#f18e7c','#b6d8e7','#404050'],forest:['#7bb9af','#f5e6c9','#60493e']};
 let model;try{model=JSON.parse(localStorage.getItem(storage))}catch{}
-if(!model||model.schemaVersion!==1)model={schemaVersion:1,profiles:{initial:base},active:'initial',prefs:{branch:'',style:base.settings.defaultStyle,exploration:base.settings.exploration,lang:'zh'},history:[],current:null,locks:[]};
+if(!model||model.schemaVersion!==1)model={schemaVersion:1,profiles:{initial:base},active:'initial',prefs:{branch:'',style:base.settings.defaultStyle,exploration:base.settings.exploration},history:[],current:null,locks:[]};
 model.manualMaterials ??= {};
 model.imageRatingOwners ??= {};
 model.library ??= model.active;
 model.active = model.current?.profileId ?? model.library;
 validate(model.profiles[model.library]);
 const pref=model.prefs;
-// The prompt follows the page language.
-pref.lang=promptLanguage;
-let expanded=false,dialogOpener,restoreMessage='',restoreTimer;
+let expanded=false,dialogOpener,dialogRender,dialogError,restoreMessage='',restoreTimer,currentPage='studio';
 const rowKeys=['palette','hair','expression','outfit','pose','silhouette','face','hairColor','eyeColor','headAccessory','nonhuman','legwear','footwear','prop','branch','style','presentation'];
 const leadKeys=rowKeys.slice(0,5);
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
@@ -68,12 +66,22 @@ function manualFor(selection, manual=model.manualMaterials) {
  return selected;
 }
 const notify=mountToasts($('toastStack'),{polite:$('toastPolite'),assertive:$('toastAssertive')});
-const notifyStorageFailure=()=>notify(t('浏览器存储空间不足，当前修改仅在本页保留'),'error');
+const notifyStorageFailure=()=>notify(()=>t('浏览器存储空间不足，当前修改仅在本页保留'),'error');
 function persist(){try{localStorage.setItem(storage,JSON.stringify(model));return true}catch{const dialog=$('dialog');if(dialog.open)dialog.addEventListener('close',notifyStorageFailure,{once:true});else notifyStorageFailure();return false}}
 function saveCurrent(){const i=model.history.findIndex(e=>e.id===cur().id);if(i>=0)model.history[i]=cur();return persist()}
 function profileId(){return 'profile-'+newSeed()}
-const libraryProfile=()=>model.profiles[model.library];
-const characterProfile=()=>model.profiles[cur()?.profileId]??libraryProfile();
+const localizedProfiles=new WeakMap();
+function localizedProfile(profile){
+ if(profile===base)return base;
+ if(!localizedProfiles.has(profile))localizedProfiles.set(profile,withBuiltInJapanese(profile,base));
+ return localizedProfiles.get(profile);
+}
+const libraryProfile=()=>localizedProfile(model.profiles[model.library]);
+const storedProfile=record=>localizedProfile(model.profiles[record?.profileId]??model.profiles[model.library]);
+const characterProfile=()=>storedProfile(cur());
+function generatedPrompt(record,language){
+ return record.prompt[language]??renderPrompt(storedProfile(record),record.selection,language,manualFor(record.selection));
+}
 function storeLibrary(profile){
  model.library=profileId();model.profiles[model.library]=profile;
 }
@@ -93,15 +101,19 @@ function fixed(){
 }
 // kind: 'cast' for a new cast, 'edit' for a changed slot.
 function commit(seed,result,kind='cast',key,{lock=false}={}){
- const previous=cur(),profileId=result.profileId??model.library,profile=model.profiles[profileId];
+ const previous=cur(),profileId=result.profileId??model.library,profile=localizedProfile(model.profiles[profileId]);
  const s=result.selection,manual=manualFor(s);
  const prompt=result.prompt??{zh:renderPrompt(profile,s,'zh',manual),en:renderPrompt(profile,s,'en',manual)};
- promptUndo=supersededPromptEdit(previous,prompt,pref.lang,promptUndo);
+ const localized={...prompt,ja:prompt.ja??renderPrompt(profile,s,'ja',manual)};
+ const pending=languagePrompt&&!languagePrompt.showGenerated?languagePrompt.draft:promptUndo?.language===lang?promptUndo.value:null;
+ const undo=supersededPromptEdit(previous,localized,lang,pending);
+ promptUndo=undo===null?null:{language:lang,value:undo};
+ languagePrompt=null;
  const derived=kind==='edit'?deriveCast(previous,model.history)
   :result.variantCount?{variantCount:result.variantCount}:{};
  model.active=profileId;
  model.current={id:crypto.randomUUID(),time:Date.now(),seed,algorithmVersion:1,profileVersion:profile.profileVersion,
-  profileId,selection:{...s},prompt:{...prompt},edits:{},...derived};
+  profileId,selection:{...s},prompt:localized,edits:{},language:lang,...derived};
  if(lock)setLock(key,true);
  model.history.push(cur());
  Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
@@ -170,10 +182,10 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message=''){
  if(random)announce(t('已重抽{label}：{value}',{label:label(k),value:short(k,sel())}));
  else showEditReceipt(k,true,saved?message:'');
  if(!saved)return;
- const notices=[];
- if(replaced.length)notices.push(t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(label).join(t('、'))}));
- if(unlocked.length)notices.push(t('已解除「{labels}」的锁定。',{labels:unlocked.map(label).join(t('、'))}));
- if(notices.length)notify(notices.join(' '));
+ if(replaced.length||unlocked.length)notify(()=>[
+  replaced.length&&t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(label).join(t('、'))}),
+  unlocked.length&&t('已解除「{labels}」的锁定。',{labels:unlocked.map(label).join(t('、'))}),
+ ].filter(Boolean).join(' '));
 }
 function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s)){return materialChoices(profile,k,s,manual)}
 function labelFor(k,s,profile=characterProfile(),manual){return materialText(choicesFor(k,s,profile,manual).find(e=>e.id===s[k]))||t('无')}
@@ -184,7 +196,7 @@ const swatches=id=>'<span class="swatches">'+(named(colors,id)||[]).map(color=>'
 // ---------- Studio: the instrument and the ephemeris ----------
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 let instrument,shownSelection=null,similar=false,reading=null,rateUndo=null,
- copyTimer,promptUndo=null,castEditor=null,editReceipt=null,editReceiptTimer;
+ copyTimer,promptUndo=null,languagePrompt=null,castEditor=null,editReceipt=null,editReceiptTimer;
 function announce(message){
  setLiveRegionText($('castStatus'),message,{repeat:true});
 }
@@ -194,7 +206,7 @@ function announceCast(){
 }
 function rememberCast(change){
  clearEditReceipt();
- if(cur())castSession.remember(change,{...captureCast(model),similar,promptUndo});
+ if(cur())castSession.remember(change,{...captureCast(model),similar,promptUndo,languagePrompt});
 }
 function clearEditReceipt(){
  clearTimeout(editReceiptTimer);
@@ -231,6 +243,7 @@ function restoreSessionCast(index){
  const previous=cur(),oldText=rowKeys.map(key=>short(key,previous.selection));
  restoreCapturedCast(model,snapshot);
  similar=snapshot.similar;promptUndo=snapshot.promptUndo;
+ languagePrompt=snapshot.languagePrompt?.language===lang?snapshot.languagePrompt:null;
  const changed=rowKeys.filter((key,i)=>!Object.is(previous.selection[key],sel()[key])||oldText[i]!==short(key,sel()));
  saveCurrent();
  draw('restore',changed);
@@ -252,16 +265,21 @@ function replay(element,className){
  element.addEventListener('animationend',end);
 }
 const developments=new Map();
+let developmentTiming;
 function developmentStart(element){
  if(!developments.has(element))return;
  const {opacity,translate,filter}=getComputedStyle(element);
  return {opacity:Math.max(.35,Number(opacity)),translate,filter};
 }
-function develop(element,delay,from,duration=600){
+function develop(element,delay,from){
  const previous=developments.get(element);
  previous?.cancel();
+ if(!developmentTiming){
+  const tokens=getComputedStyle(document.documentElement);
+  developmentTiming={duration:parseFloat(tokens.getPropertyValue('--t3')),easing:tokens.getPropertyValue('--ease').trim()};
+ }
  const animation=element.animate([from??{opacity:.35,translate:'0 .25rem',filter:'blur(1px)'},{opacity:1,translate:'none',filter:'none'}],
-  {duration,delay:from?0:delay,easing:'cubic-bezier(.2,.7,.1,1)',fill:'backwards'});
+  {...developmentTiming,delay:from?0:delay,fill:'backwards'});
  developments.set(element,animation);
  animation.addEventListener('finish',()=>{if(developments.get(element)===animation)developments.delete(element)},{once:true});
 }
@@ -308,7 +326,7 @@ function renderRecentCasts(){
   const phase=phaseLitPath(phaseOf(record.seed));
   trigger.innerHTML='<svg class="phase-glyph" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path d="'+phase+'"/><circle cx="50" cy="50" r="46"/></svg>';
   item.append(trigger);
-  const profile=snapshot?.profiles[record.profileId]??characterProfile();
+  const profile=snapshot?localizedProfile(snapshot.profiles[record.profileId]??model.profiles[model.library]):characterProfile();
   const material=snapshot?Object.fromEntries(Object.entries(snapshot.materials).map(([slot,entries])=>[slot,[...entries.values()]])):undefined;
   const [first,second]=leadKeys.slice(0,2).map(slot=>short(slot,record.selection,profile,material));
   const {description,accessibleName}=describeRecentCast(t,current,number,[first,second]);
@@ -343,7 +361,7 @@ function renderSeed(animate){
    .filter(({span,character})=>span.textContent!==character);
   const starts=animate&&!reduced()?changes.map(({span})=>developmentStart(span)):null;
   for(const {span,character} of changes)span.textContent=character;
-  if(starts)changes.forEach(({span,index},i)=>develop(span,280+38*index,starts[i],520));
+  if(starts)changes.forEach(({span,index},i)=>develop(span,45*index,starts[i]));
  }else box.textContent=text;
  $('seedButton').setAttribute('aria-label',catalogueNumber(record));
 }
@@ -424,7 +442,8 @@ function updateRows(motion='none',changed=[]){
 }
 // The prompt develops with the new cast and keeps the current row's phrase in view.
 function renderScript(motion){
- const output=$('output'),value=cur().edits?.[pref.lang]??cur().prompt[pref.lang];
+ const output=$('output'),generated=generatedPrompt(cur(),lang);
+ const value=languagePrompt?(languagePrompt.showGenerated?generated:languagePrompt.draft):cur().edits?.[lang]??generated;
  const changed=output.value!==value;
  const animate=changed&&motion==='cast'&&!reduced();
  const from=animate?developmentStart(output):undefined;
@@ -432,7 +451,10 @@ function renderScript(motion){
  count();
  if(animate)develop(output,520,from);
  markPhrase(reading?.dataset.key);
- $('promptUndo').hidden=promptUndo===null;
+ const offerGenerated=languagePrompt&&!languagePrompt.showGenerated;
+ $('promptUndo').hidden=!languagePrompt&&promptUndo?.language!==lang;
+ $('promptUndoMessage').textContent=t(offerGenerated?'已保留提示词编辑':languagePrompt?'已生成当前语言的提示词':'提示词已按新设定重写');
+ $('undoPrompt').textContent=t(offerGenerated?'使用重新生成的提示词':'撤销');
 }
 function count(){
  const output=$('output');
@@ -441,9 +463,10 @@ function count(){
 }
 // The phrase of an attribute in the prompt language, as renderPrompt writes it.
 function phraseFor(k){
- const s=sel(),entry=choicesFor(k,s).find(item=>item.id===s[k]);
- if(!entry||(k==='legwear'&&['none','bare'].includes(s[k]))||(k==='branch'&&!entry.manual))return '';
- return entry[pref.lang]||'';
+ const s=sel(),manual=manualFor(s);
+ if(k==='legwear'&&['none','bare'].includes(s[k]))return '';
+ if(k==='branch'&&!manual.branch?.some(entry=>entry.id===s.branch))return '';
+ return promptValue(characterProfile(),s,k,lang,manual);
 }
 // A mirror layer behind the textarea marks the phrase; the textarea itself is never touched.
 function markPhrase(k){
@@ -510,14 +533,20 @@ function restoreButtonFocus(button) {
   if(value!==null){document.querySelector('button['+attr+'="'+CSS.escape(value)+'"]')?.focus();return}
  }
 }
-function showDialog(title,content,opener=document.activeElement){dialogOpener=opener;$('dtitle').textContent=title;$('dbody').innerHTML=content;setLiveRegionText($('dstatus'),'');$('dialog').showModal()}
+function showDialog(render,opener=document.activeElement){
+ dialogOpener=opener;dialogError=undefined;dialogRender=render;
+ render();
+ setLiveRegionText($('dstatus'),'');
+ $('dialog').showModal();
+}
 function closeDialog(){$('dialog').close()}
 function choose(key,opener) {
  const wasOpen=opener.getAttribute('aria-expanded')==='true';
  castEditor?.close();
  if(wasOpen)return;
  const selection=sel(),profile=libraryProfile(),manual=manualFor(selection);
- const entries=[...(manual[key]||[]).toReversed(),...pool(profile,key,selection,manual)];
+ const recent=[...(manual[key]||[])].reverse();
+ const entries=[...recent,...pool(profile,key,selection,manual)];
  const choices=[...entries];
  if(key==='branch')choices.unshift({id:null,zh:'自动',auto:true});
  if(key in optional)choices.unshift({id:null,zh:'无'});
@@ -525,7 +554,8 @@ function choose(key,opener) {
   ?? (selection[key]===null?{id:null}:undefined);
  const englishText=choice=>choice?.en||named(dictionary,choice?.zh)?.[0]||'';
  const editor=mountCastEditor({trigger:opener,row:opener.closest('tr'),key,label:label(key),choices,current,
-  language:lang,isAuto:key==='branch'&&!isLocked(key),t,englishText,manualTextLimit,
+  language:lang,getLanguage:()=>lang,getLabel:()=>label(key),onLanguageChange:setLanguage,
+  isAuto:key==='branch'&&!isLocked(key),t,englishText,manualTextLimit,
   displayText:choice=>choice.id===null?t(choice.zh):materialText(choice),
   weightLabel:choice=>choice.auto?'':formatShare(weightShare(profile,key,{...selection,[key]:choice.id},manual))??t('固定'),
   onChoose(choice){
@@ -556,7 +586,7 @@ function choose(key,opener) {
 }
 function dl(name,obj){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
 function describeHistoryRecord(record){
- const profile=model.profiles[record.profileId]??libraryProfile();
+ const profile=storedProfile(record);
  const selection=record.selection,manual=manualFor(selection);
  return {
   number:catalogueNumber(record),
@@ -565,16 +595,16 @@ function describeHistoryRecord(record){
  };
 }
 function historySearchText(record){
- const profile=model.profiles[record.profileId]??libraryProfile();
+ const profile=storedProfile(record);
  const selection=record.selection,manual=manualFor(selection);
  const values=rowKeys.flatMap(key=>{
   const entry=choicesFor(key,selection,profile,manual).find(item=>item.id===selection[key]);
-  return [entry?.zh,entry?.en,short(key,selection,profile,manual)];
+  return [entry?.zh,entry?.en,entry?.ja,short(key,selection,profile,manual)];
  });
  return [catalogueNumber(record),promptHistorySearchText(record),...values].join(' ');
 }
 function records(){
- const filtered=filterPromptHistory(model.history,{...historyFilter(),target:'design',searchText:historySearchText}).toReversed();
+ const filtered=filterPromptHistory(model.history,{...historyFilter(),target:'design',searchText:historySearchText}).reverse();
  renderPromptHistory($('records'),filtered,{describe:describeHistoryRecord,locale:document.documentElement.lang});
  const empty=!filtered.length;
  $('promptHistoryEmpty').hidden=!empty;
@@ -584,8 +614,12 @@ function records(){
  setLiveRegionText($('ratingFilterStatus'),message);
  $('promptHistoryEmpty').textContent=empty?message:'';
 }
+function updateTitle(){
+ document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'素材与规则 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[currentPage]);
+}
 function page(key) {
- document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'素材与规则 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[key]);
+ currentPage=key;
+ updateTitle();
  for (const id of ['studio','library','history','settings']) $(id).hidden=id!==key;
  if(key!=='studio'){
   castEditor?.close();
@@ -603,7 +637,7 @@ function page(key) {
  if(key==='studio'){
   updateRows();
   clearTimeout(restoreTimer);
-  setLiveRegionText($('restoreStatus'),restoreMessage,{repeat:Boolean(restoreMessage)});
+  setLiveRegionText($('restoreStatus'),restoreMessage?t(restoreMessage):'',{repeat:Boolean(restoreMessage)});
   if(restoreMessage)restoreTimer=setTimeout(()=>setLiveRegionText($('restoreStatus'),''),3200);
   restoreMessage='';
  }
@@ -616,12 +650,18 @@ function page(key) {
  }
  else imageViews.hideHistory();
 }
-function showError(message){if($('dialog').open)setLiveRegionText($('dstatus'),message,{repeat:true});else notify(message,'error')}
-function attempt(fn){try{fn()}catch(error){showError(localizeAppError(error))}}
+function showError(message){
+ if($('dialog').open){
+  dialogError=message;
+  setLiveRegionText($('dstatus'),message(),{repeat:true});
+ }else notify(message,'error');
+}
+function attempt(fn){try{fn()}catch(error){showError(()=>localizeAppError(error))}}
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(document.createRange().createContextualFragment(icon(el.dataset.icon))));
 document.querySelectorAll('[data-glyph]').forEach(el=>el.insertAdjacentHTML('afterbegin',glyph(el.dataset.glyph)));
-$('undoKey').textContent=undoShortcut(navigator.platform);
+$('undoKey').textContent=t(undoShortcut(navigator.platform));
 instrument=mountInstrument($('dial'),{keys:rowKeys,text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
+document.addEventListener('moonlight:themechange',()=>instrument.themeChanged());
 const roll=()=>{
  const reason=rollBlockReason();
  if(reason)announce(t(reason));
@@ -630,6 +670,7 @@ const roll=()=>{
 $('generate').onclick=roll;
 // The Nº title opens the seed editor in place.
 const seedForm=$('seedForm'),seedHint=$('seedHint');
+let seedError;
 const seedReplayHint='已保存的种子重现原始角色。新种子使用当前生成设置。';
 const seedRollBlock='先应用或取消种子';
 function rollBlockReason(){
@@ -647,6 +688,7 @@ function updateRollState(){
 function openSeedEditor(){
  seedForm.hidden=false;$('seedButton').setAttribute('aria-expanded','true');
  $('seed').value=cur().seed;$('seed').removeAttribute('aria-invalid');
+ seedError=undefined;
  seedHint.classList.remove('is-error');seedHint.textContent=t(seedReplayHint)+' '+t(seedRollBlock);
  updateRollState();
  $('seed').focus();$('seed').select();
@@ -662,9 +704,11 @@ $('seedCancel').onclick=()=>closeSeedEditor();
 $('replay').onclick=()=>{
  try{make('replay');closeSeedEditor()}
  catch(error){
+  seedError=error;
   const message=localizeAppError(error);
   $('seed').setAttribute('aria-invalid','true');seedHint.classList.add('is-error');seedHint.textContent=message;
-  if(seedForm.hidden)notify(message,'error');else $('seed').focus();
+  if(seedForm.hidden)notify(()=>localizeAppError(error),'error');else $('seed').focus();
+  if(!seedForm.hidden)setLiveRegionText($('castError'),message,{repeat:true});
  }
 };
 seedForm.onsubmit=event=>{event.preventDefault();$('replay').click()};
@@ -732,15 +776,20 @@ function clearDismissedTip(event){
 recentCasts.addEventListener('pointerout',clearDismissedTip);
 recentCasts.addEventListener('focusout',clearDismissedTip);
 $('output').oninput=()=>{
- (cur().edits??={})[pref.lang]=$('output').value;
+ (cur().edits??={})[lang]=$('output').value;
  promptUndo=null;
+ languagePrompt=null;
  renderScript();saveCurrent();
 };
 $('undoPrompt').onclick=()=>{
- if(promptUndo===null)return;
- (cur().edits??={})[pref.lang]=promptUndo;
- promptUndo=null;
- renderScript();saveCurrent();
+ if(languagePrompt)languagePrompt={...languagePrompt,showGenerated:!languagePrompt.showGenerated};
+ else {
+  if(promptUndo?.language!==lang)return;
+  (cur().edits??={})[lang]=promptUndo.value;
+  promptUndo=null;
+  saveCurrent();
+ }
+ renderScript();
  $('output').focus({preventScroll:true});
 };
 $('output').onscroll=()=>{$('mirror').scrollTop=$('output').scrollTop;count()};
@@ -752,7 +801,7 @@ async function copyPrompt(){
   output.focus();output.select();
   let copied=false;
   try{copied=document.execCommand('copy')}catch{}
-  if(!copied){notify(t('已选中提示词，可手动复制'));return}
+  if(!copied){notify(()=>t('已选中提示词，可手动复制'));return}
  }
  for(const button of [$('copy'),$('dockCopy')])button.classList.add('is-done');
  announce(t('已复制当前提示词'));
@@ -809,7 +858,7 @@ document.addEventListener('keydown',event=>{
  else if(key==='c'){event.preventDefault();copyPrompt()}
 });
 // Move the original Roll control to the dock on narrow and touch-first devices.
-const dockMedia=matchMedia('(width < 56.25em), (pointer: coarse)');
+const dockMedia=matchMedia('(max-width: 56.249em), (pointer: coarse)');
 const dock=$('dock'),rollPin=$('rollPin'),dockRollSlot=$('dockRollSlot'),rollButton=$('generate');
 const masthead=document.querySelector('.masthead'),rootStyles=document.documentElement.style;
 const studioFooter=document.querySelector('#main > .site-footer');
@@ -871,9 +920,12 @@ $('file').onchange=async()=>{
  try {
   const incoming=JSON.parse(await file.text());
   validate(incoming);
-  showDialog(t('选择导入方式'),'<p class="note">'+esc(file.name)+'</p><div class="import-modes">'
-   +'<div><button type="button" class="copy" data-mode="merge">'+esc(t('合并设计库'))+'</button><p>'+esc(t('新增素材与手动条目，重复项保留本地版本。当前角色、偏好和锁定项会保留。'))+'</p></div>'
-   +'<div><button type="button" class="secondary" data-mode="replace">'+esc(t('替换设计库'))+'</button><p>'+esc(t('改用文件里的素材、设置与手动条目，并生成一个新角色。历史记录会保留。'))+'</p></div></div>',$('import'));
+  showDialog(()=>{
+   $('dtitle').textContent=t('选择导入方式');
+   $('dbody').innerHTML='<p class="note">'+esc(file.name)+'</p><div class="import-modes">'
+    +'<div><button type="button" class="copy" data-mode="merge">'+esc(t('合并设计库'))+'</button><p>'+esc(t('新增素材与手动条目，重复项保留本地版本。当前角色、偏好和锁定项会保留。'))+'</p></div>'
+    +'<div><button type="button" class="secondary" data-mode="replace">'+esc(t('替换设计库'))+'</button><p>'+esc(t('改用文件里的素材、设置与手动条目，并生成一个新角色。历史记录会保留。'))+'</p></div></div>';
+  },$('import'));
   $('dbody').onclick=event=>{
    const mode=event.target.closest('[data-mode]')?.dataset.mode;
    if(!mode)return;
@@ -895,10 +947,10 @@ $('file').onchange=async()=>{
      saved=commit(seed,result);
     }
     libraryPage.refresh({clearUndo:true});closeDialog();
-    if(saved)notify(t(mode==='merge'?'已合并设计库':'已替换设计库'),'success');
+    if(saved)notify(()=>t(mode==='merge'?'已合并设计库':'已替换设计库'),'success');
    });
   };
- }catch(error){showError(t('导入失败：{message}',{message:localizeAppError(error)}))}
+ }catch(error){showError(()=>t('导入失败：{message}',{message:localizeAppError(error)}))}
 };
 $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;
@@ -906,11 +958,11 @@ $('records').onclick=event=>{
  if(!record)return;
  clearEditReceipt();
  model.current=structuredClone(record);model.active=record.profileId;
- promptUndo=null;
+ promptUndo=null;languagePrompt=null;
  if(choicesFor('style',sel(),libraryProfile()).some(entry=>entry.id===sel().style))pref.style=sel().style;
  pref.branch='';model.locks=[];similar=false;
  const saved=persist();draw('cast');announceCast();
- restoreMessage=saved?t('已恢复角色设定和编辑文本'):'';
+ restoreMessage=saved?'已恢复角色设定和编辑文本':'';
  location.hash='studio';
 };
 const dialog=$('dialog');
@@ -923,7 +975,7 @@ dialog.onclose=()=>{
   if(dialogOpener?.matches('button')&&dialogOpener.isConnected)dialogOpener.focus();
   else restoreButtonFocus(dialogOpener);
  }
- dialogOpener=null;
+ dialogOpener=null;dialogRender=undefined;dialogError=undefined;
 };
 if(!('closedBy' in HTMLDialogElement.prototype)){
  const outside=e=>{const rect=dialog.getBoundingClientRect();return e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom};
@@ -953,7 +1005,7 @@ const libraryPage=mountLibraryPage({
 const cloudHistory=createCloudHistory();
 function promptImageOwner(record){
  if(!record.castId){
-  if(!record.seed||!record.prompt||!['zh','en'].includes(record.language)||!Number.isFinite(record.time))return null;
+  if(!record.seed||!record.prompt||!languages.includes(record.language)||!Number.isFinite(record.time))return null;
   const candidates=new Map();
   for(const cast of [cur(),...model.history,...Object.values(model.imageRatingOwners)]){
    const prompt=cast?.edits?.[record.language]??cast?.prompt?.[record.language];
@@ -980,7 +1032,7 @@ function promptImageOwner(record){
 function imageRatingsForHistory(record){
  return findImageRatings([...model.history,...Object.values(model.imageRatingOwners)],record);
 }
-const imageViews=initializeImages(()=>({prompt:$('output').value,seed:cur().seed,language:pref.lang,castId:cur().id,
+const imageViews=initializeImages(()=>({prompt:$('output').value,seed:cur().seed,language:lang,castId:cur().id,
  castNo:formatSeed(cur().seed,cur().variant),castSnapshot:{id:cur().id,seed:cur().seed,time:cur().time,selection:{...cur().selection}}}),cloudHistory,{
  notify,
  imageRating:record=>findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record),
@@ -1064,7 +1116,7 @@ function persistPromptPatch(patch) {
  catch(error){throw new Error(t('当前浏览器没有足够空间写入提示词历史。'),{cause:error});}
  Object.assign(model,patch);
 }
-initializeHistoryBackup({
+const backupView=initializeHistoryBackup({
  cloud:cloudHistory,
  readPrompts:()=>makePromptBackup(model),
  mergePrompts(backup){
@@ -1096,6 +1148,31 @@ $('toggleImageStudio').onclick=()=>{
  if(visible)$('imageStudio').scrollIntoView({behavior:reduced()?'auto':'smooth',block:'nearest'});
  if(!visible&&location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
 };
+onLanguageChange((next,previous)=>{
+ const draft=languagePromptDraft($('output').value,generatedPrompt(cur(),previous),cur().edits?.[next],generatedPrompt(cur(),next));
+ languagePrompt=draft===null?null:{language:next,draft,showGenerated:false};
+ updateTitle();
+ draw();
+ if(!seedForm.hidden)seedHint.textContent=seedError?localizeAppError(seedError):t(seedReplayHint)+' '+t(seedRollBlock);
+ $('undoKey').textContent=t(undoShortcut(navigator.platform));
+ castEditor?.refreshLanguage();
+ instrument.refreshLanguage();
+ libraryPage.refreshLanguage();
+ imageViews.refreshLanguage();
+ backupView?.refreshLanguage?.();
+ notify.refreshLanguage();
+ if(dialog.open&&dialogRender){
+  const mode=document.activeElement?.dataset.mode;
+  dialogRender();
+  if(mode)$('dbody').querySelector('[data-mode="'+CSS.escape(mode)+'"]')?.focus({preventScroll:true});
+  if(dialogError)setLiveRegionText($('dstatus'),dialogError());
+ }
+ if($('restoreStatus').textContent)setLiveRegionText($('restoreStatus'),t('已恢复角色设定和编辑文本'));
+ if(currentPage==='history'&&historyIndex===0)records();
+ setImageVisibility(!$('imageStudio').hidden);
+ measureStudioSpace();
+ updateDock();
+});
 setupPageNavigation(page,document,window,(anchor,{focus})=>{
  if(anchor!=='historyBackup')backupDrawer.close();
  if(anchor==='historyBackup'){

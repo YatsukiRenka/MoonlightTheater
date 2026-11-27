@@ -6,6 +6,39 @@ export const apiProviderNames = Object.freeze({
   openai: 'OpenAI', gemini: 'Gemini', 'gemini-oauth': 'Gemini · Google OAuth', custom: '自定义接口',
 });
 
+const providerLabelKeys = Object.freeze({
+  openai: 'OpenAI', gemini: 'Gemini', 'gemini-oauth': 'Gemini（Google OAuth）', custom: '自定义接口',
+});
+const legacyProviderLabelKeys = Object.freeze({
+  'gemini-oauth': ['Gemini → Google OAuth', 'Gemini (Google OAuth)', 'Gemini（Google OAuth）'],
+});
+
+export function localizedAPIProviderName(provider, translate = t) {
+  return translate(providerLabelKeys[provider] || provider);
+}
+
+export function canonicalAPIResourceName(name, provider) {
+  const canonical = apiProviderNames[provider];
+  if (!canonical || typeof name !== 'string') return null;
+  const aliases = [canonical, providerLabelKeys[provider], ...(legacyProviderLabelKeys[provider] || [])];
+  for (const alias of aliases) {
+    if (name === alias) return canonical;
+    const prefix = alias + ' ';
+    if (!name.startsWith(prefix)) continue;
+    const suffix = name.slice(prefix.length);
+    if (/^(?:[2-9]|[1-9]\d+)$/.test(suffix)) return canonical + ' ' + suffix;
+  }
+  return null;
+}
+
+export function localizedAPIResourceName(row, translate = t) {
+  const canonical = canonicalAPIResourceName(row?.name, row?.provider);
+  if (!canonical) return row?.name || '';
+  const provider = localizedAPIProviderName(row.provider, translate);
+  const suffix = canonical.slice(apiProviderNames[row.provider].length).trim();
+  return suffix ? translate('{provider} {n}', {provider, n: suffix}) : provider;
+}
+
 const storageKey = 'moonlight-image-resources-v2';
 const identityFields = {
   openai: ['key'], gemini: ['key'], 'gemini-oauth': ['clientId', 'project'], custom: ['format', 'url', 'modelsURL', 'editsURL', 'key'],
@@ -34,7 +67,7 @@ function resourceName(name, provider) {
 
 function unusedResourceName(provider, rows) {
   const base = apiProviderNames[provider];
-  const used = new Set(rows.map(row => row.name));
+  const used = new Set(rows.map(row => canonicalAPIResourceName(row.name, provider) || row.name));
   if (!used.has(base)) return base;
   let suffix = 2;
   while (used.has(base + ' ' + suffix)) suffix++;

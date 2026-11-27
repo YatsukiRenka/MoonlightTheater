@@ -127,13 +127,13 @@ function appendRowHeading(row, value) {
   const heading = document.createElement('th');
   heading.scope = 'row';
   heading.setAttribute('role', 'rowheader');
-  heading.dataset.label = t('Nº');
+  heading.dataset.label = 'Nº';
   const text = String(value ?? '');
   const prefix = /^Nº\s*/u.exec(text);
   if (prefix) {
     const designation = document.createElement('span');
     designation.className = 'history-ledger-designation';
-    designation.textContent = t('Nº');
+    designation.textContent = prefix[0].trim();
     heading.append(designation, document.createTextNode(` ${text.slice(prefix[0].length)}`));
   } else {
     heading.textContent = text;

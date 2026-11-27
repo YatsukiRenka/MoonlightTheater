@@ -214,7 +214,7 @@
 
   #connectDrive[aria-busy="true"] .drive-login-spinner:not([hidden]) {
     display: inline-block;
-    animation: drive-login-turn 1.2s steps(4, end) infinite;
+    animation: drive-login-turn var(--t4) steps(4, end) infinite;
   }
 
   #connectDrive .drive-login-spinner::before {

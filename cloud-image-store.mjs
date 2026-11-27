@@ -71,7 +71,7 @@ function projectMetrics(metrics) {
 
 function projectRecord(record, imageCount) {
   if (!record || !validId(record.id) || !Number.isFinite(record.time) || record.time < 0 || record.time > 8.64e15
-    || !['zh', 'en'].includes(record.language) || typeof record.prompt !== 'string' || record.prompt.length > 65_536
+    || !['zh', 'en', 'ja'].includes(record.language) || typeof record.prompt !== 'string' || record.prompt.length > 65_536
     || !['model', 'provider', 'seed'].every(key => typeof record[key] === 'string' && record[key].length <= 1024)) {
     throw invalidManifest();
   }

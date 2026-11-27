@@ -48,6 +48,48 @@ export function pool(c, k, s, manual) {
 export function materialChoices(c, key, selection, manual) {
  return [...pool(c, key, selection, manual), ...(manual?.[key] || [])];
 }
+function correspondingEntry(entry, candidates) {
+ if (!entry || typeof entry !== 'object' || !Array.isArray(candidates)) return undefined;
+ if (typeof entry.id === 'string') return candidates.find(candidate => candidate?.id === entry.id);
+ if (typeof entry.zh === 'string' && typeof entry.en === 'string') {
+  return candidates.find(candidate => candidate?.zh === entry.zh && candidate?.en === entry.en);
+ }
+ return undefined;
+}
+export function withBuiltInJapanese(profile, base) {
+ if (!profile || !base || profile === base) return profile;
+ const enrich = (value, source) => {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+   let result = value;
+   for (let index = 0; index < value.length; index++) {
+    const entry = value[index];
+    const sourceEntry = correspondingEntry(entry, source);
+    const next = enrich(entry, sourceEntry);
+    if (next !== entry) {
+     if (result === value) result = value.slice();
+     result[index] = next;
+    }
+   }
+   return result;
+  }
+  let result = value;
+  if (typeof value.zh === 'string' && typeof value.en === 'string'
+    && !Object.hasOwn(value, 'ja') && source?.zh === value.zh && source?.en === value.en
+    && typeof source.ja === 'string') {
+   result = {...value, ja: source.ja};
+  }
+  for (const [key, child] of Object.entries(value)) {
+   const next = enrich(child, source?.[key]);
+   if (next !== child) {
+    if (result === value) result = {...value};
+    result[key] = next;
+   }
+  }
+  return result;
+ };
+ return enrich(profile, base);
+}
 export function availableSelection(c,selection,manual){
  const fixed={...selection};
  for(const [key,id] of Object.entries(selection)){
@@ -98,10 +140,16 @@ export function generate(c,seed,{fixed={},history=[],exploration=c.settings.expl
  }
  return {selection:best,similarityWarning:true};
 }
-export function renderPrompt(c,s,lang,manual){const val=k=>(manualEntry(manual,k,s[k])||get(pool(c,k,s,manual),s[k]))?.[lang]||'';const zh=lang==='zh';const line=(...a)=>a.filter(Boolean).map(x=>x.replace(/[。.!]+$/,'')).join(zh?'。':'. ')+(zh?'。':'.');
- const colorName=k=>{const name=val(k);return manualEntry(manual,k,s[k])||name.endsWith('色')||name.includes('挑染')?name:name+'色'};
- const color=zh?colorName('hairColor')+'的头发，'+val('hair'):val('hairColor')+' hair, '+val('hair');
- const eyes=zh?colorName('eyeColor')+'眼睛，'+val('expression'):val('eyeColor')+' eyes, '+val('expression');
+export function promptValue(c,s,k,lang,manual){
+ const entry=manualEntry(manual,k,s[k])||get(pool(c,k,s,manual),s[k]);
+ if(lang==='ja')return [entry?.ja,entry?.en,entry?.zh].find(value=>typeof value==='string'&&value.trim())||'';
+ const value=entry?.[lang];
+ return typeof value==='string'?value:'';
+}
+export function renderPrompt(c,s,lang,manual){const val=k=>promptValue(c,s,k,lang,manual);const zh=lang==='zh',ja=lang==='ja';const line=(...a)=>a.filter(Boolean).map(x=>x.replace(ja?/[。.!！？?]+$/:/[。.!]+$/,'')).join(zh||ja?'。':'. ')+(zh||ja?'。':'.');
+ const colorName=k=>{const name=val(k);return manualEntry(manual,k,s[k])||ja||name.endsWith('色')||name.includes('挑染')?name:name+'色'};
+ const color=zh?colorName('hairColor')+'的头发，'+val('hair'):ja?colorName('hairColor')+'の髪、'+val('hair'):val('hairColor')+' hair, '+val('hair');
+ const eyes=zh?colorName('eyeColor')+'眼睛，'+val('expression'):ja?colorName('eyeColor')+'の瞳、'+val('expression'):val('eyeColor')+' eyes, '+val('expression');
  const branch=manualEntry(manual,'branch',s.branch)?val('branch'):'';
- return [line(zh?'原创日系二次元角色设计':'Original Japanese anime character design',branch,val('silhouette'),val('face'),color,eyes),line(val('outfit'),val('palette'),val('headAccessory'),val('nonhuman'),['none','bare'].includes(s.legwear)?'':val('legwear'),val('footwear'),val('prop'),val('pose')),line(val('style'),val('presentation'),zh?'细节服务于整体轮廓，装饰简洁有序':'Keep the silhouette distinct and the decorative details restrained')].join('\n\n');
+ return [line(zh?'原创日系二次元角色设计':ja?'オリジナルのアニメキャラクターデザイン':'Original Japanese anime character design',branch,val('silhouette'),val('face'),color,eyes),line(val('outfit'),val('palette'),val('headAccessory'),val('nonhuman'),['none','bare'].includes(s.legwear)?'':val('legwear'),val('footwear'),val('prop'),val('pose')),line(val('style'),val('presentation'),zh?'细节服务于整体轮廓，装饰简洁有序':ja?'シルエットを際立たせ、装飾は控えめに':'Keep the silhouette distinct and the decorative details restrained')].join('\n\n');
 }

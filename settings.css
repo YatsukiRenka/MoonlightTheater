@@ -148,7 +148,7 @@
 
   @media (prefers-reduced-motion: no-preference) {
     #apiResourceForm [data-busy-indicator]::after {
-      animation: resource-moon-phase 1.4s steps(3, end) infinite alternate;
+      animation: resource-moon-phase var(--t4) steps(3, end) infinite alternate;
     }
 
     @keyframes resource-moon-phase {

@@ -2,6 +2,7 @@ import {rasterMime, sanitizeSVG} from './image-file.mjs';
 import {catalogPrice, combineImageUsage, modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {imageCapabilities, legacyImageOptions, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
 import {combineAbortSignals, isResponseTimeout, readImageStream, readResponseChunk, throwIfAborted} from './image-stream.mjs';
+import {createTimeoutSignal} from './browser-compat.mjs';
 import {requestGoogleToken, validGoogleClientId} from './google-oauth.mjs';
 import {isPrivateImageDestination, safeExternalLink, safeReturnedImageURL} from './image-url.mjs';
 import {t} from './i18n.mjs';
@@ -228,8 +229,12 @@ const generationTimeout = 600_000;
 const streamingTimeout = 900_000;
 
 async function outbound(url, options, send, timeout, parentSignal) {
-  const timeoutSignal = AbortSignal.timeout(timeout);
-  const combined = combineAbortSignals([parentSignal, timeoutSignal]);
+  const timeoutRequest = createTimeoutSignal(timeout);
+  const combined = combineAbortSignals([parentSignal, timeoutRequest.signal]);
+  const dispose = () => {
+    combined.dispose();
+    timeoutRequest.dispose();
+  };
   const {signal} = combined;
   let response;
   try {
@@ -239,7 +244,7 @@ async function outbound(url, options, send, timeout, parentSignal) {
       redirect: 'error', signal,
     });
   } catch (error) {
-    combined.dispose();
+    dispose();
     if (isResponseTimeout(error, signal)) throw new Error(t('连接接口超时。'), {cause: error});
     if (signal.aborted) throwIfAborted(signal);
     const message = loopbackHost(new URL(url).hostname)
@@ -248,17 +253,17 @@ async function outbound(url, options, send, timeout, parentSignal) {
     throw new Error(message, {cause: error});
   }
   if (signal.aborted) {
-    combined.dispose();
+    dispose();
     throwIfAborted(signal);
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
-    combined.dispose();
+    dispose();
     const error = new Error(upstreamMessages[response.status] || t('接口返回 HTTP {status}。', {status: response.status}));
     error.status = response.status;
     throw error;
   }
-  return {response, signal, dispose: combined.dispose};
+  return {response, signal, dispose};
 }
 
 async function boundedBlob(request, limit = maxResponse) {

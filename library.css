@@ -257,8 +257,6 @@
     }
 
     .library-index-link:first-of-type { padding-inline-start: 0; }
-    .library-index-link:first-of-type:focus-visible { outline-offset: -2px; }
-
     .library-index > .indicator {
       inset-block-start: auto;
       inset-block-end: 0;

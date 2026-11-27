@@ -105,6 +105,15 @@
 
   :where(h1, h2, h3, h4) { text-wrap: balance; }
 
+  :root:lang(zh) :where(h1, h2, h3, h4, label, th, dt),
+  :root:lang(ja) :where(h1, h2, h3, h4, label, th, dt) {
+    word-break: keep-all;
+    line-break: strict;
+    overflow-wrap: break-word;
+  }
+
+  :where(label, th, dt) { text-wrap: pretty; }
+
   p { text-wrap: pretty; }
 
   ::selection {
@@ -133,7 +142,7 @@
   /* Until prefs.mjs has translated the page, keep the Chinese source out of sight (with a fallback). */
   :root.i18n-pending body {
     visibility: hidden;
-    animation: i18n-reveal 0s 1.5s forwards;
+    animation: i18n-reveal 0s var(--t4) forwards;
   }
 
   @keyframes i18n-reveal { to { visibility: visible; } }

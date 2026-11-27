@@ -36,6 +36,26 @@ test('prompt history search matches Nº, selected values, prompt text, and edits
   assert.match(promptHistorySearchText(records[0]), /A42·2/);
 });
 
+test('Japanese prompt text stays searchable and legacy image ratings match the recorded language', () => {
+  const japanese = promptRecord('cast-ja', 'JA42', {
+    language: 'ja',
+    prompt: {zh: '月下的庭院', en: 'A moonlit garden', ja: '月明かりの庭'},
+    edits: {ja: '手動で編集した庭のプロンプト'},
+    feedback: {rating: '喜欢', target: 'image'},
+  });
+  const image = {
+    id: 'image-ja',
+    seed: japanese.seed,
+    language: 'ja',
+    prompt: japanese.edits.ja,
+    time: 2,
+  };
+
+  assert.deepEqual(filterPromptHistory([japanese], {query: '手動で編集した庭'}), [japanese]);
+  assert.match(promptHistorySearchText(japanese), /月明かりの庭/);
+  assert.equal(findImageRating([japanese], image), japanese.feedback);
+});
+
 test('an empty prompt search does not read searchable record fields', () => {
   assert.deepEqual(filterPromptHistory(records, {searchText() { throw new Error('unexpected search'); }}), records);
 });

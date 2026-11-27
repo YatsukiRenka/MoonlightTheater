@@ -17,6 +17,12 @@ const easeMech = bezier(.62, 0, .22, 1);
 const easeOut = bezier(.2, .7, .1, 1);
 const weights = {wash: [1, 0, 0], cel: [0, 1, 0], halftone: [0, 0, 1]};
 
+// The instrument's large phase path and reading label need only settled phase values. The GL
+// surface carries the continuous lunation without forcing SVG layout and text work every frame.
+export function phaseReadoutIsStable(move) {
+  return move?.kind !== 'lunation';
+}
+
 const quadVertex = `#version 300 es
 layout(location = 0) in vec2 aPos;
 void main() { gl_Position = vec4(aPos, 0., 1.); }`;
@@ -400,12 +406,13 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
   let suspendedMove = null;
   let pendingPaint = false;
   let lastPaintAt = -Infinity;
+  let paintedTheme = document.documentElement.dataset.theme;
 
   const frameInterval = 1000 / 60;
   const idleRenderer = {render() {}};
 
   function notifyPhase() {
-    if (view.phase === notifiedPhase) return;
+    if (!phaseReadoutIsStable(move) || view.phase === notifiedPhase) return;
     notifiedPhase = view.phase;
     onPhase?.(view.phase);
   }
@@ -438,7 +445,7 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
     if (!contextFailed) renderer = createGLRenderer(canvas);
     if (!renderer) {
       renderer = fallback();
-      if (renderer !== idleRenderer && move) {
+      if (move) {
         view.phase = move.next.phase;
         view.tones = move.next.tones;
         view.style = weights[move.next.print];
@@ -497,6 +504,7 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
     if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels;
     const paperNight = document.documentElement.dataset.theme === 'light';
     renderer.render({...view, lean, dpr, diameter, night: nightColor(aperture), paperNight});
+    paintedTheme = document.documentElement.dataset.theme;
   }
 
   function step(now) {
@@ -576,7 +584,7 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
   function show({phase, colors, style}, kind = 'instant') {
     const next = {phase, tones: tritone(colors), print: printFor(style)};
     if (kind === 'retint' && sameInk(target, next)) return;
-    const instant = !shown || kind === 'instant' || reduced.matches || forced.matches || renderer?.flat;
+    const instant = !shown || kind === 'instant' || reduced.matches || forced.matches || renderer?.flat || renderer === idleRenderer;
     if (instant) {
       move = null;
       target = next;
@@ -601,6 +609,19 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
     } else {
       target = {...next, phase: view.phase};
       move = {kind: 'retint', start: performance.now(), duration: 600, from, next: target};
+    }
+    wake();
+  }
+
+  function themeChanged() {
+    if (!shown) return;
+    paintedTheme = document.documentElement.dataset.theme;
+    pendingPaint = true;
+    if (renderer && renderable) {
+      paint();
+      lastPaintAt = performance.now();
+      pendingPaint = false;
+      return;
     }
     wake();
   }
@@ -640,10 +661,13 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
   document.addEventListener('visibilitychange', syncRendering);
   if (typeof MutationObserver === 'function') {
     new MutationObserver(() => {
+      const theme = document.documentElement.dataset.theme;
+      if (theme === paintedTheme) return;
+      paintedTheme = theme;
       pendingPaint = true;
       wake();
     }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
   }
 
-  return {show};
+  return {show, themeChanged};
 }

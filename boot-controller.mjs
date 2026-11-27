@@ -38,6 +38,7 @@ export function startBootCurtain() {
   function hide() {
     clearTimeout(liftTimer);
     curtain.removeEventListener('animationend', finishLift);
+    reducedMotion.removeEventListener('change', stopLiftForReducedMotion);
     completed = true;
     if (window.moonlightBootCurtain) window.moonlightBootCurtain.hide();
     else try { curtain.hidePopover?.(); } catch {}
@@ -47,6 +48,10 @@ export function startBootCurtain() {
   function finishLift(event) {
     if ((event.target === aperture && event.animationName === 'boot-flight')
       || (event.target === curtain && event.animationName === 'boot-fade')) hide();
+  }
+
+  function stopLiftForReducedMotion(event) {
+    if (event.matches && state.phase === 'lifting') hide();
   }
 
   function show() {
@@ -85,9 +90,15 @@ export function startBootCurtain() {
     if (state.phase === 'lifting') {
       clearTimeout(timer);
       clearTimeout(liftTimer);
+      if (reducedMotion.matches) {
+        hide();
+        return;
+      }
       curtain.addEventListener('animationend', finishLift);
       // The timeout releases input if CSS animations cannot finish.
-      liftTimer = setTimeout(hide, (flight ? 900 : 400) + 50);
+      const token = flight ? '--boot-flight-duration' : '--boot-fade-duration';
+      const duration = parseFloat(getComputedStyle(curtain).getPropertyValue(token)) || 0;
+      liftTimer = setTimeout(hide, duration + 50);
       return;
     }
 
@@ -128,6 +139,7 @@ export function startBootCurtain() {
     }
   }
 
+  reducedMotion.addEventListener('change', stopLiftForReducedMotion);
   render();
   window.moonlightBootCurtain?.activate();
 

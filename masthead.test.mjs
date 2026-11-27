@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {focusPageHeading, setupMenu, setupPageNavigation} from './masthead.mjs';
+import {lang, setLanguage} from './i18n.mjs';
 import {placeIndicator} from './moving-indicator.mjs';
 
 const activeStates = {'aria-current': 'page', 'aria-pressed': 'true', 'aria-selected': 'true', 'aria-checked': 'true'};
@@ -130,7 +131,7 @@ function menuFixture(hash) {
   const focus = node => { doc.activeElement = node; };
   const main = {focus() { assert.equal(this.inert, false); focus(this); }, inert: false};
   const footer = {inert: false};
-  const toggle = listeners({setAttribute() {}, focus() { focus(this); }});
+  const toggle = listeners({attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }, focus() { focus(this); }});
   const skip = listeners();
   const link = {href: hash, getAttribute: name => name === 'href' ? link.href : null,
     closest: selector => selector === 'a[href]' ? link : null};
@@ -167,6 +168,29 @@ test('activating the current menu link closes the sheet and restores focus to th
   assert.equal(sheet.hidden, true);
   assert.equal(main.inert, false);
   assert.equal(doc.activeElement, toggle);
+});
+
+test('language changes refresh an open menu name without closing it or moving focus', () => {
+  const {doc, toggle, sheet} = menuFixture('#history');
+  toggle.fire('click');
+  const previousLanguage = lang;
+  const previousLabel = toggle.attributes['aria-label'];
+  const nextLanguage = previousLanguage === 'ja' ? 'en' : 'ja';
+
+  setLanguage(nextLanguage);
+  assert.notEqual(toggle.attributes['aria-label'], previousLabel);
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+  assert.equal(sheet.hidden, false);
+  assert.equal(doc.activeElement, toggle);
+  setLanguage(previousLanguage);
+
+  toggle.fire('click');
+  const closedLabel = toggle.attributes['aria-label'];
+  setLanguage(nextLanguage);
+  assert.notEqual(toggle.attributes['aria-label'], closedLabel);
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(sheet.hidden, true);
+  setLanguage(previousLanguage);
 });
 
 function navigationFixture(hash, {imageHidden = true, onFragment} = {}) {

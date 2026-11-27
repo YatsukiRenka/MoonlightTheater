@@ -171,7 +171,7 @@ test('the build preloads each page module graph exactly once', async () => {
 
   for (const page of ['privacy.html', 'terms.html']) {
     const {modules} = await addModulePreloads(page, read(page), path => read(path));
-    assert.deepEqual(new Set(modules), new Set(['prefs.mjs', 'masthead.mjs', 'moving-indicator.mjs', 'i18n.mjs', 'i18n-dict.mjs']), page);
+    assert.deepEqual(new Set(modules), new Set(['prefs.mjs', 'theme-transition.mjs', 'masthead.mjs', 'moving-indicator.mjs', 'i18n.mjs', 'i18n-dict.mjs']), page);
     assert.ok(!modules.includes('app.mjs'), `${page} must not preload the Studio app`);
   }
 });

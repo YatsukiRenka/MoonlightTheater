@@ -7,13 +7,14 @@ class TestElement {
   dataset = {};
   classList = {toggle() {}};
   style = {setProperty() {}, removeProperty() {}};
+  attributes = new Map();
   hidden = false;
   textContent = '';
 
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
-  setAttribute() {}
-  removeAttribute() {}
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  removeAttribute(name) { this.attributes.delete(name); }
 }
 
 function installDom(t) {
@@ -74,12 +75,18 @@ test('keeps one job status visible through start and shows localized failure rea
   assert.equal(header.children.filter(child => child.className === 'image-job-status').length, 1);
   assert.deepEqual(visibleActions(), ['取消']);
   assert.equal(row.children.find(child => child.className === 'image-job-progress').hidden, true);
+  assert.equal(row.attributes.has('aria-busy'), false);
 
   const reason = '接口返回 HTTP 500。';
   view.update({...running, status: 'failed', error: new Error(reason), frames: [{status: 'failed'}, {status: 'failed'}]});
   const detail = row.children[1];
   assert.equal(status.textContent, '失败');
+  assert.equal(row.attributes.has('aria-busy'), false);
   assert.equal(detail.textContent, reason);
   assert.equal(detail.hidden, false);
+  assert.equal(detail.attributes.get('role'), 'alert');
+  assert.equal(detail.attributes.get('aria-live'), 'assertive');
   assert.deepEqual(visibleActions(), ['重试', '移除']);
+  view.refreshLanguage();
+  assert.equal(detail.textContent, reason);
 });

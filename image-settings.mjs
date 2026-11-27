@@ -1,5 +1,8 @@
 import {setupDrawer} from './drawer.mjs';
-import {apiProviderNames, normalizeAPIResourceConcurrency} from './api-resources.mjs';
+import {
+  apiProviderNames, canonicalAPIResourceName, localizedAPIProviderName, localizedAPIResourceName,
+  normalizeAPIResourceConcurrency,
+} from './api-resources.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 import {modelPrice, priceLabel} from './image-usage.mjs';
@@ -25,7 +28,12 @@ export function resourceEditorInitialFocus(row, providerInput, nameInput) {
 
 export function syncDrawnSelectDisabled(select) {
   const trigger = select.nextElementSibling;
-  if (trigger?.matches?.('button.fs-trigger')) trigger.disabled = select.disabled;
+  if (!trigger?.matches?.('button.fs-trigger')) return;
+  if (select.disabled && document.activeElement === trigger) {
+    const close = select.form?.closest('dialog')?.querySelector('.dialoghead .icon-btn');
+    close?.focus({preventScroll: true});
+  }
+  trigger.disabled = select.disabled;
 }
 
 export function resolveResourceOpener(list, id, add) {
@@ -86,15 +94,33 @@ export function initializeImageSettings({verify, save, remove, google}) {
   let saveFeedback = listFeedback;
   let afterSave;
   let confirmingDeleteId;
+  let editingDefaultName;
+  const feedbackMessages = new Map();
 
   origin.defaultValue = location.origin;
   const providerPlaceholder = new Option(t('选择接口类型'), '');
   providerPlaceholder.disabled = true;
-  providerInput.append(providerPlaceholder, ...Object.entries(apiProviderNames).map(([id, label]) => new Option(t(label), id)));
+  providerInput.append(providerPlaceholder, ...Object.keys(apiProviderNames).map(id => new Option(localizedAPIProviderName(id), id)));
 
   function feedback(element, message, error = false) {
-    element.textContent = message;
+    if (typeof element === 'function') {
+      element(message, error);
+      return;
+    }
+    feedbackMessages.set(element, {message, error});
+    element.textContent = typeof message === 'function' ? message() : message;
     element.classList.toggle('image-error', error);
+    element.setAttribute('aria-live', error ? 'assertive' : 'polite');
+  }
+
+  function setDisabled(element, disabled) {
+    if (disabled && !element.disabled && document.activeElement === element) close.focus({preventScroll: true});
+    element.disabled = disabled;
+  }
+
+  function setBusy(element, busy) {
+    if (busy) element.setAttribute('aria-busy', 'true');
+    else element.removeAttribute('aria-busy');
   }
 
   function action(label, handler, accessibleLabel = label) {
@@ -140,8 +166,9 @@ export function initializeImageSettings({verify, save, remove, google}) {
     item._resource = row;
     item.dataset.resource = row.id;
     const [name, provider, models, status, actions] = item.children;
-    name.textContent = row.name === apiProviderNames[row.provider] ? t(row.name) : row.name;
-    provider.textContent = t(apiProviderNames[row.provider] || row.provider);
+    const localizedName = localizedAPIResourceName(row);
+    name.textContent = localizedName;
+    provider.textContent = localizedAPIProviderName(row.provider);
 
     const modelName = document.createElement('span');
     modelName.className = 'resource-model-name';
@@ -161,12 +188,12 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const [editButton, googleButton, removeButton, cancelButton] = actions.children;
     const editLabel = t('编辑');
     editButton.textContent = editLabel;
-    editButton.setAttribute('aria-label', t('编辑资源 {name}', {name: row.name}));
+    editButton.setAttribute('aria-label', t('编辑资源 {name}', {name: localizedName}));
     editButton.onclick = () => edit(row);
     googleButton.hidden = !oauth || !row.ready;
     googleButton.disabled = !row.ready;
     googleButton.textContent = t(row.connected ? '断开 Google 授权' : '连接 Google');
-    googleButton.setAttribute('aria-label', googleButton.textContent + ' · ' + row.name);
+    googleButton.setAttribute('aria-label', googleButton.textContent + ' · ' + localizedName);
     googleButton.onclick = () => {
       if (operation) return;
       void run(listFeedback, 'google', async () => {
@@ -176,11 +203,11 @@ export function initializeImageSettings({verify, save, remove, google}) {
     };
     const confirming = confirmingDeleteId === row.id;
     removeButton.textContent = t(confirming ? '确认移除' : '移除');
-    removeButton.setAttribute('aria-label', t(confirming ? '确认移除资源 {name}' : '移除资源 {name}', {name: row.name}));
+    removeButton.setAttribute('aria-label', t(confirming ? '确认移除资源 {name}' : '移除资源 {name}', {name: localizedName}));
     removeButton.onclick = () => beginRemove(row);
     cancelButton.hidden = !confirming;
     cancelButton.textContent = t('取消');
-    cancelButton.setAttribute('aria-label', t('取消移除资源 {name}', {name: row.name}));
+    cancelButton.setAttribute('aria-label', t('取消移除资源 {name}', {name: localizedName}));
     cancelButton.onclick = () => cancelRemove(row.id);
   }
 
@@ -213,8 +240,10 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const custom = provider === 'custom';
     const oauth = provider === 'gemini-oauth';
     const usesKey = custom || provider === 'openai' || provider === 'gemini';
-    fields.disabled = !Array.isArray(rows) || Boolean(editingId && !row) || operation?.kind === 'save';
-    providerInput.disabled = Boolean(editingId);
+    const fieldsDisabled = !Array.isArray(rows) || Boolean(editingId && !row) || operation?.kind === 'save';
+    if (fieldsDisabled && fields.contains(document.activeElement)) close.focus({preventScroll: true});
+    fields.disabled = fieldsDisabled;
+    setDisabled(providerInput, Boolean(editingId));
     customFields.hidden = customFields.disabled = !custom;
     keyFields.hidden = keyFields.disabled = !usesKey;
     oauthFields.hidden = oauthFields.disabled = !oauth;
@@ -223,8 +252,8 @@ export function initializeImageSettings({verify, save, remove, google}) {
     byId('customURLHelp').textContent = format.value === 'gemini'
       ? t('例如 {url}', {url: 'https://gateway.example/v1beta/models/{model}:generateContent'})
       : t('例如 {url}', {url: 'https://gateway.example/v1/images/generations'});
-    byId('apiResourceKeyLabel').textContent = custom ? t('网关 API Key（选填）') : (apiProviderNames[provider] || '') + ' API Key';
-    keyInput.placeholder = row?.hasSecret ? '•••••••• · ' + t('留空保留') : '';
+    byId('apiResourceKeyLabel').textContent = custom ? t('网关 API Key（选填）') : localizedAPIProviderName(provider) + ' API Key';
+    keyInput.placeholder = row?.hasSecret ? '******** · ' + t('留空保留') : '';
     keyInput.required = usesKey && !custom && !row?.hasSecret;
     clearKey.closest('label').hidden = clearKey.disabled = !custom || !row?.hasSecret;
     keyInput.disabled = !clearKey.disabled && clearKey.checked;
@@ -233,18 +262,18 @@ export function initializeImageSettings({verify, save, remove, google}) {
     setModelOptions(model, availableModels, selectedModel, t(availableModels.length ? '请选择模型' : '验证后获取模型'));
     model.disabled = !availableModels.length;
     for (const select of form.querySelectorAll('select')) syncDrawnSelectDisabled(select);
-    if (operation?.kind === 'save' && document.activeElement === saveButton) close.focus();
     const verifyLabel = verifyButton.querySelector('[data-busy-label]');
     if (verifyLabel) verifyLabel.textContent = t(oauth ? '授权并获取模型' : '验证并获取模型');
     else verifyButton.textContent = t(oauth ? '授权并获取模型' : '验证并获取模型');
-    verifyButton.disabled = Boolean(operation) || !provider;
-    verifyButton.setAttribute('aria-busy', String(operation?.kind === 'verify'));
+    setDisabled(verifyButton, Boolean(operation) || !provider);
+    setBusy(verifyButton, operation?.kind === 'verify');
     if (verifyIndicator) verifyIndicator.hidden = operation?.kind !== 'verify' || !operation.indicatorVisible;
     const saveLabel = saveButton.querySelector('[data-busy-label]');
     if (saveLabel) saveLabel.textContent = t('保存资源');
     else saveButton.textContent = t('保存资源');
-    saveButton.disabled = Boolean(operation) || !model.value;
-    saveButton.setAttribute('aria-busy', String(operation?.kind === 'save'));
+    setDisabled(saveButton, Boolean(operation) || !model.value);
+    setBusy(saveButton, operation?.kind === 'save');
+    setBusy(form, Boolean(operation));
     if (saveIndicator) saveIndicator.hidden = operation?.kind !== 'save' || !operation.indicatorVisible;
     price.hidden = !model.value;
     price.textContent = model.value ? priceLabel(modelPrice(provider, model.value, verification?.prices || row?.prices)) : '';
@@ -253,6 +282,20 @@ export function initializeImageSettings({verify, save, remove, google}) {
   function render() {
     renderList();
     if (dialog.open) renderEditor();
+  }
+
+  function refreshLanguage() {
+    for (const option of providerInput.options) {
+      option.text = option.value ? localizedAPIProviderName(option.value) : t('选择接口类型');
+    }
+    if (editingDefaultName && nameInput.value === nameInput.dataset.defaultDisplay) {
+      nameInput.value = localizedAPIResourceName({provider: providerInput.value, name: editingDefaultName});
+      nameInput.dataset.defaultDisplay = nameInput.value;
+    }
+    render();
+    for (const [element, {message, error}] of feedbackMessages) {
+      if (element.isConnected !== false) feedback(element, message, error);
+    }
   }
 
   async function run(element, kind, work) {
@@ -269,7 +312,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
         if (operation !== current) return;
         current.indicatorVisible = true;
         current.indicatorShownAt = performance.now();
-        feedback(element, t(kind === 'verify' ? '正在验证并获取模型…' : '正在保存资源…'));
+        feedback(element, () => t(kind === 'verify' ? '正在验证并获取模型…' : '正在保存资源…'));
         renderEditor();
       }, 300);
     }
@@ -285,7 +328,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
       if (visibleFor < 600) await new Promise(resolve => setTimeout(resolve, 600 - visibleFor));
     }
     if (failed) {
-      if (operation === current) feedback(element, localizeAppError(failure), true);
+      if (operation === current) feedback(element, () => localizeAppError(failure), true);
     } else if (typeof finish === 'function') {
       finish();
     }
@@ -304,7 +347,9 @@ export function initializeImageSettings({verify, save, remove, google}) {
     afterSave = onSaved;
     selectedModel = row?.model || '';
     form.reset();
-    nameInput.value = row?.name || '';
+    editingDefaultName = row && canonicalAPIResourceName(row.name, row.provider) ? row.name : undefined;
+    nameInput.value = row ? localizedAPIResourceName(row) : '';
+    nameInput.dataset.defaultDisplay = editingDefaultName ? nameInput.value : '';
     providerInput.value = resourceProviderChoice(row, provider);
     concurrencyInput.value = String(normalizeAPIResourceConcurrency(row?.concurrency));
     for (const field of transportFields) form.elements.namedItem(field).value = row?.[field] || (field === 'format' ? 'openai' : '');
@@ -334,7 +379,9 @@ export function initializeImageSettings({verify, save, remove, google}) {
   form.oninput = event => {
     if (operation?.kind === 'save') return;
     const {target} = event;
-    if (target === providerInput) {
+    if (target === nameInput) {
+      if (editingDefaultName && nameInput.value !== nameInput.dataset.defaultDisplay) editingDefaultName = undefined;
+    } else if (target === providerInput) {
       for (const field of transportFields) form.elements.namedItem(field).value = field === 'format' ? 'openai' : '';
       keyInput.value = '';
       clearKey.checked = false;
@@ -356,26 +403,31 @@ export function initializeImageSettings({verify, save, remove, google}) {
       return () => {
         if (operation !== current || !dialog.open || dialog.classList.contains('is-closing')) return;
         if (editingId !== targetId || providerInput.value !== provider || JSON.stringify(values()) !== snapshot) {
-          feedback(formFeedback, t('设置已更改，请重新验证'));
+          feedback(formFeedback, () => t('设置已更改，请重新验证'));
           return;
         }
         verification = verified;
         selectedModel = verified.models.includes(selectedModel) ? selectedModel : '';
-        feedback(formFeedback, t('已获取 {n} 个模型。', {n: verified.models.length}));
+        feedback(formFeedback, () => t('已获取 {n} 个模型。', {n: verified.models.length}));
       };
     });
   };
   form.onsubmit = event => {
     event.preventDefault();
     if (!dialog.open || dialog.classList.contains('is-closing') || saveButton.disabled || fields.disabled || operation) return;
-    const resource = {id: editingId, provider: providerInput.value, name: nameInput.value.trim(),
+    const resourceName = editingDefaultName && nameInput.value === nameInput.dataset.defaultDisplay
+      ? editingDefaultName : nameInput.value.trim();
+    const resource = {id: editingId, provider: providerInput.value, name: resourceName,
       values: values(), verification, concurrency: normalizeAPIResourceConcurrency(concurrencyInput.value)};
     const completion = saveFeedback;
     const onSaved = afterSave;
     void run(formFeedback, 'save', async current => {
       const saved = await save(resource);
       return () => {
-        feedback(completion, t('已保存「{name}」。', {name: saved?.name || resource.name || t(apiProviderNames[resource.provider])}));
+        feedback(completion, () => t('已保存「{name}」。', {
+          name: localizedAPIResourceName({provider: resource.provider, name: saved?.name || resource.name})
+            || localizedAPIProviderName(resource.provider),
+        }));
         onSaved?.(saved);
         if (operation === current && dialog.open && editingId === resource.id) drawer.close();
       };
@@ -407,7 +459,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     void run(listFeedback, 'remove', async () => {
       await remove(row.id);
       resolveResourceOpener(list, nextId, add)?.focus();
-      feedback(listFeedback, t('已移除「{name}」。', {name: row.name}));
+      feedback(listFeedback, () => t('已移除「{name}」。', {name: localizedAPIResourceName(row)}));
     });
   }
 
@@ -422,16 +474,17 @@ export function initializeImageSettings({verify, save, remove, google}) {
   byId('copyOAuthOrigin').onclick = async () => {
     try {
       await navigator.clipboard.writeText(origin.value);
-      feedback(formFeedback, t('已复制 JavaScript 来源。'));
+      feedback(formFeedback, () => t('已复制 JavaScript 来源。'));
     } catch {
       origin.focus();
       origin.select();
-      feedback(formFeedback, t('已选中 JavaScript 来源，可手动复制。'));
+      feedback(formFeedback, () => t('已选中 JavaScript 来源，可手动复制。'));
     }
   };
 
   return {
     openAdd(opener, completion, options) { if (Array.isArray(rows)) edit(undefined, opener, completion, options); },
     update(value) { rows = value; render(); },
+    refreshLanguage,
   };
 }

@@ -6,6 +6,7 @@ sliders:'M4 6h4m4 0h8M4 12h10m4 0h2M4 18h2m4 0h10M8 3v6m6 0v6m-8 0v6',tune:'M5 4
 export function icon(id){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(id==='dice'?2.5:1.65)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[id]||paths.star)+'"/></svg>'}
 // The studio's 1.3px line glyphs on a 16px grid (sized and stroked in CSS).
 const glyphPaths={
+arrowRight:'<path d="M2.5 8h10.75M9.5 4.25 13.25 8 9.5 11.75"/>',
 lock:'<rect x="3.5" y="7.5" width="9" height="6.5" rx="1"/><path class="shackle" d="M5.5 7.5V5.25a2.5 2.5 0 0 1 5 0V7.5"/>',
 reroll:'<path d="M12.9 8.6A5 5 0 1 1 11.6 4.5"/><path d="M12.3 2.3v2.8H9.5"/>',
 copy:'<g class="copy-sheet"><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></g><path class="copy-check" pathLength="1" d="M3.2 8.6l3.1 3 6.5-7.2"/>',

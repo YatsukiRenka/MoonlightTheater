@@ -103,6 +103,17 @@ test('manual material edits archive old identity so history selections remain re
   assert.equal(restored.manual.hair[0].zh, '手工编织长发');
 });
 
+test('Japanese material names remain primary and keep a distinct localized secondary name', () => {
+  const translated = {zh: '銀色编发', en: 'Silver braid', ja: '銀色の編み込み'};
+  assert.equal(secondaryMaterialText(translated, 'ja'), 'Silver braid');
+
+  const legacy = {zh: '银色编发', en: 'Silver braid'};
+  assert.equal(secondaryMaterialText(legacy, 'ja'), '银色编发');
+
+  const sameName = {zh: 'Monochrome', en: 'Monochrome', ja: 'Monochrome'};
+  assert.equal(secondaryMaterialText(sameName, 'ja'), '');
+});
+
 test('adding native material creates valid selectable entries for each library category', () => {
   for (const category of libraryCategories.filter(key => key !== 'rules')) {
     const profile = cloneProfile();

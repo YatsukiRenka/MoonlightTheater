@@ -22,7 +22,7 @@
     <a class="mark" href="index.html#studio"><span class="mark-name">月光剧场</span><span class="mark-sub">角色提示词生成器</span></a>
     <nav class="nav" aria-label="主导航"><a href="index.html#studio">创作台</a><a href="index.html#library">素材与规则</a><a href="index.html#history">历史记录</a><a href="index.html#settings">设置</a><span class="indicator" aria-hidden="true"></span></nav>
     <div class="utils">
-      <div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-pressed="true">中</button><button type="button" data-ui-lang="en" lang="en" aria-pressed="false">EN</button><button type="button" data-ui-lang="ja" lang="ja" aria-pressed="false">日</button><span class="indicator" aria-hidden="true"></span></div>
+      <div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-label="中文" aria-pressed="true">中</button><button type="button" data-ui-lang="en" lang="en" aria-label="English" aria-pressed="false">EN</button><button type="button" data-ui-lang="ja" lang="ja" aria-label="日本語" aria-pressed="false">日</button><span class="indicator" aria-hidden="true"></span></div>
       <button type="button" class="icon-btn theme-btn" id="themeToggle" aria-pressed="false" aria-label="浅色主题" title="浅色主题"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="sun"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></g><path class="moon" d="M13 9.7A5.5 5.5 0 1 1 6.3 3a4.4 4.4 0 0 0 6.7 6.7z"/></svg></button>
       <button type="button" class="icon-btn menu-btn" id="menuToggle" aria-expanded="false" aria-controls="siteMenu" aria-label="菜单" title="菜单"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="l1" d="M2.5 5.5h11"/><path class="l2" d="M2.5 10.5h11"/></svg></button>
     </div>
@@ -34,9 +34,9 @@
   </div>
   <main class="legal-page" id="main" tabindex="-1">
     <nav class="legal-nav" aria-label="页面语言">
-      <a href="#zh" lang="zh-CN" hreflang="zh-CN">中文</a>
-      <a href="#en" lang="en" hreflang="en">English</a>
-      <a href="#ja" lang="ja" hreflang="ja">日本語</a>
+      <a href="#zh" data-ui-lang="zh" lang="zh-CN" hreflang="zh-CN">中文</a>
+      <a href="#en" data-ui-lang="en" lang="en" hreflang="en">English</a>
+      <a href="#ja" data-ui-lang="ja" lang="ja" hreflang="ja">日本語</a>
     </nav>
 
     <section class="panel legal-copy" id="zh" lang="zh-CN" aria-labelledby="title-zh">
@@ -62,72 +62,72 @@
       <p>项目维护者不会通过本应用接收、存储、出售或共享这些数据。本应用不将这些数据用于广告或模型训练。本应用对从 Google API 获得的信息的使用及向其他应用的传输，均遵守 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 服务用户数据政策</a>，包括其中的有限使用要求。</p>
 
       <h2>删除数据与撤销授权</h2>
-      <p>清除浏览器中此来源的站点数据，即可删除保存在浏览器中的数据。如需删除云端备份和图库，请在 Google Drive 的「设置 → 管理应用」中找到授权时使用的应用，删除隐藏应用数据。如需撤销授权，请前往 <a href="https://myaccount.google.com/connections">Google 帐号权限页面</a>，移除相应应用的访问权限。</p>
+      <p>清除浏览器中此来源的站点数据，即可删除保存在浏览器中的数据。如需删除云端备份和图库，请在 Google Drive 设置的「管理应用」中找到授权时使用的应用，删除隐藏应用数据。如需撤销授权，请前往 <a href="https://myaccount.google.com/connections">Google 帐号权限页面</a>，移除相应应用的访问权限。</p>
 
       <h2>联系</h2>
       <p>如有隐私问题，请通过<a href="https://github.com/YatsukiRenka/MoonlightTheater/issues">项目问题追踪器</a>联系项目维护者。<a href="index.html">返回月光剧场</a></p>
     </section>
 
     <section class="panel legal-copy" id="en" lang="en" aria-labelledby="title-en">
-      <h2 class="legal-title" id="title-en">Privacy Policy</h2>
+      <h1 class="legal-title" id="title-en">Privacy Policy</h1>
       <p class="note">Last updated <time datetime="2026-11-26">2026-11-26</time></p>
       <p>Moonlight Theater helps you write character illustration prompts in Chinese and English. It can also generate images through a service you configure.</p>
 
-      <h3>Hosting and Google sign-in</h3>
+      <h2>Hosting and Google sign-in</h2>
       <p>GitHub Pages serves the site's static files. The site has no application server or server-side database. GitHub receives ordinary web request information, such as IP addresses and any User-Agent headers browsers send, and handles it under its <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>.</p>
       <p>The site's code sets no cookies and includes no analytics, advertising, or tracking code. The app page requests <code>https://accounts.google.com/gsi/client</code> only after you activate Google Drive sign-in for backups or the cloud gallery, or Gemini Google OAuth authorization. Page load, Drive-card visibility, hover, and focus do not trigger the request. The privacy and terms pages allow same-origin scripts only.</p>
 
-      <h3>Data in your browser</h3>
+      <h2>Data in your browser</h2>
       <p>In your browser's <code>localStorage</code>, the app saves plain-text API keys, API resource settings, studio preferences, your current character design, design library customizations, prompt history (including edits and feedback), history retention limits, cloud gallery sync settings, whether the image generation panel is shown, and your page theme and interface language. For Google Drive, it also saves your choice of the site's OAuth client or your own in <code>localStorage</code>. If you connect successfully with your own client, the app saves that client ID there too. Image-generation preferences are saved in <code>sessionStorage</code>. Local image-generation history, including cached cloud gallery thumbnails and their Drive file references, is saved in <code>IndexedDB</code>. The app does not write any backup passphrases, cloud gallery passphrases, or Google OAuth access tokens to browser storage. Scripts from the same origin can read data in <code>localStorage</code> and <code>IndexedDB</code>. Project paths on the same GitHub Pages domain share an origin. <code>sessionStorage</code> is also scoped to a browser tab.</p>
 
-      <h3>Image generation requests</h3>
+      <h2>Image generation requests</h2>
       <p>Your browser sends the prompt, generation settings, any reference images and editing materials you supply, and the applicable API key or Google OAuth access token directly to the service you configure (OpenAI, Google Gemini API, Google Vertex AI, or a custom gateway). See that service's terms and privacy policy for how it handles these requests.</p>
       <p>If the service returns an image URL instead of image data, your browser downloads the image directly from that address without cookies or a referrer.</p>
 
-      <h3>Google user data</h3>
+      <h2>Google user data</h2>
       <p>Google Drive backup and the cloud gallery request only the <code>https://www.googleapis.com/auth/drive.appdata</code> scope, which gives the app access only to its own hidden application-data folder in your Drive. The browser sends the access token directly to Google Drive. The app accesses files and metadata (such as file IDs, sizes, and creation times) in that folder only to provide history backup and cloud gallery features, including storing, listing, viewing, and restoring data.</p>
       <p>Before upload, the app uses a passphrase you choose to encrypt history backups (which can contain prompts and local image history), gallery images, and gallery manifests in your browser. It does not send the passphrase to Drive. If you enable automatic gallery sync, the app can upload new images automatically while the gallery is unlocked.</p>
       <p>Gemini with Google OAuth is a separate image generation resource. The app uses your own OAuth client to request the <code>https://www.googleapis.com/auth/cloud-platform</code> scope. It uses that token to list Vertex AI models and call Vertex AI for image generation in your configured Google Cloud project. The app keeps both kinds of Google OAuth access token only in the current page's memory.</p>
       <p>The project maintainer does not receive, store, sell, or share this data through the app. The app does not use it for advertising or model training. Moonlight Theater's use of information received from Google APIs, including any transfer to another app, complies with the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 
-      <h3>Deleting data and revoking access</h3>
-      <p>Clear this origin's site data in your browser to remove data saved there. To delete cloud backups and the gallery, go to Settings → Manage apps in Google Drive, find the app you authorized, and delete its hidden app data. To revoke authorization, go to your <a href="https://myaccount.google.com/connections">Google Account permissions page</a> and remove access for the relevant app.</p>
+      <h2>Deleting data and revoking access</h2>
+      <p>Clear this origin's site data in your browser to remove data saved there. To delete cloud backups and the gallery, open Manage apps in Google Drive settings, find the app you authorized, and delete its hidden app data. To revoke authorization, go to your <a href="https://myaccount.google.com/connections">Google Account permissions page</a> and remove access for the relevant app.</p>
 
-      <h3>Contact</h3>
+      <h2>Contact</h2>
       <p>For privacy questions, contact the project maintainer through the <a href="https://github.com/YatsukiRenka/MoonlightTheater/issues">project issue tracker</a>. <a href="index.html">Back to Moonlight Theater</a></p>
     </section>
 
     <section class="panel legal-copy" id="ja" lang="ja" aria-labelledby="title-ja">
-      <h2 class="legal-title" id="title-ja">プライバシーポリシー</h2>
+      <h1 class="legal-title" id="title-ja">プライバシーポリシー</h1>
       <p class="note">最終更新日 <time datetime="2026-11-26">2026-11-26</time></p>
       <p>Moonlight Theater は、キャラクターイラスト用のプロンプトを中国語と英語で作成するためのツールです。設定したサービスを使って画像を生成することもできます。</p>
 
-      <h3>サイトのホスティングと Google ログイン</h3>
+      <h2>サイトのホスティングと Google ログイン</h2>
       <p>このサイトは GitHub Pages で静的ファイルを配信しており、アプリケーションサーバーやサーバー側のデータベースはありません。GitHub は、IP アドレスやブラウザーが送信する User-Agent ヘッダーなど、通常のウェブリクエストに伴う情報を受け取り、同社の<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">プライバシーに関する声明</a>に従って取り扱います。</p>
       <p>このサイトのコードは Cookie を設定せず、アクセス解析、広告、トラッキングのためのコードも含みません。アプリ画面は、バックアップやクラウドギャラリー用の Google Drive ログイン、または Gemini の Google OAuth 認可を利用者が操作した後に限り、<code>https://accounts.google.com/gsi/client</code> の読み込みを要求します。ページ読み込み、Drive 欄の表示、ホバー、フォーカスでは読み込みません。プライバシーポリシーと利用規約のページは同一オリジンのスクリプトのみ許可します。</p>
 
-      <h3>ブラウザー内に保存されるデータ</h3>
+      <h2>ブラウザー内に保存されるデータ</h2>
       <p>アプリは API キーを暗号化せずにブラウザーの <code>localStorage</code> に保存します。API リソースの設定、プロンプト作成時の設定、現在のキャラクターデザイン、デザインライブラリのカスタマイズ内容、プロンプトの履歴（編集内容や評価を含む）、履歴の保存上限、クラウドギャラリーの同期設定、画像生成パネルの表示状態、ページのテーマと表示言語もここに保存します。Google Drive への接続にサイトが用意した OAuth クライアントを使うか、利用者自身のクライアントを使うかの選択も <code>localStorage</code> に保存します。利用者自身のクライアントで接続に成功した場合は、そのクライアント ID も保存します。画像生成の設定は <code>sessionStorage</code> に保存します。端末上の画像生成履歴は <code>IndexedDB</code> に保存します。この履歴には、キャッシュしたクラウドギャラリーのサムネイルと、対応する Drive ファイルの参照情報も含まれます。バックアップやクラウドギャラリーのパスフレーズ、および Google OAuth アクセストークンは、ブラウザーのストレージに書き込みません。同じオリジンのスクリプトは <code>localStorage</code> と <code>IndexedDB</code> のデータを読み取れます。GitHub Pages では、同じドメイン上の異なるプロジェクトパスも同じオリジンに属します。<code>sessionStorage</code> はブラウザーのタブごとに分かれています。</p>
 
-      <h3>画像生成時に送信するデータ</h3>
+      <h2>画像生成時に送信するデータ</h2>
       <p>ブラウザーは、プロンプト、生成設定、利用者が指定した参照画像や編集用の素材、必要に応じて API キーまたは Google OAuth アクセストークンを、設定先のサービス（OpenAI、Google Gemini API、Google Vertex AI、またはカスタムゲートウェイ）に直接送信します。リクエストの取り扱いについては、そのサービスの利用規約とプライバシーポリシーをご確認ください。</p>
       <p>サービスが画像データではなく画像 URL を返す場合、ブラウザーは Cookie やリファラーを送信せず、そのアドレスから画像を直接ダウンロードします。</p>
 
-      <h3>Google ユーザーデータ</h3>
+      <h2>Google ユーザーデータ</h2>
       <p>Google Drive のバックアップとクラウドギャラリーがリクエストするスコープは <code>https://www.googleapis.com/auth/drive.appdata</code> のみです。このスコープでアクセスできるのは、利用者の Drive にある、このアプリ専用の非表示のアプリケーションデータフォルダだけです。ブラウザーはアクセストークンを Google Drive に直接送信します。アプリがこのフォルダ内のファイルとメタデータ（ファイル ID、サイズ、作成日時など）にアクセスするのは、保存、一覧表示、閲覧、復元など、履歴バックアップとクラウドギャラリーの機能を提供するためだけです。</p>
       <p>履歴バックアップ（プロンプトや端末上の画像生成履歴を含む場合があります）、ギャラリーの画像、ギャラリーの記録一覧は、利用者が選んだパスフレーズでブラウザー内で暗号化してからアップロードします。パスフレーズは Drive に送信しません。ギャラリーの自動同期を有効にすると、ギャラリーのロックが解除されている間は、新しく生成した画像が自動でアップロードされることがあります。</p>
       <p>「Gemini · Google OAuth」は別の画像生成用リソースです。利用者自身の OAuth クライアントを使って <code>https://www.googleapis.com/auth/cloud-platform</code> スコープをリクエストします。アプリはそのトークンで Vertex AI のモデル一覧を取得し、設定された Google Cloud プロジェクトで Vertex AI に画像生成をリクエストします。いずれの Google OAuth アクセストークンも、現在開いているページのメモリにのみ保持します。</p>
       <p>プロジェクトのメンテナーは、このアプリを通じてこれらのデータを受け取ることも、保存、販売、共有することもありません。アプリはこれらのデータを広告やモデルの学習には使用しません。Moonlight Theater は、Google API から取得した情報の利用および他のアプリへの転送について、利用制限の要件を含む<a href="https://developers.google.com/terms/api-services-user-data-policy">Google API サービスのユーザーデータに関するポリシー</a>を遵守します。</p>
 
-      <h3>データの削除とアクセス権の取り消し</h3>
-      <p>ブラウザーに保存されたデータを削除するには、このオリジンのサイトデータを消去してください。クラウドのバックアップとギャラリーを削除するには、Google Drive の「設定 → アプリの管理」でアクセスを許可したアプリを探し、非表示のアプリデータを削除してください。アクセス権を取り消すには、<a href="https://myaccount.google.com/connections">Google アカウントのアクセス権管理ページ</a>で対象のアプリのアクセス権を削除してください。</p>
+      <h2>データの削除とアクセス権の取り消し</h2>
+      <p>ブラウザーに保存されたデータを削除するには、このオリジンのサイトデータを消去してください。クラウドのバックアップとギャラリーを削除するには、Google Drive の設定にある「アプリの管理」でアクセスを許可したアプリを探し、非表示のアプリデータを削除してください。アクセス権を取り消すには、<a href="https://myaccount.google.com/connections">Google アカウントのアクセス権管理ページ</a>で対象のアプリのアクセス権を削除してください。</p>
 
-      <h3>お問い合わせ</h3>
+      <h2>お問い合わせ</h2>
       <p>プライバシーについては、<a href="https://github.com/YatsukiRenka/MoonlightTheater/issues">プロジェクトの Issue トラッカー</a>からメンテナーにお問い合わせください。<a href="index.html">Moonlight Theater に戻る</a></p>
     </section>
 
     <footer class="site-footer">
-      <span><span class="footer-moon" aria-hidden="true">☾</span> &nbsp; 月光剧场</span>
+      <span><svg class="footer-moon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 9.7A5.5 5.5 0 1 1 6.3 3a4.4 4.4 0 0 0 6.7 6.7z"/></svg><span data-i18n="月光剧场">月光剧场</span></span>
       <div class="site-footer-links"><a href="privacy.html" aria-current="page">隐私政策</a><a href="terms.html">服务条款</a></div>
       <span lang="en">Moonlight Theater</span>
     </footer>

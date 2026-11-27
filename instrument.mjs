@@ -494,5 +494,15 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
     art.setAttribute('aria-label', text('星盘：{n} 颗设定星，其中 {locked} 颗已锁定', {n: keys.length, locked: locked.length}));
   }
 
-  return {cast, focus, rest, ping, locks};
+  function refreshLanguage() {
+    if (active) focus(active.dataset.key);
+    else renderPhase(currentPhase);
+    locks([...stars].filter(([, star]) => star.classList.contains('is-fixed')).map(([key]) => key));
+  }
+
+  function themeChanged() {
+    moon?.themeChanged();
+  }
+
+  return {cast, focus, rest, ping, locks, refreshLanguage, themeChanged};
 }

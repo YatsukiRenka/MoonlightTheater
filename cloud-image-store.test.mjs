@@ -136,6 +136,19 @@ test('encrypted cloud manifests preserve cast ownership and original image indic
   assert.deepEqual(records[0].imageIndices, [2]);
 });
 
+test('encrypted cloud manifests preserve Japanese generation language', async () => {
+  const {send} = fakeDrive();
+  const japanese = {...record, language: 'ja', prompt: '月明かりの庭'};
+  const client = createCloudImageStore(auth, password, {send});
+  await client.putBatch(japanese, renditions);
+  const {records, skipped} = await createCloudImageStore(auth, password, {send}).listBatches();
+
+  assert.equal(skipped, 0);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].language, 'ja');
+  assert.equal(records[0].prompt, japanese.prompt);
+});
+
 test('verifies the exact large original SHA-256 through a metadata-only fallback', async () => {
   const {send, events} = fakeDrive({checksum: 'later'});
   const client = createCloudImageStore(auth, password, {send});

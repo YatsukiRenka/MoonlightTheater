@@ -1,6 +1,6 @@
 // The masthead on every page: sliding indicators under the current page and language, and the
 // sheet menu that carries both in the compact masthead layout.
-import {t} from './i18n.mjs';
+import {onLanguageChange, t} from './i18n.mjs';
 import {watchIndicator} from './moving-indicator.mjs';
 
 const plainClick = event => !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -86,8 +86,8 @@ export function setupMenu(doc = document, win = window) {
   if (!toggle || !sheet) return;
   const main = doc.getElementById('main');
 
-  function setOpen(open, restoreFocus = true) {
-    if (open === !sheet.hidden) return;
+  function setOpen(open, restoreFocus = true, refreshLabel = false) {
+    if (open === !sheet.hidden && !refreshLabel) return;
     sheet.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     const label = t(open ? '关闭菜单' : '菜单');
@@ -99,6 +99,7 @@ export function setupMenu(doc = document, win = window) {
   }
 
   toggle.addEventListener('click', () => setOpen(sheet.hidden));
+  onLanguageChange(() => setOpen(!sheet.hidden, false, true));
   sheet.addEventListener('click', event => {
     if (!plainClick(event)) return;
     const link = event.target.closest('a[href]');

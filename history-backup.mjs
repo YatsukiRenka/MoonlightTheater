@@ -57,6 +57,9 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const importButton = byId('importHistory');
   const historyFile = byId('historyFile');
   const fileStatus = byId('historyFileStatus');
+  const backupDialog = byId('historyBackup');
+  const backupClose = backupDialog.querySelector('[data-drawer-close]');
+  const backupOpener = byId('openHistoryBackup');
   const limitsForm = byId('historyLimits');
   const limitsStatus = byId('historyLimitStatus');
   const imageCapacityInput = limitsForm.elements.namedItem('imageCapacity');
@@ -91,6 +94,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const importStatus = byId('historyImportStatus');
   const importClose = byId('closeHistoryImport');
   const importSubmit = importForm.querySelector('button[type="submit"]');
+  const busyControls = [exportButton, importButton, limitsSubmit, driveActions, cloudEnabled, cloudInterval,
+    cloudUnlock, cloudRestore, cloudOptimize, importSubmit];
   let pendingFile;
   let busy = false;
   let auth;
@@ -99,6 +104,9 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let googleLogin = 'idle';
   let displayedCapacity;
   let importFocusRestorePending = false;
+  let busyFocusTarget;
+  let displayedBackups = [];
+  const statusEntries = new Map();
 
   const configuredClientId = document.querySelector('meta[name="moonlight-drive-client-id"]')?.content;
   const hostedClientId = validGoogleClientId(configuredClientId) ? configuredClientId : '';
@@ -116,8 +124,41 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   }
 
   function status(element, message, error = false, repeat = false) {
-    setLiveRegionText(element, message, {repeat: repeat || error});
+    const entry = {message, error};
+    statusEntries.set(element, entry);
+    const text = typeof message === 'function' ? message() : message;
+    element.setAttribute('aria-live', error ? 'assertive' : 'polite');
+    setLiveRegionText(element, text, {repeat: repeat || error});
     element.classList.toggle('history-backup-error', error);
+  }
+
+  function busyFocusLanding() {
+    if (importDialog.open) return importPassword;
+    return backupDialog.open ? backupClose : backupOpener;
+  }
+
+  function moveFocusBeforeDisable(element, fallback = busyFocusLanding()) {
+    const active = document.activeElement;
+    if (active !== element && !element.contains?.(active)) return;
+    if (busy) busyFocusTarget = active;
+    fallback?.focus({preventScroll: true});
+  }
+
+  function setDisabled(element, disabled, fallback) {
+    if (disabled && !element.disabled) moveFocusBeforeDisable(element, fallback);
+    element.disabled = disabled;
+  }
+
+  function setBusy(element, busyState) {
+    if (busyState) element.setAttribute('aria-busy', 'true');
+    else element.removeAttribute('aria-busy');
+  }
+
+  function restoreBusyFocus() {
+    const target = busyFocusTarget;
+    busyFocusTarget = undefined;
+    if (!target || target.isConnected === false || document.activeElement !== busyFocusLanding() || target.disabled) return;
+    target.focus({preventScroll: true});
   }
 
   function updateCapacityMinimum() {
@@ -131,39 +172,43 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   function render() {
     importDialog.closedBy = busy ? 'none' : 'closerequest';
+    // Mark the controls busy so sibling live regions can still announce progress.
+    for (const element of busyControls) setBusy(element, busy);
     const connected = Boolean(auth && auth.expires > Date.now());
     byId('driveHistoryState').textContent = connected ? t('已连接') : t('未连接');
     byId('driveHistoryState').classList.toggle('resource-ready', connected);
     const canConnect = Boolean(selectedClientId());
-    connect.disabled = busy || !canConnect || googleLogin === 'loading';
+    setDisabled(connect, busy || !canConnect || googleLogin === 'loading');
     const connectText = googleLogin === 'loading' ? t('正在加载 Google 登录…')
       : connected ? t('切换 Google 账号') : googleLogin === 'failed' ? t('重试加载 Google 登录') : t('使用 Google 登录');
     if (connectLabel) connectLabel.textContent = connectText;
     else connect.textContent = connectText;
     if (connectSpinner) connectSpinner.hidden = googleLogin !== 'loading';
-    if (googleLogin === 'loading') connect.setAttribute('aria-busy', 'true');
-    else connect.removeAttribute('aria-busy');
+    setBusy(connect, busy || googleLogin === 'loading');
     loginHelp.textContent = !hostedClientId && !canConnect ? t('此站点尚未配置 Google 登录。可在高级设置使用自己的 OAuth 客户端。')
       : !canConnect ? t('请填写有效的 Web 应用 Client ID，或切回使用站点的 Google 登录。')
       : googleLogin === 'loading' || connected ? '' : useCustomClient.checked ? t('当前使用你自己的 Google OAuth 客户端。') : '';
     loginHelp.hidden = !loginHelp.textContent;
-    disconnect.disabled = busy;
+    setDisabled(disconnect, busy);
+    if (!connected && !disconnect.hidden && document.activeElement === disconnect) connect.focus({preventScroll: true});
     disconnect.hidden = !connected;
-    useCustomClient.disabled = busy || googleLogin === 'loading' || !hostedClientId;
+    setDisabled(useCustomClient, busy || googleLogin === 'loading' || !hostedClientId);
     customFields.hidden = !useCustomClient.checked;
-    clientId.disabled = busy || googleLogin === 'loading';
-    driveActions.disabled = busy || !connected;
-    restore.disabled = !backupList.value;
-    cloudEnabled.disabled = busy;
-    cloudInterval.disabled = busy || !cloud.enabled;
+    setDisabled(clientId, busy || googleLogin === 'loading');
+    setDisabled(driveActions, busy || !connected);
+    setDisabled(restore, !backupList.value, backupList);
+    setDisabled(cloudEnabled, busy);
+    setDisabled(cloudInterval, busy || !cloud.enabled, busy ? undefined : cloudEnabled);
     cloudSchedule.textContent = cloud.enabled && connected && cloud.interval * 60_000 >= auth.expires - Date.now()
       ? t('间隔超过当前授权剩余时间。可手动同步，或缩短间隔。授权到期后需重新连接并解锁。')
       : t('定时同步在本次 Drive 授权有效时运行。授权到期后需重新连接并解锁。');
-    galleryPassword.disabled = galleryConfirm.disabled = busy || !connected || cloud.ready;
-    cloudUnlock.disabled = busy || !connected;
+    setDisabled(galleryPassword, busy || !connected || cloud.ready);
+    setDisabled(galleryConfirm, busy || !connected || cloud.ready);
+    setDisabled(cloudUnlock, busy || !connected);
     cloudUnlock.textContent = cloud.ready ? t('锁定云图库') : t('解锁云图库');
-    cloudRestore.disabled = cloudOptimize.disabled = busy || !cloud.ready;
-    for (const button of [exportButton, importButton, importSubmit, importClose, limitsSubmit]) button.disabled = busy;
+    setDisabled(cloudRestore, busy || !cloud.ready);
+    setDisabled(cloudOptimize, busy || !cloud.ready);
+    for (const button of [exportButton, importButton, importSubmit, importClose, limitsSubmit]) setDisabled(button, busy);
   }
 
   function renderLimits(syncInputs = false) {
@@ -187,7 +232,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   async function run(element, action) {
     if (busy) return;
     busy = true;
-    status(element, t('正在处理…'));
+    status(element, () => t('正在处理…'));
     render();
     try {
       const message = await action();
@@ -195,14 +240,15 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     } catch (error) {
       if ((element === driveStatus || element === loginStatus)
         && (error.status === 401 || (auth && auth.expires <= Date.now()))) disconnectDrive();
-      status(element, error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
+      status(element, () => error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
     } finally {
       busy = false;
       render();
       if (importFocusRestorePending) {
         importFocusRestorePending = false;
         importButton.focus();
-      }
+        busyFocusTarget = undefined;
+      } else restoreBusyFocus();
     }
   }
 
@@ -224,7 +270,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       const promptResult = mergePrompts(validPrompts);
       const skipped = imageResult.skipped + imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
       const removed = imageResult.removed + promptResult.removed;
-      return t(t('已新增 {prompts} 条提示词、{images} 批生图。'), {prompts: promptResult.added, images: imageResult.added})
+      return () => t(t('已新增 {prompts} 条提示词、{images} 批生图。'), {prompts: promptResult.added, images: imageResult.added})
         + (skipped ? t(t('已略过 {n} 项重复或超限记录。'), {n: skipped}) : '')
         + (removed ? t(t('已依照本地上限清理 {n} 项较旧记录。'), {n: removed}) : '');
     } catch (error) {
@@ -240,7 +286,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const destination = await chooseSaveFile(filename);
     const archive = await makeArchive();
     await saveBackup(archive, filename, destination);
-    return t(t('已导出历史备份（{size}）。'), {size: formatSize(archive.size)});
+    return () => t(t('已导出历史备份（{size}）。'), {size: formatSize(archive.size)});
   });
   importButton.onclick = () => {
     importFocusRestorePending = false;
@@ -300,7 +346,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       const promptsRemoved = applyPromptLimit(saved.promptCount);
       try {
         const images = await pruneImageHistory(saved);
-        return t('已保存保留设置。') + (promptsRemoved || images.removed
+        return () => t('已保存保留设置。') + (promptsRemoved || images.removed
           ? t(t('清理了 {prompts} 条提示词、{images} 批生图。'), {prompts: promptsRemoved, images: images.removed}) : '');
       } catch (error) {
         throw new Error(t('上限已保存，生图历史暂时无法整理。'), {cause: error});
@@ -313,6 +359,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   imageUnitInput.onchange = updateCapacityMinimum;
 
   function showBackups(backups) {
+    displayedBackups = backups;
     const selected = backupList.value;
     const placeholder = new Option(backups.length ? t('选择要恢复的备份') : t('暂无备份'), '');
     placeholder.disabled = backups.length > 0;
@@ -342,7 +389,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     clearTimeout(expiryTimer);
     expiryTimer = setTimeout(() => {
       disconnectDrive();
-      if (!busy) status(driveStatus, t('Drive 授权已过期，请重新连接。'));
+      if (!busy) status(driveStatus, () => t('Drive 授权已过期，请重新连接。'));
     }, Math.max(0, auth.expires - Date.now()));
   }
 
@@ -378,26 +425,26 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     }
     googleLogin = 'loading';
     render();
-    status(loginStatus, t('正在加载 Google 登录…'));
+    status(loginStatus, () => t('正在加载 Google 登录…'));
     void loadOAuth().then(() => {
       googleLogin = 'ready';
       if (selectedClientId() !== id || !globalThis.navigator?.userActivation?.isActive) {
-        status(loginStatus, t('Google 登录已就绪，请再次点击以继续。'), false, true);
+        status(loginStatus, () => t('Google 登录已就绪，请再次点击以继续。'), false, true);
         return;
       }
       connectDrive(id);
     }).catch(error => {
       googleLogin = 'failed';
-      status(loginStatus, localizeAppError(error), true);
+      status(loginStatus, () => localizeAppError(error), true);
     }).finally(render);
   };
   disconnect.onclick = () => {
     disconnectDrive();
-    status(driveStatus, t('已断开当前页面的 Drive 连接。'));
+    status(driveStatus, () => t('已断开当前页面的 Drive 连接。'));
   };
   byId('refreshDriveBackups').onclick = () => run(driveStatus, async () => {
     showBackups(await listDriveBackups(auth));
-    return t('已刷新备份列表。');
+    return () => t('已刷新备份列表。');
   });
   byId('backupToDrive').onclick = () => run(driveStatus, async () => {
     const password = drivePassword.value;
@@ -406,11 +453,14 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const authorization = auth;
     const encrypted = await encryptHistoryArchive(await makeArchive(), password);
     await uploadDriveBackup(authorization, encrypted, {
-      onProgress(done, total) { status(driveStatus, t(t('正在上传加密备份 · {n}%'), {n: Math.round(100 * done / total)})); },
+      onProgress(done, total) {
+        const percent = Math.round(100 * done / total);
+        status(driveStatus, () => t(t('正在上传加密备份 · {n}%'), {n: percent}));
+      },
     });
     try { showBackups(await listDriveBackups(authorization)); }
-    catch { return t('已备份到 Google Drive。备份列表暂时无法刷新。'); }
-    return t(t('已备份到 Google Drive（{size}）。'), {size: formatSize(encrypted.size)});
+    catch { return () => t('已备份到 Google Drive。备份列表暂时无法刷新。'); }
+    return () => t(t('已备份到 Google Drive（{size}）。'), {size: formatSize(encrypted.size)});
   });
   restore.onclick = () => run(driveStatus, async () => {
     const password = drivePassword.value;
@@ -421,9 +471,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   });
 
   async function syncCloud() {
-    const result = await cloud.restore((completed, total) => status(driveStatus, t(t('正在同步缩略图 · {done} / {total}'), {done: completed, total})));
+    const result = await cloud.restore((completed, total) => {
+      status(driveStatus, () => t(t('正在同步缩略图 · {done} / {total}'), {done: completed, total}));
+    });
     if (result.added || result.removed) refreshHistory();
-    return t(t('已同步 {n} 批缩略图。'), {n: result.added})
+    return () => t(t('已同步 {n} 批缩略图。'), {n: result.added})
       + (result.limited ? t('已按本机上限保留原图，剩余缩略图可待有空间时同步。') : '')
       + (result.removed ? t(t('移除了 {n} 批较旧的本地缩略图缓存。'), {n: result.removed}) : '')
       + (result.unavailable ? t(t('有 {n} 批暂不可恢复。'), {n: result.unavailable}) : '');
@@ -445,7 +497,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     } catch (error) {
       cloudEnabled.checked = cloud.enabled;
       cloudInterval.value = cloud.interval;
-      status(driveStatus, localizeAppError(error), true);
+      status(driveStatus, () => localizeAppError(error), true);
     }
     render();
   };
@@ -466,15 +518,18 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       throw new Error(t('Drive 授权已过期，请重新连接。'));
     }
     restartSync();
-    return cloud.enabled ? t('云图库已解锁。') + await syncCloud() : t('云图库已解锁。');
+    const synced = cloud.enabled ? await syncCloud() : null;
+    return () => t('云图库已解锁。') + (synced ? synced() : '');
   });
   cloudRestore.onclick = () => run(driveStatus, syncCloud);
   cloudOptimize.onclick = () => {
     if (!window.confirm(t('原图上传并校验成功后，本地历史将只保留缩略图。要继续吗？'))) return;
     void run(driveStatus, async () => {
-      const result = await cloud.optimize((completed, total) => status(driveStatus, t(t('正在验证云端原图 · {done} / {total}'), {done: completed, total})));
+      const result = await cloud.optimize((completed, total) => {
+        status(driveStatus, () => t(t('正在验证云端原图 · {done} / {total}'), {done: completed, total}));
+      });
       refreshHistory();
-      return t(t('已将 {n} 批本地原图替换为缩略图。'), {n: result.replaced});
+      return () => t(t('已将 {n} 批本地原图替换为缩略图。'), {n: result.replaced});
     });
   };
 
@@ -482,4 +537,18 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   showBackups([]);
   render();
   window.addEventListener('storage', () => renderLimits());
+
+  return {
+    refreshLanguage() {
+      renderLimits();
+      showBackups(displayedBackups);
+      render();
+      for (const [element, entry] of statusEntries) {
+        const message = typeof entry.message === 'function' ? entry.message() : entry.message;
+        element.setAttribute('aria-live', entry.error ? 'assertive' : 'polite');
+        element.classList.toggle('history-backup-error', entry.error);
+        setLiveRegionText(element, message);
+      }
+    },
+  };
 }

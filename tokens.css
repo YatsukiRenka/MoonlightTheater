@@ -26,7 +26,10 @@
   font-style: normal;
   font-weight: 400 900;
   font-display: swap;
-  unicode-range: U+0030-0039, U+00B7, U+3000-4E2C, U+4E2E-6586, U+6588-65E4, U+65E6-672B, U+672D-8A9D, U+8A9F-9FFF, U+FF01-FF5E;
+  unicode-range:
+    U+0030-0039, U+00B0, U+00B7, U+2013-2014, U+2019, U+201C-201D, U+2026,
+    U+3000-4E2C, U+4E2E-6586, U+6588-65E4, U+65E6-672B, U+672D-8A9D, U+8A9F-9FFF,
+    U+FF01-FF5E;
 }
 
 @font-face {
@@ -55,7 +58,7 @@
   font-weight: 400 600;
   font-display: swap;
   size-adjust: 112%;
-  unicode-range: U+0020-007E, U+00A0, U+00AA, U+00B0, U+00BA, U+00C0-00FF, U+2116;
+  unicode-range: U+0020-007E, U+00A0, U+00AA, U+00BA, U+00C0-00FF, U+2116;
 }
 
 @font-face {
@@ -65,7 +68,7 @@
   font-weight: 400 600;
   font-display: swap;
   size-adjust: 112%;
-  unicode-range: U+0020-007E, U+00A0, U+00AA, U+00B0, U+00BA, U+00C0-00FF, U+2116;
+  unicode-range: U+0020-007E, U+00A0, U+00AA, U+00BA, U+00C0-00FF, U+2116;
 }
 
 @layer tokens {
@@ -96,8 +99,6 @@
     --f-latin: "MT Latin", "Cormorant Garamond", Georgia, serif;
     /* Sans only for values typed into fields. */
     --f-sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
-    --f-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-    --f-symbol: "Segoe UI Symbol", "Apple Symbols", serif;
 
     /* Heights: primary roll, standard, compact. Use standard or primary for touch. */
     --h-l: 3rem;
@@ -121,7 +122,7 @@
     --ease: cubic-bezier(.2, .7, .1, 1);
     --ease-mech: cubic-bezier(.62, 0, .22, 1);
     --press: .97;
-    --press-transition: scale 120ms var(--ease);
+    --press-transition: scale var(--t1) var(--ease);
     --disabled-opacity: .4;
 
     --swatch-outline: color-mix(in srgb, var(--ink) 22%, transparent);
@@ -183,17 +184,17 @@
 
   :root { --ink-hover: color-mix(in srgb, var(--ink) 88%, var(--accent)); }
 
-  @media (max-width: 899.98px) {
+  @media (max-width: 56.249em) {
     :root { --head: 3.5rem; }
   }
 
   /* Instant swaps: every state is still shown, nothing travels. */
   @media (prefers-reduced-motion: reduce) {
     :root {
-      --t1: 1ms;
-      --t2: 1ms;
-      --t3: 1ms;
-      --t4: 1ms;
+      --t1: 0ms;
+      --t2: 0ms;
+      --t3: 0ms;
+      --t4: 0ms;
       --press: 1;
       --press-transition: scale var(--t1) var(--ease);
     }

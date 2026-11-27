@@ -136,10 +136,37 @@ test('session skip bypasses the curtain without consuming the first visible load
   assert.deepEqual(boot(), ['repeat', 'pending']);
 });
 
+test('prepaint reads the legal fragment first and migrates only a missing page locale', () => {
+  const script = readFileSync(new URL('./boot.js', import.meta.url), 'utf8');
+  const oldValue = '{"prefs":{"lang":"en"}}';
+  const storage = new Map([['moonlight-theme', 'dark'], ['yue-atelier-v1', oldValue]]);
+  const bootLegal = hash => {
+    const root = {dataset: {}, hasAttribute: () => false, classList: {add() {}}};
+    runInNewContext(script, {
+      document: {documentElement: root},
+      location: {hash},
+      navigator: {language: 'zh-CN'},
+      localStorage: {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value)},
+    });
+    assert.equal(root.dataset.legalLanguage, root.lang === 'zh-CN' ? 'zh' : root.lang);
+    return root.lang;
+  };
+  assert.equal(bootLegal('#ja'), 'ja');
+  assert.equal(storage.has('moonlight-lang'), false);
+  assert.equal(bootLegal(''), 'en');
+  assert.equal(storage.get('moonlight-lang'), 'en');
+  assert.equal(storage.get('yue-atelier-v1'), oldValue);
+  assert.equal(bootLegal('#zh'), 'zh-CN');
+  assert.equal(storage.get('moonlight-lang'), 'en');
+});
+
 test('boot copy shown before translation modules load matches the dictionary', () => {
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-  const copies = [...html.matchAll(/data-boot-lang="(zh|en|ja)" data-i18n="([^"]+)">([^<]+)</g)]
-    .map(([, lang, key, fallback]) => [lang, key, fallback]);
+  const copies = [...html.matchAll(/data-boot-lang="(zh|en|ja)" lang="(zh-CN|en|ja)" data-i18n="([^"]+)">([^<]+)</g)]
+    .map(([, lang, documentLanguage, key, fallback]) => {
+      assert.equal(documentLanguage, lang === 'zh' ? 'zh-CN' : lang);
+      return [lang, key, fallback];
+    });
   const expected = ['月光剧场', '角色提示词生成器'].flatMap(key => [
     ['zh', key, key],
     ['en', key, dictionary[key][0]],

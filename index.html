@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN" data-boot-page><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="text-scale" content="scale"><meta name="color-scheme" content="dark light"><meta name="theme-color" content=""><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; img-src 'self' blob:; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; form-action 'none'; base-uri 'none'; object-src 'none'"><title>月光剧场 · 角色提示词生成器</title><meta name="description" content="搭配原创角色设定，生成中英双语绘画提示词。"><link rel="icon" type="image/svg+xml" href="favicon.svg"><link rel="preload" href="profile.json" as="fetch" crossorigin><link rel="preload" href="assets/banner.webp" as="image" fetchpriority="high"><script src="boot.js"></script><link rel="preload" href="assets/fonts/cormorant.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="components.css"><link rel="stylesheet" href="pages.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="history.css"><link rel="stylesheet" href="settings.css"><link rel="stylesheet" href="backup.css"><link rel="stylesheet" href="studio.css"></head><body>
+<!doctype html><html lang="zh-CN" data-boot-page><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="text-scale" content="scale"><meta name="color-scheme" content="dark light"><meta name="theme-color" content=""><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; img-src 'self' blob:; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; form-action 'none'; base-uri 'none'; object-src 'none'"><title>月光剧场 · 角色提示词生成器</title><meta name="description" content="搭配原创角色设定，生成中英日三语绘画提示词。"><link rel="icon" type="image/svg+xml" href="favicon.svg"><link rel="preload" href="profile.json" as="fetch" crossorigin><link rel="preload" href="assets/banner.webp" as="image" fetchpriority="high"><script src="boot.js"></script><link rel="preload" href="assets/fonts/cormorant.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="components.css"><link rel="stylesheet" href="pages.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="history.css"><link rel="stylesheet" href="settings.css"><link rel="stylesheet" href="backup.css"><link rel="stylesheet" href="studio.css"></head><body>
 <div class="boot-curtain" id="bootCurtain" popover="manual" aria-hidden="true" inert>
   <div class="boot-ground"></div>
   <svg class="boot-mask" width="0" height="0" viewBox="0 0 1 1" aria-hidden="true" focusable="false">
@@ -17,8 +17,8 @@
     <svg class="boot-progress" aria-hidden="true" focusable="false"><circle cx="50%" cy="50%" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" vector-effect="non-scaling-stroke"/></svg>
   </div>
   <div class="boot-copy">
-    <p class="boot-title"><span data-boot-lang="zh" data-i18n="月光剧场">月光剧场</span><span data-boot-lang="en" data-i18n="月光剧场">Moonlight Theater</span><span data-boot-lang="ja" data-i18n="月光剧场">月光劇場</span></p>
-    <p class="boot-subtitle"><span data-boot-lang="zh" data-i18n="角色提示词生成器">角色提示词生成器</span><span data-boot-lang="en" data-i18n="角色提示词生成器">Character Prompt Generator</span><span data-boot-lang="ja" data-i18n="角色提示词生成器">キャラクタープロンプト生成</span></p>
+    <p class="boot-title"><span data-boot-lang="zh" lang="zh-CN" data-i18n="月光剧场">月光剧场</span><span data-boot-lang="en" lang="en" data-i18n="月光剧场">Moonlight Theater</span><span data-boot-lang="ja" lang="ja" data-i18n="月光剧场">月光劇場</span></p>
+    <p class="boot-subtitle"><span data-boot-lang="zh" lang="zh-CN" data-i18n="角色提示词生成器">角色提示词生成器</span><span data-boot-lang="en" lang="en" data-i18n="角色提示词生成器">Character Prompt Generator</span><span data-boot-lang="ja" lang="ja" data-i18n="角色提示词生成器">キャラクタープロンプト生成</span></p>
   </div>
 </div>
 <script src="boot-curtain.js"></script>
@@ -27,7 +27,7 @@
   <a class="mark" href="#studio"><span class="mark-name">月光剧场</span><span class="mark-sub">角色提示词生成器</span></a>
   <nav class="nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">素材与规则</a><a href="#history" data-page="history">历史记录</a><a href="#settings" data-page="settings">设置</a><span class="indicator" aria-hidden="true"></span></nav>
   <div class="utils">
-    <div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-pressed="true">中</button><button type="button" data-ui-lang="en" lang="en" aria-pressed="false">EN</button><button type="button" data-ui-lang="ja" lang="ja" aria-pressed="false">日</button><span class="indicator" aria-hidden="true"></span></div>
+    <div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-label="中文" aria-pressed="true">中</button><button type="button" data-ui-lang="en" lang="en" aria-label="English" aria-pressed="false">EN</button><button type="button" data-ui-lang="ja" lang="ja" aria-label="日本語" aria-pressed="false">日</button><span class="indicator" aria-hidden="true"></span></div>
     <button type="button" class="icon-btn theme-btn" id="themeToggle" aria-pressed="false" aria-label="浅色主题" title="浅色主题"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="sun"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></g><path class="moon" d="M13 9.7A5.5 5.5 0 1 1 6.3 3a4.4 4.4 0 0 0 6.7 6.7z"/></svg></button>
     <button type="button" class="icon-btn menu-btn" id="menuToggle" aria-expanded="false" aria-controls="siteMenu" aria-label="菜单" title="菜单"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="l1" d="M2.5 5.5h11"/><path class="l2" d="M2.5 10.5h11"/></svg></button>
   </div>
@@ -82,12 +82,12 @@
           <tbody id="castRows" role="rowgroup"></tbody>
         </table>
       </div>
-      <div class="cast-foot" id="castFoot"><button type="button" class="link" id="expand" aria-expanded="false" aria-controls="castRows"></button><button type="button" class="link" id="unlock" hidden>全部解锁</button><a class="link legend-link" href="#libraryRules"><span>生成规则</span><span aria-hidden="true"> →</span></a></div>
+      <div class="cast-foot" id="castFoot"><button type="button" class="link" id="expand" aria-expanded="false" aria-controls="castRows"></button><button type="button" class="link" id="unlock" hidden>全部解锁</button><a class="link legend-link" href="#libraryRules"><span>生成规则</span><span data-glyph="arrowRight"></span></a></div>
       <p class="note similar" id="similarNote" hidden>部分设定与近期角色相似，已保留差异最大的组合</p>
       <section class="script" aria-labelledby="scriptTitle">
         <div class="script-head"><h2 class="label" id="scriptTitle">完整提示词</h2><span class="editable-caption" id="promptEditableLabel" data-i18n="可编辑">可编辑</span><span class="count" id="counter"></span><button type="button" class="pill copy-pill" id="copy" aria-keyshortcuts="C"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text">复制提示词</span><span class="copy-done">已复制</span></span></button></div>
         <div class="script-body" id="scriptBody"><div class="mirror" id="mirror" aria-hidden="true"></div><textarea id="output" aria-labelledby="scriptTitle" aria-describedby="promptEditableLabel" spellcheck="false"></textarea></div>
-        <p class="prompt-undo" id="promptUndo" role="status" aria-live="polite" hidden><span data-i18n="提示词已按新设定重写">提示词已按新设定重写</span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" id="undoPrompt" data-i18n="撤销">撤销</button></p>
+        <p class="prompt-undo" id="promptUndo" role="status" aria-live="polite" hidden><span id="promptUndoMessage">提示词已按新设定重写</span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" id="undoPrompt">撤销</button></p>
         <div class="script-foot">
           <span class="label rating-label" id="ratingLabel" data-i18n="评价">评价</span>
           <div class="rate-group" id="ratings" role="group" aria-labelledby="ratingLabel"><button type="button" class="pill sm rate" data-rate="喜欢" aria-pressed="false"><span data-glyph="love"></span><span>喜欢</span></button><button type="button" class="pill sm rate" data-rate="一般" aria-pressed="false"><span data-glyph="okay"></span><span>一般</span></button><button type="button" class="pill sm rate" data-rate="不喜欢" aria-pressed="false"><span data-glyph="dislike"></span><span>不喜欢</span></button></div>
@@ -111,8 +111,10 @@
             <select id="imageModel" disabled><option value="">请先验证接口</option></select>
           </label>
           <div id="imageShapeField"></div>
-          <div id="imageCountField"></div>
-          <button class="pill primary" type="submit" id="imageGenerate" disabled>生成</button>
+          <div class="image-count-actions">
+            <div id="imageCountField"></div>
+            <button class="pill primary" type="submit" id="imageGenerate" disabled>生成</button>
+          </div>
         </div>
         <p class="note" id="imageConnection" hidden></p>
         <div class="image-auth" id="imageAuth" hidden><button class="secondary" type="button" id="imageGoogle"></button></div>
@@ -159,7 +161,7 @@
     </section>
   </div>
   <div class="dock" id="dock" hidden><div class="dock-roll-slot" id="dockRollSlot"></div><button type="button" class="icon-btn dock-copy" id="dockCopy" aria-label="复制提示词" title="复制提示词"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text" data-i18n="复制提示词">复制提示词</span><span class="copy-done" data-i18n="已复制">已复制</span></span></button></div>
-  <p class="vh" id="castStatus" role="status"></p>
+  <p class="vh" id="castStatus" role="status"></p><p class="vh" id="castError" role="alert"></p>
 </section>
 <section id="library" aria-labelledby="libraryHeading" hidden>
   <header class="pagehead library-heading">
@@ -240,7 +242,7 @@
   </table>
 </section>
 <footer class="site-footer">
-  <span><span class="footer-moon" aria-hidden="true">☾</span> &nbsp; 月光剧场</span>
+  <span><svg class="footer-moon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 9.7A5.5 5.5 0 1 1 6.3 3a4.4 4.4 0 0 0 6.7 6.7z"/></svg><span data-i18n="月光剧场">月光剧场</span></span>
   <div class="site-footer-links"><a href="privacy.html">隐私政策</a><a href="terms.html">服务条款</a></div>
   <span lang="en">Moonlight Theater</span>
 </footer></main>
@@ -305,13 +307,13 @@
             <button class="secondary" type="button" id="restoreCloudGallery" disabled>合并云端生图</button>
             <button class="secondary" type="button" id="optimizeCloudGallery" disabled>用缩略图替换本地原图</button>
           </div>
-          <details class="note"><summary>管理 Drive 储存空间</summary><p>本地清理保留 Drive 副本。如需清空云端，在 Google Drive 的「设置 → 管理应用」找到用于授权的应用，删除隐藏应用数据。这会同时清空云图库和整库备份。</p></details>
+          <details class="note"><summary>管理 Drive 储存空间</summary><p>本地清理保留 Drive 副本。如需清空云端，请打开 Google Drive 设置中的「管理应用」，找到用于授权的应用并删除隐藏应用数据。这会同时清空云图库和整库备份。</p></details>
         </div>
         <p class="resource-message" id="driveHistoryStatus" role="status"></p>
       </section>
     </div>
 </dialog>
-<dialog id="dialog" aria-labelledby="dtitle" closedby="any"><div class="dialoghead"><h2 id="dtitle"></h2><button class="icon-btn" type="button" id="close" aria-label="关闭"><i data-icon="x"></i></button></div><div id="dbody"></div><p id="dstatus" class="note" role="status"></p></dialog>
+<dialog id="dialog" aria-labelledby="dtitle" closedby="any"><div class="dialoghead"><h2 id="dtitle"></h2><button class="icon-btn" type="button" id="close" aria-label="关闭"><i data-icon="x"></i></button></div><div id="dbody"></div><p id="dstatus" class="note is-error" role="alert"></p></dialog>
 <dialog id="apiResourceEditor" class="drawer resource-editor" aria-labelledby="apiResourceEditorTitle">
   <div class="drawer-head">
     <h2 id="apiResourceEditorTitle" tabindex="-1">添加 API 资源</h2>

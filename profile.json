@@ -108,7 +108,8 @@
           "soft",
           "playful",
           "airy"
-        ]
+        ],
+        "ja": "小柄で華奢なアニメキャラクターの輪郭、柔らかな丸顔"
       },
       {
         "id": "slender",
@@ -121,7 +122,8 @@
           "pop",
           "airy",
           "tailored"
-        ]
+        ],
+        "ja": "軽やかで細身のアニメキャラクター、柔らかな顔立ち"
       },
       {
         "id": "compact",
@@ -132,7 +134,8 @@
           "playful",
           "sweet",
           "pop"
-        ]
+        ],
+        "ja": "コンパクトで親しみやすい体つき、自然なデフォルメ比率"
       },
       {
         "id": "neutral",
@@ -142,7 +145,8 @@
         "tags": [
           "tailored",
           "cool"
-        ]
+        ],
+        "ja": "細身で中性的なシルエット、すっきりした体格"
       },
       {
         "id": "tall",
@@ -152,7 +156,8 @@
         "tags": [
           "elegant",
           "tailored"
-        ]
+        ],
+        "ja": "すらりとした上品な成人女性のシルエット"
       }
     ],
     "face": [
@@ -165,7 +170,8 @@
           "soft",
           "sweet",
           "doll"
-        ]
+        ],
+        "ja": "柔らかな丸い頬、短く穏やかな顎、目元の繊細な描写"
       },
       {
         "id": "oval",
@@ -177,7 +183,8 @@
           "airy",
           "tailored",
           "elegant"
-        ]
+        ],
+        "ja": "柔らかな卵形の顔、なだらかな顎の線、目元の繊細な描写"
       },
       {
         "id": "small",
@@ -188,7 +195,8 @@
           "doll",
           "playful",
           "pop"
-        ]
+        ],
+        "ja": "繊細で小さな顔立ち、柔らかな目鼻立ち、やや大きなアーモンド形の瞳"
       }
     ],
     "hair": [
@@ -201,7 +209,8 @@
           "sweet",
           "cool",
           "soft"
-        ]
+        ],
+        "ja": "低い位置のツインテール、軽やかな前髪"
       },
       {
         "id": "high_twins",
@@ -212,7 +221,8 @@
           "pop",
           "playful",
           "sweet"
-        ]
+        ],
+        "ja": "高めのツインテール、毛先はゆるく外巻き"
       },
       {
         "id": "drill",
@@ -223,7 +233,8 @@
           "doll",
           "gothic",
           "sweet"
-        ]
+        ],
+        "ja": "ふんわりした縦ロール、カーブした前髪"
       },
       {
         "id": "long_wave",
@@ -234,7 +245,8 @@
           "airy",
           "elegant",
           "soft"
-        ]
+        ],
+        "ja": "風になびくロングウェーブ"
       },
       {
         "id": "long_straight",
@@ -245,7 +257,8 @@
           "cool",
           "elegant",
           "airy"
-        ]
+        ],
+        "ja": "まっすぐなロングヘア、柔らかなレイヤー前髪"
       },
       {
         "id": "bob",
@@ -256,7 +269,8 @@
           "sweet",
           "tailored",
           "casual"
-        ]
+        ],
+        "ja": "丸みのあるボブ、軽く透ける前髪"
       },
       {
         "id": "braid",
@@ -267,7 +281,8 @@
           "soft",
           "casual",
           "airy"
-        ]
+        ],
+        "ja": "サイドのゆるい編み込み、細かな後れ毛"
       },
       {
         "id": "twin_braids",
@@ -278,7 +293,8 @@
           "sweet",
           "doll",
           "casual"
-        ]
+        ],
+        "ja": "毛先を柔らかくまとめたツイン三つ編み"
       },
       {
         "id": "buns",
@@ -288,7 +304,8 @@
         "tags": [
           "pop",
           "playful"
-        ]
+        ],
+        "ja": "おくれ毛を残したツインお団子"
       },
       {
         "id": "half_up",
@@ -299,7 +316,8 @@
           "sweet",
           "airy",
           "elegant"
-        ]
+        ],
+        "ja": "柔らかな外巻きのハーフアップ"
       },
       {
         "id": "ponytail",
@@ -309,7 +327,8 @@
         "tags": [
           "pop",
           "playful"
-        ]
+        ],
+        "ja": "高めのサイドポニーテール、流し前髪"
       },
       {
         "id": "short_layer",
@@ -320,7 +339,8 @@
           "tailored",
           "cool",
           "casual"
-        ]
+        ],
+        "ja": "軽やかなレイヤーショート、サイド分けの前髪"
       },
       {
         "id": "hime",
@@ -331,7 +351,8 @@
           "gothic",
           "elegant",
           "cool"
-        ]
+        ],
+        "ja": "姫カットのサイドロックを添えたストレートロング"
       },
       {
         "id": "asym_bob",
@@ -342,7 +363,8 @@
           "cool",
           "graphic",
           "tailored"
-        ]
+        ],
+        "ja": "片側の前髪を長めにしたアシンメトリーボブ"
       }
     ],
     "expression": [
@@ -354,7 +376,8 @@
         "tags": [
           "cool",
           "tailored"
-        ]
+        ],
+        "ja": "自然で静かなニュートラルな表情"
       },
       {
         "id": "sleepy",
@@ -364,7 +387,8 @@
         "tags": [
           "cool",
           "soft"
-        ]
+        ],
+        "ja": "伏し目がちな半目、少し眠そうな表情"
       },
       {
         "id": "gentle",
@@ -375,7 +399,8 @@
           "sweet",
           "airy",
           "soft"
-        ]
+        ],
+        "ja": "控えめで優しい微笑み"
       },
       {
         "id": "happy",
@@ -386,7 +411,8 @@
           "sweet",
           "pop",
           "playful"
-        ]
+        ],
+        "ja": "明るく自然な笑顔"
       },
       {
         "id": "shy",
@@ -396,7 +422,8 @@
         "tags": [
           "sweet",
           "soft"
-        ]
+        ],
+        "ja": "少し恥じらう表情、自然な視線"
       },
       {
         "id": "mischievous",
@@ -407,7 +434,8 @@
           "playful",
           "gothic",
           "pop"
-        ]
+        ],
+        "ja": "ほのかな小悪魔の笑み"
       },
       {
         "id": "curious",
@@ -418,7 +446,8 @@
           "sweet",
           "casual",
           "tailored"
-        ]
+        ],
+        "ja": "静かな好奇心を感じる、注意深い視線"
       },
       {
         "id": "composed",
@@ -429,7 +458,8 @@
           "elegant",
           "tailored",
           "cool"
-        ]
+        ],
+        "ja": "落ち着いた、少しクールな表情"
       },
       {
         "id": "deadpan",
@@ -440,7 +470,8 @@
           "cool",
           "doll",
           "playful"
-        ]
+        ],
+        "ja": "愛らしい無表情"
       }
     ],
     "outfit": [
@@ -453,7 +484,8 @@
           "sweet",
           "doll",
           "soft"
-        ]
+        ],
+        "ja": "パフスリーブブラウスに重ねた甘めのジャンパースカート、控えめなリボン"
       },
       {
         "id": "sailor",
@@ -464,7 +496,8 @@
           "cool",
           "sweet",
           "casual"
-        ]
+        ],
+        "ja": "爽やかなセーラーカラーの制服、プリーツスカート"
       },
       {
         "id": "hoodie",
@@ -475,7 +508,8 @@
           "cool",
           "casual",
           "pop"
-        ]
+        ],
+        "ja": "大きめのパーカーとシンプルなスカート、気取らない普段着"
       },
       {
         "id": "cardigan",
@@ -487,7 +521,8 @@
           "cool",
           "casual",
           "soft"
-        ]
+        ],
+        "ja": "ゆったりしたニットカーディガンをシンプルなワンピースに重ねる"
       },
       {
         "id": "gothic_dress",
@@ -497,7 +532,8 @@
         "tags": [
           "gothic",
           "doll"
-        ]
+        ],
+        "ja": "ゴシックドール風ドレス、形の整ったフリルとレース"
       },
       {
         "id": "classic_lolita",
@@ -508,7 +544,8 @@
           "doll",
           "gothic",
           "tailored"
-        ]
+        ],
+        "ja": "クラシカルなロリータドレス、控えめなレースと仕立てたウエスト"
       },
       {
         "id": "patisserie",
@@ -519,7 +556,8 @@
           "sweet",
           "soft",
           "casual"
-        ]
+        ],
+        "ja": "パティスリー風の制服、丸襟、短いエプロン、控えめなアクセント"
       },
       {
         "id": "idol",
@@ -530,7 +568,8 @@
           "pop",
           "playful",
           "graphic"
-        ]
+        ],
+        "ja": "軽やかなアイドル衣装、明快な色面とアシンメトリーなスカート"
       },
       {
         "id": "street",
@@ -541,7 +580,8 @@
           "pop",
           "graphic",
           "casual"
-        ]
+        ],
+        "ja": "短めのスポーツジャケット、ゆるい袖口、重ね着のストリートスカート"
       },
       {
         "id": "retro_sport",
@@ -552,7 +592,8 @@
           "pop",
           "casual",
           "graphic"
-        ]
+        ],
+        "ja": "レトロなスポーツウェア、配色パイピングとゆったりした仕立て"
       },
       {
         "id": "harlequin",
@@ -563,7 +604,8 @@
           "playful",
           "gothic",
           "graphic"
-        ]
+        ],
+        "ja": "控えめなハーレクイン風衣装、ひし形模様と丸襟"
       },
       {
         "id": "cape",
@@ -574,7 +616,8 @@
           "airy",
           "doll",
           "soft"
-        ]
+        ],
+        "ja": "シンプルなドレスに重ねた軽いケープレット、さりげない縁飾り"
       },
       {
         "id": "church",
@@ -585,7 +628,8 @@
           "airy",
           "gothic",
           "tailored"
-        ]
+        ],
+        "ja": "教会風のハイネックドレス、シンプルなドレープ襟"
       },
       {
         "id": "ribbon_dress",
@@ -596,7 +640,8 @@
           "airy",
           "sweet",
           "elegant"
-        ]
+        ],
+        "ja": "長いリボンを少しあしらった、軽やかなレイヤードドレス"
       },
       {
         "id": "kimono",
@@ -607,7 +652,8 @@
           "airy",
           "sweet",
           "elegant"
-        ]
+        ],
+        "ja": "短い羽織と柔らかなスカートを合わせた和風ドレス"
       },
       {
         "id": "qipao",
@@ -618,7 +664,8 @@
           "elegant",
           "tailored",
           "airy"
-        ]
+        ],
+        "ja": "現代的なチャイナ風の立ち襟衣装、控えめなチャイナボタンと流れるスカート"
       },
       {
         "id": "tailcoat",
@@ -628,7 +675,8 @@
         "tags": [
           "tailored",
           "cool"
-        ]
+        ],
+        "ja": "短いフォーマルな燕尾服とハイウエストのトラウザー、中性的で端正な仕立て"
       },
       {
         "id": "coat",
@@ -639,7 +687,8 @@
           "cool",
           "casual",
           "tailored"
-        ]
+        ],
+        "ja": "短い冬用コートとマフラー、スカート、すっきりしたシルエット"
       },
       {
         "id": "long_coat",
@@ -649,7 +698,8 @@
         "tags": [
           "elegant",
           "tailored"
-        ]
+        ],
+        "ja": "仕立てのよいロングコートと構築的なインナー、上品でシンプル"
       },
       {
         "id": "techwear",
@@ -660,7 +710,8 @@
           "graphic",
           "cool",
           "pop"
-        ]
+        ],
+        "ja": "軽やかな近未来風ユニフォーム、丸みのあるパーツと控えめな機能的ディテール"
       },
       {
         "id": "romper",
@@ -671,7 +722,8 @@
           "sweet",
           "casual",
           "playful"
-        ]
+        ],
+        "ja": "丸襟シャツに重ねたゆったりしたショートオーバーオール、軽い普段着"
       }
     ],
     "headAccessory": [
@@ -684,7 +736,8 @@
           "sweet",
           "doll",
           "airy"
-        ]
+        ],
+        "ja": "柔らかなサテンリボンの髪飾り"
       },
       {
         "id": "beret",
@@ -695,7 +748,8 @@
           "tailored",
           "doll",
           "cool"
-        ]
+        ],
+        "ja": "小さなベレー帽"
       },
       {
         "id": "bonnet",
@@ -706,7 +760,8 @@
           "gothic",
           "doll",
           "sweet"
-        ]
+        ],
+        "ja": "シンプルなロリータ風ボンネット"
       },
       {
         "id": "hood",
@@ -717,7 +772,8 @@
           "cool",
           "casual",
           "airy"
-        ]
+        ],
+        "ja": "柔らかなゆったりフード"
       },
       {
         "id": "clip",
@@ -728,7 +784,8 @@
           "pop",
           "graphic",
           "casual"
-        ]
+        ],
+        "ja": "幾何学的なヘアクリップをひとつかふたつ"
       },
       {
         "id": "headband",
@@ -739,7 +796,8 @@
           "sweet",
           "doll",
           "casual"
-        ]
+        ],
+        "ja": "シンプルなヘッドバンド"
       },
       {
         "id": "veil",
@@ -750,7 +808,8 @@
           "gothic",
           "airy",
           "elegant"
-        ]
+        ],
+        "ja": "軽やかなショートベール"
       },
       {
         "id": "cap",
@@ -761,7 +820,8 @@
           "pop",
           "casual",
           "graphic"
-        ]
+        ],
+        "ja": "小さなベースボールキャップ"
       },
       {
         "id": "mini_hat",
@@ -772,7 +832,8 @@
           "tailored",
           "playful",
           "gothic"
-        ]
+        ],
+        "ja": "斜めにかぶった小さなフォーマルハット"
       },
       {
         "id": "flower",
@@ -783,7 +844,8 @@
           "airy",
           "sweet",
           "soft"
-        ]
+        ],
+        "ja": "小さな花の髪飾りをひとつ"
       }
     ],
     "nonhuman": [
@@ -796,7 +858,8 @@
           "sweet",
           "airy",
           "cool"
-        ]
+        ],
+        "ja": "髪色に合わせた柔らかな狐耳"
       },
       {
         "id": "cat",
@@ -807,7 +870,8 @@
           "sweet",
           "playful",
           "cool"
-        ]
+        ],
+        "ja": "小さな猫耳"
       },
       {
         "id": "rabbit",
@@ -818,7 +882,8 @@
           "sweet",
           "doll",
           "playful"
-        ]
+        ],
+        "ja": "軽やかなうさ耳"
       },
       {
         "id": "horns",
@@ -828,7 +893,8 @@
         "tags": [
           "gothic",
           "playful"
-        ]
+        ],
+        "ja": "小さな飾り角"
       },
       {
         "id": "doll",
@@ -838,7 +904,8 @@
         "tags": [
           "doll",
           "gothic"
-        ]
+        ],
+        "ja": "控えめな球体関節人形風ディテール"
       },
       {
         "id": "halo",
@@ -848,7 +915,8 @@
         "tags": [
           "airy",
           "graphic"
-        ]
+        ],
+        "ja": "シンプルな幾何学形の浮遊する光輪"
       },
       {
         "id": "pointed",
@@ -858,7 +926,8 @@
         "tags": [
           "airy",
           "elegant"
-        ]
+        ],
+        "ja": "少し尖ったエルフ耳"
       },
       {
         "id": "robot",
@@ -868,7 +937,8 @@
         "tags": [
           "graphic",
           "cool"
-        ]
+        ],
+        "ja": "すっきりした小さな機械風ディテール"
       }
     ],
     "legwear": [
@@ -881,7 +951,8 @@
           "sweet",
           "doll",
           "soft"
-        ]
+        ],
+        "ja": "ミルキーホワイトのマットな不透明タイツ"
       },
       {
         "id": "dark_tights",
@@ -892,7 +963,8 @@
           "cool",
           "gothic",
           "elegant"
-        ]
+        ],
+        "ja": "暗色のマットな不透明タイツ"
       },
       {
         "id": "knee_socks",
@@ -903,7 +975,8 @@
           "sweet",
           "casual",
           "doll"
-        ]
+        ],
+        "ja": "シンプルなハイソックス"
       },
       {
         "id": "crew_socks",
@@ -914,7 +987,8 @@
           "pop",
           "casual",
           "playful"
-        ]
+        ],
+        "ja": "衣装に色を合わせたクルーソックス"
       },
       {
         "id": "bare",
@@ -924,7 +998,8 @@
         "tags": [
           "airy",
           "casual"
-        ]
+        ],
+        "ja": "追加のレッグウェアなし"
       },
       {
         "id": "none",
@@ -934,7 +1009,8 @@
         "tags": [
           "tailored",
           "elegant"
-        ]
+        ],
+        "ja": "レッグウェアを個別指定しない"
       }
     ],
     "footwear": [
@@ -947,7 +1023,8 @@
           "sweet",
           "doll",
           "gothic"
-        ]
+        ],
+        "ja": "丸みのあるストラップシューズ"
       },
       {
         "id": "loafers",
@@ -958,7 +1035,8 @@
           "cool",
           "casual",
           "tailored"
-        ]
+        ],
+        "ja": "シンプルなローファー"
       },
       {
         "id": "sneakers",
@@ -969,7 +1047,8 @@
           "pop",
           "casual",
           "playful"
-        ]
+        ],
+        "ja": "軽やかで丸みのあるスニーカー"
       },
       {
         "id": "ankle_boot",
@@ -980,7 +1059,8 @@
           "gothic",
           "tailored",
           "elegant"
-        ]
+        ],
+        "ja": "すっきりしたアンクルブーツ"
       },
       {
         "id": "flat",
@@ -990,7 +1070,8 @@
         "tags": [
           "airy",
           "sweet"
-        ]
+        ],
+        "ja": "柔らかな形のフラットシューズ"
       },
       {
         "id": "lace_boot",
@@ -1000,7 +1081,8 @@
         "tags": [
           "gothic",
           "tailored"
-        ]
+        ],
+        "ja": "低いヒールのレースアップブーツ"
       }
     ],
     "prop": [
@@ -1013,7 +1095,8 @@
           "sweet",
           "doll",
           "soft"
-        ]
+        ],
+        "ja": "オリジナルの小さなぬいぐるみをひとつ"
       },
       {
         "id": "book",
@@ -1024,7 +1107,8 @@
           "cool",
           "tailored",
           "casual"
-        ]
+        ],
+        "ja": "小さなノートを一冊"
       },
       {
         "id": "headphones",
@@ -1034,7 +1118,8 @@
         "tags": [
           "pop",
           "casual"
-        ]
+        ],
+        "ja": "軽量なヘッドホン"
       },
       {
         "id": "bag",
@@ -1045,7 +1130,8 @@
           "casual",
           "sweet",
           "tailored"
-        ]
+        ],
+        "ja": "シンプルな斜めがけバッグをひとつ"
       },
       {
         "id": "umbrella",
@@ -1055,7 +1141,8 @@
         "tags": [
           "gothic",
           "elegant"
-        ]
+        ],
+        "ja": "小さく折りたたんだ傘"
       },
       {
         "id": "instrument",
@@ -1065,7 +1152,8 @@
         "tags": [
           "pop",
           "airy"
-        ]
+        ],
+        "ja": "小型のポータブル楽器"
       },
       {
         "id": "charm",
@@ -1075,7 +1163,8 @@
         "tags": [
           "graphic",
           "playful"
-        ]
+        ],
+        "ja": "幾何学形の小さなチャームをひとつ"
       },
       {
         "id": "flowers",
@@ -1085,7 +1174,8 @@
         "tags": [
           "airy",
           "sweet"
-        ]
+        ],
+        "ja": "小さな花束"
       }
     ],
     "pose": [
@@ -1094,56 +1184,64 @@
         "zh": "正面自然站立，双手放松",
         "en": "front view, relaxed natural standing pose, hands at ease",
         "weight": 4,
-        "tags": []
+        "tags": [],
+        "ja": "正面向きの自然な立ち姿、両手は力を抜いて下ろす"
       },
       {
         "id": "right",
         "zh": "右侧四分之三视角，身体自然转向画面右侧",
         "en": "right-facing three-quarter view, body naturally turned toward the right",
         "weight": 4,
-        "tags": []
+        "tags": [],
+        "ja": "右斜め前からの構図、体を自然に右へ向ける"
       },
       {
         "id": "left",
         "zh": "左侧四分之三视角，重心自然落于一侧",
         "en": "left-facing three-quarter view, weight naturally shifted to one side",
         "weight": 3,
-        "tags": []
+        "tags": [],
+        "ja": "左斜め前からの構図、重心を自然に片側へ寄せる"
       },
       {
         "id": "side",
         "zh": "右侧面站姿，头部轻微回望",
         "en": "right profile standing pose, head gently turned back",
         "weight": 3,
-        "tags": []
+        "tags": [],
+        "ja": "右向きの横顔で立ち、頭だけ優しく振り返る"
       },
       {
         "id": "step",
         "zh": "正面略带迈步感，手臂自然摆动",
         "en": "front-facing gentle stepping pose, arms naturally moving",
         "weight": 3,
-        "tags": []
+        "tags": [],
+        "ja": "正面を向いた軽やかな歩き姿、腕は自然に動く"
       },
       {
         "id": "hands_back",
         "zh": "正面站立，双手自然放在背后",
         "en": "front-facing standing pose, hands naturally behind the back",
         "weight": 3,
-        "tags": []
+        "tags": [],
+        "ja": "正面向きの立ち姿、両手は自然に背中へ回す"
       },
       {
         "id": "tilt",
         "zh": "正面轻微偏头，一手自然搭在身侧",
         "en": "front view, slight head tilt, one hand resting naturally at the side",
         "weight": 3,
-        "tags": []
+        "tags": [],
+        "ja": "正面向き、頭を少し傾け、片手を自然に体の横へ添える"
       },
       {
         "id": "turn",
         "zh": "侧身回望，衣摆轻微摆动",
         "en": "side-facing pose looking back, skirt or coat hem gently moving",
         "weight": 2,
-        "tags": []
+        "tags": [],
+        "ja": "横向きで振り返るポーズ、スカートやコートの裾が軽く揺れる"
       }
     ]
   },
@@ -1161,23 +1259,28 @@
       "hairColors": [
         {
           "zh": "浅桃粉",
-          "en": "light peach pink"
+          "en": "light peach pink",
+          "ja": "淡いピーチピンク"
         },
         {
           "zh": "奶油金",
-          "en": "cream blonde"
+          "en": "cream blonde",
+          "ja": "クリームブロンド"
         }
       ],
       "eyeColors": [
         {
           "zh": "莓红",
-          "en": "berry red"
+          "en": "berry red",
+          "ja": "ベリーレッド"
         },
         {
           "zh": "雾玫瑰",
-          "en": "dusty rose"
+          "en": "dusty rose",
+          "ja": "くすみローズ"
         }
-      ]
+      ],
+      "ja": "ミルキーアイボリーとストロベリーピンク、深いベリーレッドを少量差し色に"
     },
     {
       "id": "soda",
@@ -1192,23 +1295,28 @@
       "hairColors": [
         {
           "zh": "浅水蓝",
-          "en": "pale aqua blue"
+          "en": "pale aqua blue",
+          "ja": "淡いアクアブルー"
         },
         {
           "zh": "银灰",
-          "en": "silver gray"
+          "en": "silver gray",
+          "ja": "シルバーグレー"
         }
       ],
       "eyeColors": [
         {
           "zh": "蓝灰",
-          "en": "blue gray"
+          "en": "blue gray",
+          "ja": "ブルーグレー"
         },
         {
           "zh": "浅金",
-          "en": "pale gold"
+          "en": "pale gold",
+          "ja": "淡いゴールド"
         }
-      ]
+      ],
+      "ja": "淡いブルーとミルキーホワイト、ネイビーを少量アクセントに"
     },
     {
       "id": "lilac",
@@ -1223,23 +1331,28 @@
       "hairColors": [
         {
           "zh": "淡紫",
-          "en": "pale lavender"
+          "en": "pale lavender",
+          "ja": "淡いラベンダー"
         },
         {
           "zh": "雾粉",
-          "en": "misty pink"
+          "en": "misty pink",
+          "ja": "ミスティピンク"
         }
       ],
       "eyeColors": [
         {
           "zh": "紫罗兰",
-          "en": "violet"
+          "en": "violet",
+          "ja": "バイオレット"
         },
         {
           "zh": "灰蓝",
-          "en": "gray blue"
+          "en": "gray blue",
+          "ja": "グレーブルー"
         }
-      ]
+      ],
+      "ja": "ラベンダーとミルキーホワイト、深いバイオレットの縁取りは控えめに"
     },
     {
       "id": "mint",
@@ -1254,23 +1367,28 @@
       "hairColors": [
         {
           "zh": "薄荷绿",
-          "en": "mint green"
+          "en": "mint green",
+          "ja": "ミントグリーン"
         },
         {
           "zh": "浅亚麻金",
-          "en": "light flax blonde"
+          "en": "light flax blonde",
+          "ja": "淡い亜麻色のブロンド"
         }
       ],
       "eyeColors": [
         {
           "zh": "琥珀",
-          "en": "amber"
+          "en": "amber",
+          "ja": "アンバー"
         },
         {
           "zh": "青绿",
-          "en": "teal green"
+          "en": "teal green",
+          "ja": "青緑"
         }
-      ]
+      ],
+      "ja": "ミントグリーンとアイボリー、淡いイエローか深い青緑を差し色に"
     },
     {
       "id": "ink_rose",
@@ -1285,23 +1403,28 @@
       "hairColors": [
         {
           "zh": "墨黑带粉色挑染",
-          "en": "ink black with pink highlights"
+          "en": "ink black with pink highlights",
+          "ja": "インクブラックにピンクのハイライト"
         },
         {
           "zh": "雾粉",
-          "en": "misty pink"
+          "en": "misty pink",
+          "ja": "ミスティピンク"
         }
       ],
       "eyeColors": [
         {
           "zh": "玫红",
-          "en": "rose red"
+          "en": "rose red",
+          "ja": "ローズレッド"
         },
         {
           "zh": "灰紫",
-          "en": "gray violet"
+          "en": "gray violet",
+          "ja": "グレーバイオレット"
         }
-      ]
+      ],
+      "ja": "インクブラックとローズピンク、ミルキーホワイトをアクセントに"
     },
     {
       "id": "porcelain",
@@ -1317,23 +1440,28 @@
       "hairColors": [
         {
           "zh": "浅金",
-          "en": "pale blonde"
+          "en": "pale blonde",
+          "ja": "淡いブロンド"
         },
         {
           "zh": "银白",
-          "en": "silver white"
+          "en": "silver white",
+          "ja": "シルバーホワイト"
         }
       ],
       "eyeColors": [
         {
           "zh": "琥珀金",
-          "en": "golden amber"
+          "en": "golden amber",
+          "ja": "琥珀色"
         },
         {
           "zh": "冷灰",
-          "en": "cool gray"
+          "en": "cool gray",
+          "ja": "クールグレー"
         }
-      ]
+      ],
+      "ja": "ミルキーホワイトとチャコール、淡いメタリックカラーを少量差し色に"
     },
     {
       "id": "apricot",
@@ -1348,23 +1476,28 @@
       "hairColors": [
         {
           "zh": "浅栗棕",
-          "en": "light chestnut"
+          "en": "light chestnut",
+          "ja": "明るい栗色"
         },
         {
           "zh": "杏金",
-          "en": "apricot blonde"
+          "en": "apricot blonde",
+          "ja": "アプリコットブロンド"
         }
       ],
       "eyeColors": [
         {
           "zh": "蜂蜜色",
-          "en": "honey"
+          "en": "honey",
+          "ja": "ハニー"
         },
         {
           "zh": "浅蓝",
-          "en": "pale blue"
+          "en": "pale blue",
+          "ja": "淡いブルー"
         }
-      ]
+      ],
+      "ja": "クリームイエローとアプリコット、爽やかな淡いブルー"
     },
     {
       "id": "navy",
@@ -1379,23 +1512,28 @@
       "hairColors": [
         {
           "zh": "深蓝黑",
-          "en": "deep blue black"
+          "en": "deep blue black",
+          "ja": "深い青みの黒"
         },
         {
           "zh": "灰蓝",
-          "en": "slate blue"
+          "en": "slate blue",
+          "ja": "スレートブルー"
         }
       ],
       "eyeColors": [
         {
           "zh": "金棕",
-          "en": "golden brown"
+          "en": "golden brown",
+          "ja": "ゴールデンブラウン"
         },
         {
           "zh": "浅灰",
-          "en": "light gray"
+          "en": "light gray",
+          "ja": "ライトグレー"
         }
-      ]
+      ],
+      "ja": "ネイビーとグレイッシュホワイト、少量のカッパーを差し色に"
     },
     {
       "id": "black_red",
@@ -1411,23 +1549,28 @@
       "hairColors": [
         {
           "zh": "黑色",
-          "en": "black"
+          "en": "black",
+          "ja": "ブラック"
         },
         {
           "zh": "深棕红",
-          "en": "dark reddish brown"
+          "en": "dark reddish brown",
+          "ja": "暗い赤みのブラウン"
         }
       ],
       "eyeColors": [
         {
           "zh": "暗红",
-          "en": "dark red"
+          "en": "dark red",
+          "ja": "ダークレッド"
         },
         {
           "zh": "金色",
-          "en": "gold"
+          "en": "gold",
+          "ja": "ゴールド"
         }
-      ]
+      ],
+      "ja": "黒と白の強いコントラスト、朱色を少量フォーカルカラーに"
     },
     {
       "id": "pearl",
@@ -1442,23 +1585,28 @@
       "hairColors": [
         {
           "zh": "淡金",
-          "en": "pale gold"
+          "en": "pale gold",
+          "ja": "淡いゴールド"
         },
         {
           "zh": "浅雾紫",
-          "en": "pale misty violet"
+          "en": "pale misty violet",
+          "ja": "淡いミスティバイオレット"
         }
       ],
       "eyeColors": [
         {
           "zh": "淡紫",
-          "en": "light violet"
+          "en": "light violet",
+          "ja": "ライトバイオレット"
         },
         {
           "zh": "青灰",
-          "en": "blue green gray"
+          "en": "blue green gray",
+          "ja": "青緑がかったグレー"
         }
-      ]
+      ],
+      "ja": "パールホワイト、ミスティバイオレット、淡いゴールド、軽やかなコントラスト"
     },
     {
       "id": "pop_coral",
@@ -1473,23 +1621,28 @@
       "hairColors": [
         {
           "zh": "珊瑚橙",
-          "en": "coral orange"
+          "en": "coral orange",
+          "ja": "コーラルオレンジ"
         },
         {
           "zh": "深棕",
-          "en": "dark brown"
+          "en": "dark brown",
+          "ja": "ダークブラウン"
         }
       ],
       "eyeColors": [
         {
           "zh": "青蓝",
-          "en": "cyan blue"
+          "en": "cyan blue",
+          "ja": "シアンブルー"
         },
         {
           "zh": "琥珀",
-          "en": "amber"
+          "en": "amber",
+          "ja": "アンバー"
         }
-      ]
+      ],
+      "ja": "コーラルオレンジと淡いブルー、暗色の縁取りは控えめに"
     },
     {
       "id": "forest",
@@ -1504,47 +1657,56 @@
       "hairColors": [
         {
           "zh": "深栗棕",
-          "en": "deep chestnut"
+          "en": "deep chestnut",
+          "ja": "深い栗色"
         },
         {
           "zh": "灰绿",
-          "en": "gray green"
+          "en": "gray green",
+          "ja": "グレーグリーン"
         }
       ],
       "eyeColors": [
         {
           "zh": "橄榄绿",
-          "en": "olive green"
+          "en": "olive green",
+          "ja": "オリーブグリーン"
         },
         {
           "zh": "金棕",
-          "en": "golden brown"
+          "en": "golden brown",
+          "ja": "ゴールデンブラウン"
         }
-      ]
+      ],
+      "ja": "ターコイズグリーンと明るいアイボリー、ダークブラウンを細部の差し色に"
     }
   ],
   "styles": [
     {
       "id": "clean_cel",
       "zh": "日系二次元平涂，干净纤细线稿，清晰色块，轻柔且克制的局部晕染，眼部细节精致，画面通透，无杂乱线条与过度纹理",
-      "en": "clean Japanese anime illustration, fine tidy linework, crisp cel-shaded color blocks, restrained soft local shading, carefully detailed eyes, luminous clean finish without cluttered lines or excessive texture"
+      "en": "clean Japanese anime illustration, fine tidy linework, crisp cel-shaded color blocks, restrained soft local shading, carefully detailed eyes, luminous clean finish without cluttered lines or excessive texture",
+      "ja": "線の整った日本のアニメイラスト。繊細で清潔な線画、鮮明なセル塗り、彩度を抑えた柔らかな局所陰影、丁寧な瞳の描写。線や質感を過剰に増やさず、明るく澄んだ仕上がり"
     },
     {
       "id": "soft_pastel",
       "zh": "清透水色系日系插画，纤细灰彩线稿，轻柔粉彩色块，少量局部晕染，人物边缘干净",
-      "en": "luminous pastel anime illustration, fine muted-color linework, soft pastel color blocks, subtle local gradients, clean character edges"
+      "en": "luminous pastel anime illustration, fine muted-color linework, soft pastel color blocks, subtle local gradients, clean character edges",
+      "ja": "淡く輝くパステル調のアニメイラスト。彩度を抑えた細い線、柔らかなパステルの色面、控えめな局所グラデーション、輪郭はすっきり"
     },
     {
       "id": "graphic_cel",
       "zh": "清晰的平面赛璐璐插画，简洁造型，明确的深浅关系与图形化高光，精致五官",
-      "en": "graphic cel-shaded anime illustration, simplified shapes, clear light-dark contrast, graphic highlights and delicate facial features"
+      "en": "graphic cel-shaded anime illustration, simplified shapes, clear light-dark contrast, graphic highlights and delicate facial features",
+      "ja": "グラフィカルなセル塗りのアニメイラスト。形を簡潔にまとめ、明暗を明確に分け、印象的なハイライトと繊細な顔立ち"
     }
   ],
   "presentations": [
     {
       "id": "white_fullbody",
       "zh": "干净的单人全身立绘，纯白背景，完整显示头顶至鞋底，居中且留有适当边距，无文字、无分镜、无设定展示、无边框",
-      "en": "single-character full-body standing illustration on a pure white background, entire figure visible from head to soles, centered with breathing room, no text, panels, character sheet elements or border"
+      "en": "single-character full-body standing illustration on a pure white background, entire figure visible from head to soles, centered with breathing room, no text, panels, character sheet elements or border",
+      "ja": "純白背景に立つ一人の全身イラスト。頭から靴底まで全身を描き、余白を保って中央に配置。文字、パネル、キャラクターシート要素、枠線なし"
     }
   ],
   "rules": {

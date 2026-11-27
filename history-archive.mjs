@@ -122,7 +122,7 @@ function imageGroup(value, mapImage) {
     || !validNumber(value.time) || value.time > 8.64e15
     || typeof value.model !== 'string' || typeof value.provider !== 'string'
     || typeof value.seed !== 'string' || typeof value.prompt !== 'string'
-    || !['zh', 'en'].includes(value.language)) throw invalidArchive();
+    || !['zh', 'en', 'ja'].includes(value.language)) throw invalidArchive();
   const result = fields(value, ['id', 'model', 'provider', 'prompt', 'seed', 'language', 'time', 'text']);
   if (value.cloud !== undefined) result.cloud = cloudRecord(value.cloud, value.images.length);
   if (result.text !== undefined && typeof result.text !== 'string') throw invalidArchive();

@@ -390,12 +390,11 @@ test('moon draws at most 60 fps and only while visible or in need of a frame', t
   for (const [rate, target, hide, reveal] of [[120, .6, () => force(true), () => force(false)],
     [144, 2.2, () => intersect(false), () => intersect(true)], [144, .9, () => tab(false), () => tab(true)]]) {
     const before = paints.length;
+    const readoutsBefore = phases.length;
     moon.show({phase: target}, 'lunation');
     advance(rate, 380);
     assert.ok(paints.length > before, 'transition draws while visible');
-    const reported = phases.at(-1);
-    assert.equal(reported.paints, paints.length, 'readout reports the phase from the latest transition frame');
-    assert.ok(Math.abs(Math.sin(reported.phase) - paints.at(-1).light[0]) < 1e-6);
+    assert.equal(phases.length, readoutsBefore, 'phase readout stays still during lunation');
     hide();
     const hidden = paints.length;
     resize();
@@ -407,6 +406,9 @@ test('moon draws at most 60 fps and only while visible or in need of a frame', t
     assert.ok(Math.abs(paints.at(-1).light[0] - paints[hidden - 1].light[0]) < .15, 'resumes from suspended phase');
     advance(rate, 1500);
     assert.ok(Math.abs(paints.at(-1).light[0] - Math.sin(target)) < 1e-6, 'paints the final phase');
+    assert.equal(phases.length, readoutsBefore + 1, 'readout updates once after lunation settles');
+    assert.equal(phases.at(-1).phase, target);
+    assert.equal(phases.at(-1).paints, paints.length, 'final readout follows the final transition paint');
     assert.ok(paints.slice(before).every((paint, i) => paint.now - paints[before + i - 1].now >= 1000 / 60 - 1e-8));
     assert.equal(frames.size, 0, 'finished transition reaches rest');
   }
@@ -505,6 +507,7 @@ test('Canvas2D fallback settles lunations together and exposes phase SVG when bo
       frame();
       assert.equal(callbacks.at(-1), Math.PI, 'SVG reports the initial phase once visible');
     }
+    const phaseBefore = callbacks.length;
     moon.show({phase: 1.2, colors: [], style: 'clean_cel'}, 'lunation');
     frame();
 
@@ -519,8 +522,8 @@ test('Canvas2D fallback settles lunations together and exposes phase SVG when bo
       assert.equal(callbacks.at(-1), .8);
       assert.equal(painted, previousPaints + 1, 'later rolls settle with a single Canvas2D frame');
     } else {
-      assert.ok(callbacks.length > 1 && callbacks.at(-1) > Math.PI,
-        'phase SVG follows the same animated phase when neither canvas context works');
+      assert.equal(callbacks.length, phaseBefore + 1, 'phase SVG updates once when neither canvas context works');
+      assert.equal(callbacks.at(-1), 1.2, 'phase SVG lands on target without a per-frame path rewrite');
       assert.equal(fallbackVisible, true, 'CSS phase SVG is exposed when neither canvas context works');
     }
   }

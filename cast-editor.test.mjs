@@ -1,21 +1,22 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {castEditorKeyAction, castSheetBottomInset, castSheetTabWrap, filterCastChoices,
-  moveCastEditorActive, prefillManualEditor} from './cast-editor.mjs';
+import {castEditorKeyAction, castSheetBottomInset, castSheetLanguageOptions, castSheetTabOrder,
+  castSheetTabWrap, filterCastChoices, moveCastEditorActive, prefillManualEditor} from './cast-editor.mjs';
 
 const choices = [
-  {id: 'white-bob', zh: '白色短发', en: 'white bob'},
+  {id: 'white-bob', zh: '白色短发', en: 'white bob', ja: '白髪のボブ'},
   {id: 'mint-eyes', zh: '薄荷色眼睛', en: 'mint eyes'},
   {id: 'blue-bob', zh: '蓝色短发', en: 'blue bob'}
 ];
 
-test('editor search matches Chinese and English material text', () => {
+test('editor search matches material text in every available language', () => {
   const displayText = choice => choice.en;
   const englishText = choice => choice.id === 'sweet-branch' ? 'Sweet branch' : choice.en;
   const searchable = [...choices, {id: 'sweet-branch', zh: '甜系分支'}];
 
   assert.deepEqual(filterCastChoices(choices, '短发', displayText).map(choice => choice.id), ['white-bob', 'blue-bob']);
   assert.deepEqual(filterCastChoices(choices, 'MINT', displayText).map(choice => choice.id), ['mint-eyes']);
+  assert.deepEqual(filterCastChoices(choices, '白髪', displayText).map(choice => choice.id), ['white-bob']);
   assert.deepEqual(filterCastChoices(searchable, 'sweet', displayText, englishText).map(choice => choice.id), ['sweet-branch']);
   assert.deepEqual(filterCastChoices(choices, '  ', displayText), choices);
 });
@@ -42,16 +43,30 @@ test('editor key actions preserve Tab, Escape and IME contracts', () => {
 });
 
 test('touch sheet wraps Tab at both ends in search and manual modes', () => {
-  const searchMode = ['Close', 'Search'];
-  const manualMode = ['Close', 'Back', 'Value', 'English', 'Use entry'];
+  const languageButtons = ['中文', 'English', '日本語'];
+  const searchMode = castSheetTabOrder(languageButtons, 'Close', 'Search', [], false);
+  const manualMode = castSheetTabOrder(languageButtons, 'Close', 'Search', ['Back', 'Value', 'English field', 'Use entry'], true);
 
+  assert.deepEqual(searchMode, ['Close', '中文', 'English', '日本語', 'Search']);
   assert.equal(castSheetTabWrap(searchMode, 'Search', false), 'Close');
   assert.equal(castSheetTabWrap(searchMode, 'Close', true), 'Search');
-  assert.equal(castSheetTabWrap(searchMode, 'Close', false), undefined);
+  assert.equal(castSheetTabWrap(searchMode, '中文', true), undefined);
+  assert.equal(castSheetTabWrap(searchMode, '中文', false), undefined);
   assert.equal(castSheetTabWrap(manualMode, 'Use entry', false), 'Close');
+  assert.deepEqual(manualMode, ['Close', '中文', 'English', '日本語', 'Back', 'Value', 'English field', 'Use entry']);
   assert.equal(castSheetTabWrap(manualMode, 'Close', true), 'Use entry');
+  assert.equal(castSheetTabWrap(manualMode, '中文', true), undefined);
+  assert.equal(castSheetTabWrap(manualMode, '中文', false), undefined);
   assert.equal(castSheetTabWrap(manualMode, 'Value', true), undefined);
   assert.equal(castSheetTabWrap(manualMode, 'Value', false), undefined);
+});
+
+test('touch sheet language controls use native endonyms and expose current selection', () => {
+  assert.deepEqual(castSheetLanguageOptions('ja'), [
+    {code: 'zh', endonym: '中文', lang: 'zh-CN', pressed: false},
+    {code: 'en', endonym: 'English', lang: 'en', pressed: false},
+    {code: 'ja', endonym: '日本語', lang: 'ja', pressed: true},
+  ]);
 });
 
 test('touch sheet stays flush with the visual viewport above the keyboard', () => {

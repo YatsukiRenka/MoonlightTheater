@@ -20,7 +20,10 @@ class ElementStub {
   addEventListener() {}
   querySelector() { return new ElementStub(); }
   replaceChildren() {}
-  focus() { this.focusCount++; }
+  focus() {
+    this.focusCount++;
+    if (globalThis.document) globalThis.document.activeElement = this;
+  }
   click() {}
   setAttribute(name, value) { this.attributes.set(name, value); }
   removeAttribute(name) { this.attributes.delete(name); }
@@ -51,12 +54,18 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
   });
   const loginLabel = new ElementStub();
   const loginSpinner = new ElementStub();
+  const backupClose = new ElementStub();
+  const backupDialog = new ElementStub();
+  backupDialog.querySelector = selector => selector === '[data-drawer-close]' ? backupClose : null;
   const connectButton = new ElementStub();
   connectButton.querySelector = selector => selector === '[data-drive-login-label]' ? loginLabel
     : selector === '.drive-login-spinner' ? loginSpinner : null;
-  const elements = new Map([['historyLimits', form], ['connectDrive', connectButton]]);
+  const elements = new Map([
+    ['historyLimits', form], ['connectDrive', connectButton], ['historyBackup', backupDialog],
+  ]);
   const document = {
     documentElement: {lang: 'zh'},
+    activeElement: null,
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, new ElementStub());
       return elements.get(id);
@@ -88,7 +97,7 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
   if (loadOAuth) options.loadOAuth = loadOAuth;
   initializeHistoryBackup(options);
 
-  return {elements, fields, form, storage, window, drawnSelectButton, submitButton, loginLabel, loginSpinner};
+  return {elements, fields, form, storage, window, document, drawnSelectButton, submitButton, loginLabel, loginSpinner, backupClose};
 }
 
 function overrideGlobal(t, name, value) {
@@ -195,6 +204,7 @@ test('Drive sign-in requests Google Identity Services only after activation', as
   assert.equal(connect.disabled, true);
   assert.equal(loginSpinner.hidden, false);
   assert.equal(connect.attributes.get('aria-busy'), 'true');
+  assert.equal(elements.get('driveLoginStatus').attributes.get('aria-live'), 'polite');
   assert.equal(loginLabel.textContent, '正在加载 Google 登录…');
 
   finishLoad();
@@ -218,5 +228,33 @@ test('blocked Google sign-in script shows translated retry feedback', async t =>
 
   assert.equal(loadOAuth.mock.callCount(), 1);
   assert.match(elements.get('driveLoginStatus').textContent, /无法加载 Google 登录/);
+  assert.equal(elements.get('driveLoginStatus').attributes.get('aria-live'), 'assertive');
   assert.equal(loginLabel.textContent, '重试加载 Google 登录');
+});
+
+test('background sync marks controls busy while allowing progress and restores focus on completion', async t => {
+  let finishRestore;
+  const restoreResult = new Promise(resolve => { finishRestore = resolve; });
+  const cloud = {enabled: true, interval: 15, ready: true, lock() {}, configure() {}, restore: () => restoreResult};
+  const {elements, document, backupClose} = initializeFixture(t, cloud);
+  const backupDialog = elements.get('historyBackup');
+  const cloudEnabled = elements.get('cloudGalleryEnabled');
+  backupDialog.open = true;
+  document.activeElement = cloudEnabled;
+
+  const restore = elements.get('restoreCloudGallery').onclick();
+
+  assert.equal(cloudEnabled.disabled, true);
+  assert.equal(cloudEnabled.attributes.get('aria-busy'), 'true');
+  assert.equal(elements.get('driveHistoryActions').attributes.get('aria-busy'), 'true');
+  assert.equal(backupDialog.attributes.has('aria-busy'), false);
+  assert.equal(document.activeElement, backupClose);
+  assert.equal(elements.get('driveHistoryStatus').attributes.get('aria-live'), 'polite');
+
+  finishRestore({added: 0, removed: 0, limited: false, unavailable: 0});
+  await restore;
+
+  assert.equal(cloudEnabled.disabled, false);
+  assert.equal(cloudEnabled.attributes.has('aria-busy'), false);
+  assert.equal(document.activeElement, cloudEnabled);
 });

@@ -3,6 +3,7 @@ import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 
 const extensions = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg'};
+const promptLanguageLabel = language => t(language === 'en' ? '英语' : language === 'ja' ? '日语' : '中文');
 
 export function mountImageDeck(container, record, {
   compact = false, preview = false, initialIndex = 0, initialRatio = 1, keyboardScope, openPreview, cloud,
@@ -28,6 +29,7 @@ export function mountImageDeck(container, record, {
   const mediaURLs = new Set();
   const pending = new Map();
   const originals = new Map();
+  const navigationButtons = [];
 
   function setImageRatio(image) {
     if (image.naturalWidth && image.naturalHeight) {
@@ -40,11 +42,13 @@ export function mountImageDeck(container, record, {
     card.className = 'image-deck-card';
     const image = document.createElement('img');
     image.alt = preview ? t('第 {n} 张生成的角色图', {n: index + 1}) : '';
+    let failed = false;
     image.loading = compact ? 'lazy' : 'eager';
     image.draggable = false;
     image.referrerPolicy = 'no-referrer';
     image.onload = () => { if (current === index) setImageRatio(image); };
     image.onerror = () => {
+      failed = true;
       if (!preview) card.disabled = true;
       card.textContent = t('图片载入失败');
     };
@@ -60,12 +64,13 @@ export function mountImageDeck(container, record, {
     }
     card.append(image);
     stage.append(card);
-    return {card, image, tier: 0};
+    return {card, image, tier: 0, get failed() { return failed; }};
   });
   const caption = document.createElement('figcaption');
+  let metadata;
   if (!compact && !preview) {
-    const metadata = document.createElement('span');
-    metadata.textContent = model + ' · ' + (language === 'en' ? 'EN' : t('中文')) + ' · ' + seed;
+    metadata = document.createElement('span');
+    metadata.textContent = model + ' · ' + promptLanguageLabel(language) + ' · ' + seed;
     caption.append(metadata);
   }
   const partial = document.createElement('span');
@@ -128,6 +133,15 @@ export function mountImageDeck(container, record, {
   ratingPanel.append(ratingControls, ratingStatus, noteForm);
   if (!preview && ratingForImage && onRateImage) caption.append(ratingPanel);
   const progress = document.createElement('p');
+  let progressMessage = '';
+  let progressError = false;
+  function setProgress(message, error = false) {
+    progressMessage = message;
+    progressError = error;
+    progress.textContent = typeof message === 'function' ? message() : message;
+    progress.setAttribute('role', error ? 'alert' : 'status');
+    progress.setAttribute('aria-live', error ? 'assertive' : 'polite');
+  }
   let originalButton;
   if (remote) {
     link.type = 'button';
@@ -270,18 +284,20 @@ export function mountImageDeck(container, record, {
   async function loadPreview() {
     const index = current;
     if (cards[index].tier >= 2) return;
-    progress.textContent = t('正在加载预览图…');
+    setProgress(() => t('正在加载预览图…'));
     try {
       displayTier(index, await fetchTier(index, 'preview'), 2);
-      if (current === index && cards[index].tier === 2) progress.textContent = t('预览图');
+      if (current === index && cards[index].tier === 2) setProgress(() => t('预览图'));
     } catch (error) {
-      if (current === index && cards[index].tier < 2) progress.textContent = t('已显示本地缩略图。') + ' ' + localizeAppError(error);
+      if (current === index && cards[index].tier < 2) {
+        setProgress(() => t('已显示本地缩略图。') + ' ' + localizeAppError(error), true);
+      }
     }
   }
 
   async function originalAction(download) {
     const index = current;
-    progress.textContent = t('正在读取原图…');
+    setProgress(() => t('正在读取原图…'));
     link.disabled = true;
     if (originalButton) originalButton.disabled = true;
     try {
@@ -300,9 +316,9 @@ export function mountImageDeck(container, record, {
         originals.set(index, blob);
         displayTier(index, blob, 3);
       }
-      if (index === current) progress.textContent = t(download ? '已准备原图下载。' : '原图');
+      if (index === current) setProgress(() => t(download ? '已准备原图下载。' : '原图'));
     } catch (error) {
-      if (index === current) progress.textContent = localizeAppError(error);
+      if (index === current) setProgress(() => localizeAppError(error), true);
     } finally {
       link.disabled = false;
       if (originalButton) originalButton.disabled = false;
@@ -333,7 +349,7 @@ export function mountImageDeck(container, record, {
     counter.textContent = (current + 1) + ' / ' + cards.length;
     partial.hidden = !record.partialIndices?.includes(recordImageIndex());
     if (remote) {
-      progress.textContent = active.tier === 3 ? t('原图') : preview && active.tier === 2 ? t('预览图') : '';
+      setProgress(active.tier === 3 ? () => t('原图') : preview && active.tier === 2 ? () => t('预览图') : '');
       if (preview) void loadPreview();
     } else {
       link.href = urls[current];
@@ -355,14 +371,15 @@ export function mountImageDeck(container, record, {
 
   const keyTarget = keyboardScope || deck;
   if (cards.length > 1) {
-    for (const [offset, name, direction] of [[-1, t('上一张'), 'left'], [1, t('下一张'), 'right']]) {
+    for (const [offset, name, direction] of [[-1, '上一张', 'left'], [1, '下一张', 'right']]) {
       const arrow = document.createElement('button');
       arrow.type = 'button';
       arrow.className = 'image-deck-nav ' + direction;
-      arrow.setAttribute('aria-label', name);
+      arrow.setAttribute('aria-label', t(name));
       arrow.innerHTML = icon(direction);
       arrow.onclick = () => show(current + offset);
       deck.insertBefore(arrow, caption);
+      navigationButtons.push({button: arrow, label: name});
     }
     keyTarget.addEventListener('keydown', handleKeys);
     stage.onpointerdown = event => {
@@ -384,6 +401,33 @@ export function mountImageDeck(container, record, {
   show(initialIndex);
   return {
     get currentIndex() { return current; },
+    refreshLanguage() {
+      stage.setAttribute('aria-label', t('本批生成图片'));
+      for (let index = 0; index < cards.length; index++) {
+        const card = cards[index];
+        card.image.alt = preview ? t('第 {n} 张生成的角色图', {n: index + 1}) : '';
+        if (!preview) card.card.setAttribute('aria-label', t('放大查看角色图 {n}', {n: index + 1}));
+        if (card.failed) card.card.textContent = t('图片载入失败');
+      }
+      for (const {button, label} of navigationButtons) button.setAttribute('aria-label', t(label));
+      if (metadata) metadata.textContent = model + ' · ' + promptLanguageLabel(language) + ' · ' + seed;
+      partial.textContent = t('部分结果');
+      link.textContent = t('下载原图');
+      ratingPanel.setAttribute('aria-label', t('评价'));
+      noteCaption.textContent = t('备注');
+      noteInput.placeholder = t('哪些细节合你的口味？');
+      noteSave.textContent = t('保存备注');
+      for (const button of ratingButtons) {
+        const rating = button.dataset.rate;
+        button.setAttribute('aria-label', t('记录评价 · {rating}', {rating: t(rating)}));
+        button.querySelector('span').textContent = t(rating);
+      }
+      if (originalButton) originalButton.textContent = t('查看原图');
+      const focusedRateAction = document.activeElement?.dataset?.rateAction;
+      renderImageRating();
+      if (focusedRateAction) ratingStatus.querySelector(`[data-rate-action="${focusedRateAction}"]`)?.focus({preventScroll: true});
+      setProgress(progressMessage, progressError);
+    },
     dispose() {
       keyTarget.removeEventListener('keydown', handleKeys);
       deck.remove();

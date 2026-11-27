@@ -7,6 +7,7 @@ const settingFields = ['exploration', 'branchAffinityMultiplier', 'accessoryProb
   'propProbability', 'historySize', 'candidateCount', 'similarityThreshold', 'defaultStyle', 'defaultPresentation'];
 const plainRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(value ?? {}, key)).map(key => [key, value[key]]));
+const promptLanguages = ['zh', 'en', 'ja'];
 const shortText = value => typeof value === 'string' && value.length > 0 && value.length <= 128;
 const validId = value => shortText(value) && !/[\u0000-\u001f\u007f]/.test(value);
 const validRatingId = value => validId(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
@@ -15,6 +16,7 @@ const fail = () => { throw new Error(t('备份中的提示词历史格式无效�
 function copyPreset(entry, weightField) {
   const preset = {id: entry.id, zh: entry.zh};
   if (typeof entry.en === 'string') preset.en = entry.en;
+  if (typeof entry.ja === 'string') preset.ja = entry.ja;
   if (weightField) {
     preset.weight = entry.weight;
     preset[weightField] = entry[weightField];
@@ -31,8 +33,8 @@ function copyProfile(value) {
     styles: profile.styles.map(entry => copyPreset(entry)),
     presentations: profile.presentations.map(entry => copyPreset(entry)),
     palettes: profile.palettes.map(entry => ({...copyPreset(entry, 'tags'),
-      hairColors: entry.hairColors.map(color => pick(color, ['zh', 'en'])),
-      eyeColors: entry.eyeColors.map(color => pick(color, ['zh', 'en'])),
+      hairColors: entry.hairColors.map(color => pick(color, promptLanguages)),
+      eyeColors: entry.eyeColors.map(color => pick(color, promptLanguages)),
     })),
     pools: Object.fromEntries(slots.filter(key => Array.isArray(profile.pools[key]))
       .map(key => [key, profile.pools[key].map(entry => copyPreset(entry, 'tags'))])),
@@ -49,6 +51,22 @@ function copySelection(value) {
     if (typeof id !== 'string' && !(id === null && Object.hasOwn(optional, key))) fail();
   }
   return selection;
+}
+
+function copyPrompt(value) {
+  if (!plainRecord(value) || typeof value.zh !== 'string' || typeof value.en !== 'string'
+    || (Object.hasOwn(value, 'ja') && typeof value.ja !== 'string')) fail();
+  return pick(value, promptLanguages);
+}
+
+function copyPromptEdits(value) {
+  return Object.fromEntries(promptLanguages.filter(key => typeof value?.[key] === 'string')
+    .map(key => [key, value[key]]));
+}
+
+function copyLanguage(value) {
+  if (value !== undefined && !promptLanguages.includes(value)) fail();
+  return value;
 }
 
 function copyFeedback(value, record, target = value?.target === 'image' ? 'image' : 'design') {
@@ -84,15 +102,15 @@ function copyImageFeedbackByResult(value, record) {
 function copyImageRatingOwner(value) {
   if (!plainRecord(value) || !validRatingId(value.id) || !shortText(value.seed) || !Number.isFinite(value.time)) fail();
   const owner = {id: value.id, seed: value.seed, time: value.time, selection: copySelection(value.selection)};
+  if (value.language !== undefined) owner.language = copyLanguage(value.language);
   const imageFeedbackByResult = copyImageFeedbackByResult(value.imageFeedbackByResult, owner);
   if (imageFeedbackByResult) owner.imageFeedbackByResult = imageFeedbackByResult;
   const legacyImageFeedback = copyFeedback(value.legacyImageFeedback, owner, 'image');
   if (legacyImageFeedback) {
     owner.legacyImageFeedback = legacyImageFeedback;
     if (!legacyImageFeedback.imageResultId) {
-      owner.prompt = pick(value.prompt, ['zh', 'en']);
-      owner.edits = Object.fromEntries(['zh', 'en'].filter(key => typeof value.edits?.[key] === 'string')
-        .map(key => [key, value.edits[key]]));
+      owner.prompt = copyPrompt(value.prompt);
+      owner.edits = copyPromptEdits(value.edits);
     }
   }
   return owner;
@@ -121,27 +139,30 @@ function latestFeedback(feedbacks) {
 function copyParentCast(value) {
   if (!plainRecord(value) || !validId(value.id) || !validId(value.profileId) || typeof value.profileVersion !== 'string'
       || !shortText(value.seed) || !Number.isInteger(value.algorithmVersion ?? 1)
-      || typeof value.prompt?.zh !== 'string' || typeof value.prompt?.en !== 'string') fail();
-  return {
+      || !plainRecord(value.prompt) || typeof value.prompt.zh !== 'string' || typeof value.prompt.en !== 'string') fail();
+  const parent = {
     id: value.id,
     seed: value.seed,
     algorithmVersion: value.algorithmVersion ?? 1,
     profileId: value.profileId,
     profileVersion: value.profileVersion,
     selection: copySelection(value.selection),
-    prompt: pick(value.prompt, ['zh', 'en']),
+    prompt: copyPrompt(value.prompt),
   };
+  if (value.language !== undefined) parent.language = copyLanguage(value.language);
+  return parent;
 }
 
 function copyRecord(value) {
   if (!plainRecord(value) || !validId(value.id) || !validId(value.profileId) || !shortText(value.seed)
       || !Number.isFinite(value.time) || Math.abs(value.time) > 8640000000000000
-      || typeof value.prompt?.zh !== 'string' || typeof value.prompt?.en !== 'string') fail();
+      || !plainRecord(value.prompt) || typeof value.prompt.zh !== 'string' || typeof value.prompt.en !== 'string') fail();
   const entry = {
     id: value.id, profileId: value.profileId, seed: value.seed, time: value.time,
-    algorithmVersion: 1, selection: copySelection(value.selection), prompt: pick(value.prompt, ['zh', 'en']),
-    edits: Object.fromEntries(['zh', 'en'].filter(key => typeof value.edits?.[key] === 'string').map(key => [key, value.edits[key]])),
+    algorithmVersion: 1, selection: copySelection(value.selection), prompt: copyPrompt(value.prompt),
+    edits: copyPromptEdits(value.edits),
   };
+  if (value.language !== undefined) entry.language = copyLanguage(value.language);
   if (value.feedbackByTarget !== undefined && !plainRecord(value.feedbackByTarget)) fail();
   if (value.feedback !== undefined && !plainRecord(value.feedback)) fail();
   const feedbackByTarget = {};
@@ -198,8 +219,11 @@ export function promptHistorySearchText(record) {
     ...Object.values(record.parentCast?.selection ?? {}),
     record.prompt?.zh,
     record.prompt?.en,
+    record.prompt?.ja,
+    record.language,
     record.edits?.zh,
     record.edits?.en,
+    record.edits?.ja,
   ].filter(value => value !== undefined && value !== null).join(' ');
 }
 
@@ -313,6 +337,7 @@ export function trimPromptHistory(state, limit) {
     const legacyImageFeedback = storedImageFeedback(record);
     if (!record.imageFeedbackByResult && !legacyImageFeedback) continue;
     const owner = {id: record.id, seed: record.seed, time: record.time, selection: record.selection,
+      ...(record.language !== undefined && {language: record.language}),
       ...(record.imageFeedbackByResult && {imageFeedbackByResult: record.imageFeedbackByResult}),
       ...(legacyImageFeedback && {legacyImageFeedback}),
       ...(legacyImageFeedback && !legacyImageFeedback.imageResultId && {prompt: record.prompt, edits: record.edits})};
@@ -354,7 +379,7 @@ export function makePromptBackup(state) {
     const saved = new Map((state.manualMaterials[key] ?? []).map(entry => [entry.id, entry]));
     const entries = [...ids].filter(id => typeof id === 'string' && id.startsWith('manual-')).map(id =>
       saved.get(id) ?? (Object.hasOwn(state.archivedManualMaterials ?? {}, id) ? state.archivedManualMaterials[id] : undefined));
-    const used = entries.filter(Boolean).map(entry => ({...pick(entry, ['id', 'zh', 'en']), manual: true}));
+    const used = entries.filter(Boolean).map(entry => ({...pick(entry, ['id', ...promptLanguages]), manual: true}));
     if (used.length) manualMaterials[key] = used;
   }
   const imageRatingOwners = Object.fromEntries(Object.entries(state.imageRatingOwners ?? {})
@@ -379,8 +404,10 @@ export function validatePromptBackup(backup) {
     if (!Object.hasOwn(labels, slot) || !Array.isArray(entries)) fail();
     for (const entry of entries) {
       if (!validId(entry?.id) || !entry.id.startsWith('manual-') || typeof entry.zh !== 'string' || !entry.zh.trim()
-        || typeof entry.en !== 'string' || entry.zh.length > 240 || entry.en.length > 240 || manualMaterials.has(entry.id)) fail();
-      const material = {...pick(entry, ['id', 'zh', 'en']), manual: true};
+        || typeof entry.en !== 'string' || entry.zh.length > 240 || entry.en.length > 240
+        || (Object.hasOwn(entry, 'ja') && (typeof entry.ja !== 'string' || entry.ja.length > 240))
+        || manualMaterials.has(entry.id)) fail();
+      const material = {...pick(entry, ['id', ...promptLanguages]), manual: true};
       manualMaterials.set(entry.id, material);
       (manualBySlot[slot] ??= []).push(material);
     }
@@ -453,7 +480,7 @@ export function mergePromptBackup(state, backup, limit) {
   for (const [id, entry] of backup.manualMaterials) {
     if (!usedMaterials.has(id)) continue;
     const local = localMaterials.get(id);
-    if (local?.zh === entry.zh && local.en === entry.en) continue;
+    if (local?.zh === entry.zh && local.en === entry.en && local.ja === entry.ja) continue;
     const destination = local ? 'manual-' + crypto.randomUUID() : id;
     archive[destination] = {...entry, id: destination};
     if (local) remappedMaterials.set(id, destination);

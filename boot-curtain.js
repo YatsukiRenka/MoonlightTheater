@@ -46,8 +46,13 @@ if (curtain) {
 
   function fallbackLift() {
     if (controllerStarted || root.dataset.bootState === 'done') return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      hide();
+      return;
+    }
     root.dataset.bootState = 'lifting';
-    liftTimer = setTimeout(hide, 400);
+    const duration = parseFloat(getComputedStyle(curtain).getPropertyValue('--boot-fade-duration')) || 0;
+    liftTimer = setTimeout(hide, duration);
   }
 
   function startWatchdog() {

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {authorizeGoogle} from './image-client.mjs';
 import {
-  authorizeDrive, downloadDriveBackup, listDriveBackups, maxDriveBackupBytes, uploadDriveBackup,
+  authorizeDrive, discardDriveImageRendition, downloadDriveBackup, downloadDriveImageObject, listDriveBackups,
+  maxDriveBackupBytes, uploadDriveBackup, uploadDriveImageObject,
 } from './drive-history.mjs';
 
 const auth = {token: 'drive-fixture-token', expires: 8_640_000_000_000_000};
@@ -20,6 +21,43 @@ function checkRequest(href, request) {
   assert.equal(request.cache, 'no-store');
   assert.equal(url.searchParams.has('access_token'), false);
   return url;
+}
+
+function installFallbackTimers(t) {
+  const timeoutDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const pending = new Map();
+  const cancelled = [];
+  let nextId = 0;
+
+  Object.defineProperty(AbortSignal, 'timeout', {configurable: true, writable: true, value: undefined});
+  globalThis.setTimeout = (callback, duration) => {
+    const id = ++nextId;
+    pending.set(id, {callback, duration});
+    return id;
+  };
+  globalThis.clearTimeout = id => {
+    cancelled.push(id);
+    pending.delete(id);
+  };
+  t.after(() => {
+    if (timeoutDescriptor) Object.defineProperty(AbortSignal, 'timeout', timeoutDescriptor);
+    else delete AbortSignal.timeout;
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  });
+
+  return {
+    pending,
+    cancelled,
+    expire(id) {
+      const timer = pending.get(id);
+      assert(timer, `no pending fallback timeout ${id}`);
+      pending.delete(id);
+      timer.callback();
+    },
+  };
 }
 
 test('Drive app data and Vertex authorize with separate scopes', async t => {
@@ -79,6 +117,108 @@ test('lists only app-data backups across pages and downloads the selected versio
   assert.equal(await chosen.text(), 'cipher');
 });
 
+test('Drive fallback timeout stays active through JSON consumption and clears after success', async t => {
+  const timers = installFallbackTimers(t);
+  let requestSignal;
+  let beginReading;
+  let finishReading;
+  const jsonStarted = new Promise(resolve => { beginReading = resolve; });
+  const jsonResult = new Promise(resolve => { finishReading = resolve; });
+  const listing = listDriveBackups(auth, {send: async (_href, request) => {
+    requestSignal = request.signal;
+    return {ok: true, status: 200, headers: new Headers(), body: null, json() {
+      beginReading();
+      return jsonResult;
+    }};
+  }});
+
+  await jsonStarted;
+  assert.equal(requestSignal.aborted, false);
+  assert.equal(timers.pending.size, 1);
+  finishReading({files: []});
+  assert.deepEqual(await listing, []);
+  assert.equal(timers.pending.size, 0);
+  assert.deepEqual(timers.cancelled, [1]);
+});
+
+test('Drive fallback timeout aborts a stalled JSON body and maps it to a transfer timeout', async t => {
+  const timers = installFallbackTimers(t);
+  let requestSignal;
+  let beginReading;
+  const jsonStarted = new Promise(resolve => { beginReading = resolve; });
+  const listing = listDriveBackups(auth, {send: async (_href, request) => {
+    requestSignal = request.signal;
+    return {ok: true, status: 200, headers: new Headers(), body: null, json() {
+      beginReading();
+      return new Promise((_resolve, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason), {once: true}));
+    }};
+  }});
+
+  await jsonStarted;
+  assert.equal(timers.pending.size, 1);
+  timers.expire(1);
+  await assert.rejects(listing, /传输超时/);
+  assert.equal(requestSignal.aborted, true);
+  assert.equal(requestSignal.reason.name, 'TimeoutError');
+  assert.equal(timers.pending.size, 0);
+});
+
+test('Drive fallback timers clear after transport rejection and non-OK response cleanup', async t => {
+  const timers = installFallbackTimers(t);
+  let rejectedSignal;
+  await assert.rejects(listDriveBackups(auth, {send: async (_href, request) => {
+    rejectedSignal = request.signal;
+    throw new TypeError('Connection unavailable');
+  }}), /无法连接 Google Drive/);
+  assert.equal(rejectedSignal.aborted, false);
+  assert.equal(timers.pending.size, 0);
+
+  let bodyCancelled = false;
+  await assert.rejects(listDriveBackups(auth, {send: async (_href, request) => {
+    assert.equal(request.signal.aborted, false);
+    return {ok: false, status: 429, body: {async cancel() { bodyCancelled = true; }}};
+  }}), {status: 429});
+  assert.equal(bodyCancelled, true);
+  assert.equal(timers.pending.size, 0);
+
+  await assert.rejects(listDriveBackups(auth, {send: async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers(),
+    body: null,
+    json() { throw new SyntaxError('Invalid JSON'); },
+  })}), /信息无效/);
+  assert.equal(timers.pending.size, 0);
+  assert.deepEqual(timers.cancelled, [1, 2, 3]);
+});
+
+test('Drive fallback timeout stays active until streamed download body completes', async t => {
+  const timers = installFallbackTimers(t);
+  let requestSignal;
+  let startPulling;
+  const pulling = new Promise(resolve => { startPulling = resolve; });
+  const download = downloadDriveImageObject(auth, 'slow-stream', {
+    send: async (_href, request) => {
+      requestSignal = request.signal;
+      const body = new ReadableStream({
+        start(controller) {
+          request.signal.addEventListener('abort', () => controller.error(request.signal.reason), {once: true});
+        },
+        pull() { startPulling(); },
+      });
+      return {ok: true, status: 200, headers: new Headers(), body};
+    },
+  });
+
+  await pulling;
+  assert.equal(requestSignal.aborted, false);
+  assert.equal(timers.pending.size, 1);
+  timers.expire(1);
+  await assert.rejects(download, /传输超时/);
+  assert.equal(requestSignal.aborted, true);
+  assert.equal(timers.pending.size, 0);
+});
+
 test('a multipart backup only creates a new uniquely named version in appDataFolder', async () => {
   const names = [];
   const blob = new Blob(['MLHENC01', 'encrypted-history-bytes']);
@@ -133,7 +273,80 @@ test('large backups advance only to a confirmed chunk offset', async () => {
   assert.equal(uploaded.id, 'large');
 });
 
-test('an untrusted upload session URL cannot receive data or the Drive token', async () => {
+test('Drive fallback timers clear for upload sessions, discarded chunks, and final JSON', async t => {
+  const timers = installFallbackTimers(t);
+  const chunkSize = 8 * 1024 * 1024;
+  const blob = new Blob(['MLHENC01', new Uint8Array(chunkSize + 1)]);
+  const ranges = [];
+  const uploaded = await uploadDriveBackup(auth, blob, {send: async (href, request) => {
+    const url = checkRequest(href, request);
+    if (request.method === 'POST') {
+      assert.equal(timers.pending.size, 1);
+      return new Response('discarded session response', {
+        headers: {Location: origin + uploadPath + '?upload_id=fallback'},
+      });
+    }
+    assert.equal(timers.pending.size, 1);
+    const range = request.headers['Content-Range'];
+    ranges.push(range);
+    if (ranges.length === 1) {
+      return new Response('discarded chunk response', {status: 308, headers: {
+        Range: `bytes=0-${chunkSize - 1}`, 'X-Http-Status-Code-Override': '308',
+      }});
+    }
+    assert.equal(range, `bytes ${chunkSize}-${blob.size - 1}/${blob.size}`);
+    return Response.json({id: 'fallback', name: 'fallback.moonlight-history.enc',
+      size: String(blob.size), createdTime: createTime});
+  }});
+
+  assert.equal(uploaded.id, 'fallback');
+  assert.deepEqual(ranges, [`bytes 0-${chunkSize - 1}/${blob.size}`, `bytes ${chunkSize}-${blob.size - 1}/${blob.size}`]);
+  assert.equal(timers.pending.size, 0);
+  assert.deepEqual(timers.cancelled, [1, 2, 3]);
+});
+
+test('Drive fallback timers clear after DELETE and both download size error paths', async t => {
+  const timers = installFallbackTimers(t);
+  const image = new Blob(['MLCIMG01', 'encrypted rendition']);
+  const upload = await uploadDriveImageObject(auth, image, 'rendition', {send: async (href, request) => {
+    checkRequest(href, request);
+    assert.equal(timers.pending.size, 1);
+    return Response.json({id: 'delete-me', name: 'delete-me.moonlight-image.enc',
+      size: String(image.size), createdTime: createTime});
+  }});
+  await discardDriveImageRendition(auth, upload, {send: async (href, request) => {
+    assert.equal(new URL(href).pathname, '/drive/v3/files/delete-me');
+    assert.equal(request.method, 'DELETE');
+    assert.equal(timers.pending.size, 1);
+    return new Response('delete response body');
+  }});
+  assert.equal(timers.pending.size, 0);
+
+  let headerBodyCancelled = false;
+  await assert.rejects(downloadDriveImageObject(auth, 'too-large-header', {
+    maxBytes: 2,
+    send: async () => ({ok: true, status: 200, headers: new Headers({'Content-Length': '3'}),
+      body: {async cancel() { headerBodyCancelled = true; }}}),
+  }), /预期大小/);
+  assert.equal(headerBodyCancelled, true);
+  assert.equal(timers.pending.size, 0);
+
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2, 3]));
+      controller.close();
+    },
+  });
+  await assert.rejects(downloadDriveImageObject(auth, 'too-large-stream', {
+    maxBytes: 2,
+    send: async () => ({ok: true, status: 200, headers: new Headers(), body: stream}),
+  }), /预期大小/);
+  assert.equal(timers.pending.size, 0);
+  assert.deepEqual(timers.cancelled, [1, 2, 3, 4]);
+});
+
+test('an untrusted upload session URL cannot receive data or the Drive token', async t => {
+  const timers = installFallbackTimers(t);
   const largeBlob = new Blob(['MLHENC01', new Uint8Array(5_000_001)]);
   let requests = 0;
   await assert.rejects(uploadDriveBackup(auth, largeBlob, {send: async (href, request) => {
@@ -142,6 +355,8 @@ test('an untrusted upload session URL cannot receive data or the Drive token', a
     return new Response(null, {headers: {Location: 'https://www.googleapis.com.imposter.example' + uploadPath + '?upload_id=bad'}});
   }}), /未返回可用的大文件上传地址/);
   assert.equal(requests, 1);
+  assert.equal(timers.pending.size, 0);
+  assert.deepEqual(timers.cancelled, [1]);
 });
 
 test('a missing cross-origin chunk offset falls back without finalizing the first version', async () => {

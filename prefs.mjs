@@ -1,58 +1,89 @@
-// Page preferences for every page: theme (a pressed toggle means light) and language.
-import {lang, setLanguage, translateDocument} from './i18n.mjs';
+import {createDocumentTranslator, lang, languages, onLanguageChange, setLanguage} from './i18n.mjs';
+import {mountTheme} from './theme-transition.mjs';
 
-const themeKey = 'moonlight-theme';
-const root = document.documentElement;
-const toggle = document.getElementById('themeToggle');
-const themeColor = document.querySelector('meta[name="theme-color"]');
-const prefersLight = window.matchMedia('(prefers-color-scheme: light)');
-const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+// Corresponding legal sections have the same heading order, but different line wraps.
+export function readingPosition(boundaries, readingLine) {
+  if (readingLine < boundaries[0]) return null;
+  const index = boundaries.findIndex(boundary => boundary > readingLine) - 1;
+  if (index < 0) return {index: boundaries.length - 2, fraction: 1};
+  const length = boundaries[index + 1] - boundaries[index];
+  return {index, fraction: length ? (readingLine - boundaries[index]) / length : 0};
+}
 
-function savedTheme() {
-  try {
-    const theme = localStorage.getItem(themeKey);
-    return theme === 'light' || theme === 'dark' ? theme : null;
-  } catch {
-    return null;
+export function readingOffset(boundaries, {index, fraction}) {
+  return boundaries[index] + (boundaries[index + 1] - boundaries[index]) * fraction;
+}
+
+function legalBoundaries(section) {
+  const bounds = section.getBoundingClientRect();
+  return [bounds.top, ...[...section.querySelectorAll(':scope > h2')].map(heading => heading.getBoundingClientRect().top), bounds.bottom];
+}
+
+function mountPreferences() {
+  mountTheme();
+  const root = document.documentElement;
+  const main = document.getElementById('main');
+  const masthead = document.querySelector('.masthead');
+  const legal = main?.matches('.legal-page');
+  const controls = document.querySelectorAll('[data-ui-lang]');
+  const translate = createDocumentTranslator();
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let reink;
+
+  function showLanguage(next, previous) {
+    const position = legal && previous
+      ? readingPosition(legalBoundaries(document.getElementById(previous)), masthead.getBoundingClientRect().bottom)
+      : null;
+    const from = reink ? Number(getComputedStyle(main).opacity) : 1;
+    reink?.cancel();
+    translate(next);
+    for (const control of controls) {
+      const active = control.dataset.uiLang === next;
+      if (control.matches('button')) control.setAttribute('aria-pressed', String(active));
+      else if (active) control.setAttribute('aria-current', 'location');
+      else control.removeAttribute('aria-current');
+    }
+    if (legal) {
+      for (const language of languages) document.getElementById(language).hidden = language !== next;
+      if (previous) history.replaceState(history.state, '', '#' + next);
+      if (position) {
+        const bounds = legalBoundaries(document.getElementById(next));
+        window.scrollBy({top: readingOffset(bounds, position) - masthead.getBoundingClientRect().bottom, behavior: 'instant'});
+      }
+    }
+    if (previous && !reduceMotion.matches && main?.animate) {
+      const tokens = getComputedStyle(root);
+      const duration = parseFloat(tokens.getPropertyValue('--t2'));
+      const easing = tokens.getPropertyValue('--ease').trim();
+      const animation = main.animate([{opacity: from}, {opacity: .4}, {opacity: 1}], {duration, easing});
+      reink = animation;
+      animation.addEventListener('finish', () => {
+        if (reink === animation) reink = undefined;
+      }, {once: true});
+    }
   }
-}
 
-function applyTheme(theme) {
-  root.dataset.theme = theme;
-  toggle?.setAttribute('aria-pressed', String(theme === 'light'));
-  themeColor?.setAttribute('content', getComputedStyle(root).getPropertyValue('--paper').trim());
-}
-
-function switchTheme(theme) {
-  if (typeof document.startViewTransition !== 'function' || reduceMotion.matches) {
-    applyTheme(theme);
-    return;
+  showLanguage(lang);
+  delete root.dataset.legalLanguage;
+  onLanguageChange(showLanguage);
+  for (const control of controls) {
+    control.addEventListener('click', event => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      setLanguage(control.dataset.uiLang);
+      if (legal && location.hash !== '#' + lang) history.replaceState(history.state, '', '#' + lang);
+    });
   }
-  // The new printing sweeps in like a terminator (pages.css).
-  root.classList.add('theme-switching');
-  const transition = document.startViewTransition(() => applyTheme(theme));
-  transition.finished.finally(() => root.classList.remove('theme-switching'));
+  if (legal) window.addEventListener('hashchange', () => {
+    const language = location.hash.slice(1);
+    if (languages.includes(language)) setLanguage(language);
+  });
+  reduceMotion.addEventListener('change', event => {
+    if (!event.matches) return;
+    reink?.cancel();
+    reink = undefined;
+  });
+  root.classList.remove('i18n-pending');
 }
 
-applyTheme(root.dataset.theme === 'light' ? 'light' : 'dark');
-
-translateDocument();
-for (const button of document.querySelectorAll('[data-ui-lang]')) {
-  button.setAttribute('aria-pressed', String(button.dataset.uiLang === lang));
-  button.addEventListener('click', () => setLanguage(button.dataset.uiLang));
-}
-// Legal pages carry all three languages; open the reader's section.
-if (lang !== 'zh' && !location.hash) document.getElementById(lang)?.scrollIntoView();
-root.classList.remove('i18n-pending');
-
-toggle?.addEventListener('click', () => {
-  const next = root.dataset.theme === 'light' ? 'dark' : 'light';
-  try {
-    localStorage.setItem(themeKey, next);
-  } catch {}
-  switchTheme(next);
-});
-
-prefersLight.addEventListener('change', event => {
-  if (!savedTheme()) applyTheme(event.matches ? 'light' : 'dark');
-});
+if (typeof document !== 'undefined') mountPreferences();

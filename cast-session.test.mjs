@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {canRollCast, captureCast, castUndoLimit, createCastSession, restoreCapturedCast, setCastLock, undoShortcut} from './cast-session.mjs';
 
 test('the legend shows just the current platform’s undo shortcut', () => {
-  assert.equal(undoShortcut('MacIntel'), '⌘Z');
+  assert.equal(undoShortcut('MacIntel'), 'Command+Z');
   assert.equal(undoShortcut('Win32'), 'Ctrl+Z');
   assert.equal(undoShortcut('Linux x86_64'), 'Ctrl+Z');
 });

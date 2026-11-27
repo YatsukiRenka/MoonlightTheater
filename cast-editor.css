@@ -224,6 +224,16 @@
     gap: .5rem;
   }
 
+  .langs.cast-editor__languages {
+    justify-content: flex-end;
+    margin-block-end: .25rem;
+  }
+
+  .cast-editor[data-sheet="true"] .cast-editor__languages button {
+    min-width: var(--h-m);
+    min-height: var(--h-m);
+  }
+
   .cast-editor__sheet-title {
     margin: 0;
     font-size: var(--fs-2);
@@ -255,7 +265,7 @@
     .cast-editor:not([data-sheet]) { transition: none; }
 
     .cast-editor[data-sheet="true"],
-    .cast-editor[data-sheet="true"]::backdrop { transition: opacity 120ms var(--ease); }
+    .cast-editor[data-sheet="true"]::backdrop { transition: none; }
 
     @starting-style {
       .cast-editor[data-sheet="true"][open] { opacity: 0; transform: none; }

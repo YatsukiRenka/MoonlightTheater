@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
+  canonicalAPIResourceName, localizedAPIProviderName, localizedAPIResourceName,
   normalizeAPIResourceConcurrency, readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
 } from './api-resources.mjs';
 
@@ -32,6 +33,29 @@ function proofFor(key, options) {
 const saveOpenai = (name, key, verification, options) => saveAPIResource({
   provider: 'openai', name, values: {key, model}, verification,
 }, options);
+
+test('localized default resource names translate numbered and legacy defaults without changing custom names', () => {
+  const translate = (source, params = {}) => {
+    const labels = {
+      OpenAI: 'OpenAI',
+      Gemini: 'Gemini',
+      'Gemini（Google OAuth）': 'Gemini（Google OAuth）',
+      '自定义接口': 'カスタムエンドポイント',
+      '{provider} {n}': '{provider} {n}',
+    };
+    return (labels[source] ?? source).replace(/\{(\w+)\}/g, (match, key) => key in params ? String(params[key]) : match);
+  };
+
+  assert.equal(localizedAPIProviderName('custom', translate), 'カスタムエンドポイント');
+  assert.equal(localizedAPIResourceName({provider: 'openai', name: 'OpenAI 3'}, translate), 'OpenAI 3');
+  assert.equal(localizedAPIResourceName({provider: 'gemini-oauth', name: 'Gemini → Google OAuth 2'}, translate), 'Gemini（Google OAuth） 2');
+  assert.equal(localizedAPIResourceName({provider: 'gemini-oauth', name: 'Gemini · Google OAuth'}, translate), 'Gemini（Google OAuth）');
+  assert.equal(localizedAPIResourceName({provider: 'custom', name: '自定义接口 2'}, translate), 'カスタムエンドポイント 2');
+  assert.equal(localizedAPIResourceName({provider: 'openai', name: 'My Studio'}, translate), 'My Studio');
+  assert.equal(canonicalAPIResourceName('Gemini → Google OAuth 2', 'gemini-oauth'), 'Gemini · Google OAuth 2');
+  assert.equal(canonicalAPIResourceName('Gemini → Google OAuth 10', 'gemini-oauth'), 'Gemini · Google OAuth 10');
+  assert.equal(localizedAPIResourceName({provider: 'gemini-oauth', name: 'Gemini · Google OAuth 10'}, translate), 'Gemini（Google OAuth） 10');
+});
 
 test('legacy resource IDs migrate without reviving entries removed from the newer library', async () => {
   const storage = browserStorage();

@@ -3,7 +3,7 @@ const castChanges = new Set(['roll', 'reroll', 'edit', 'unlock-all']);
 export const castUndoLimit = 32;
 
 export function undoShortcut(platform) {
-  return /Mac/i.test(platform) ? '⌘Z' : 'Ctrl+Z';
+  return /Mac/i.test(platform) ? 'Command+Z' : 'Ctrl+Z';
 }
 
 export function canRollCast(keys, isLocked) {

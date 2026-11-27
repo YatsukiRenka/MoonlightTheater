@@ -34,7 +34,12 @@ export function importManualMaterials(current, imported) {
         throw new Error(t('{label}的手动条目文字无效。', {label: t(labels[key])}));
       }
       const candidate = resolveManualMaterial(list, item.zh, item.en);
-      if (candidate.created) list.push(candidate.entry);
+      if (candidate.created) {
+        list.push(typeof item.ja === 'string' ? {...candidate.entry, ja: item.ja} : candidate.entry);
+      } else if (!candidate.updated && typeof item.ja === 'string' && typeof candidate.entry.ja !== 'string') {
+        const index = list.indexOf(candidate.entry);
+        if (index >= 0) list[index] = {...candidate.entry, ja: item.ja};
+      }
     }
     if (list.length) result[key] = list;
   }

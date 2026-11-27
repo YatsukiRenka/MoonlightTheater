@@ -6,69 +6,100 @@ export const languages = ['zh', 'en', 'ja'];
 const langKey = 'moonlight-lang';
 const htmlLang = {zh: 'zh-CN', en: 'en', ja: 'ja'};
 
-function detectLanguage() {
-  // Outside a browser (tests, build) the source language applies.
-  if (typeof document === 'undefined') return 'zh';
-  try {
-    const saved = localStorage.getItem(langKey);
-    if (languages.includes(saved)) return saved;
-  } catch {}
-  const preferred = String(navigator.language || 'zh').toLowerCase();
+export function initialLanguage({saved, legacy, browser, fragment} = {}) {
+  if (languages.includes(fragment)) return fragment;
+  if (languages.includes(saved)) return saved;
+  if (languages.includes(legacy)) return legacy;
+  const preferred = String(browser || 'zh').toLowerCase();
   if (preferred.startsWith('zh')) return 'zh';
   if (preferred.startsWith('ja')) return 'ja';
   return 'en';
 }
 
-export const lang = detectLanguage();
+function detectLanguage() {
+  if (typeof document === 'undefined') return 'zh';
+  const prepaint = languages.find(language => htmlLang[language] === document.documentElement.lang);
+  if (prepaint) return prepaint;
+  let saved, legacy;
+  try {
+    saved = localStorage.getItem(langKey);
+    if (!languages.includes(saved)) legacy = JSON.parse(localStorage.getItem('yue-atelier-v1'))?.prefs?.lang;
+  } catch {}
+  return initialLanguage({saved, legacy, browser: navigator.language});
+}
 
-// Prompts exist in Chinese and English; Japanese pages use the English prompt.
-export const promptLanguage = lang === 'zh' ? 'zh' : 'en';
+export let lang = detectLanguage();
+const languageListeners = new Set();
 
-export function t(text, params) {
+export function t(text, params, language = lang) {
   let result = text;
-  if (lang !== 'zh') {
-    const entry = dictionary[text];
-    if (entry) result = entry[lang === 'en' ? 0 : 1] ?? text;
+  if (language !== 'zh' && Object.hasOwn(dictionary, text)) {
+    result = dictionary[text][language === 'en' ? 0 : 1] ?? text;
   }
   if (params) result = result.replace(/\{(\w+)\}/g, (match, key) => (key in params ? String(params[key]) : match));
   return result;
 }
 
-// Material entries carry Chinese and English text; other languages read the English.
-// Entries without English (the style branches) are looked up in the dictionary.
-export function materialText(entry) {
+export function materialText(entry, language = lang) {
   if (!entry) return '';
-  return lang === 'zh' ? entry.zh : entry.en || t(entry.zh);
+  if (language === 'ja' && typeof entry.ja === 'string' && entry.ja) return entry.ja;
+  return language === 'zh' ? entry.zh : entry.en || t(entry.zh, undefined, language);
+}
+
+export function onLanguageChange(listener) {
+  languageListeners.add(listener);
 }
 
 export function setLanguage(next) {
-  if (!languages.includes(next) || next === lang) return;
+  if (!languages.includes(next)) return;
   try {
     localStorage.setItem(langKey, next);
   } catch {}
-  location.reload();
+  if (next === lang) return;
+  const previous = lang;
+  lang = next;
+  for (const listener of languageListeners) listener(next, previous);
 }
 
 const translatedAttributes = ['aria-label', 'title', 'placeholder', 'alt', 'content'];
+const attributeSelector = translatedAttributes.map(name => `[${name}]`).join(',');
+const fixedLanguage = 'body [lang]';
 
-// Translate the static document once at start-up. Elements with data-i18n are replaced as a whole.
-export function translateDocument(root = document) {
-  document.documentElement.lang = htmlLang[lang];
-  if (lang === 'zh') return;
-  for (const element of root.querySelectorAll('[data-i18n]')) element.textContent = t(element.dataset.i18n);
-  const walker = document.createTreeWalker(root.body ?? root, NodeFilter.SHOW_TEXT);
+// Read source keys before startup replaces any text. The same keys work for every later switch.
+export function createDocumentTranslator(doc = document) {
+  const title = doc.title;
+  const explicit = [...doc.querySelectorAll('[data-i18n]')];
+  const textNodes = [];
+  const walker = doc.createTreeWalker(doc.body, 4); // NodeFilter.SHOW_TEXT
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = node.nodeValue.trim();
-    if (!text || !/[㐀-鿿]/.test(text) || node.parentElement?.closest('[data-i18n], [lang="zh-CN"], script, style, textarea')) continue;
-    const translated = t(text);
-    if (translated !== text) node.nodeValue = node.nodeValue.replace(text, translated);
-  }
-  for (const element of root.querySelectorAll(translatedAttributes.map(name => `[${name}]`).join(','))) {
-    if (element.matches('[lang="zh-CN"]')) continue;
-    for (const name of translatedAttributes) {
-      const value = element.getAttribute(name);
-      if (value && /[㐀-鿿]/.test(value)) element.setAttribute(name, t(value));
+    const original = node.nodeValue;
+    const key = original.trim();
+    if (Object.hasOwn(dictionary, key) && !node.parentElement?.closest(`[data-i18n], ${fixedLanguage}, script, style, textarea`)) {
+      textNodes.push({node, original, key});
     }
   }
-  document.title = t(document.title);
+  const attributes = [];
+  for (const element of doc.querySelectorAll(attributeSelector)) {
+    if (element.closest(fixedLanguage)) continue;
+    for (const name of translatedAttributes) {
+      const key = element.getAttribute(name);
+      if (Object.hasOwn(dictionary, key)) attributes.push({element, name, key});
+    }
+  }
+  return (language = lang) => {
+    const translate = key => t(key, undefined, language);
+    doc.documentElement.lang = htmlLang[language];
+    doc.title = translate(title);
+    for (const element of explicit) {
+      if (!element.isConnected) continue;
+      const text = t(element.dataset.i18n, undefined, element.dataset.bootLang ?? language);
+      if (element.textContent !== text) element.textContent = text;
+    }
+    for (const {node, original, key} of textNodes) {
+      if (node.isConnected) node.nodeValue = original.replace(key, () => translate(key));
+    }
+    for (const {element, name, key} of attributes) {
+      if (element.isConnected) element.setAttribute(name, translate(key));
+    }
+  };
 }

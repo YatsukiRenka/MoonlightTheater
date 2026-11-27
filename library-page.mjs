@@ -1,6 +1,7 @@
 import {labels, materialChoices, validate} from './engine.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
 import {lang, materialText, t} from './i18n.mjs';
+import {localizeAppError} from './app-errors.mjs';
 import {placeIndicator, watchIndicator} from './moving-indicator.mjs';
 
 const unweightedCategories = new Set(['style', 'presentation']);
@@ -56,8 +57,10 @@ export function materialWeight(entry) {
 
 export function secondaryMaterialText(entry, language = lang) {
   if (!entry) return '';
-  const secondary = language === 'zh' ? entry.en : entry.zh;
-  const primary = language === 'zh' ? entry.zh : entry.en || t(entry.zh);
+  const primary = language === 'zh' ? entry.zh : language === 'ja' ? entry.ja || entry.en || entry.zh : entry.en || entry.zh;
+  const secondary = language === 'zh' ? entry.en
+    : language === 'ja' && entry.ja ? entry.en || entry.zh
+      : entry.zh;
   return secondary && secondary !== primary ? secondary : '';
 }
 
@@ -345,7 +348,8 @@ function materialForm(doc, {entry, category, action}) {
   const error = doc.createElement('span');
   error.className = 'library-inline-error';
   error.dataset.formError = '';
-  error.setAttribute('role', 'status');
+  error.setAttribute('role', 'alert');
+  error.setAttribute('aria-live', 'assertive');
   error.hidden = true;
 
   const actions = doc.createElement('div');
@@ -367,15 +371,33 @@ function percentText(value, doc) {
   return new Intl.NumberFormat(doc.documentElement.lang, {style: 'percent', maximumFractionDigits: 1}).format(value);
 }
 
-function rowError(row, message) {
-  const error = row.querySelector('[data-row-error]');
-  error.textContent = message;
-  error.hidden = !message;
+function errorMessage(error) {
+  return typeof error === 'string' ? error : error?.message || '';
 }
 
-function setFeedback(element, message, tone = 'success') {
+function showError(element, error, language) {
+  const message = errorMessage(error);
+  element.dataset.errorMessage = message;
+  element.setAttribute('role', 'alert');
+  element.setAttribute('aria-live', 'assertive');
+  element.textContent = localizeAppError(error, {language});
+  element.hidden = !message;
+}
+
+function rowError(row, message, language) {
+  showError(row.querySelector('[data-row-error]'), message, language);
+}
+
+function setFeedback(element, message, tone = 'success', language = lang) {
+  if (tone === 'error') {
+    element.dataset.tone = tone;
+    showError(element, message, language);
+    return;
+  }
   element.textContent = message;
   element.dataset.tone = tone;
+  element.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+  element.setAttribute('aria-live', tone === 'error' ? 'assertive' : 'polite');
   element.hidden = !message;
 }
 
@@ -387,6 +409,7 @@ export function mountLibraryPage({
   getManual,
   getSelection,
   getExploration,
+  getLanguage = () => lang,
   saveProfile,
   saveManual,
   saveExploration,
@@ -467,7 +490,87 @@ export function mountLibraryPage({
     renderMaterials(profile, manual, selection, category);
   }
 
+  function inputKey(input) {
+    if (input.matches('[data-library-weight]')) {
+      return JSON.stringify(['weight', input.dataset.category, input.dataset.materialId]);
+    }
+    if (input.matches('[data-library-rule]')) return JSON.stringify(['rule', input.dataset.libraryRule]);
+    const form = input.closest('[data-library-form]');
+    if (form) return JSON.stringify(['form', form.dataset.libraryForm, form.dataset.category, form.dataset.materialId, input.name]);
+    return null;
+  }
+
+  function findInput(key) {
+    const [kind, ...parts] = JSON.parse(key);
+    const escaped = parts.map(value => CSS.escape(value));
+    if (kind === 'weight') {
+      return materials.querySelector(`tr[data-category="${escaped[0]}"][data-material-id="${escaped[1]}"] [data-library-weight]`);
+    }
+    if (kind === 'rule') return rules.querySelector(`[data-library-rule="${escaped[0]}"]`);
+    const [action, category, id, name] = escaped;
+    return materials.querySelector(`[data-library-form="${action}"][data-category="${category}"][data-material-id="${id}"] [name="${name}"]`);
+  }
+
+  function inputError(input) {
+    if (input.matches('[data-library-weight]')) return input.closest('tr')?.querySelector('[data-weight-error]');
+    if (input.matches('[data-library-rule]')) return input.closest('.library-rule-row')?.querySelector('[data-rule-error]');
+    return input.closest('[data-library-form]')?.querySelector('[data-form-error]');
+  }
+
+  function refreshLanguage() {
+    const status = findFeedbackHost();
+    const statusError = status?.dataset.tone === 'error' && !status.hidden ? status.dataset.errorMessage : '';
+    const fields = [...materials.querySelectorAll('input'), ...rules.querySelectorAll('input')]
+      .map(input => ({
+        key: inputKey(input),
+        value: input.value,
+        invalid: input.getAttribute('aria-invalid'),
+        selectionStart: input.selectionStart,
+        selectionEnd: input.selectionEnd,
+        error: inputError(input),
+      }))
+      .filter(field => field.key);
+    const focused = doc.activeElement;
+    const focusKeyValue = [...materials.querySelectorAll('input'), ...rules.querySelectorAll('input')]
+      .includes(focused) ? inputKey(focused) : null;
+    const errors = new Map(fields.filter(field => field.error && !field.error.hidden && field.error.dataset.errorMessage)
+      .map(field => [field.key, field.error.dataset.errorMessage]));
+    const rowErrors = [...materials.querySelectorAll('[data-row-error]')]
+      .filter(error => !error.hidden && error.dataset.errorMessage)
+      .map(error => ({row: error.closest('tr'), message: error.dataset.errorMessage}));
+
+    index.setAttribute('aria-label', t('设计库分类'));
+    for (const button of index.querySelectorAll('[data-library-category]')) {
+      button.textContent = t(button.dataset.libraryCategory === 'rules' ? '生成规则' : labels[button.dataset.libraryCategory]);
+    }
+    buildIndexAndContents();
+
+    for (const field of fields) {
+      const input = findInput(field.key);
+      if (!input) continue;
+      input.value = field.value;
+      if (field.invalid) input.setAttribute('aria-invalid', field.invalid);
+      if (errors.has(field.key)) {
+        const error = inputError(input);
+        if (error) showError(error, errors.get(field.key), getLanguage());
+      }
+      if (focusKeyValue === field.key) {
+        input.focus({preventScroll: true});
+        if (field.selectionStart !== null) input.setSelectionRange(field.selectionStart, field.selectionEnd);
+      }
+    }
+    for (const {row, message} of rowErrors) {
+      const escapedCategory = CSS.escape(row.dataset.category);
+      const escapedId = CSS.escape(row.dataset.materialId);
+      const error = materials.querySelector(`tr[data-category="${escapedCategory}"][data-material-id="${escapedId}"] [data-row-error]`);
+      if (error) showError(error, message, getLanguage());
+    }
+    if (statusError) setFeedback(findFeedbackHost(), statusError, 'error', getLanguage());
+    placeIndicator(index, {instant: true});
+  }
+
   function renderMaterials(profile, manual, selection, category) {
+    const language = getLanguage();
     materials.replaceChildren();
     const section = doc.createElement('section');
     section.className = 'library-material-section';
@@ -521,11 +624,11 @@ export function mountLibraryPage({
       const name = doc.createElement('span');
       name.textContent = materialText(entry);
       materialCell.append(name);
-      const secondaryText = secondaryMaterialText(entry);
+      const secondaryText = secondaryMaterialText(entry, language);
       if (secondaryText && secondaryText !== name.textContent) {
         const secondary = doc.createElement('small');
         secondary.className = 'library-material-secondary';
-        secondary.lang = lang === 'zh' ? 'en' : 'zh-CN';
+        secondary.lang = language === 'zh' ? 'en' : language === 'ja' && entry.ja ? 'en' : 'zh-CN';
         secondary.textContent = secondaryText;
         materialCell.append(secondary);
       }
@@ -560,7 +663,8 @@ export function mountLibraryPage({
         const error = doc.createElement('span');
         error.className = 'library-inline-error';
         error.dataset.weightError = '';
-        error.setAttribute('role', 'status');
+        error.setAttribute('role', 'alert');
+        error.setAttribute('aria-live', 'assertive');
         error.hidden = true;
         weightCell.append(input, feedback, error);
       } else {
@@ -593,7 +697,8 @@ export function mountLibraryPage({
       const rowErrorElement = doc.createElement('span');
       rowErrorElement.className = 'library-inline-error';
       rowErrorElement.dataset.rowError = '';
-      rowErrorElement.setAttribute('role', 'status');
+      rowErrorElement.setAttribute('role', 'alert');
+      rowErrorElement.setAttribute('aria-live', 'assertive');
       rowErrorElement.hidden = true;
       actions.append(rowErrorElement);
       actionsCell.append(actions);
@@ -683,7 +788,8 @@ export function mountLibraryPage({
       const error = doc.createElement('span');
       error.className = 'library-inline-error';
       error.dataset.ruleError = '';
-      error.setAttribute('role', 'status');
+      error.setAttribute('role', 'alert');
+      error.setAttribute('aria-live', 'assertive');
       error.hidden = true;
       row.append(label, explanation, feedback, error);
       section.append(row);
@@ -699,8 +805,7 @@ export function mountLibraryPage({
     const saved = row.querySelector('[data-weight-feedback]');
     if (!parsed.valid) {
       input.setAttribute('aria-invalid', 'true');
-      error.textContent = t('权重必须是大于或等于 0 的有限数值。');
-      error.hidden = false;
+      showError(error, '权重必须是大于或等于 0 的有限数值。', getLanguage());
       saved.hidden = true;
       return;
     }
@@ -715,13 +820,13 @@ export function mountLibraryPage({
       if (!savedOkay) throw new Error(t('保存失败，请重试。'));
       input.removeAttribute('aria-invalid');
       error.hidden = true;
+      delete error.dataset.errorMessage;
       saved.textContent = t('已保存');
       saved.hidden = false;
       updateShares();
     } catch (errorValue) {
       input.setAttribute('aria-invalid', 'true');
-      error.textContent = errorValue.message || t('保存失败，请重试。');
-      error.hidden = false;
+      showError(error, errorValue.message || '保存失败，请重试。', getLanguage());
       saved.hidden = true;
     }
   }
@@ -777,8 +882,7 @@ export function mountLibraryPage({
       const focusTarget = materials.querySelector(`[data-material-id="${CSS.escape(focusId)}"] [data-library-action="edit"]`);
       focusTarget?.focus();
     } catch (error) {
-      formError.textContent = error.message || t('保存失败，请重试。');
-      formError.hidden = false;
+      showError(formError, error.message || '保存失败，请重试。', getLanguage());
     }
   }
 
@@ -796,7 +900,7 @@ export function mountLibraryPage({
       buildIndexAndContents();
       materials.querySelector(`[data-material-id="${CSS.escape(focusId)}"] [data-library-action="edit"]`)?.focus();
     } catch (error) {
-      setFeedback(findFeedbackHost(), error.message || t('保存失败，请重试。'), 'error');
+      setFeedback(findFeedbackHost(), error.message || '保存失败，请重试。', 'error', getLanguage());
     }
   }
 
@@ -813,7 +917,7 @@ export function mountLibraryPage({
       buildIndexAndContents();
       materials.querySelector('[data-library-action="undo-delete"]')?.focus();
     } catch (error) {
-      rowError(row, error.message || t('保存失败，请重试。'));
+      rowError(row, error.message || '保存失败，请重试。', getLanguage());
     }
   }
 
@@ -894,8 +998,7 @@ export function mountLibraryPage({
     const saved = input.closest('.library-rule-row').querySelector('[data-rule-feedback]');
     if (!parsed.valid) {
       input.setAttribute('aria-invalid', 'true');
-      error.textContent = t('请输入 0 到 100 之间的有限数值。');
-      error.hidden = false;
+      showError(error, '请输入 0 到 100 之间的有限数值。', getLanguage());
       saved.hidden = true;
       return;
     }
@@ -906,12 +1009,12 @@ export function mountLibraryPage({
       if (result === false) throw new Error(t('保存失败，请重试。'));
       input.removeAttribute('aria-invalid');
       error.hidden = true;
+      delete error.dataset.errorMessage;
       saved.textContent = t('已保存');
       saved.hidden = false;
     } catch (errorValue) {
       input.setAttribute('aria-invalid', 'true');
-      error.textContent = errorValue.message || t('保存失败，请重试。');
-      error.hidden = false;
+      showError(error, errorValue.message || '保存失败，请重试。', getLanguage());
       saved.hidden = true;
     }
   });
@@ -930,6 +1033,7 @@ export function mountLibraryPage({
 
   return {
     show,
+    refreshLanguage,
     refresh({clearUndo = false} = {}) {
       if (clearUndo) pendingUndo = null;
       editId = null;

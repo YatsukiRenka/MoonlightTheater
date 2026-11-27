@@ -12,8 +12,11 @@ export function toastPolicy(tone) {
 
 export function mountToasts(stack, liveRegions) {
   const doc = stack.ownerDocument;
-  return function notify(message, tone) {
-    if (!message) return;
+  const updates = new Set();
+  function notify(message, tone) {
+    const messageText = typeof message === 'function' ? message : () => message;
+    const initial = messageText();
+    if (!initial) return;
     const policy = toastPolicy(tone);
     const toast = doc.createElement('div');
     toast.className = 'toast';
@@ -21,7 +24,7 @@ export function mountToasts(stack, liveRegions) {
     const symbol = doc.createElement('span');
     symbol.innerHTML = icon(policy.icon);
     const text = doc.createElement('span');
-    text.textContent = message;
+    text.textContent = initial;
     const dismiss = doc.createElement('button');
     dismiss.className = 'icon-btn';
     dismiss.type = 'button';
@@ -31,13 +34,20 @@ export function mountToasts(stack, liveRegions) {
     stack.append(toast);
 
     const announcement = doc.createElement('div');
-    announcement.textContent = message;
+    announcement.textContent = initial;
     liveRegions[policy.live].append(announcement);
+    const refresh = () => {
+      const next = messageText();
+      if (text.textContent !== next) text.textContent = announcement.textContent = next;
+      dismiss.setAttribute('aria-label', t('关闭通知'));
+    };
+    updates.add(refresh);
     let timer;
     let closing = false;
     function close() {
       if (closing) return;
       closing = true;
+      updates.delete(refresh);
       clearTimeout(timer);
       if (toast.contains(doc.activeElement)) {
         const sibling = toast.nextElementSibling ?? toast.previousElementSibling;
@@ -61,5 +71,9 @@ export function mountToasts(stack, liveRegions) {
     toast.addEventListener('pointerleave', resume);
     toast.addEventListener('focusin', () => clearTimeout(timer));
     toast.addEventListener('focusout', () => queueMicrotask(resume));
+  }
+  notify.refreshLanguage = () => {
+    for (const refresh of updates) refresh();
   };
+  return notify;
 }

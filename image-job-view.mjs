@@ -46,6 +46,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     const status = document.createElement('strong');
     status.className = 'image-job-status';
     status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
     const time = document.createElement('time');
     const actions = document.createElement('div');
     actions.className = 'image-job-actions';
@@ -72,9 +73,13 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     frames.setAttribute('aria-label', t('各张图片状态'));
     const detail = document.createElement('p');
     detail.className = 'note';
+    detail.setAttribute('role', 'status');
+    detail.setAttribute('aria-live', 'polite');
     detail.hidden = true;
     const warning = document.createElement('p');
     warning.className = 'note';
+    warning.setAttribute('role', 'status');
+    warning.setAttribute('aria-live', 'polite');
     warning.hidden = true;
     const progress = document.createElement('div');
     progress.className = 'image-job-progress';
@@ -83,7 +88,8 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     progress.hidden = true;
     row.append(header, detail, frames, warning, progress);
     list.append(row);
-    const view = {row, status, time, buttons, frames, detail, warning, progress, waiting: false, job};
+    const view = {row, status, time, buttons, frames, detail, warning, progress, waiting: false, job,
+      message: '', error: false, warningMessage: ''};
     rows.set(job.id, view);
     return view;
   }
@@ -110,8 +116,8 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     if (time.textContent !== label) {
       time.dateTime = `PT${Math.floor(ms / 1000)}S`;
       time.textContent = label;
-      time.setAttribute('aria-label', t('已用时间 {time}', {time: label}));
     }
+    time.setAttribute('aria-label', t('已用时间 {time}', {time: label}));
   }
 
   function schedule() {
@@ -152,15 +158,22 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     schedule();
   }
 
-  return {
+  const viewAPI = {
     update(job, message = '', error = false) {
       const view = rows.get(job.id) ?? create(job);
-      const {row, status, buttons, detail, progress} = view;
+      const {row, status, buttons, frames, detail, progress} = view;
       const changed = status.dataset.state !== job.status;
       view.job = job;
+      view.message = message;
+      view.error = error;
+      status.textContent = t(labels[job.status]);
+      frames.setAttribute('aria-label', t('各张图片状态'));
+      progress.setAttribute('aria-label', t('生图进度'));
+      buttons[0].textContent = t('取消');
+      buttons[1].textContent = t('重试');
+      buttons[2].textContent = t('移除');
       if (changed) {
         status.dataset.state = job.status;
-        status.textContent = t(labels[job.status]);
         const focused = buttons.find(button => button === document.activeElement);
         buttons[0].hidden = !active(job.status);
         buttons[1].hidden = !retryable(job.status);
@@ -169,9 +182,12 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
         row.classList.toggle('is-complete', job.status === 'completed');
       }
       const detailMessage = job.status === 'failed' ? message || localizeAppError(job.error) : message;
-      detail.textContent = detailMessage;
-      detail.hidden = !detailMessage;
+      const detailText = typeof detailMessage === 'function' ? detailMessage() : detailMessage;
+      detail.textContent = detailText;
+      detail.hidden = !detailText;
       detail.classList.toggle('image-error', error || job.status === 'failed');
+      detail.setAttribute('role', error || job.status === 'failed' ? 'alert' : 'status');
+      detail.setAttribute('aria-live', error || job.status === 'failed' ? 'assertive' : 'polite');
       const fraction = imageJobProgress(job.progress);
       if (fraction === null) {
         progress.removeAttribute('aria-valuenow');
@@ -187,9 +203,20 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     warn(id, message) {
       const warning = rows.get(id)?.warning;
       if (!warning) return;
-      warning.textContent = message;
-      warning.hidden = !message;
+      const view = rows.get(id);
+      view.warningMessage = message;
+      warning.textContent = typeof message === 'function' ? message() : message;
+      warning.hidden = !warning.textContent;
+    },
+    refreshLanguage(messageForJob = (_job, view) => view.message) {
+      for (const view of rows.values()) {
+        viewAPI.update(view.job, messageForJob(view.job, view), view.error);
+        view.warning.textContent = typeof view.warningMessage === 'function'
+          ? view.warningMessage() : view.warningMessage;
+        view.warning.hidden = !view.warning.textContent;
+      }
     },
     remove: removeRow,
   };
+  return viewAPI;
 }

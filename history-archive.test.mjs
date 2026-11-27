@@ -42,6 +42,26 @@ test('the archive round-trips the history order, IDs, Unicode, MIME types and or
   assert.deepEqual(await bytes(restored.images[1].images[1]), pngBytes);
 });
 
+test('Japanese generation language survives image and prompt history archive round-trips', async () => {
+  const japanesePrompts = {
+    ...prompts,
+    records: [{
+      id: 'ja-cast',
+      profileId: 'initial',
+      language: 'ja',
+      prompt: {zh: '月下的向日葵', en: 'Sunflower in moonlight', ja: '月明かりのひまわり'},
+      edits: {ja: '手動で編集したプロンプト'},
+    }],
+  };
+  const japaneseImage = {...record, id: 'ja-image', prompt: '月明かりのひまわり', language: 'ja'};
+  const archived = createHistoryArchive({prompts: japanesePrompts, images: [japaneseImage]});
+  const restored = await readHistoryArchive(archived);
+
+  assert.deepEqual(restored.prompts, japanesePrompts);
+  assert.equal(restored.images[0].language, 'ja');
+  assert.equal(restored.images[0].prompt, japaneseImage.prompt);
+});
+
 test('backup projection excludes unrelated controls, credentials and extra image metadata', async () => {
   const token = 'fixture-account-secret';
   const original = {

@@ -2,30 +2,81 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {dictionary} from './i18n-dict.mjs';
+import {createDocumentTranslator, initialLanguage, materialText, t} from './i18n.mjs';
+import {readingOffset, readingPosition} from './prefs.mjs';
 
-test('material names use page language and dictionary translations for branches', async context => {
-  const material = {zh: '纯甜软萌', en: 'Sweet and soft'};
+test('material names use all three locales, with English fallback for old entries', () => {
+  const material = {zh: '纯甜软萌', en: 'Sweet and soft', ja: '甘くてふんわり'};
   const branch = {zh: '纯甜软萌'};
-  const document = {documentElement: {}};
-  let preference;
-  for (const [name, value] of Object.entries({document, localStorage: {getItem: () => preference}})) {
-    const original = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, {value, configurable: true});
-    context.after(() => {
-      if (original) Object.defineProperty(globalThis, name, original);
-      else delete globalThis[name];
-    });
+  for (const language of ['zh', 'en', 'ja']) assert.equal(materialText(material, language), material[language]);
+  assert.equal(materialText({zh: '旧条目', en: 'Old entry'}, 'ja'), 'Old entry');
+  assert.equal(materialText({zh: '旧条目'}, 'ja'), '旧条目');
+  assert.equal(materialText(branch, 'ja'), '甘くてふんわり');
+  assert.equal(t('{name}权重', {name: materialText(material, 'ja')}, 'ja'), '甘くてふんわりの重み');
+});
+
+test('explicit page preference and legal fragments take precedence over legacy prompt preference', () => {
+  assert.equal(initialLanguage({saved: 'ja', legacy: 'zh', browser: 'en-US'}), 'ja');
+  assert.equal(initialLanguage({fragment: 'en', saved: 'ja', legacy: 'zh'}), 'en');
+  assert.equal(initialLanguage({legacy: 'en', browser: 'zh-CN'}), 'en');
+  assert.equal(initialLanguage({saved: 'unknown', browser: 'ja-JP'}), 'ja');
+});
+
+function fakeDocument(title, {explicit = [], nodes = [], elements = []} = {}) {
+  return {
+    title,
+    documentElement: {},
+    querySelectorAll: selector => selector === '[data-i18n]' ? explicit : elements,
+    createTreeWalker() {
+      const walk = nodes.values();
+      return {nextNode: () => walk.next().value};
+    },
+  };
+}
+
+test('the same nodes, attributes and title switch zh → en → ja → zh in place', () => {
+  const copy = {isConnected: true, dataset: {i18n: '复制提示词'}, textContent: '复制提示词'};
+  const boot = {isConnected: true, dataset: {i18n: '月光剧场', bootLang: 'ja'}, textContent: '月光劇場'};
+  const node = {isConnected: true, nodeValue: '  设置\n', parentElement: {closest: () => null}};
+  const fixed = {isConnected: true, nodeValue: '设置', parentElement: {closest: () => true}};
+  const attrs = {'aria-label': '复制提示词', title: '复制提示词', placeholder: '搜索素材', content: 'untranslated'};
+  const field = {isConnected: true, closest: () => null, getAttribute: key => attrs[key], setAttribute: (key, value) => { attrs[key] = value; }};
+  const doc = fakeDocument('设置 · 月光剧场', {explicit: [copy, boot], nodes: [node, fixed], elements: [field]});
+  const translate = createDocumentTranslator(doc);
+  for (const language of ['en', 'ja', 'zh']) {
+    translate(language);
+    assert.equal(doc.documentElement.lang, language === 'zh' ? 'zh-CN' : language);
+    assert.equal(doc.title, t('设置 · 月光剧场', undefined, language));
+    assert.equal(copy.textContent, t('复制提示词', undefined, language));
+    assert.equal(node.nodeValue, `  ${t('设置', undefined, language)}\n`);
+    assert.equal(fixed.nodeValue, '设置');
+    assert.equal(boot.textContent, '月光劇場');
+    assert.equal(attrs['aria-label'], copy.textContent);
+    assert.equal(attrs.title, copy.textContent);
+    assert.equal(attrs.placeholder, t('搜索素材', undefined, language));
+    assert.equal(attrs.content, 'untranslated');
   }
-  for (const language of ['zh', 'en', 'ja']) {
-    preference = language;
-    const {materialText, t} = await import(`./i18n.mjs?material-name=${language}`);
-    assert.equal(materialText(material), language === 'zh' ? '纯甜软萌' : 'Sweet and soft');
-    assert.equal(materialText(branch), language === 'zh' ? '纯甜软萌' : language === 'ja' ? '甘くてふんわり' : 'Sweet and soft');
-    assert.equal(
-      t('{name}权重', {name: materialText(material)}),
-      language === 'zh' ? '纯甜软萌权重' : language === 'ja' ? 'Sweet and softの重み' : 'Sweet and soft weight',
-    );
-  }
+});
+
+test('changing locale notifies in place and leaves the stored prompt preference untouched', async context => {
+  const storage = new Map([['moonlight-lang', 'zh'], ['yue-atelier-v1', '{"prefs":{"lang":"en"}}']]);
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {value: {
+    getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
+  }, configurable: true});
+  context.after(() => {
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+    else delete globalThis.localStorage;
+  });
+  const locale = await import('./i18n.mjs?in-place');
+  const calls = [];
+  locale.onLanguageChange((next, previous) => calls.push([next, previous, locale.t('设置')]));
+  locale.setLanguage('en');
+  locale.setLanguage('invalid');
+  locale.setLanguage('ja');
+  assert.deepEqual(calls, [['en', 'zh', 'Settings'], ['ja', 'en', '設定']]);
+  assert.equal(storage.get('moonlight-lang'), 'ja');
+  assert.equal(storage.get('yue-atelier-v1'), '{"prefs":{"lang":"en"}}');
 });
 
 test('the catalogue mark is the same on all pages and in every language', () => {
@@ -36,7 +87,7 @@ test('the catalogue mark is the same on all pages and in every language', () => 
   assert.doesNotMatch(html, /data-i18n="Nº"/);
 });
 
-test('legal page titles name each document in the selected interface language', async context => {
+test('legal page titles name each document in the selected interface language', () => {
   const pages = ['privacy.html', 'terms.html'];
   const sourceTitles = pages.map(page => readFileSync(new URL(page, import.meta.url), 'utf8').match(/<title>([^<]+)<\/title>/)[1]);
   const titles = {
@@ -44,28 +95,35 @@ test('legal page titles name each document in the selected interface language', 
     en: ['Privacy Policy · Moonlight Theater', 'Terms of Service · Moonlight Theater'],
     ja: ['プライバシーポリシー · 月光劇場', '利用規約 · 月光劇場'],
   };
-  const document = {
-    documentElement: {},
-    querySelectorAll: () => [],
-    createTreeWalker: () => ({nextNode: () => null}),
-  };
-  let preference;
-  for (const [name, value] of Object.entries({document, NodeFilter: {SHOW_TEXT: 4}, localStorage: {getItem: () => preference}})) {
-    const original = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, {value, configurable: true});
-    context.after(() => {
-      if (original) Object.defineProperty(globalThis, name, original);
-      else delete globalThis[name];
+  const documents = sourceTitles.map(title => fakeDocument(title));
+  const translators = documents.map(doc => createDocumentTranslator(doc));
+  for (const [language, localized] of Object.entries(titles)) {
+    documents.forEach((doc, index) => {
+      translators[index](language);
+      assert.equal(doc.title, localized[index], pages[index]);
+      assert.equal(doc.documentElement.lang, language === 'zh' ? 'zh-CN' : language);
     });
   }
-  for (const [language, localized] of Object.entries(titles)) {
-    preference = language;
-    const {translateDocument} = await import(`./i18n.mjs?legal-title=${language}`);
-    sourceTitles.forEach((title, index) => {
-      document.title = title;
-      translateDocument();
-      assert.equal(document.title, localized[index], pages[index]);
-      assert.equal(document.documentElement.lang, language === 'zh' ? 'zh-CN' : language);
+});
+
+test('legal language switch preserves position within the corresponding subsection', () => {
+  assert.equal(readingPosition([100, 200, 500], 40), null);
+  const position = readingPosition([-200, -90, 190, 310], 50);
+  assert.deepEqual(position, {index: 1, fraction: .5});
+  assert.equal(readingOffset([-250, -40, 700, 850], position), 330);
+  assert.deepEqual(readingPosition([-330, -180, 30], 40), {index: 1, fraction: 1});
+});
+
+test('the three legal versions expose corresponding reading sections and language fragments', () => {
+  for (const page of ['privacy.html', 'terms.html']) {
+    const html = readFileSync(new URL(page, import.meta.url), 'utf8');
+    const sections = [...html.matchAll(/<section class="panel legal-copy" id="(zh|en|ja)"[^>]*>([\s\S]*?)<\/section>/g)];
+    assert.deepEqual(sections.map(([, language]) => language), ['zh', 'en', 'ja']);
+    const headingCounts = sections.map(([, language, content]) => {
+      assert.match(content, /<h1 class="legal-title"/);
+      assert.ok(html.includes(`href="#${language}" data-ui-lang="${language}"`));
+      return [...content.matchAll(/<h2>/g)].length;
     });
+    assert.ok(headingCounts[0] > 0 && headingCounts.every(count => count === headingCounts[0]));
   }
 });

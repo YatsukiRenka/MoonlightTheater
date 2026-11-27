@@ -1,5 +1,6 @@
 import {requestGoogleToken, validGoogleClientId} from './google-oauth.mjs';
 import {archiveIsEncrypted} from './history-archive.mjs';
+import {createTimeoutSignal} from './browser-compat.mjs';
 import {t} from './i18n.mjs';
 
 export const maxDriveBackupBytes = 544 * 1024 * 1024;
@@ -52,30 +53,40 @@ function transferError(error, signal) {
   return new Error(timeout ? t('Google Drive 传输超时，请检查网络后重试。') : t('无法连接 Google Drive，请检查网络后重试。'), {cause: error});
 }
 
+async function cancelResponseBody(response) {
+  try { await response.body?.cancel(); } catch {}
+}
+
 async function driveRequest(auth, url, send, {headers, incomplete = false, timeout = metadataTimeout, ...init} = {}) {
   if (typeof auth?.token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(auth.token)
     || !Number.isFinite(auth.expires) || auth.expires <= Date.now()) throw statusError(401);
-  const signal = AbortSignal.timeout(timeout);
+  const timeoutRequest = createTimeoutSignal(timeout);
+  const {signal} = timeoutRequest;
   let response;
   try {
     response = await send(url.href, {
       ...init, headers: {...headers, Authorization: 'Bearer ' + auth.token}, signal,
       mode: 'cors', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     });
-  } catch (error) { throw transferError(error, signal); }
+  } catch (error) {
+    const failure = transferError(error, signal);
+    timeoutRequest.dispose();
+    throw failure;
+  }
   if (!response.ok && !(incomplete && response.status === 308)) {
-    await response.body?.cancel().catch(() => {});
+    try { await cancelResponseBody(response); }
+    finally { timeoutRequest.dispose(); }
     throw statusError(response.status);
   }
-  return {response, signal};
+  return {response, signal, dispose: timeoutRequest.dispose};
 }
 
-async function driveJSON({response, signal}) {
+async function driveJSON({response, signal, dispose}) {
   try { return await response.json(); }
   catch (error) {
     if (error instanceof SyntaxError) throw new Error(t('Google Drive 返回的备份信息无效。'), {cause: error});
     throw transferError(error, signal);
-  }
+  } finally { dispose(); }
 }
 
 function fileRecord(item, kind) {
@@ -160,19 +171,22 @@ async function uploadMultipart(auth, blob, metadata, kind, send) {
 }
 
 async function openUploadSession(auth, metadata, kind, size, send) {
-  const {response} = await driveRequest(auth, uploadURL('resumable', kind), send, {
+  const reply = await driveRequest(auth, uploadURL('resumable', kind), send, {
     method: 'POST', headers: {'Content-Type': 'application/json; charset=UTF-8',
       'X-Upload-Content-Type': mediaType, 'X-Upload-Content-Length': String(size)}, body: JSON.stringify(metadata),
   });
-  const location = response.headers.get('Location');
-  await response.body?.cancel().catch(() => {});
-  let session;
-  try { session = new URL(location); } catch {}
-  if (session?.origin !== driveOrigin || session.pathname !== uploadPath || session.username || session.password
-    || session.hash || !session.searchParams.get('upload_id')) {
-    throw new Error(t('Google Drive 未返回可用的大文件上传地址。'));
-  }
-  return session;
+  try {
+    const {response} = reply;
+    const location = response.headers.get('Location');
+    await cancelResponseBody(response);
+    let session;
+    try { session = new URL(location); } catch {}
+    if (session?.origin !== driveOrigin || session.pathname !== uploadPath || session.username || session.password
+      || session.hash || !session.searchParams.get('upload_id')) {
+      throw new Error(t('Google Drive 未返回可用的大文件上传地址。'));
+    }
+    return session;
+  } finally { reply.dispose(); }
 }
 
 async function uploadResumable(auth, blob, metadata, kind, send, onProgress) {
@@ -196,29 +210,35 @@ async function uploadResumable(auth, blob, metadata, kind, send, onProgress) {
       reply = await driveRequest(auth, session, send, {method: 'PUT', incomplete: true,
         headers: {...chunkHeaders, 'Content-Range': `bytes */${blob.size}`}});
     }
-    const {response} = reply;
-    const range = response.headers.get('Range');
-    const more = response.status === 308 || response.headers.get('X-Http-Status-Code-Override') === '308'
-      || (end < blob.size && (range || response.headers.get('Content-Length') === '0'));
-    if (!more) return driveJSON(reply);
-    await response.body?.cancel().catch(() => {});
-    // A browser may be unable to read the committed range through CORS. The first session
-    // is still incomplete, so a new session can safely upload the whole file in one request.
-    if (!range) {
-      const wholeSession = await openUploadSession(auth, metadata, kind, blob.size, send);
-      return driveJSON(await driveRequest(auth, wholeSession, send, {
-        method: 'PUT', headers: {'Content-Type': mediaType}, body: blob, timeout: fileTimeout,
-      }));
-    }
-    const match = /^bytes=0-(\d+)$/.exec(range);
-    const next = match && Number(match[1]) + 1;
-    if (!next || next < offset || (!checked && next === offset) || next > end || next === blob.size) {
-      throw new Error(t('Google Drive 返回的上传进度无效。'));
-    }
-    if (next > offset) {
-      offset = next;
-      checkedInterruptedOffset = false;
-      onProgress(offset, blob.size);
+    try {
+      const {response} = reply;
+      const range = response.headers.get('Range');
+      const more = response.status === 308 || response.headers.get('X-Http-Status-Code-Override') === '308'
+        || (end < blob.size && (range || response.headers.get('Content-Length') === '0'));
+      if (!more) return await driveJSON(reply);
+      await cancelResponseBody(response);
+      reply.dispose();
+      // A browser may be unable to read the committed range through CORS. The first session
+      // is still incomplete, so a new session can safely upload the whole file in one request.
+      if (!range) {
+        const wholeSession = await openUploadSession(auth, metadata, kind, blob.size, send);
+        return await driveJSON(await driveRequest(auth, wholeSession, send, {
+          method: 'PUT', headers: {'Content-Type': mediaType}, body: blob, timeout: fileTimeout,
+        }));
+      }
+      const match = /^bytes=0-(\d+)$/.exec(range);
+      const next = match && Number(match[1]) + 1;
+      if (!next || next < offset || (!checked && next === offset) || next > end || next === blob.size) {
+        throw new Error(t('Google Drive 返回的上传进度无效。'));
+      }
+      if (next > offset) {
+        offset = next;
+        checkedInterruptedOffset = false;
+        onProgress(offset, blob.size);
+      }
+    } catch (error) {
+      reply.dispose();
+      throw error;
     }
   }
   throw new Error(t('Google Drive 未确认备份上传完成。'));
@@ -270,7 +290,9 @@ export async function downloadDriveImageObject(auth, id, {send = globalThis.fetc
 export async function discardDriveImageRendition(auth, upload, {send = globalThis.fetch} = {}) {
   const id = uploadedRenditions.get(upload)?.id;
   if (!id) throw new Error(t('只能清理本次上传中尚未提交的图片。'));
-  await driveRequest(auth, driveURL(`${filesPath}/${id}`), send, {method: 'DELETE'});
+  const reply = await driveRequest(auth, driveURL(`${filesPath}/${id}`), send, {method: 'DELETE'});
+  try { await cancelResponseBody(reply.response); }
+  finally { reply.dispose(); }
   uploadedRenditions.delete(upload);
 }
 
@@ -286,22 +308,25 @@ export async function readDriveImageChecksum(auth, upload, {send = globalThis.fe
 
 async function downloadAppDataFile(auth, id, maxBytes, send, sizeMessage) {
   if (typeof id !== 'string' || !fileIdPattern.test(id)) throw new Error(t('Google Drive 备份编号无效。'));
-  const {response, signal} = await driveRequest(auth, driveURL(`${filesPath}/${id}`, {alt: 'media'}), send, {timeout: fileTimeout});
+  const reply = await driveRequest(auth, driveURL(`${filesPath}/${id}`, {alt: 'media'}), send, {timeout: fileTimeout});
+  const {response, signal} = reply;
   const tooLarge = new Error(sizeMessage);
-  if (Number(response.headers.get('Content-Length')) > maxBytes) {
-    await response.body?.cancel().catch(() => {});
-    throw tooLarge;
-  }
-  if (!response.body) throw new Error(t('Google Drive 返回了空备份。'));
-  let bytes = 0;
-  const bounded = new TransformStream({transform(chunk, controller) {
-    bytes += chunk.byteLength;
-    if (bytes > maxBytes) throw tooLarge;
-    controller.enqueue(chunk);
-  }});
-  let blob;
-  try { blob = await new Response(response.body.pipeThrough(bounded), {headers: {'Content-Type': mediaType}}).blob(); }
-  catch (error) { if (error === tooLarge) throw error; throw transferError(error, signal); }
-  if (!blob.size) throw new Error(t('Google Drive 返回了空备份。'));
-  return blob;
+  try {
+    if (Number(response.headers.get('Content-Length')) > maxBytes) {
+      await cancelResponseBody(response);
+      throw tooLarge;
+    }
+    if (!response.body) throw new Error(t('Google Drive 返回了空备份。'));
+    let bytes = 0;
+    const bounded = new TransformStream({transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) throw tooLarge;
+      controller.enqueue(chunk);
+    }});
+    let blob;
+    try { blob = await new Response(response.body.pipeThrough(bounded), {headers: {'Content-Type': mediaType}}).blob(); }
+    catch (error) { if (error === tooLarge) throw error; throw transferError(error, signal); }
+    if (!blob.size) throw new Error(t('Google Drive 返回了空备份。'));
+    return blob;
+  } finally { reply.dispose(); }
 }
