@@ -42,11 +42,12 @@ function validNumber(value) {
 function promptMetadata(prompts) {
   if (!isObject(prompts) || !Array.isArray(prompts.records) || prompts.records.length > 1000
     || !prompts.records.every(isObject) || !isObject(prompts.profiles) || !isObject(prompts.manualMaterials)
+    || (prompts.archivedMaterials !== undefined && !isObject(prompts.archivedMaterials))
     || (prompts.imageRatingOwners !== undefined && !isObject(prompts.imageRatingOwners))) {
     throw invalidArchive();
   }
   // The prompt-history layer validates and projects its nested profiles and records.
-  return fields(prompts, ['records', 'profiles', 'manualMaterials', 'imageRatingOwners']);
+  return fields(prompts, ['records', 'profiles', 'manualMaterials', 'archivedMaterials', 'imageRatingOwners']);
 }
 
 function imageMetrics(metrics) {
@@ -92,8 +93,14 @@ function cloudRecord(value, count) {
 }
 
 function imageOwnership(value) {
-  const {castId, castSnapshot, imageIndices} = value;
+  const {castId, castNo, castSnapshot, imageIndices} = value;
   const metadata = {};
+  if (castNo !== undefined) {
+    if (typeof castNo !== 'string' || !castNo.length || castNo.length > 256 || /[\u0000-\u001f\u007f]/.test(castNo)) {
+      throw invalidArchive();
+    }
+    metadata.castNo = castNo;
+  }
   if (castId !== undefined) {
     if (typeof castId !== 'string' || !validId(castId)) throw invalidArchive();
     metadata.castId = castId;

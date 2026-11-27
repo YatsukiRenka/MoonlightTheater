@@ -46,11 +46,13 @@ function recordId(record) {
 }
 
 export function historyRecord(record) {
-  const {images = [], model, provider, prompt, seed, language, time, metrics, text, sources, cloud, castId, castSnapshot, imageIndices} = record;
+  const {images = [], model, provider, prompt, seed, castNo, language, time, metrics, text, sources, cloud, castId, castSnapshot, imageIndices} = record;
   if (!Array.isArray(images) || images.some(image => !(image instanceof Blob))) throw new Error(t('生图记录中的图片格式无效。'));
   const size = images.reduce((total, image) => total + image.size, 0);
   const owner = typeof castId === 'string' && castId.length <= 128 && !/[\u0000-\u001f\u007f]/.test(castId)
     ? {castId} : {};
+  const catalogueNumber = typeof castNo === 'string' && castNo.length > 0 && castNo.length <= 256
+    && !/[\u0000-\u001f\u007f]/.test(castNo) ? {castNo} : {};
   const indices = Array.isArray(imageIndices) && imageIndices.length === images.length
     && imageIndices.every(index => Number.isSafeInteger(index) && index >= 0) ? {imageIndices: [...imageIndices]} : {};
   const ownerSnapshot = castId && castSnapshot?.id === castId && typeof castSnapshot.seed === 'string'
@@ -58,7 +60,7 @@ export function historyRecord(record) {
     ? {castSnapshot: {id: castId, seed: castSnapshot.seed,
       ...(Number.isFinite(castSnapshot.time) && {time: castSnapshot.time}), selection: {...castSnapshot.selection}}} : {};
   return {id: recordId({...record, images}), images, model, provider, prompt, seed, language, time, size, metrics, text, sources,
-    ...owner, ...ownerSnapshot, ...indices, ...(cloud && {cloud})};
+    ...owner, ...ownerSnapshot, ...catalogueNumber, ...indices, ...(cloud && {cloud})};
 }
 
 function newestFirst(a, b) {
@@ -269,6 +271,17 @@ async function sameImages(expected, actual) {
     }
   }
   return true;
+}
+
+export async function imageHistoryContainsOriginals(record, candidate) {
+  if (!Array.isArray(record?.images) || !Array.isArray(candidate?.images)
+    || String(record.id) !== String(candidate.id)) return false;
+  const expectedIndices = record.imageIndices;
+  const storedIndices = candidate.imageIndices;
+  if (!Array.isArray(expectedIndices) || !Array.isArray(storedIndices)
+    || expectedIndices.length !== storedIndices.length
+    || expectedIndices.some((index, position) => index !== storedIndices[position])) return false;
+  return sameImages(record.images, candidate.images);
 }
 
 export async function replaceImageHistoryWithCloud(originalRecord, thinRecord, limits = readHistoryLimits()) {

@@ -68,9 +68,13 @@ test('keeps one job status visible through start and shows localized failure rea
   const actions = header.children.find(child => child.className === 'image-job-actions');
   const visibleActions = () => actions.children.filter(button => !button.hidden).map(button => button.textContent);
   assert.equal(status.textContent, '排队中');
+  view.warn('status-job', '请先完成 Google 授权。');
+  assert.equal(row.children.find(child => child.className === 'note' && child.hidden === false).textContent,
+    '请先完成 Google 授权。');
 
   const running = {...job, status: 'running', startedAt: Date.now()};
   view.update(running);
+  view.warn('status-job', '');
   assert.equal(status.textContent, '生成中');
   assert.equal(header.children.filter(child => child.className === 'image-job-status').length, 1);
   assert.deepEqual(visibleActions(), ['取消']);
@@ -89,6 +93,26 @@ test('keeps one job status visible through start and shows localized failure rea
   assert.deepEqual(visibleActions(), ['重试', '移除']);
   view.refreshLanguage();
   assert.equal(detail.textContent, reason);
+});
+
+test('refreshes queued authorization notices through their translation closure', t => {
+  installDom(t);
+  const list = new TestElement();
+  const view = mountImageJobView({
+    plate: new TestElement(), section: new TestElement(), list,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0, onWaiting() {},
+  });
+  const job = {id: 'paused-job', snapshot: {context: {seed: '1234'}, model: 'image-model'},
+    status: 'queued', frames: [{status: 'queued'}], progress: null};
+  let translated = 'Authorize Google first.';
+  view.update(job);
+  view.warn(job.id, () => translated);
+  const warning = list.children[0].children.find(child => child.className === 'note' && !child.hidden);
+  assert.equal(warning.textContent, 'Authorize Google first.');
+
+  translated = '请先完成 Google 授权。';
+  view.refreshLanguage();
+  assert.equal(warning.textContent, '请先完成 Google 授权。');
 });
 
 test('changes retry into row-local confirmation after a recovered endpoint changes', t => {
@@ -111,6 +135,10 @@ test('changes retry into row-local confirmation after a recovered endpoint chang
   const actions = row.children[0].children.find(child => child.className === 'image-job-actions');
   const retry = actions.children[1];
   assert.equal(retry.textContent, '重试');
+  view.update({...job, retryPending: true});
+  assert.equal(retry.disabled, true);
+  view.update(job);
+  assert.equal(retry.disabled, false);
   retry.onclick();
   assert.equal(retries, 1);
 

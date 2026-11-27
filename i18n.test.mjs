@@ -5,6 +5,36 @@ import {dictionary} from './i18n-dict.mjs';
 import {createDocumentTranslator, initialLanguage, materialText, t, translateMixedLabel} from './i18n.mjs';
 import {readingOffset, readingPosition} from './prefs.mjs';
 
+test('English counts inflect for one and other; Chinese and Japanese keep their own forms', () => {
+  for (const [key, english, japanese] of [
+    ['已生成 {n} 张图片。', ['Generated 0 images.', 'Generated 1 image.', 'Generated 2 images.'], '{n} 枚の画像を生成しました。'],
+    ['{n} 个模型可用', ['0 models available', '1 model available', '2 models available'], '{n} 個のモデルを利用可能'],
+    ['已添加 {n} 张参考图。', ['Added 0 reference images.', 'Added 1 reference image.', 'Added 2 reference images.'], '参照画像を {n} 枚追加しました。'],
+    ['{n} 字符', ['0 characters', '1 character', '2 characters'], '{n} 文字'],
+  ]) {
+    english.forEach((expected, n) => {
+      assert.equal(t(key, {n}, 'en').trim(), expected);
+      assert.equal(t(key, {n}, 'zh'), key.replace('{n}', String(n)));
+      assert.equal(t(key, {n}, 'ja'), japanese.replace('{n}', String(n)));
+    });
+  }
+  assert.equal(t('已生成 {n} 张图片。', undefined, 'en').trim(), 'Generated {n} images.');
+});
+
+test('backup messages inflect the prompt and image batch counts independently', () => {
+  const added = '已新增 {prompts} 条提示词、{images} 批生图。';
+  const removed = '清理了 {prompts} 条提示词、{images} 批生图。';
+  assert.equal(t(added, {prompts: 1, images: 2}, 'en').trim(), 'Added 1 prompt and 2 image batches.');
+  assert.equal(t(added, {prompts: 2, images: 1}, 'en').trim(), 'Added 2 prompts and 1 image batch.');
+  assert.equal(t(removed, {prompts: 1, images: 1}, 'en'), 'Removed 1 prompt and 1 image batch.');
+  assert.equal(t(removed, {prompts: 0, images: 2}, 'en'), 'Removed 0 prompts and 2 image batches.');
+});
+
+test('both image count field states use the short English label', () => {
+  assert.equal(t('数量', undefined, 'en'), 'Images');
+  assert.equal(t('图片数量', undefined, 'en'), 'Images');
+});
+
 test('material names use all three locales, with English fallback for old entries', () => {
   const material = {zh: '纯甜软萌', en: 'Sweet and soft', ja: '甘くてふんわり'};
   const branch = {zh: '纯甜软萌'};

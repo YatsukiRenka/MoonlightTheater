@@ -30,14 +30,20 @@ function detectLanguage() {
 
 export let lang = detectLanguage();
 const languageListeners = new Set();
+const englishPlurals = new Intl.PluralRules('en');
+export const messagePlaceholder = /\{(\w+)(?::([^{}|]+)\|([^{}|]+))?\}/g;
 
 export function t(text, params, language = lang) {
   let result = text;
   if (language !== 'zh' && Object.hasOwn(dictionary, text)) {
     result = dictionary[text][language === 'en' ? 0 : 1] ?? text;
   }
-  if (params) result = result.replace(/\{(\w+)\}/g, (match, key) => (key in params ? String(params[key]) : match));
-  return result;
+  if (typeof result !== 'string' || !result.includes('{')) return result;
+  return result.replace(messagePlaceholder, (match, key, one, other) => {
+    const supplied = params && Object.hasOwn(params, key);
+    if (one !== undefined) return supplied && englishPlurals.select(Number(params[key])) === 'one' ? one : other;
+    return supplied ? String(params[key]) : match;
+  });
 }
 
 export function materialText(entry, language = lang) {

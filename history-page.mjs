@@ -12,8 +12,13 @@ function includesQuery(value, query) {
 }
 
 export function imageHistorySearchText(record) {
-  return [record.number, `Nº ${record.seed ?? ''}`, record.seed, record.model, record.provider, record.prompt, record.text]
+  return [record.number, imageHistoryDesignation(record), record.seed, record.model, record.provider, record.prompt, record.text]
     .filter(value => value !== undefined && value !== null).join(' ');
+}
+
+export function imageHistoryDesignation(record) {
+  const number = typeof record.castNo === 'string' ? record.castNo : '';
+  return number.startsWith('Nº ') ? number : `Nº ${number || record.seed || ''}`;
 }
 
 export function filterImageHistory(records, {

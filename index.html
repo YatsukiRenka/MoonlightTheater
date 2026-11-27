@@ -165,15 +165,15 @@
   <p class="vh" id="castStatus" role="status"></p><p class="vh" id="castError" role="alert"></p>
 </section>
 <section id="library" aria-labelledby="libraryHeading" hidden>
-  <header class="pagehead library-heading">
-    <div><h1 id="libraryHeading">素材与规则</h1><p>管理素材、权重与角色生成规则。</p></div>
-    <div class="page-actions">
-      <button class="pill" type="button" id="import"><i data-icon="upload"></i>导入设计库</button>
-      <button class="pill" type="button" id="exportConfig"><i data-icon="download"></i>导出设计库</button>
-    </div>
-    <input type="file" accept=".json,application/json" hidden id="file">
-  </header>
   <div class="library-content">
+    <header class="pagehead library-heading">
+      <div><h1 id="libraryHeading">素材与规则</h1><p>管理素材、权重与角色生成规则。</p></div>
+      <div class="page-actions">
+        <button class="pill" type="button" id="import"><i data-icon="upload"></i>导入设计库</button>
+        <button class="pill" type="button" id="exportConfig"><i data-icon="download"></i>导出设计库</button>
+      </div>
+      <input type="file" accept=".json,application/json" hidden id="file">
+    </header>
     <nav id="libraryIndex" aria-label="设计库分类"></nav>
     <div class="library-view">
       <div id="libraryMaterials"></div>
@@ -325,10 +325,14 @@
   <form id="apiResourceForm" class="drawer-body" method="post">
     <fieldset data-resource-fields disabled>
       <label class="settinglabel">接口类型<select name="provider" required></select></label>
-      <label class="settinglabel">资源名称（选填）<input name="name" maxlength="80" autocomplete="off" placeholder="留空自动命名"></label>
+      <div class="resource-field">
+        <label class="settinglabel" for="apiResourceName" data-i18n="资源名称（选填）">资源名称（选填）</label>
+        <input id="apiResourceName" name="name" maxlength="80" autocomplete="off" placeholder="选填" aria-describedby="apiResourceNameHelp">
+        <p class="note" id="apiResourceNameHelp" data-i18n="留空自动命名">留空自动命名</p>
+      </div>
       <label class="settinglabel">同时生成任务数<select name="concurrency"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
       <fieldset data-provider-fields="custom" hidden disabled>
-        <legend>自定义接口</legend>
+        <legend class="field-label">自定义接口</legend>
         <label class="settinglabel">兼容协议
           <select name="format"><option value="openai">OpenAI Images</option><option value="gemini">Gemini</option></select>
         </label>
@@ -336,20 +340,24 @@
           <input name="url" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="customURLHelp" required>
         </label>
         <p class="note resource-url-help" id="customURLHelp"></p>
-        <label class="settinglabel">模型列表地址（选填）
-          <input name="modelsURL" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="留空则从生图接口推导">
-        </label>
-        <label class="settinglabel" id="customEditsLabel">参考图编辑地址（选填）
-          <input name="editsURL" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="默认从 /images/generations 推导">
-        </label>
+        <div class="resource-field">
+          <label class="settinglabel" for="modelsURL" data-i18n="模型列表地址（选填）">模型列表地址（选填）</label>
+          <input id="modelsURL" name="modelsURL" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="选填" aria-describedby="modelsURLHelp">
+          <p class="note" id="modelsURLHelp" data-i18n="留空则从生图接口推导">留空则从生图接口推导</p>
+        </div>
+        <div class="resource-field" id="customEditsLabel">
+          <label class="settinglabel" for="editsURL" data-i18n="参考图编辑地址（选填）">参考图编辑地址（选填）</label>
+          <input id="editsURL" name="editsURL" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="选填" aria-describedby="editsURLHelp">
+          <p class="note" id="editsURLHelp" data-i18n="默认从 /images/generations 推导">默认从 /images/generations 推导</p>
+        </div>
       </fieldset>
       <fieldset data-provider-fields="key" hidden disabled>
-        <legend><span id="apiResourceKeyLabel">API 密钥</span></legend>
+        <legend class="field-label"><span id="apiResourceKeyLabel">API 密钥</span></legend>
         <input name="key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-labelledby="apiResourceKeyLabel">
         <label class="resource-check" data-clear-key hidden><input type="checkbox" name="clearKey">清除已保存的网关密钥</label>
       </fieldset>
       <fieldset data-provider-fields="oauth" hidden disabled>
-        <legend>Gemini（Google OAuth）</legend>
+        <legend class="field-label">Gemini（Google OAuth）</legend>
         <label class="settinglabel">Google Cloud 项目 ID 或编号
           <input name="project" maxlength="30" autocomplete="off" spellcheck="false" autocapitalize="none" required>
         </label>

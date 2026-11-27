@@ -25,9 +25,10 @@ export function moveCastEditorActive(index, count, key) {
 }
 
 export function castEditorKeyAction(event) {
+  if (event.isComposing || event.keyCode === 229) return 'ignore';
   if (event.key === 'Escape') return 'close';
   if (event.key === 'Tab') return 'leave';
-  if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return 'ignore';
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return 'ignore';
   if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return 'move';
   if (event.key === 'Enter') return 'activate';
   return 'ignore';
@@ -471,10 +472,13 @@ export function mountCastEditor({
   window.visualViewport?.addEventListener('scroll', positionPanel, {signal});
 
   if (coarse) {
+    let composing = false;
+    panel.addEventListener('compositionstart', () => { composing = true; });
+    panel.addEventListener('compositionend', () => { composing = false; });
     closeButton.addEventListener('click', () => close());
     panel.addEventListener('cancel', event => {
       event.preventDefault();
-      close();
+      if (!composing) close();
     });
     panel.addEventListener('close', () => close());
     if (!('closedBy' in panel)) {

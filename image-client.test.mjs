@@ -334,6 +334,21 @@ test('non-streaming OpenAI batches emit each final image with its own index', as
   });
   assert.equal(result.images.length, 2);
   assert.deepEqual(completed, [{mime: 'image/png', index: 0}, {mime: 'image/png', index: 1}]);
+  assert.deepEqual(result.images.map(image => image.index), [0, 1]);
+});
+
+test('keeps provider image positions when earlier response entries are unusable', async () => {
+  const model = 'gpt-image-2.6-flare';
+  const resources = {openai: {key: 'fixture-key', models: [model], model}};
+  const completed = [];
+  const result = await generateImage({provider: 'openai', prompt: 'A character', options: {n: '2'}}, resources, null, {
+    origin,
+    onImage: (image, index) => completed.push(index),
+    send: async () => Response.json({data: [{b64_json: 'unusable'}, {b64_json: fixturePNG}]}),
+  });
+
+  assert.deepEqual(completed, [1]);
+  assert.deepEqual(result.images.map(image => image.index), [1]);
 });
 
 test('job cancellation relays to streaming fetch and retains completed and partial image callbacks', async () => {

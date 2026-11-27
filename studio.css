@@ -748,6 +748,14 @@
 
   .val-text { display: inline-block; }
 
+  .archived-note {
+    display: block;
+    margin-top: .125rem;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    line-height: var(--lh-label);
+  }
+
   .val .swatches {
     display: inline-flex;
     margin-inline-start: .75rem;

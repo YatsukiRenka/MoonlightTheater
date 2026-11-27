@@ -41,10 +41,11 @@ test('editor keyboard navigation wraps arrows and reaches Home and End', () => {
   assert.equal(moveCastEditorActive(0, 0, 'ArrowDown'), -1);
 });
 
-test('editor key actions preserve Tab, Escape and IME contracts', () => {
+test('editor key actions leave Escape to the IME during composition', () => {
   assert.equal(castEditorKeyAction({key: 'ArrowDown'}), 'move');
   assert.equal(castEditorKeyAction({key: 'Enter'}), 'activate');
-  assert.equal(castEditorKeyAction({key: 'Escape', isComposing: true}), 'close');
+  assert.equal(castEditorKeyAction({key: 'Escape', isComposing: true}), 'ignore');
+  assert.equal(castEditorKeyAction({key: 'Escape'}), 'close');
   assert.equal(castEditorKeyAction({key: 'Tab'}), 'leave');
   assert.equal(castEditorKeyAction({key: 'Enter', isComposing: true}), 'ignore');
   assert.equal(castEditorKeyAction({key: 'Enter', keyCode: 229}), 'ignore');

@@ -1,6 +1,9 @@
+import {archivedManualMaterialKey} from './manual-materials.mjs';
+
 const plainRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const has = (value, key) => Object.hasOwn(value ?? {}, key);
 const clone = value => value === undefined ? undefined : structuredClone(value);
+const promptEditLanguages = ['zh', 'en', 'ja'];
 
 function equal(left, right) {
   if (Object.is(left, right)) return true;
@@ -49,7 +52,55 @@ function mergeChangedValue(base, local, latest) {
 }
 
 function mergeRecord(base, local, latest) {
-  return mergeChangedValue(base, local, latest);
+  const result = mergeChangedValue(base, local, latest);
+  return mergePromptEditFields(base, local, latest, result);
+}
+
+function promptEditState(record, language) {
+  const edits = record?.edits ?? {};
+  const editTimes = record?.editTimes ?? {};
+  return {
+    hasValue: has(edits, language), value: edits[language],
+    hasTime: Number.isSafeInteger(editTimes[language]) && editTimes[language] > 0, time: editTimes[language],
+  };
+}
+
+function samePromptEditState(left, right) {
+  return left.hasValue === right.hasValue && equal(left.value, right.value)
+    && left.hasTime === right.hasTime && (!left.hasTime || left.time === right.time);
+}
+
+function writePromptEditState(result, language, state) {
+  const edits = {...(result.edits ?? {})};
+  const editTimes = {...(result.editTimes ?? {})};
+  if (state.hasValue) edits[language] = state.value;
+  else delete edits[language];
+  if (state.hasTime) editTimes[language] = state.time;
+  else delete editTimes[language];
+  if (Object.keys(edits).length || has(result, 'edits')) result.edits = edits;
+  else delete result.edits;
+  if (Object.keys(editTimes).length) result.editTimes = editTimes;
+  else delete result.editTimes;
+}
+
+function mergePromptEditFields(base, local, latest, result) {
+  if (!plainRecord(result)) return result;
+  const previous = base ?? {};
+  for (const language of promptEditLanguages) {
+    const before = promptEditState(previous, language);
+    const changed = promptEditState(local, language);
+    const stored = promptEditState(latest, language);
+    if (samePromptEditState(before, changed)) continue;
+    if (!changed.hasTime && !stored.hasTime) continue;
+
+    let useLocal;
+    if (changed.hasTime && stored.hasTime) useLocal = changed.time > stored.time;
+    else if (changed.hasTime) useLocal = true;
+    else useLocal = false;
+
+    writePromptEditState(result, language, useLocal ? changed : stored);
+  }
+  return result;
 }
 
 function keyedMap(base = {}, local = {}, latest = {}, mergeValue = mergeChangedValue) {
@@ -218,17 +269,19 @@ function mergeCommittedRecord(primary, secondary) {
     if (has(primary, key) && has(secondary, key)) result[key] = newerFeedback(primary[key], secondary[key]);
     else if (has(secondary, key) && !has(primary, key)) result[key] = clone(secondary[key]);
   }
-  return result;
+  return mergePromptEditFields({}, secondary, primary, result);
 }
 
 function retainReferencedArtifacts(model, sources) {
   const records = [model.current, ...(model.history ?? [])].filter(Boolean);
   const profileIds = new Set([model.library, model.active].filter(Boolean));
-  const materialIds = new Set();
+  const materialRefs = new Map();
   for (const record of records) {
     for (const cast of [record, record.parentCast].filter(Boolean)) {
       if (cast.profileId) profileIds.add(cast.profileId);
-      for (const id of Object.values(cast.selection ?? {})) if (typeof id === 'string') materialIds.add(id);
+      for (const [key, id] of Object.entries(cast.selection ?? {})) {
+        if (typeof id === 'string') materialRefs.set(archivedManualMaterialKey(key, id), {key, id});
+      }
     }
   }
   model.profiles ??= {};
@@ -240,15 +293,24 @@ function retainReferencedArtifacts(model, sources) {
       break;
     }
   }
-  const activeIds = new Set(Object.values(model.manualMaterials ?? {}).flat().map(entry => entry.id));
-  for (const id of materialIds) {
-    if (activeIds.has(id) || has(model.archivedManualMaterials, id)) continue;
+  for (const [archiveKey, {key, id}] of materialRefs) {
+    if ((model.manualMaterials?.[key] ?? []).some(entry => entry.id === id)) continue;
+    if (has(model.archivedManualMaterials, archiveKey)) continue;
+    const legacy = has(model.archivedManualMaterials, id) ? model.archivedManualMaterials[id] : undefined;
+    if (legacy && (!legacy.category || legacy.category === key)) continue;
     for (const source of sources) {
-      if (has(source?.archivedManualMaterials, id)) {
-        model.archivedManualMaterials[id] = clone(source.archivedManualMaterials[id]);
+      if (has(source?.archivedManualMaterials, archiveKey)) {
+        const entry = source.archivedManualMaterials[archiveKey];
+        const destination = entry?.archivedFromLibrary ? archiveKey : id;
+        model.archivedManualMaterials[destination] = clone(entry);
         break;
       }
-      const entry = Object.values(source?.manualMaterials ?? {}).flat().find(item => item.id === id);
+      const legacyEntry = has(source?.archivedManualMaterials, id) ? source.archivedManualMaterials[id] : undefined;
+      if (legacyEntry && (!legacyEntry.category || legacyEntry.category === key)) {
+        model.archivedManualMaterials[id] = clone(legacyEntry);
+        break;
+      }
+      const entry = (source?.manualMaterials?.[key] ?? []).find(item => item.id === id);
       if (entry) {
         model.archivedManualMaterials[id] = clone(entry);
         break;

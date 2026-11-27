@@ -97,7 +97,7 @@ export function createCloudHistory({storage, events = globalThis.window,
         try {
           if (await replaceImageHistoryWithCloud(record, await transfer(record))) replaced++;
         } catch (error) {
-          const failure = new Error(t(t('已将 {n} 批换为缩略图。本次遇到错误，余下本地原图继续保留。'), {n: replaced}), {cause: error});
+          const failure = new Error(t('已将 {n} 批换为缩略图。本次遇到错误，余下本地原图继续保留。', {n: replaced}), {cause: error});
           failure.status = error.status ?? error.cause?.status;
           throw failure;
         }

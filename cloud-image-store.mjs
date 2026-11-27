@@ -72,10 +72,13 @@ function projectMetrics(metrics) {
 function projectRecord(record, imageCount) {
   if (!record || !validId(record.id) || !Number.isFinite(record.time) || record.time < 0 || record.time > 8.64e15
     || !['zh', 'en', 'ja'].includes(record.language) || typeof record.prompt !== 'string' || record.prompt.length > 65_536
-    || !['model', 'provider', 'seed'].every(key => typeof record[key] === 'string' && record[key].length <= 1024)) {
+    || !['model', 'provider', 'seed'].every(key => typeof record[key] === 'string' && record[key].length <= 1024)
+    || (record.castNo !== undefined && (typeof record.castNo !== 'string' || !record.castNo.length
+      || record.castNo.length > 256 || /[\u0000-\u001f\u007f]/.test(record.castNo)))) {
     throw invalidManifest();
   }
   const {id, model, provider, prompt, seed, language, time} = record;
+  const castNo = record.castNo === undefined ? {} : {castNo: record.castNo};
   const text = typeof record.text === 'string' ? record.text.slice(0, 16_384) : undefined;
   const sources = [];
   for (const item of Array.isArray(record.sources) ? record.sources.slice(0, 100) : []) {
@@ -95,7 +98,7 @@ function projectRecord(record, imageCount) {
     && record.imageIndices.every(index => Number.isSafeInteger(index) && index >= 0)
     ? {imageIndices: [...record.imageIndices]} : {};
   return {id, model, provider, prompt, seed, language, time, metrics: projectMetrics(record.metrics), text, sources,
-    ...castId, ...castSnapshot, ...imageIndices};
+    ...castNo, ...castId, ...castSnapshot, ...imageIndices};
 }
 
 function manifestRecord(data, manifestId) {

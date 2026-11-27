@@ -122,7 +122,7 @@ test('writes separately encrypted image tiers and publishes the manifest without
 
 test('encrypted cloud manifests preserve cast ownership and original image indices', async () => {
   const {send} = fakeDrive();
-  const owner = {...record, castId: 'cast-42', castSnapshot: {
+  const owner = {...record, castNo: 'A42·2', castId: 'cast-42', castSnapshot: {
     id: 'cast-42', seed: 'A42', time: 4, selection: {hair: 'Silver braid'},
   }, imageIndices: [2]};
   const client = createCloudImageStore(auth, password, {send});
@@ -131,6 +131,7 @@ test('encrypted cloud manifests preserve cast ownership and original image indic
 
   assert.equal(skipped, 0);
   assert.equal(records[0].castId, 'cast-42');
+  assert.equal(records[0].castNo, 'A42·2');
   assert.equal(records[0].castSnapshot.seed, 'A42');
   assert.deepEqual(records[0].castSnapshot.selection, {hair: 'Silver braid'});
   assert.deepEqual(records[0].imageIndices, [2]);

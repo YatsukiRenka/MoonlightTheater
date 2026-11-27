@@ -2,6 +2,7 @@ import {labels} from './engine.mjs';
 import {t} from './i18n.mjs';
 
 export const manualTextLimit = 240;
+export const archivedManualMaterialKey = (key, id) => JSON.stringify([key, id]);
 const normalized = text => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
 export function resolveManualMaterial(choices, text, translation = '', language = 'zh') {

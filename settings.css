@@ -95,6 +95,14 @@
 
   #apiResourceForm .settinglabel { margin: 0; }
 
+  #apiResourceForm .resource-field {
+    display: grid;
+    gap: .5rem;
+    min-width: 0;
+  }
+
+  #apiResourceForm .resource-field .note { margin: 0; }
+
   #apiResourceForm [data-provider-fields] {
     display: grid;
     gap: .75rem;

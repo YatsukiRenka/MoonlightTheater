@@ -187,6 +187,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
         row.classList.toggle('is-complete', job.status === 'completed');
       }
       buttons[1].textContent = t(view.endpointConfirmation ? '确认使用当前接口' : '重试');
+      buttons[1].disabled = Boolean(job.retryPending);
       const detailMessage = view.endpointConfirmation ? t('目标接口已更改。确认使用当前接口重试？')
         : job.status === 'failed' ? message || localizeAppError(job.error) : message;
       const detailText = typeof detailMessage === 'function' ? detailMessage() : detailMessage;

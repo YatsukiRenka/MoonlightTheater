@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  claimImageJobOwner, imageEndpointIdentity, ImageJobQueue, IMAGE_JOB_RETENTION_MS, sameImageEndpoint, staleImageJobIds,
+  claimImageJobOwner, imageEndpointIdentity, imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS,
+  sameImageEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
 
 const image = name => ({mime: 'image/png', blob: new Blob([name]), name});
@@ -10,7 +11,6 @@ function snapshot(resourceId = 'resource-a', options = {}, extra = {}) {
   return {
     resourceId,
     resource: {name: resourceId, key: 'never-store-this'},
-    authorization: {access_token: 'never-store-this-either'},
     model: 'image-model',
     options,
     references: [],
@@ -162,6 +162,70 @@ test('persists queued snapshots while scheduling up to each resource concurrency
   await waitFor(() => queue.jobs.every(job => job.status === 'completed'));
 });
 
+test('holds withdrawn OAuth jobs, dispatches other ready work, and resumes with current authority for captured project', async () => {
+  const authorization = new Map([['resource-a', {
+    project: 'captured-project', clientId: 'fixture-client', token: 'old-token',
+  }]]);
+  const activeRequest = deferred();
+  const starts = [];
+  const queue = new ImageJobQueue({
+    storage: memoryStorage(),
+    id: (() => { let value = 0; return () => `auth-job-${++value}`; })(),
+    concurrencyForResource: () => 1,
+    canRun(job) {
+      if (job.snapshot.provider !== 'gemini-oauth') return true;
+      const current = authorization.get(job.snapshot.resourceId);
+      const captured = job.snapshot.resource?.config;
+      return Boolean(current && captured && current.project === captured.project
+        && current.clientId === captured.clientId);
+    },
+    run(job) {
+      const current = authorization.get(job.snapshot.resourceId);
+      starts.push({id: job.id, token: current?.token});
+      if (job.id === 'auth-job-1') return activeRequest.promise;
+      return {images: [image(job.id)]};
+    },
+  });
+  const googleSnapshot = () => snapshot('resource-a', {}, {
+    resource: {id: 'resource-a', provider: 'gemini-oauth', config: {
+      project: 'captured-project', clientId: 'fixture-client', model: 'image-model', models: ['image-model'],
+    }},
+    authorization: {project: 'captured-project', clientId: 'fixture-client', token: 'stale-snapshot-token'},
+  });
+
+  queue.enqueue(googleSnapshot());
+  await waitFor(() => starts.some(job => job.id === 'auth-job-1'));
+  queue.enqueue(googleSnapshot());
+  assert.equal('authorization' in queue.get('auth-job-2').snapshot, false);
+  queue.enqueue(snapshot('resource-b'));
+  await waitFor(() => starts.some(job => job.id === 'auth-job-3'));
+
+  authorization.delete('resource-a');
+  queue.refresh();
+  activeRequest.resolve({images: [image('active-result')]});
+  await waitFor(() => queue.get('auth-job-1').status === 'completed'
+    && queue.get('auth-job-3').status === 'completed');
+  assert.equal(queue.get('auth-job-2').status, 'queued');
+  assert.equal(starts.some(job => job.id === 'auth-job-2'), false);
+
+  authorization.set('resource-a', {
+    project: 'different-project', clientId: 'fixture-client', token: 'wrong-project-token',
+  });
+  queue.refresh();
+  await flush();
+  assert.equal(queue.get('auth-job-2').status, 'queued');
+  assert.equal(starts.some(job => job.id === 'auth-job-2'), false);
+
+  authorization.set('resource-a', {
+    project: 'captured-project', clientId: 'fixture-client', token: 'new-token',
+  });
+  queue.refresh();
+  await waitFor(() => queue.get('auth-job-2').status === 'completed');
+  assert.deepEqual(starts.map(job => [job.id, job.token]), [
+    ['auth-job-1', 'old-token'], ['auth-job-3', undefined], ['auth-job-2', 'new-token'],
+  ]);
+});
+
 test('stores queued snapshots before dispatch and restores queued and running jobs as interrupted without resending', async () => {
   const storage = memoryStorage();
   const starts = [];
@@ -298,6 +362,82 @@ test('retries failed jobs and replaces each requested image frame', async () => 
   assert.deepEqual(completed.result.images.map(row => [row.index, row.partial]), [[0, false], [1, false]]);
 });
 
+test('preserves recovered originals before retry resets frames and assigns each attempt a stable result id', async () => {
+  const storage = memoryStorage([{
+    id: 'recovered-job', ownerId: 'tab-a', status: 'running',
+    snapshot: {...snapshot('resource-a', {n: '2'}), resource: null},
+    createdAt: 10, startedAt: 11, updatedAt: 12, attempts: 4,
+    frames: [
+      {index: 0, status: 'completed', image: image('recovered-original')},
+      {index: 1, status: 'running'},
+    ],
+  }]);
+  const preservation = deferred();
+  let archived;
+  let attempts = 0;
+  const queue = new ImageJobQueue({
+    storage,
+    ownerId: 'tab-a',
+    beforeRetry(job) {
+      archived = {id: imageJobResultId(job), image: job.frames[0].image};
+      return preservation.promise;
+    },
+    run() {
+      attempts++;
+      throw new Error('Retry provider failed.');
+    },
+  });
+
+  await queue.restore();
+  const original = queue.get('recovered-job').frames[0].image;
+  assert.equal(imageJobResultId(queue.get('recovered-job')), 'image-job:recovered-job:4');
+  assert.equal(queue.retry('recovered-job', {
+    resource: {id: 'resource-a', provider: 'custom', config: {format: 'openai', url: 'https://images.example/v1'}},
+  }), true);
+  await flush();
+
+  assert.equal(queue.get('recovered-job').status, 'interrupted');
+  assert.equal(queue.get('recovered-job').frames[0].image, original);
+  assert.equal(archived.id, 'image-job:recovered-job:4');
+  assert.equal(archived.image.name, 'recovered-original');
+  assert.equal(attempts, 0);
+
+  preservation.resolve(true);
+  await waitFor(() => queue.get('recovered-job').status === 'failed');
+  assert.equal(attempts, 1);
+  assert.equal(archived.image.name, 'recovered-original');
+  assert.equal(queue.get('recovered-job').attempts, 5);
+  assert.equal(imageJobResultId(queue.get('recovered-job')), 'image-job:recovered-job:5');
+});
+
+test('keeps recovered originals in place when durable preservation declines retry', async () => {
+  const original = image('still-recoverable');
+  const storage = memoryStorage([{
+    id: 'archive-required', ownerId: 'tab-a', status: 'running',
+    snapshot: {...snapshot('resource-a'), resource: null},
+    createdAt: 10, startedAt: 11, updatedAt: 12, attempts: 1,
+    frames: [{index: 0, status: 'completed', image: original}],
+  }]);
+  let attempts = 0;
+  const queue = new ImageJobQueue({
+    storage,
+    ownerId: 'tab-a',
+    beforeRetry: () => false,
+    run() {
+      attempts++;
+      return {images: []};
+    },
+  });
+  await queue.restore();
+
+  assert.equal(queue.retry('archive-required', {
+    resource: {id: 'resource-a', provider: 'custom', config: {format: 'openai', url: 'https://images.example/v1'}},
+  }), false);
+  assert.equal(queue.get('archive-required').status, 'interrupted');
+  assert.equal(queue.get('archive-required').frames[0].image, original);
+  assert.equal(attempts, 0);
+});
+
 test('keeps every returned image when a provider returns several images for one request', async () => {
   const images = [image('one'), image('two')];
   const queue = new ImageJobQueue({
@@ -310,6 +450,26 @@ test('keeps every returned image when a provider returns several images for one 
   const {id} = queue.enqueue(snapshot());
   await waitFor(() => queue.get(id).status === 'completed');
   assert.deepEqual(queue.get(id).result.images.map(({index, name}) => [index, name]), [[0, 'one'], [1, 'two']]);
+});
+
+test('uses provider image indices and fails frames missing from a sparse response', async () => {
+  const imageAtSecondPosition = {...image('second-only'), index: 1};
+  const queue = new ImageJobQueue({
+    storage: memoryStorage(),
+    id: () => 'sparse-response',
+    run(_job, {onImage}) {
+      onImage(imageAtSecondPosition, 1);
+      return {images: [imageAtSecondPosition]};
+    },
+  });
+
+  queue.enqueue(snapshot('resource-a', {n: '2'}));
+  await waitFor(() => queue.get('sparse-response').status === 'failed');
+  const job = queue.get('sparse-response');
+  assert.deepEqual(job.frames.map(frame => [frame.index, frame.status, frame.image?.name]), [
+    [0, 'failed', undefined], [1, 'completed', 'second-only'],
+  ]);
+  assert.deepEqual(job.result.images.map(({index, name}) => [index, name]), [[1, 'second-only']]);
 });
 
 test('retains a streamed preview and marks it partial when the request then fails', async () => {
@@ -468,6 +628,32 @@ test('does not queue a recovered job without a captured resource', async () => {
   assert.equal(starts, 0);
 });
 
+test('a recovered job retried with a confirmed Google endpoint waits for that provider’s authorization', async () => {
+  const storage = memoryStorage([{
+    id: 'recovered-provider', ownerId: 'tab-a', status: 'running',
+    snapshot: {...snapshot('resource-a'), resource: null},
+    createdAt: 100, startedAt: 110, updatedAt: 120, attempts: 1,
+    frames: [{index: 0, status: 'running'}],
+  }]);
+  let authorized = false;
+  let starts = 0;
+  const queue = new ImageJobQueue({storage, ownerId: 'tab-a',
+    canRun: job => job.snapshot.provider !== 'gemini-oauth' || authorized,
+    async run() { starts++; return {images: [image('retried')]}; },
+  });
+  await queue.restore();
+
+  queue.retry('recovered-provider', {resource: {provider: 'gemini-oauth', config: {project: 'new-project'}}});
+  await Promise.resolve();
+  assert.equal(queue.get('recovered-provider').status, 'queued');
+  assert.equal(starts, 0);
+
+  authorized = true;
+  queue.refresh();
+  await waitFor(() => queue.get('recovered-provider').status === 'completed');
+  assert.equal(starts, 1);
+});
+
 test('restored elapsed time adds only time since the last persisted update', async () => {
   let now = 1_250;
   const records = [
@@ -561,7 +747,7 @@ test('persists credential-free running snapshots and restores them as interrupte
   assert.equal(restored.length, 1);
   assert.equal(restored[0].status, 'interrupted');
   assert.equal(restored[0].snapshot.resource, null);
-  assert.equal(restored[0].snapshot.authorization, null);
+  assert.equal('authorization' in restored[0].snapshot, false);
   assert.equal(restored[0].snapshot.ratio, '4:5');
   assert.equal(restored[0].snapshot.context.castNo, 'Nº C19210E5');
   assert.equal(restored[0].frames[0].status, 'interrupted');

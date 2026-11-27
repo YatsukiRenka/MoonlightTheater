@@ -4,6 +4,12 @@ import {withWriteLock} from './storage-locks.mjs';
 
 export const IMAGE_PREFERENCES_KEY = 'moonlight-image-options-v1';
 const selectionKey = 'moonlight-image-preferences';
+const pendingPreferences = new WeakMap();
+const unavailableStorage = {};
+
+function preferencesStorageKey(storage) {
+  return storage && (typeof storage === 'object' || typeof storage === 'function') ? storage : unavailableStorage;
+}
 
 function storedRecord(storage, key) {
   try { return JSON.parse(storage.getItem(key)); } catch { return null; }
@@ -41,19 +47,79 @@ export function selectedImageModel(resource, preferred) {
 }
 
 export function readImagePreferences(legacy, storage = browserStorage('localStorage')) {
-  return migrateImagePreferences(storedRecord(storage, IMAGE_PREFERENCES_KEY), legacy.settings, legacy.aspect);
+  const persisted = persistedImagePreferences(legacy, storage);
+  const pending = pendingPreferences.get(preferencesStorageKey(storage));
+  return pending ? mergePendingPreferences(pending.base, pending.preferences, persisted) : persisted;
 }
 
 export function mutateImagePreferences(change, legacy, storage = browserStorage('localStorage')) {
   return withWriteLock(IMAGE_PREFERENCES_KEY, () => {
-    const preferences = change(readImagePreferences(legacy, storage));
+    const key = preferencesStorageKey(storage);
+    const persisted = persistedImagePreferences(legacy, storage);
+    const pending = pendingPreferences.get(key);
+    const current = pending ? mergePendingPreferences(pending.base, pending.preferences, persisted) : persisted;
+    const preferences = change(current);
     try {
       storage.setItem(IMAGE_PREFERENCES_KEY, JSON.stringify(preferences));
+      pendingPreferences.delete(key);
       return {preferences, saved: true};
     } catch {
+      pendingPreferences.set(key, {base: persisted, preferences});
       return {preferences, saved: false};
     }
   });
+}
+
+function persistedImagePreferences(legacy, storage) {
+  return migrateImagePreferences(storedRecord(storage, IMAGE_PREFERENCES_KEY), legacy.settings, legacy.aspect);
+}
+
+function mergeChangedOptions(base, changed, latest) {
+  const result = {...latest};
+  for (const key of new Set([...Object.keys(base), ...Object.keys(changed)])) {
+    if (Object.is(base[key], changed[key]) && Object.hasOwn(base, key) === Object.hasOwn(changed, key)) continue;
+    if (Object.hasOwn(changed, key)) result[key] = changed[key];
+    else delete result[key];
+  }
+  return result;
+}
+
+function mergeChangedOverrides(base, changed, latest) {
+  const result = {...latest};
+  for (const model of new Set([...Object.keys(base), ...Object.keys(changed)])) {
+    if (Object.is(base[model], changed[model]) && Object.hasOwn(base, model) === Object.hasOwn(changed, model)) continue;
+    if (!Object.hasOwn(changed, model)) {
+      delete result[model];
+      continue;
+    }
+    const merged = mergeChangedOptions(base[model] ?? {}, changed[model] ?? {}, latest[model] ?? {});
+    if (Object.keys(merged).length) result[model] = merged;
+    else delete result[model];
+  }
+  return result;
+}
+
+function mergeChangedPresets(base, changed, latest) {
+  const before = new Map(base.map(preset => [preset.name, preset]));
+  const after = new Map(changed.map(preset => [preset.name, preset]));
+  const result = new Map(latest.map(preset => [preset.name, preset]));
+  for (const name of new Set([...before.keys(), ...after.keys()])) {
+    const previous = before.get(name);
+    const next = after.get(name);
+    if (JSON.stringify(previous) === JSON.stringify(next)) continue;
+    if (next) result.set(name, next);
+    else result.delete(name);
+  }
+  return [...result.values()];
+}
+
+function mergePendingPreferences(base, changed, latest) {
+  return {
+    version: latest.version,
+    base: mergeChangedOptions(base.base, changed.base, latest.base),
+    overrides: mergeChangedOverrides(base.overrides, changed.overrides, latest.overrides),
+    presets: mergeChangedPresets(base.presets, changed.presets, latest.presets),
+  };
 }
 
 const sharedFields = new Set([

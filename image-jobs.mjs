@@ -46,6 +46,10 @@ export function sameImageEndpoint(identity, resource) {
     .every(key => identity[key] === current[key]);
 }
 
+export function imageJobResultId(job) {
+  return `image-job:${String(job.id)}:${Math.max(1, Number(job.attempts) || 1)}`;
+}
+
 function copyEndpointIdentity(identity) {
   if (!identity || typeof identity !== 'object') return null;
   return {
@@ -137,7 +141,6 @@ function copySnapshot(snapshot) {
   return {
     resourceId: String(snapshot.resourceId),
     resource: snapshot.resource ? cloneValue(snapshot.resource) : null,
-    authorization: snapshot.authorization ? cloneValue(snapshot.authorization) : null,
     provider: String(snapshot.provider || snapshot.resource?.provider || ''),
     model: String(snapshot.model || ''),
     options: cloneValue(snapshot.options || {}),
@@ -175,7 +178,6 @@ function cloneJob(job, now) {
     snapshot: {
       ...job.snapshot,
       resource: job.snapshot.resource ? cloneValue(job.snapshot.resource) : null,
-      authorization: job.snapshot.authorization ? cloneValue(job.snapshot.authorization) : null,
       options: {...job.snapshot.options},
       references: [...job.snapshot.references],
       editLayer: job.snapshot.editLayer ? cloneValue(job.snapshot.editLayer) : null,
@@ -343,7 +345,7 @@ const imageJobStorage = Object.freeze({
 });
 
 function restoredJob(record, now) {
-  const snapshot = copySnapshot({...record.snapshot, resource: null, authorization: null});
+  const snapshot = copySnapshot({...record.snapshot, resource: null});
   const startedAt = Number.isFinite(Number(record.startedAt)) ? Number(record.startedAt) : null;
   const createdAt = Number.isFinite(Number(record.createdAt)) ? Number(record.createdAt) : now;
   const frames = (record.frames || []).map(frame => ({
@@ -398,6 +400,8 @@ function resultImages(frames) {
 
 export class ImageJobQueue {
   #run;
+  #canRun;
+  #beforeRetry;
   #concurrencyForResource;
   #now;
   #id;
@@ -419,11 +423,14 @@ export class ImageJobQueue {
   #pumpAgain = false;
   #restoring = null;
 
-  constructor({run, concurrencyForResource = () => 1, onChange = () => {}, now = () => Date.now(),
+  constructor({run, canRun = () => true, beforeRetry = () => true, concurrencyForResource = () => 1,
+    onChange = () => {}, now = () => Date.now(),
     id = newId, ownerId, storage = imageJobStorage, clock = globalThis.window,
     claimOwner = storage === imageJobStorage ? claimImageJobOwner : newId} = {}) {
     if (typeof run !== 'function') throw new TypeError('ImageJobQueue requires a run function.');
     this.#run = run;
+    this.#canRun = canRun;
+    this.#beforeRetry = beforeRetry;
     this.#concurrencyForResource = concurrencyForResource;
     this.#now = now;
     this.#id = id;
@@ -577,10 +584,45 @@ export class ImageJobQueue {
       this.#emit(job);
       return true;
     }
+    if (job.retryPending) return false;
+    let prepared;
+    try {
+      prepared = this.#beforeRetry(cloneJob(job, this.#now()));
+    } catch (error) {
+      job.retryError = publicError(error);
+      this.#emit(job);
+      return false;
+    }
+    if (prepared && typeof prepared.then === 'function') {
+      const copiedReplacement = replacement ? cloneValue(replacement) : null;
+      job.retryPending = true;
+      this.#emit(job);
+      Promise.resolve(prepared).then(ready => {
+        if (this.#jobs.get(job.id) !== job) return;
+        job.retryPending = false;
+        if (ready === false) {
+          this.#emit(job);
+          return;
+        }
+        this.#restart(job, copiedReplacement);
+      }, error => {
+        if (this.#jobs.get(job.id) !== job) return;
+        job.retryPending = false;
+        job.retryError = publicError(error);
+        this.#emit(job);
+      });
+      return true;
+    }
+    if (prepared === false) return false;
+    return this.#restart(job, replacement);
+  }
+
+  #restart(job, replacement) {
+    if (this.#jobs.get(job.id) !== job) return false;
     const now = this.#now();
     if (replacement?.resource) {
       job.snapshot.resource = cloneValue(replacement.resource);
-      job.snapshot.authorization = replacement.authorization ? cloneValue(replacement.authorization) : null;
+      job.snapshot.provider = String(replacement.resource.provider ?? job.snapshot.provider);
       job.snapshot.endpointIdentity = copyEndpointIdentity(replacement.endpointIdentity)
         || imageEndpointIdentity(replacement.resource);
     }
@@ -593,6 +635,8 @@ export class ImageJobQueue {
     job.queuedAt = now;
     job.progress = null;
     job.error = null;
+    job.retryError = null;
+    job.retryPending = false;
     job.persistenceError = null;
     job.attempts++;
     job.frames = Array.from({length: frameCount(job.snapshot.options)}, (_, index) => makeFrame(index));
@@ -667,7 +711,7 @@ export class ImageJobQueue {
         do {
           this.#pumpAgain = false;
           for (const job of this.#jobs.values()) {
-            if (job.status !== 'queued') continue;
+            if (job.status !== 'queued' || !this.#canDispatch(job)) continue;
             const resourceId = job.snapshot.resourceId;
             if ((this.#activeByResource.get(resourceId) || 0) >= this.#limit(resourceId, job)) continue;
             this.#start(job);
@@ -675,12 +719,20 @@ export class ImageJobQueue {
         } while (this.#pumpAgain);
       } finally {
         this.#pumping = false;
-        if ([...this.#jobs.values()].some(job => job.status === 'queued'
+        if ([...this.#jobs.values()].some(job => job.status === 'queued' && this.#canDispatch(job)
           && (this.#activeByResource.get(job.snapshot.resourceId) || 0) < this.#limit(job.snapshot.resourceId, job))) {
           this.#pump();
         }
       }
     });
+  }
+
+  #canDispatch(job) {
+    try {
+      return this.#canRun(job) !== false;
+    } catch {
+      return false;
+    }
   }
 
   #start(job) {
@@ -702,14 +754,28 @@ export class ImageJobQueue {
     this.#activeByResource.set(resourceId, (this.#activeByResource.get(resourceId) || 0) + 1);
     this.#emit(job);
     this.#persist(job).then(() => {
-      if (job.status === 'running' && this.#jobs.get(job.id) === job) return this.#execute(job, controller);
-      return undefined;
+      if (job.status !== 'running' || this.#jobs.get(job.id) !== job) return undefined;
+      if (!this.#canDispatch(job)) {
+        job.status = 'queued';
+        job.startedAt = null;
+        job.endedAt = null;
+        job.elapsedMs = 0;
+        job.elapsedAt = this.#now();
+        job.progress = null;
+        job.settled = true;
+        this.#emit(job);
+        this.#persist(job);
+        return undefined;
+      }
+      return this.#execute(job, controller);
     }).finally(() => {
       this.#controllers.delete(job.id);
       this.#activeByResource.set(resourceId, Math.max(0, (this.#activeByResource.get(resourceId) || 1) - 1));
       if (!this.#activeByResource.get(resourceId)) this.#activeByResource.delete(resourceId);
       job.settled = true;
-      if (job.status !== 'running' || job.removeRequested || !this.#jobs.has(job.id)) this.#deletePersisted(job.id);
+      if (!['running', 'queued'].includes(job.status) || job.removeRequested || !this.#jobs.has(job.id)) {
+        this.#deletePersisted(job.id);
+      }
       if (job.retryRequested && this.#jobs.get(job.id) === job) {
         job.retryRequested = false;
         this.retry(job.id);
@@ -783,7 +849,7 @@ export class ImageJobQueue {
       });
       if (!active() || job.status === 'cancelled') return;
       const images = Array.isArray(result?.images) ? result.images : [];
-      images.forEach((image, index) => onImage(image, index));
+      images.forEach((image, index) => onImage(image, Number.isInteger(image?.index) ? image.index : index));
       if (!active() || job.status !== 'running') return;
       for (const frame of job.frames) {
         if (frame.status === 'running' || frame.status === 'queued') {

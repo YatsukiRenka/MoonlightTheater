@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {generate} from './engine.mjs';
-import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, retainImageRatingOwners, trimPromptHistory, validatePromptBackup,
+import {filterImageHistory, findImageRatings} from './history-page.mjs';
+import {archivedManualMaterialKey} from './manual-materials.mjs';
+import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, imageRatingOwner, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, validatePromptBackup,
   withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
@@ -111,6 +113,19 @@ test('Japanese prompt, edit, parent, profile and material text round-trip withou
   assert.equal(Object.hasOwn(legacyBackup.records[0], 'language'), false);
 });
 
+test('prompt edit timestamps round-trip through backups while older records remain valid', () => {
+  const time = 1764000000000;
+  const edited = record('timestamped-edit', 1, {edits: {en: 'Saved prompt edit'}, editTimes: {en: time, zh: 1e300, invalid: 'later'}});
+  const backup = makePromptBackup(state({history: [edited]}));
+
+  assert.deepEqual(backup.records[0].editTimes, {en: time});
+  assert.deepEqual(validatePromptBackup(backup).records[0].editTimes, {en: time});
+
+  const oldBackup = makePromptBackup(state({history: [record('older-edit', 2, {edits: {en: 'Old saved edit'}})]}));
+  assert.equal(Object.hasOwn(oldBackup.records[0], 'editTimes'), false);
+  assert.deepEqual(validatePromptBackup(oldBackup).records[0].edits, {en: 'Old saved edit'});
+});
+
 test('prompt backup preserves validated hair and eye color weights', () => {
   const weightedProfile = structuredClone(profile);
   weightedProfile.palettes[0].hairColors[0].weight = 7;
@@ -196,6 +211,99 @@ test('a zero retention count clears history while leaving the current design ava
   assert.deepEqual(Object.keys(result.profiles), ['initial', 'previous']);
   assert.equal(result.archivedManualMaterials[manualId].zh, '自定义发型');
   assert.throws(() => validatePromptBackup({records: [record('bad\0id', 1)], profiles: {initial: profile}, manualMaterials: {}}), /格式无效/);
+});
+
+test('retention keeps scoped archived library values referenced by current and parent casts', () => {
+  const current = record('current-archived-value', 5, {
+    selection: {...generate(profile, 'current-archived-value').selection, hair: 'deleted-hair'},
+    parentCast: {id: 'parent-archived-value', profileId: 'initial', selection: {branch: 'deleted-branch'}, seed: 'parent'},
+  });
+  const hairKey = archivedManualMaterialKey('hair', 'deleted-hair');
+  const branchKey = archivedManualMaterialKey('branch', 'deleted-branch');
+  const staleKey = archivedManualMaterialKey('hair', 'unused-hair');
+  const local = state({current, history: [current], archivedManualMaterials: {
+    [hairKey]: {id: 'deleted-hair', zh: '旧发型', en: 'Old hair', archivedFromLibrary: true},
+    [branchKey]: {id: 'deleted-branch', zh: '旧分支', archivedFromLibrary: true},
+    [staleKey]: {id: 'unused-hair', zh: '未使用', en: 'Unused', archivedFromLibrary: true},
+  }});
+
+  const trimmed = trimPromptHistory(local, 0);
+
+  assert.equal(trimmed.archivedManualMaterials[hairKey].en, 'Old hair');
+  assert.equal(trimmed.archivedManualMaterials[branchKey].zh, '旧分支');
+  assert.equal(Object.hasOwn(trimmed.archivedManualMaterials, staleKey), false);
+});
+
+test('archived built-in values export, validate and merge back with scoped IDs', () => {
+  const sourceProfile = structuredClone(profile);
+  const removedHair = sourceProfile.pools.hair.pop();
+  const removedBranch = sourceProfile.branches.pop();
+  assert.equal(typeof removedBranch.en, 'undefined');
+  const selection = {...generate(profile, 'archived-backup').selection, hair: removedHair.id, branch: removedBranch.id};
+  const entry = record('archived-backup', 10, {selection});
+  sourceProfile.profileVersion = 'without-archived-values';
+  const hairKey = archivedManualMaterialKey('hair', removedHair.id);
+  const branchKey = archivedManualMaterialKey('branch', removedBranch.id);
+  const local = state({history: [entry], profiles: {initial: sourceProfile}, archivedManualMaterials: {
+    [hairKey]: {...removedHair, archivedFromLibrary: true},
+    [branchKey]: {...removedBranch, archivedFromLibrary: true},
+  }});
+  const backup = makePromptBackup(local);
+
+  assert.equal(backup.archivedMaterials.hair[0].id, removedHair.id);
+  assert.equal(backup.archivedMaterials.branch[0].id, removedBranch.id);
+  const validated = validatePromptBackup(backup);
+  assert.equal(validated.records[0].selection.branch, removedBranch.id);
+  const merged = mergePromptBackup(state({history: [], profiles: {initial: structuredClone(profile)}}), validated, 10);
+
+  assert.equal(merged.patch.archivedManualMaterials[hairKey].en, removedHair.en);
+  assert.equal(merged.patch.archivedManualMaterials[branchKey].zh, removedBranch.zh);
+  assert.equal(merged.patch.history[0].selection.hair, removedHair.id);
+  assert.equal(merged.patch.history[0].selection.branch, removedBranch.id);
+});
+
+test('with prompt retention off, a current cast’s image rating reaches History and backup and survives the next roll', () => {
+  const current = record('unretained-cast', 1);
+  const next = record('next-cast', 3);
+  const local = state({current});
+  const image = {id: 'retained-image', castId: current.id};
+  const rating = {rating: '喜欢', note: 'Keep the image note', time: 2};
+  const ratings = (model, result) => findImageRatings([...model.history, ...Object.values(model.imageRatingOwners)], result);
+  const likes = () => filterImageHistory([image], {rating: '喜欢', ratingForRecord: result => ratings(local, result)});
+
+  assert.equal(saveImageResultFeedback(local, imageRatingOwner(local, image), image, 0, rating), true);
+  assert.deepEqual(likes(), [image]);
+  const restored = validatePromptBackup(makePromptBackup(local, [image]));
+  assert.deepEqual(restored.records, []);
+  assert.equal(ratings({history: [], imageRatingOwners: restored.imageRatingOwners}, image)[0].note, rating.note);
+
+  local.current = next;
+  local.history.push(next);
+  Object.assign(local, trimPromptHistory(local, 0));
+  assert.deepEqual(likes(), [image]);
+  assert.equal(ratings(local, image)[0].note, rating.note);
+
+  assert.equal(saveImageResultFeedback(local, imageRatingOwner(local, image), image, 0, null), true);
+  assert.deepEqual(likes(), []);
+  assert.deepEqual(makePromptBackup(local, [image]).imageRatingOwners, {});
+});
+
+test('an older image without a cast ID stays editable after its rated cast leaves the Studio', () => {
+  const current = record('legacy-image-cast', 1);
+  const local = state({current});
+  const image = {id: 'legacy-image-result', seed: current.seed, language: 'en', prompt: current.prompt.en, time: 2};
+  const rate = feedback => saveImageResultFeedback(local, imageRatingOwner(local, image), image, 0, feedback);
+
+  assert.equal(rate({rating: '喜欢', note: 'First note', time: 3}), true);
+  assert.equal(imageRatingOwner(local, image).profileId, current.profileId);
+  local.current = record('next-legacy-cast', 4);
+
+  assert.equal(rate({rating: '喜欢', note: 'Updated note', time: 5}), true);
+  assert.equal(feedbackForImageResult(imageRatingOwner(local, image), image.id, 0).note, 'Updated note');
+  assert.equal(rate(null), true);
+  assert.equal(feedbackForImageResult(imageRatingOwner(local, image), image.id, 0), null);
+  assert.equal(rate({rating: '喜欢', note: 'Updated note', time: 5}), true);
+  assert.equal(feedbackForImageResult(imageRatingOwner(local, image), image.id, 0).note, 'Updated note');
 });
 
 const ratedRecords = [

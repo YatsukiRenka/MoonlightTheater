@@ -111,6 +111,20 @@ const saturatedPalettes = {
   coral: ['#f18e7c', '#b6d8e7', '#404050'],
   forest: ['#7bb9af', '#f5e6c9', '#60493e'],
 };
+const shippedPaletteSwatches = {
+  strawberry: ['#fff3e0', '#f2a9c6', '#9b3557'],
+  soda: ['#afd6ea', '#fff3de', '#283d64'],
+  lilac: ['#cbb4de', '#fffaee', '#684d78'],
+  mint: ['#bde2cd', '#fff8e9', '#ebd993'],
+  ink_rose: ['#2e2935', '#c77e9b', '#fff5de'],
+  porcelain: ['#faf5e4', '#39363f', '#c9af73'],
+  apricot: ['#f5e5a7', '#f5c2a1', '#afcbdf'],
+  navy: ['#343e5e', '#dedee0', '#b58567'],
+  black_red: ['#302d34', '#f2efeb', '#c64a47'],
+  pearl: ['#faf4ec', '#cfc2df', '#dbc89e'],
+  pop_coral: ['#f18e7c', '#b6d8e7', '#404050'],
+  forest: ['#7bb9af', '#f5e6c9', '#60493e'],
+};
 const themeFields = [
   {night: [11, 9, 18], paperNight: false},
   {night: [239, 234, 245], paperNight: true},
@@ -130,23 +144,39 @@ test('five saturated palettes print maria as a lightness shift from the highland
           assert.ok(Math.abs(mare[1] * highland[2] - mare[2] * highland[1]) < 1e-9, `${name}: mare hue changed`);
         }
         const replaced = moonInks({...tones, mid: [255, 0, 255]}, night, paperNight, diameter);
-        assert.deepEqual(replaced, ink, `${name}: replacing the accent changes the moon inks`);
+        if (paperNight) {
+          assert.deepEqual(replaced.highland.slice(1), ink.highland.slice(1), `${name}: accent leaves highland hue and chroma intact`);
+          assert.deepEqual(replaced.mare.slice(1), ink.mare.slice(1), `${name}: accent leaves mare hue and chroma intact`);
+        } else {
+          assert.deepEqual(replaced, ink, `${name}: the palette accent leaves dark-theme moon inks intact`);
+        }
         assert.ok(chroma(ink.terminator) <= .02, `${name}: terminator chroma exceeds .02`);
       }
     }
   }
 });
 
-test('light highlands retain 30–40% of their palette chroma with distinct palette hues', () => {
+test('light highlands retain palette chroma and render distinct shipped palette tones', () => {
   const {paperNight, night} = themeFields[1];
-  const highlands = Object.values(saturatedPalettes).map(swatches => {
+  const {moon, at} = paintedMoon();
+  const pixels = [];
+  for (const [name, swatches] of Object.entries(shippedPaletteSwatches)) {
     const tones = tritone(swatches);
-    const {highland} = moonInks(tones, night, paperNight, 280);
-    const ratio = chroma(highland) / chroma(pixelLab(tones.light));
-    assert.ok(ratio >= .30 && ratio <= .40, `highland chroma ratio ${ratio}`);
-    return highland.slice(1);
-  });
-  assert.equal(new Set(highlands.map(([a, b]) => `${a.toFixed(4)},${b.toFixed(4)}`)).size, highlands.length);
+    const ink = moonInks(tones, night, paperNight, 280);
+    const ratio = chroma(ink.highland) / chroma(pixelLab(tones.light));
+    assert.ok(ink.highland[0] >= .945 && ink.highland[0] <= .962, `${name}: highland lightness left paper range`);
+    assert.ok(ratio >= .30 && ratio <= .40, `${name}: highland chroma ratio ${ratio}`);
+    assert.ok(chroma(ink.terminator) <= .02, `${name}: terminator chroma exceeds .02`);
+    for (const [highland, mare] of [[ink.highland, ink.mare], [ink.highlandShade, ink.mareShade]]) {
+      assert.ok(highland[0] - mare[0] >= .08 && highland[0] - mare[0] <= .12, `${name}: mare is not a lightness-only shift`);
+      assert.deepEqual(mare.slice(1), highland.slice(1), `${name}: mare hue or chroma changed`);
+    }
+
+    moon.render({phase: Math.PI, tones, print: 'cel', halftone: false, ...themeFields[1]});
+    pixels.push({name, rgb: at(.65, -.5).slice(0, 3).join(',')});
+  }
+  assert.equal(new Set(pixels.map(({rgb}) => rgb)).size, pixels.length,
+    `light-theme highland samples must distinguish every shipped palette: ${pixels.map(({name, rgb}) => `${name} ${rgb}`).join('; ')}`);
 });
 
 test('the drawing style picks the print process', () => {

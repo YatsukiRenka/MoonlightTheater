@@ -1,5 +1,5 @@
 import {dictionary} from './i18n-dict.mjs';
-import {lang, t} from './i18n.mjs';
+import {lang, messagePlaceholder, t} from './i18n.mjs';
 import {labels} from './engine.mjs';
 
 const messageCache = new Map();
@@ -26,16 +26,22 @@ function translatedAtoms(language) {
 }
 
 function matchTemplate(template, message) {
-  const parts = template.split(/(\{\w+\})/g);
+  const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const names = [];
-  const pattern = parts.map(part => {
-    const placeholder = /^\{(\w+)\}$/.exec(part);
-    if (placeholder) {
-      names.push(placeholder[1]);
-      return '([\\s\\S]*?)';
+  let pattern = '', offset = 0;
+  for (const match of template.matchAll(messagePlaceholder)) {
+    const [placeholder, name, one, other] = match;
+    const {index} = match;
+    pattern += escape(template.slice(offset, index));
+    if (one === undefined) {
+      names.push(name);
+      pattern += '([\\s\\S]*?)';
+    } else {
+      pattern += `(?:${escape(one)}|${escape(other)})`;
     }
-    return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }).join('');
+    offset = index + placeholder.length;
+  }
+  pattern += escape(template.slice(offset));
   const result = new RegExp(`^${pattern}$`, 'u').exec(message);
   return result ? {names, values: result.slice(1)} : null;
 }
@@ -52,7 +58,7 @@ function safeParameter(name, value, context, depth) {
   if (['message', 'error', 'detail'].includes(name)) return localizedMessage(value, context, depth + 1);
   if (localizedValue(value, context.language)) return value;
   if (name === 'labels' && value.split(/[,，、/]+/u).every(label => localizedValue(label.trim(), context.language))) return value;
-  if (['n', 'count', 'size', 'status', 'limit', 'length', 'index', 'percent', 'min', 'max', 'step'].includes(name)
+  if (['n', 'count', 'prompts', 'images', 'size', 'status', 'limit', 'length', 'index', 'percent', 'min', 'max', 'step'].includes(name)
       && numberLike(value)) return value;
   if (name === 'seed' && /^[\da-z]{1,128}$/iu.test(value)) return value;
   return null;

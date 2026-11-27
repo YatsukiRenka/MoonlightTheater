@@ -1,7 +1,9 @@
 import {withFeedbackForTarget} from './prompt-history.mjs';
+import {materialChoices} from './engine.mjs';
+import {archivedManualMaterialKey} from './manual-materials.mjs';
 
 const lockPreferences = ['branch', 'style', 'styleAuto'];
-const castChanges = new Set(['roll', 'reroll', 'edit', 'unlock-all']);
+const castChanges = new Set(['roll', 'reroll', 'edit', 'unlock-all', 'history-restore']);
 export const castUndoLimit = 32;
 
 export function undoShortcut(platform) {
@@ -35,6 +37,70 @@ export function setCastLock(state, key, locked) {
   }
 }
 
+export function archivedMaterialKey(key, id) {
+  return archivedManualMaterialKey(key, id);
+}
+
+export function findArchivedMaterial(archive, key, id) {
+  if (!archive) return undefined;
+  const scopedKey = archivedMaterialKey(key, id);
+  const scoped = Object.hasOwn(archive, scopedKey) ? archive[scopedKey] : undefined;
+  if (scoped) return scoped;
+  const legacy = Object.hasOwn(archive, id) ? archive[id] : undefined;
+  return legacy && (!legacy.category || legacy.category === key) ? legacy : undefined;
+}
+
+export function withArchivedManualMaterials(manual, archive, selection, keys) {
+  if (!archive) return manual;
+  const selected = {...manual};
+  for (const key of keys) {
+    const id = selection[key];
+    if (id == null) continue;
+    const entry = findArchivedMaterial(archive, key, id);
+    if (entry && !manual[key]?.some(item => item.id === entry.id)) {
+      selected[key] = [...(manual[key] ?? []), entry];
+    }
+  }
+  return selected;
+}
+
+export function archiveLockedLibraryValues(state, nextProfile, sourceProfiles, keys) {
+  const selection = state.current?.selection;
+  if (!selection || !nextProfile) return;
+
+  const manual = state.manualMaterials ?? {};
+  const archived = state.archivedManualMaterials ??= Object.create(null);
+  for (const key of keys) {
+    if (!isCastSlotLocked(state, key)) continue;
+    const id = selection[key];
+    if (id == null) continue;
+    const archiveKey = archivedMaterialKey(key, id);
+    if (materialChoices(nextProfile, key, selection, manual).some(entry => entry.id === id)) {
+      delete archived[archiveKey];
+      continue;
+    }
+
+    for (const profile of sourceProfiles) {
+      const entry = profile && materialChoices(profile, key, selection, manual).find(item => item.id === id);
+      if (!entry) continue;
+      if (!Object.hasOwn(archived, archiveKey)) {
+        archived[archiveKey] = {...structuredClone(entry), archivedFromLibrary: true};
+      }
+      break;
+    }
+  }
+}
+
+export function isArchivedLockedValue(state, key) {
+  const id = state.current?.selection?.[key];
+  return id != null && isCastSlotLocked(state, key)
+    && Boolean(findArchivedMaterial(state.archivedManualMaterials, key, id));
+}
+
+export function missingLockedValues(state, selected, available) {
+  return Object.keys(selected ?? {}).filter(key => isCastSlotLocked(state, key) && !Object.hasOwn(available ?? {}, key));
+}
+
 export function captureCast(state) {
   const record = structuredClone(state.current);
   const records = [record, record.parentCast].filter(Boolean);
@@ -45,7 +111,7 @@ export function captureCast(state) {
     if (Object.hasOwn(state.profiles, profileId)) profiles[profileId] = state.profiles[profileId];
     for (const [key, id] of Object.entries(selection)) {
       const entry = state.manualMaterials[key]?.find(item => item.id === id)
-        ?? (Object.hasOwn(state.archivedManualMaterials ?? {}, id) ? state.archivedManualMaterials[id] : undefined);
+        ?? findArchivedMaterial(state.archivedManualMaterials, key, id);
       if (entry) (materials[key] ??= new Map()).set(id, {...entry});
     }
   }
@@ -83,7 +149,9 @@ export function restoreCapturedCast(state, snapshot) {
     const library = state.manualMaterials[key] ?? [];
     for (const [id, entry] of entries) {
       if (!library.some(item => item.id === id)) {
-        (state.archivedManualMaterials ??= Object.create(null))[id] = entry;
+        const archived = state.archivedManualMaterials ??= Object.create(null);
+        const archiveKey = entry.archivedFromLibrary ? archivedMaterialKey(key, id) : id;
+        archived[archiveKey] ??= entry;
       }
     }
   }

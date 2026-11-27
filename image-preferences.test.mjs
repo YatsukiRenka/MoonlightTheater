@@ -45,6 +45,36 @@ test('stale tabs apply option and preset mutations to current storage under the 
   assert.equal(acquisitions, 6);
 });
 
+test('storage failures keep unacknowledged edits in memory and merge later edits onto them', async () => {
+  const initial = createImagePreferences({base: {n: '3', aspectRatio: '1:1'}});
+  const data = new Map([[IMAGE_PREFERENCES_KEY, JSON.stringify(initial)]]);
+  let failWrites = true;
+  const storage = {
+    getItem: key => data.get(key) ?? null,
+    setItem(key, value) {
+      if (failWrites) throw new Error('quota exceeded');
+      data.set(key, value);
+    },
+  };
+  const legacy = {settings: {}};
+  const model = 'openai:openai:gpt-image-2.6-sunburst';
+
+  const failed = await mutateImagePreferences(state => updateImagePreference(state, model, 'n', '1', openAI()), legacy, storage);
+  assert.equal(failed.saved, false);
+  assert.equal(failed.preferences.base.n, '1');
+  assert.equal(readImagePreferences(legacy, storage).base.n, '1');
+
+  data.set(IMAGE_PREFERENCES_KEY, JSON.stringify(createImagePreferences({base: {n: '3', aspectRatio: '2:3'}})));
+  failWrites = false;
+  const saved = await mutateImagePreferences(state => updateImagePreference(state, model, 'quality', 'low', openAI()), legacy, storage);
+
+  assert.equal(saved.saved, true);
+  assert.equal(saved.preferences.base.n, '1');
+  assert.equal(saved.preferences.base.quality, 'low');
+  assert.equal(saved.preferences.base.aspectRatio, '2:3');
+  assert.deepEqual(readImagePreferences(legacy, storage), saved.preferences);
+});
+
 test('studio reload restores the chosen resource and model, with safe fallbacks after removal', () => {
   const storage = memoryStorage([['moonlight-image-preferences', JSON.stringify({provider: 'openai',
     settings: {legacy: {n: 2}}, aspect: 'portrait'})]]);

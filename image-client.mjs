@@ -580,7 +580,7 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
   let warningStatus;
   function recordImage(image, imageIndex) {
     const index = Number.isInteger(imageIndex) ? imageIndex : nextImageIndex;
-    images.push(image);
+    images.push({...image, index});
     onImage(image, index);
     nextImageIndex = Math.max(nextImageIndex, index + 1);
   }

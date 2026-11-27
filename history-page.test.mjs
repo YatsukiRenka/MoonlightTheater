@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistorySearchText, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
+import {formatSeed} from './ephemeris.mjs';
+import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistoryDesignation, imageHistorySearchText, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {trimPromptHistory, withFeedbackForImageResult} from './prompt-history.mjs';
 
 function promptRecord(id, seed, metadata = {}) {
@@ -143,6 +144,16 @@ test('image history search matches seed and generated prompt', () => {
   assert.deepEqual(filterImageHistory(images, {query: 'A42'}).map(record => record.id), ['image-a']);
   assert.deepEqual(filterImageHistory(images, {query: 'MOONLIT CAPE'}).map(record => record.id), ['image-b']);
   assert.match(imageHistorySearchText(images[0]), /image-model/);
+});
+
+test('image history keeps catalogue variants searchable and falls back to seed for older records', () => {
+  const variant = {id: 'image-variant', seed: 'A42', castNo: formatSeed('A42', 2), prompt: 'Draw a silver braid'};
+  const legacy = {id: 'image-legacy', seed: 'B14', prompt: 'Draw a moonlit cape'};
+
+  assert.deepEqual(filterImageHistory([variant, legacy], {query: 'A42·2'}), [variant]);
+  assert.equal(imageHistoryDesignation(variant), 'Nº A42·2');
+  assert.equal(imageHistoryDesignation({...variant, castNo: 'Nº A42·2'}), 'Nº A42·2');
+  assert.equal(imageHistoryDesignation(legacy), 'Nº B14');
 });
 
 test('image rating filter uses feedback supplied for each image batch', () => {

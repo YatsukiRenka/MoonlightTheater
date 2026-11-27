@@ -223,9 +223,9 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       displayedCapacity = limits;
     }
     updateCapacityMinimum();
-    byId('promptHistoryLimit').textContent = limits.promptCount ? t(t('本地最多保留最近 {n} 条提示词'), {n: limits.promptCount}) : t('已暂停保存提示词历史');
+    byId('promptHistoryLimit').textContent = limits.promptCount ? t('本地最多保留最近 {n} 条提示词', {n: limits.promptCount}) : t('已暂停保存提示词历史');
     byId('imageHistoryLimit').textContent = limits.imageCount
-      ? t(capacity.approximate ? t('本地最多保留最近 {n} 批图片，总计约 {size}') : t('本地最多保留最近 {n} 批图片，总计 {size}'), {n: limits.imageCount, size: capacity.imageCapacity + ' ' + capacity.imageUnit})
+      ? t(capacity.approximate ? '本地最多保留最近 {n} 批图片，总计约 {size}' : '本地最多保留最近 {n} 批图片，总计 {size}', {n: limits.imageCount, size: capacity.imageCapacity + ' ' + capacity.imageUnit})
       : t('已暂停保存生图历史');
   }
 
@@ -270,9 +270,9 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       const promptResult = await mergePrompts(validPrompts, await readImageHistory());
       const skipped = imageResult.skipped + imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
       const removed = imageResult.removed + promptResult.removed;
-      return () => t(t('已新增 {prompts} 条提示词、{images} 批生图。'), {prompts: promptResult.added, images: imageResult.added})
-        + (skipped ? t(t('已略过 {n} 项重复或超限记录。'), {n: skipped}) : '')
-        + (removed ? t(t('已依照本地上限清理 {n} 项较旧记录。'), {n: removed}) : '');
+      return () => t('已新增 {prompts} 条提示词、{images} 批生图。', {prompts: promptResult.added, images: imageResult.added})
+        + (skipped ? t('已略过 {n} 项重复或超限记录。', {n: skipped}) : '')
+        + (removed ? t('已依照本地上限清理 {n} 项较旧记录。', {n: removed}) : '');
     } catch (error) {
       if (imageResult.added || imageResult.removed) throw new Error(t('生图已处理，提示词导入失败。'), {cause: error});
       throw error;
@@ -545,7 +545,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
         status(driveStatus, () => t(t('正在验证云端原图 · {done} / {total}'), {done: completed, total}));
       });
       refreshHistory();
-      return () => t(t('已将 {n} 批本地原图替换为缩略图。'), {n: result.replaced});
+      return () => t('已将 {n} 批本地原图替换为缩略图。', {n: result.replaced});
     });
   };
 

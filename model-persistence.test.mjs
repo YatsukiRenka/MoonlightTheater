@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
+import {archivedManualMaterialKey} from './manual-materials.mjs';
 
 const cast = (id, time = 1, extra = {}) => ({id, time, seed: id, prompt: {zh: id, en: id}, selection: {hair: id}, ...extra});
 const model = (history = [], extra = {}) => ({schemaVersion: 1, history, current: history.at(-1) ?? null,
@@ -86,6 +87,70 @@ test('same cast edits merge with later feedback on design and individual image r
   assert.equal(merged.history[0].imageFeedbackByResult.new['1'].note, 'latest image');
 });
 
+test('prompt edit text and timestamp merge together when newer same-cast save already exists', () => {
+  const base = model([cast('same', 1, {edits: {en: 'base edit'}, editTimes: {en: 100}})]);
+  const queued = structuredClone(base);
+  queued.current.edits.en = 'queued edit';
+  queued.current.editTimes.en = 150;
+  queued.history[0].edits.en = 'queued edit';
+  queued.history[0].editTimes.en = 150;
+  const latest = structuredClone(base);
+  latest.current.edits.en = 'newer edit';
+  latest.current.editTimes.en = 200;
+  latest.history[0].edits.en = 'newer edit';
+  latest.history[0].editTimes.en = 200;
+
+  const merged = mergeModelChanges(base, queued, latest);
+  assert.equal(merged.current.edits.en, 'newer edit');
+  assert.equal(merged.current.editTimes.en, 200);
+  assert.equal(merged.history[0].edits.en, 'newer edit');
+  assert.equal(merged.history[0].editTimes.en, 200);
+
+  const newerQueued = structuredClone(queued);
+  newerQueued.current.edits.en = 'latest local edit';
+  newerQueued.current.editTimes.en = 250;
+  newerQueued.history[0].edits.en = 'latest local edit';
+  newerQueued.history[0].editTimes.en = 250;
+  const localWins = mergeModelChanges(base, newerQueued, latest);
+  assert.equal(localWins.current.edits.en, 'latest local edit');
+  assert.equal(localWins.current.editTimes.en, 250);
+
+  const hostile = structuredClone(queued);
+  hostile.current.edits.en = 'invalid future edit';
+  hostile.current.editTimes.en = 1e300;
+  hostile.history[0].edits.en = 'invalid future edit';
+  hostile.history[0].editTimes.en = 1e300;
+  const ignoresInvalidTime = mergeModelChanges(base, hostile, latest);
+  assert.equal(ignoresInvalidTime.history[0].edits.en, 'newer edit');
+  assert.equal(ignoresInvalidTime.history[0].editTimes.en, 200);
+});
+
+test('same-revision fallback collision keeps newer prompt edit text with its timestamp', () => {
+  const older = model([cast('same', 1, {edits: {en: 'older'}, editTimes: {en: 150}})],
+    {storageRevision: 5, storageWriter: 'tab-a'});
+  const newer = model([cast('same', 1, {edits: {en: 'newer'}, editTimes: {en: 200}})],
+    {storageRevision: 5, storageWriter: 'tab-b'});
+
+  const merged = mergeCommittedModels(older, newer, {combineConcurrent: true});
+  assert.equal(merged.history[0].edits.en, 'newer');
+  assert.equal(merged.history[0].editTimes.en, 200);
+  assert.equal(merged.current.edits.en, 'newer');
+  assert.equal(merged.current.editTimes.en, 200);
+});
+
+test('untimed legacy prompt edits keep existing three-way deletion behavior', () => {
+  const base = model([cast('same', 1, {edits: {en: 'base edit'}})]);
+  const local = structuredClone(base);
+  delete local.current.edits.en;
+  delete local.history[0].edits.en;
+  const latest = structuredClone(base);
+  latest.current.edits.en = 'other tab edit';
+  latest.history[0].edits.en = 'other tab edit';
+
+  const merged = mergeModelChanges(base, local, latest);
+  assert.equal(Object.hasOwn(merged.history[0].edits, 'en'), false);
+});
+
 test('backup replacement deletes baseline history while retaining a concurrent tab addition', () => {
   const base = model([cast('old-a'), cast('old-b', 2)]);
   const imported = model([cast('replacement')]);
@@ -146,6 +211,26 @@ test('surviving records retain their referenced pruned profile and manual materi
   const merged = mergeModelChanges(base, local, latest);
   assert.deepEqual(merged.profiles['profile-old'], {version: 'old'});
   assert.deepEqual(merged.archivedManualMaterials['manual-old'], {id: 'manual-old', zh: '短发'});
+});
+
+test('concurrent model merges retain scoped archived materials for each selected slot', () => {
+  const hairKey = archivedManualMaterialKey('hair', 'shared-value');
+  const expressionKey = archivedManualMaterialKey('expression', 'shared-value');
+  const record = cast('scoped-archive', 2, {selection: {hair: 'shared-value', expression: 'shared-value'}});
+  const archive = {
+    [hairKey]: {id: 'shared-value', zh: '旧发型', en: 'Old hair', archivedFromLibrary: true},
+    [expressionKey]: {id: 'shared-value', zh: '明亮', en: 'Bright', archivedFromLibrary: true},
+  };
+  const base = model([record], {archivedManualMaterials: archive});
+  const local = structuredClone(base);
+  delete local.archivedManualMaterials[hairKey];
+  delete local.archivedManualMaterials[expressionKey];
+  const latest = model([record]);
+
+  const merged = mergeModelChanges(base, local, latest);
+
+  assert.equal(merged.archivedManualMaterials[hairKey].en, 'Old hair');
+  assert.equal(merged.archivedManualMaterials[expressionKey].en, 'Bright');
 });
 
 test('unrelated edits do not restore feedback removed in the latest revision', () => {

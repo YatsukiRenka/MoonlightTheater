@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {historyRecord, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, releaseStagedCloudImageHistory,
-  retainImageHistory, saveImageHistory, stageCloudImageHistory} from './image-history.mjs';
+import {historyRecord, imageHistoryContainsOriginals, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory,
+  releaseStagedCloudImageHistory, retainImageHistory, saveImageHistory, stageCloudImageHistory} from './image-history.mjs';
 
 const cloud = {version: 1, manifestId: 'manifest', renditions: [{}]};
 const limits = {imageCount: 2, imageBytes: 10};
@@ -11,18 +11,32 @@ function record(id, size, time, metadata = {}) {
 }
 
 test('image history keeps cast owner and sparse original image indices', () => {
-  const owner = historyRecord({id: 'image-job', castId: 'cast-snapshot', castSnapshot: {
+  const owner = historyRecord({id: 'image-job', castNo: 'A42·2', castId: 'cast-snapshot', castSnapshot: {
     id: 'cast-snapshot', seed: 'A42', time: 5, selection: {hair: 'braid'},
   }, imageIndices: [0, 2],
     images: [new Blob(['first']), new Blob(['third'])]});
+  assert.equal(owner.castNo, 'A42·2');
   assert.equal(owner.castId, 'cast-snapshot');
   assert.equal(owner.castSnapshot.seed, 'A42');
   assert.deepEqual(owner.castSnapshot.selection, {hair: 'braid'});
   assert.deepEqual(owner.imageIndices, [0, 2]);
 
   const old = historyRecord({id: 'old-image-job', images: [new Blob(['legacy'])]});
+  assert.equal(Object.hasOwn(old, 'castNo'), false);
   assert.equal(Object.hasOwn(old, 'castId'), false);
   assert.equal(Object.hasOwn(old, 'imageIndices'), false);
+});
+
+test('counts stable history ID as durable only when original bytes and frame indices match', async () => {
+  const original = {id: 'image-job:job-1:2', images: [new Blob(['complete original'])], imageIndices: [1]};
+  const fullCopy = {id: original.id, images: [new Blob(['complete original'])], imageIndices: [1]};
+  const thumbnailOnly = {id: original.id, images: [new Blob(['thumb'])], imageIndices: [1]};
+  const wrongFrame = {id: original.id, images: [new Blob(['complete original'])], imageIndices: [0]};
+
+  assert.equal(await imageHistoryContainsOriginals(original, fullCopy), true);
+  assert.equal(await imageHistoryContainsOriginals(original, thumbnailOnly), false);
+  assert.equal(await imageHistoryContainsOriginals(original, wrongFrame), false);
+  assert.equal(await imageHistoryContainsOriginals(original, {...fullCopy, id: 'other-record'}), false);
 });
 
 function keptIds(existing, result) {

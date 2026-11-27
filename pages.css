@@ -7,8 +7,8 @@
 
   main:focus { outline: none; }
 
-  /* The fixed dock is outside the flow; leave its measured space below the footer. */
-  #main { padding-block-end: var(--dock-reserve, 0px); }
+  /* The fixed Studio dock needs clearance after the page content, including its footer. */
+  body { padding-block-end: var(--dock-reserve, 0px); }
 
   :where(#main, #studio, #imageStudio, #toggleImageStudio, #library, #libraryMaterials,
     .library-material-section, .library-material-section > h2, #libraryRules, .library-rule-section, #libraryRulesHeading,
@@ -89,18 +89,14 @@
 
   dialog.drawer [data-provider-fields] {
     padding-block-start: .75rem;
-    border-block-start: 1px solid var(--line);
   }
 
-  dialog.drawer [data-provider-fields] > legend {
+  dialog.drawer [data-provider-fields] > legend.field-label {
     display: block;
     width: 100%;
     margin: 0 0 .25rem;
-    padding: 0;
-    color: var(--ink-3);
-    font-size: var(--fs-1);
-    font-weight: 600;
-    line-height: var(--lh-label);
+    padding: .625rem 0 0;
+    border-block-start: 1px solid var(--line);
   }
 
   @starting-style {

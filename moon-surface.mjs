@@ -173,9 +173,15 @@ const violetInk = toOklab(VIOLET_INK);
 export function moonInks(tones, night, paperNight, diameter) {
   const palette = toOklab(tones.light);
   const field = toOklab(night);
-  const highland = paperNight
-    ? gamutInk(.962, .35 * palette[1], .35 * palette[2])
-    : gamutInk(Math.max(.32, palette[0]), palette[1], palette[2]);
+  let highland;
+  if (paperNight) {
+    const [midLightness, midA, midB] = toOklab(tones.mid);
+    // The mid-tone varies paper brightness. The light swatch supplies highland chroma.
+    const paperLightness = clamp(.945 + .08 * (midLightness - .7) + .10 * (midA + midB), .945, .962);
+    highland = gamutInk(paperLightness, .35 * palette[1], .35 * palette[2]);
+  } else {
+    highland = gamutInk(Math.max(.32, palette[0]), palette[1], palette[2]);
+  }
   const highlandShade = lowerInk(highland, paperNight ? .056 : .185);
   const mareDrop = diameter < HALFTONE_MIN ? .13 : .105;
   const mare = lowerInk(highland, mareDrop);

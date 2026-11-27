@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {addModulePreloads, assets} from './site-assets.mjs';
+import {t} from './i18n.mjs';
+import {libraryCategories} from './library-page.mjs';
 
 const root = new URL('./', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
@@ -114,6 +116,65 @@ test('every page uses the base hidden rule to override component display', () =>
   for (const page of pages) {
     assert.ok(stylesheetTags(read(page)).some(tag => /\bhref="base\.css"/.test(tag)), page);
   }
+});
+
+test('the Studio dock reserves measured height after the footer, including the safe area', () => {
+  const pagesCss = stylesheetText('pages.css');
+  const studioCss = stylesheetText('studio.css');
+  assert.match(pagesCss, /body\s*\{[^}]*padding-block-end:\s*var\(--dock-reserve,\s*0px\)/);
+  assert.doesNotMatch(pagesCss, /#main\s*\{[^}]*padding-block-end:\s*var\(--dock-reserve/);
+  assert.match(studioCss, /padding-block:\s*\.375rem\s+calc\(\.375rem\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/);
+  assert.match(read('app.mjs'), /rootStyles\.setProperty\('--dock-reserve',\s*dock\.offsetHeight\s*\+\s*'px'\)/);
+});
+
+test('the mobile library add form spans the stacked table and aligns actions to the end', () => {
+  const css = stylesheetText('library.css');
+  assert.match(css, /\.library-table\s+tfoot\s+tr,\s*\.library-table\s+tfoot\s+td\s*\{\s*display:\s*block;\s*width:\s*100%;/);
+  assert.match(css, /\.library-material-form\s*\{[^}]*width:\s*100%;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.match(css, /\.library-material-form\s+\.library-row-actions\s*\{\s*justify-content:\s*flex-end;\s*\}/);
+});
+
+test('the desktop library index fits beside the introduction on the first 1366 by 768 screen', () => {
+  const css = stylesheetText('library.css');
+  const tokens = stylesheetText('tokens.css');
+  const rem = value => Number.parseFloat(value) * 16;
+  const head = rem(tokens.match(/--head:\s*([\d.]+)rem/)?.[1]);
+  const itemHeight = rem(tokens.match(/--h-s:\s*([\d.]+)rem/)?.[1]);
+  const indexGap = rem(css.match(/--library-index-gap:\s*([\d.]+)rem/)?.[1]);
+  const introPadding = rem(css.match(/\.library-index\s*\{[^}]*margin-block-start:\s*([\d.]+)rem/)?.[1]);
+  const [, topPadding, bottomPadding] = css.match(/\.library-index\s*\{[^}]*padding:\s*([\d.]+)rem\s+[\d.]+rem\s+([\d.]+)rem/);
+  const rule = css.match(/\.library-index\s*>\s*\[data-library-category="rules"\]\s*\{[^}]*margin-block-start:\s*([\d.]+)rem;[^}]*border-block-start:\s*([\d.]+)px/);
+  const indexHeight = libraryCategories.length * itemHeight + rem(topPadding) + rem(bottomPadding) + rem(rule[1]) + Number(rule[2]);
+  const viewportHeight = 768;
+  const stickyTop = head + indexGap;
+  const firstScreenTop = head + introPadding;
+
+  assert.equal(libraryCategories.length, 18);
+  assert.match(css, /#library\s+\.library-heading\s*\{\s*grid-column:\s*2;\s*grid-row:\s*1;/);
+  assert.match(css, /\.library-index\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*1\s*\/\s*span\s*2;/);
+  assert.match(css, /\.library-view\s*\{\s*grid-column:\s*2;\s*grid-row:\s*2;/);
+  assert.match(css, /max-block-size:\s*calc\(100dvb\s*-\s*var\(--masthead-height,\s*var\(--head\)\)\s*-\s*var\(--library-index-gap\)\)/);
+  assert.doesNotMatch(css, /max-block-size:[^;]*--site-footer-space/);
+  assert.ok(indexHeight <= viewportHeight - stickyTop, 'all links fit below the sticky top');
+  assert.ok(indexHeight <= viewportHeight - firstScreenTop, 'all links fit below the introduction-aligned start');
+});
+
+test('API drawer uses shared group labels and short optional placeholders with help lines', () => {
+  const html = read('index.html');
+  const pagesCss = stylesheetText('pages.css');
+  assert.match(html, /<legend class="field-label">自定义接口<\/legend>/);
+  assert.match(html, /<legend class="field-label"><span id="apiResourceKeyLabel">API 密钥<\/span><\/legend>/);
+  assert.match(html, /name="name"[^>]*placeholder="选填"[^>]*aria-describedby="apiResourceNameHelp"/);
+  assert.match(html, /id="apiResourceNameHelp"[^>]*data-i18n="留空自动命名"/);
+  assert.match(html, /<label class="settinglabel" for="modelsURL" data-i18n="模型列表地址（选填）">/);
+  assert.match(html, /name="modelsURL"[^>]*placeholder="选填"[^>]*aria-describedby="modelsURLHelp"/);
+  assert.match(html, /id="modelsURLHelp"[^>]*data-i18n="留空则从生图接口推导"/);
+  assert.match(html, /<label class="settinglabel" for="editsURL" data-i18n="参考图编辑地址（选填）">/);
+  assert.match(html, /name="editsURL"[^>]*placeholder="选填"[^>]*aria-describedby="editsURLHelp"/);
+  assert.match(html, /id="editsURLHelp"[^>]*data-i18n="默认从 \/images\/generations 推导"/);
+  assert.match(pagesCss, /dialog\.drawer\s+\[data-provider-fields\]\s*>\s*legend\.field-label\s*\{[^}]*border-block-start:\s*1px solid var\(--line\)/);
+  assert.equal(t('选填', undefined, 'en'), 'Optional');
+  assert.equal(t('选填', undefined, 'ja'), '任意');
 });
 
 test('the roll pin, recent casts, and legend stay outside the cropped artwork', () => {

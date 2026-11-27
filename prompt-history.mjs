@@ -1,5 +1,6 @@
 import {availableSelection, compatible, labels, optional, validate} from './engine.mjs';
 import {validateLibraryWeights} from './design-library.mjs';
+import {archivedManualMaterialKey} from './manual-materials.mjs';
 import {t} from './i18n.mjs';
 
 const slots = Object.keys(labels);
@@ -62,6 +63,11 @@ function copyPrompt(value) {
 
 function copyPromptEdits(value) {
   return Object.fromEntries(promptLanguages.filter(key => typeof value?.[key] === 'string')
+    .map(key => [key, value[key]]));
+}
+
+function copyPromptEditTimes(value) {
+  return Object.fromEntries(promptLanguages.filter(key => Number.isSafeInteger(value?.[key]) && value[key] > 0)
     .map(key => [key, value[key]]));
 }
 
@@ -163,6 +169,8 @@ function copyRecord(value) {
     algorithmVersion: 1, selection: copySelection(value.selection), prompt: copyPrompt(value.prompt),
     edits: copyPromptEdits(value.edits),
   };
+  const editTimes = copyPromptEditTimes(value.editTimes);
+  if (Object.keys(editTimes).length) entry.editTimes = editTimes;
   if (value.language !== undefined) entry.language = copyLanguage(value.language);
   if (value.feedbackByTarget !== undefined && !plainRecord(value.feedbackByTarget)) fail();
   if (value.feedback !== undefined && !plainRecord(value.feedback)) fail();
@@ -329,19 +337,82 @@ export function ratingOwnerRecord(current, history, target, imageResultCastId) {
   return history.find(record => record.id === imageResultCastId) ?? null;
 }
 
+export function imageRatingOwner(state, image) {
+  const owners = state.imageRatingOwners ?? {};
+  let id = image.castId;
+  if (!id) {
+    const exact = new Set(), matchingPrompts = new Set();
+    const canMatchPrompt = image.seed && image.prompt && promptLanguages.includes(image.language) && Number.isFinite(image.time);
+    for (const record of [state.current, ...state.history, ...Object.values(owners)]) {
+      if (!record) continue;
+      if (image.id && feedbackForTarget(record, 'image', image.id)?.imageResultId === image.id) exact.add(record.id);
+      if (canMatchPrompt && matchesLegacyImagePrompt(record, image)) matchingPrompts.add(record.id);
+    }
+    const candidates = exact.size ? exact : matchingPrompts;
+    if (candidates.size !== 1) return null;
+    [id] = candidates;
+  }
+
+  const cast = ratingOwnerRecord(state.current, state.history, 'image', id);
+  const archived = Object.hasOwn(owners, id) ? owners[id] : null;
+  if (cast && archived) {
+    const imageFeedbackByResult = {...archived.imageFeedbackByResult};
+    for (const [resultId, ratings] of Object.entries(cast.imageFeedbackByResult ?? {})) {
+      imageFeedbackByResult[resultId] = {...imageFeedbackByResult[resultId], ...ratings};
+    }
+    return {...archived, ...cast, imageFeedbackByResult};
+  }
+  if (cast || archived) return cast ?? archived;
+
+  const snapshot = image.castSnapshot;
+  if (snapshot?.id !== id || typeof snapshot.seed !== 'string' || !plainRecord(snapshot.selection)) return null;
+  const time = Number.isFinite(snapshot.time) ? snapshot.time : Number.isFinite(image.time) ? image.time : Date.now();
+  return {id, seed: snapshot.seed, time, selection: {...snapshot.selection}};
+}
+
+function archiveImageRatingOwner(record) {
+  const legacy = storedImageFeedback(record) ?? copyFeedback(record.legacyImageFeedback, record, 'image');
+  return {id: record.id, seed: record.seed, time: record.time, selection: record.selection,
+    ...(record.language !== undefined && {language: record.language}),
+    ...(record.imageFeedbackByResult && {imageFeedbackByResult: record.imageFeedbackByResult}),
+    ...(legacy && {legacyImageFeedback: legacy}),
+    ...(legacy && !legacy.imageResultId && {prompt: record.prompt, edits: record.edits})};
+}
+
+export function saveImageResultFeedback(state, owner, imageRecord, imageIndex, feedback) {
+  if (!validRatingId(owner?.id)) return false;
+  const saved = feedback && {...feedback, time: feedback.time ?? Date.now(), selection: {...owner.selection}};
+  const options = {allowUnboundLegacy: !imageRecord.castId};
+  const updated = withFeedbackForImageResult(owner, imageRecord.id, imageIndex, saved, options);
+  if (updated === owner) return false;
+
+  const index = state.history.findIndex(record => record.id === owner.id);
+  const owners = state.imageRatingOwners ??= {};
+  if (index < 0) {
+    const archived = archiveImageRatingOwner(updated);
+    if (!imageRecord.castId && owner.prompt) {
+      archived.prompt = owner.prompt;
+      archived.edits = owner.edits;
+    }
+    owners[owner.id] = archived;
+  } else {
+    state.history[index] = updated;
+    if (Object.hasOwn(owners, owner.id)) {
+      owners[owner.id] = withFeedbackForImageResult(owners[owner.id], imageRecord.id, imageIndex, null, options);
+    }
+  }
+  if (state.current?.id === owner.id) state.current = updated;
+  return true;
+}
+
 export function trimPromptHistory(state, limit) {
   const history = state.history.slice(Math.max(0, state.history.length - limit));
   const retainedIds = new Set(history.map(record => record.id));
   const imageRatingOwners = {...state.imageRatingOwners};
   for (const record of state.history) {
     if (retainedIds.has(record.id) || !validRatingId(record.id)) continue;
-    const legacyImageFeedback = storedImageFeedback(record);
-    if (!record.imageFeedbackByResult && !legacyImageFeedback) continue;
-    const owner = {id: record.id, seed: record.seed, time: record.time, selection: record.selection,
-      ...(record.language !== undefined && {language: record.language}),
-      ...(record.imageFeedbackByResult && {imageFeedbackByResult: record.imageFeedbackByResult}),
-      ...(legacyImageFeedback && {legacyImageFeedback}),
-      ...(legacyImageFeedback && !legacyImageFeedback.imageResultId && {prompt: record.prompt, edits: record.edits})};
+    const owner = archiveImageRatingOwner(record);
+    if (!owner.imageFeedbackByResult && !owner.legacyImageFeedback) continue;
     const existing = imageRatingOwners[record.id];
     if (!existing) imageRatingOwners[record.id] = owner;
     else {
@@ -358,8 +429,13 @@ export function trimPromptHistory(state, limit) {
   const usedManual = new Set(records.flatMap(record => [
     ...Object.values(record.selection), ...Object.values(record.parentCast?.selection ?? {}),
   ]));
+  const usedScopedManual = new Set(records.flatMap(record => [record, record.parentCast].filter(Boolean)
+    .flatMap(cast => Object.entries(cast.selection ?? {})
+      .filter(([, id]) => typeof id === 'string')
+      .map(([key, id]) => archivedManualMaterialKey(key, id)))));
   const profiles = Object.fromEntries(Object.entries(state.profiles).filter(([id]) => usedProfiles.has(id)));
-  const archivedManualMaterials = Object.fromEntries(Object.entries(state.archivedManualMaterials ?? {}).filter(([id]) => usedManual.has(id)));
+  const archivedManualMaterials = Object.fromEntries(Object.entries(state.archivedManualMaterials ?? {}).filter(([id, entry]) =>
+    entry?.archivedFromLibrary ? usedScopedManual.has(id) : usedManual.has(id)));
   return {history, profiles, archivedManualMaterials, imageRatingOwners};
 }
 
@@ -414,6 +490,7 @@ export function makePromptBackup(state, images) {
   const profiles = Object.fromEntries([...new Set(records.flatMap(record => [record.profileId, record.parentCast?.profileId]).filter(Boolean))]
     .map(id => [id, copyProfile(state.profiles[id])]));
   const manualMaterials = {};
+  const archivedMaterials = {};
   for (const key of slots) {
     const ids = new Set(records.flatMap(record => [record.selection[key], record.parentCast?.selection[key]]));
     const saved = new Map((state.manualMaterials[key] ?? []).map(entry => [entry.id, entry]));
@@ -421,15 +498,24 @@ export function makePromptBackup(state, images) {
       saved.get(id) ?? (Object.hasOwn(state.archivedManualMaterials ?? {}, id) ? state.archivedManualMaterials[id] : undefined));
     const used = entries.filter(Boolean).map(entry => ({...pick(entry, ['id', ...promptLanguages]), manual: true}));
     if (used.length) manualMaterials[key] = used;
+
+    const archived = [...ids].filter(id => typeof id === 'string').map(id => {
+      const archiveKey = archivedManualMaterialKey(key, id);
+      const entry = Object.hasOwn(state.archivedManualMaterials ?? {}, archiveKey)
+        ? state.archivedManualMaterials[archiveKey] : undefined;
+      return entry?.archivedFromLibrary ? pick(entry, ['id', ...promptLanguages]) : undefined;
+    }).filter(Boolean);
+    if (archived.length) archivedMaterials[key] = archived;
   }
   const owners = images ? retainImageRatingOwners(state, images) : state.imageRatingOwners;
   const imageRatingOwners = Object.fromEntries(Object.entries(owners ?? {})
     .map(([id, owner]) => [id, copyImageRatingOwner(owner)]));
-  return {records, profiles, manualMaterials, imageRatingOwners};
+  return {records, profiles, manualMaterials, archivedMaterials, imageRatingOwners};
 }
 
 export function validatePromptBackup(backup) {
   if (!Array.isArray(backup?.records) || !plainRecord(backup.profiles) || !plainRecord(backup.manualMaterials)
+    || (backup.archivedMaterials !== undefined && !plainRecord(backup.archivedMaterials))
     || (backup.imageRatingOwners !== undefined && !plainRecord(backup.imageRatingOwners))) fail();
   const records = backup.records.map(copyRecord);
   const profiles = new Map();
@@ -453,6 +539,28 @@ export function validatePromptBackup(backup) {
       (manualBySlot[slot] ??= []).push(material);
     }
   }
+  const archivedMaterials = new Map();
+  const archivedBySlot = {};
+  for (const [slot, entries] of Object.entries(backup.archivedMaterials ?? {})) {
+    if (!Object.hasOwn(labels, slot) || !Array.isArray(entries)) fail();
+    for (const entry of entries) {
+      const englishRequired = slot !== 'branch';
+      if (!validId(entry?.id) || typeof entry.zh !== 'string' || !entry.zh.trim()
+        || (englishRequired && (typeof entry.en !== 'string' || !entry.en.trim()))
+        || (!englishRequired && entry.en !== undefined && typeof entry.en !== 'string')
+        || entry.zh.length > 240 || (typeof entry.en === 'string' && entry.en.length > 240)
+        || (Object.hasOwn(entry, 'ja') && (typeof entry.ja !== 'string' || entry.ja.length > 240))) fail();
+      const key = archivedManualMaterialKey(slot, entry.id);
+      if (archivedMaterials.has(key)) fail();
+      const material = {...pick(entry, ['id', ...promptLanguages]), manual: true, archivedFromLibrary: true};
+      archivedMaterials.set(key, {slot, id: entry.id, material});
+      (archivedBySlot[slot] ??= []).push(material);
+    }
+  }
+  for (const [slot, entries] of Object.entries(archivedBySlot)) {
+    const materials = manualBySlot[slot] ??= [];
+    for (const entry of entries) if (!materials.some(material => material.id === entry.id)) materials.push(entry);
+  }
   for (const record of records) {
     for (const cast of [record, record.parentCast].filter(Boolean)) {
       const {selection} = cast;
@@ -469,7 +577,7 @@ export function validatePromptBackup(backup) {
       if (id !== copied.id) fail();
       return [id, copied];
     }));
-  return {records, profiles, manualMaterials, imageRatingOwners};
+  return {records, profiles, manualMaterials, archivedMaterials, imageRatingOwners};
 }
 
 export function mergePromptBackup(state, backup, limit) {
@@ -527,8 +635,26 @@ export function mergePromptBackup(state, backup, limit) {
     archive[destination] = {...entry, id: destination};
     if (local) remappedMaterials.set(id, destination);
   }
+  const retainedArchivedRefs = new Set(retainedIncoming.flatMap(record => [record, record.parentCast].filter(Boolean)
+    .flatMap(cast => Object.entries(cast.selection ?? {})
+      .filter(([, id]) => typeof id === 'string')
+      .map(([key, id]) => archivedManualMaterialKey(key, id)))));
+  const remappedArchivedMaterials = new Map();
+  for (const [sourceKey, archived] of backup.archivedMaterials ?? []) {
+    if (!retainedArchivedRefs.has(sourceKey)) continue;
+    const {slot, id, material} = archived;
+    const local = state.manualMaterials?.[slot]?.find(entry => entry.id === id)
+      ?? (Object.hasOwn(archive, sourceKey) ? archive[sourceKey] : undefined)
+      ?? (Object.hasOwn(archive, id) && (!archive[id].category || archive[id].category === slot) ? archive[id] : undefined);
+    if (local?.zh === material.zh && local.en === material.en && local.ja === material.ja) continue;
+    const destination = local ? 'manual-' + crypto.randomUUID() : id;
+    const destinationKey = archivedManualMaterialKey(slot, destination);
+    archive[destinationKey] = {...material, id: destination, manual: true, archivedFromLibrary: true};
+    if (local) remappedArchivedMaterials.set(sourceKey, destination);
+  }
   const remapSelection = selection => Object.fromEntries(Object.entries(selection)
-    .map(([key, id]) => [key, remappedMaterials.get(id) ?? id]));
+    .map(([key, id]) => [key, remappedMaterials.get(id)
+      ?? remappedArchivedMaterials.get(archivedManualMaterialKey(key, id)) ?? id]));
   const patchedHistory = history.map(record => {
     if (!incoming.has(record)) return record;
     const imported = {...record, selection: remapSelection(record.selection)};

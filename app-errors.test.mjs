@@ -1,13 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {dictionary} from './i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
+import {t} from './i18n.mjs';
 
-const translate = language => (source, params) => {
-  let text = language === 'zh' ? source : dictionary[source]?.[language === 'en' ? 0 : 1] ?? source;
-  for (const [key, value] of Object.entries(params ?? {})) text = text.replaceAll(`{${key}}`, String(value));
-  return text;
-};
+const translate = language => (source, params) => t(source, params, language);
 
 test('maps the engine single-candidate error and its attribute label in every language', () => {
   const expected = {
@@ -52,6 +48,12 @@ test('localizes nested error details before preserving their translated app wrap
   const providerError = en('导入失败：{message}', {message: 'Failed to fetch'});
   assert.equal(localizeAppError(new Error(providerError), {language: 'en', translate: en}),
     'Import failed: The operation failed. Try again.');
+});
+
+test('preserves the exact allowed reference count in localized validation errors', () => {
+  const localize = message => localizeAppError(new Error(message), {language: 'en', translate: translate('en')});
+  assert.equal(localize('This model accepts at most 1 reference image.'), 'This model accepts at most 1 reference image.');
+  assert.equal(localize('This model accepts at most 2 reference images.'), 'This model accepts at most 2 reference images.');
 });
 
 test('uses a localized generic message for unknown, browser and provider errors', () => {

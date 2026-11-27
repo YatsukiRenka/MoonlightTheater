@@ -7,7 +7,7 @@ import {mountLibraryPage} from './library-page.mjs';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {readHistoryLimits} from './history-limits.mjs';
-import {feedbackForImageResult, feedbackForTarget, makePromptBackup, matchesLegacyImagePrompt, mergePromptBackup, ratingOwnerRecord, retainImageRatingOwners, trimPromptHistory, withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
+import {feedbackForImageResult, feedbackForTarget, imageRatingOwner, makePromptBackup, mergePromptBackup, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, withFeedbackForTarget} from './prompt-history.mjs';
 import {filterPromptHistory, findImageRating, findImageRatings, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {watchIndicator} from './moving-indicator.mjs';
 import {setupDrawer} from './drawer.mjs';
@@ -19,13 +19,13 @@ import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
 import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
  seedRollBlock, seedRollState, seededPresentation, seededStyle, studioDockState, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {canRollCast,captureCast,castLocksChanged,createCastSession,isCastSlotLocked,restoreCapturedCast,setCastLock,undoShortcut} from './cast-session.mjs';
+import {archiveLockedLibraryValues,canRollCast,captureCast,castLocksChanged,createCastSession,isArchivedLockedValue,isCastSlotLocked,missingLockedValues,restoreCapturedCast,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
 import {mountCastEditor} from './cast-editor.mjs';
-import {t, lang, languages, materialText, onLanguageChange} from './i18n.mjs';
+import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {setLiveRegionText} from './live-region.mjs';
-import {createPromptDrafts} from './prompt-drafts.mjs';
+import {applyPromptDrafts,createPromptDrafts} from './prompt-drafts.mjs';
 import {onImageHistoryEviction} from './image-history.mjs';
 import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
@@ -72,14 +72,7 @@ const castLockedKeys=()=>lockedKeys().filter(key=>key!=='style');
 const setLock=(key,locked)=>setCastLock(model,key,locked);
 const castSession=createCastSession();
 function manualFor(selection, manual=model.manualMaterials) {
- const archived=model.archivedManualMaterials;
- if(!archived)return manual;
- const selected={...manual};
- for(const key of Object.keys(labels)) {
-  const entry=Object.hasOwn(archived,selection[key])?archived[selection[key]]:undefined;
-  if(entry&&!manual[key]?.some(item=>item.id===entry.id))selected[key]=[...(manual[key]||[]),entry];
- }
- return selected;
+ return withArchivedManualMaterials(manual,model.archivedManualMaterials,selection,Object.keys(labels));
 }
 const notify=mountToasts($('toastStack'),{polite:$('toastPolite'),assertive:$('toastAssertive')});
 onWebLocksUnavailable(()=>notify(()=>t('此环境无法安全地跨标签页保存，请只在一个标签页中修改。'),'warning'));
@@ -202,21 +195,17 @@ function receiveStoredModel(incoming,previousValue){
 window.addEventListener('storage',event=>{if(event.key===storage&&event.newValue)try{receiveStoredModel(JSON.parse(event.newValue),event.oldValue)}catch{}});
 modelChannel?.addEventListener('message',event=>receiveStoredModel(event.data));
 function saveCurrent(){const i=model.history.findIndex(e=>e.id===cur().id);if(i>=0)model.history[i]=cur();return persist()}
-let promptDraftSession;
-try{promptDraftSession=sessionStorage}catch{}
 const promptDrafts=createPromptDrafts(drafts=>{
- let changed=false;
- for(const {castId,language,value} of drafts){
-  const index=model.history.findIndex(record=>record.id===castId);
-  const record=cur()?.id===castId?cur():model.history[index];
-  if(!record||record.edits?.[language]===value)continue;
-  (record.edits??={})[language]=value;
-  if(index>=0)model.history[index]=record;
-  changed=true;
- }
- return changed?persist():true;
-},{session:promptDraftSession});
-promptDrafts.recover();
+ applyPromptDrafts(model,drafts);
+ return transactStoredModel(latest=>{
+  const changed=applyPromptDrafts(latest,drafts);
+  return {model:latest,result:true,commit:changed};
+ }).catch(()=>{storageFailure();return false});
+});
+promptDrafts.recover((castId,language)=>{
+ const record=cur()?.id===castId?cur():model.history.find(entry=>entry.id===castId);
+ return record?(record.editTimes?.[language]??record.time):null;
+});
 function profileId(){return 'profile-'+newSeed()}
 const localizedProfiles=new WeakMap();
 function localizedProfile(profile){
@@ -238,6 +227,7 @@ function pruneProfiles(){
  for(const id of Object.keys(model.profiles))if(!used.has(id))delete model.profiles[id];
 }
 function saveLibrary(profile){
+ archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],rowKeys);
  storeLibrary(profile);pruneProfiles();return persist();
 }
 function fixed(){
@@ -284,14 +274,19 @@ function make(kind){
  }
  const profile=libraryProfile();
  const selected=fixed();
+ archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],rowKeys);
  const manual=manualFor(selected),f=availableSelection(profile,selected,manual);
+ const unavailableLocks=missingLockedValues(model,selected,f);
+ if(unavailableLocks.length){
+  notify(()=>t('请先解锁{label}',{label:unavailableLocks.map(label).join(t('、'))}),'warning');
+  return;
+ }
  // An unlocked style rolls too (the engine alone would return to the default style).
  if(pref.styleAuto&&!Object.hasOwn(f,'style'))f.style=seededStyle(profile,seed);
  if(!Object.hasOwn(f,'presentation'))f.presentation=seededPresentation(profile,seed);
  const history=replaying?[]:model.history.map(entry=>entry.selection);
  const result=generate(profile,seed,{fixed:f,manual,exploration:pref.exploration,history});
  rememberCast('roll');
- model.locks=model.locks.filter(key=>Object.hasOwn(f,key));
  if(!f.branch)pref.branch='';
  pref.style=result.selection.style;
  commit(seed,result);
@@ -314,16 +309,17 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
   return;
  }
  const profile=libraryProfile(),s=sel(),selected=slotSelection(k,value,manual);
+ archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],rowKeys);
  if(!random)selected[k]=value;
  const effectiveManual=manualFor(selected,manual),f=availableSelection(profile,selected,effectiveManual);
+ const unavailableLocks=missingLockedValues(model,selected,f);
+ if(unavailableLocks.length)throw Error(t('请先解锁{label}',{label:unavailableLocks.map(label).join(t('、'))}));
  if(!random&&!Object.hasOwn(f,k))throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(k)}));
  const result=generate(profile,newSeed(),{fixed:f,manual:effectiveManual,exploration:pref.exploration,exclude:random?{[k]:s[k]}:{}});
  const replaced=rowKeys.filter(key=>Object.hasOwn(selected,key)&&!Object.hasOwn(f,key));
- const unlocked=replaced.filter(key=>model.locks.includes(key));
  rememberCast(random?'reroll':'edit');
  model.manualMaterials=manual;
  if(archivedEntry)(model.archivedManualMaterials??=Object.create(null))[archivedEntry.id]=archivedEntry;
- model.locks=model.locks.filter(key=>Object.hasOwn(f,key));
  if(k==='style'&&random)pref.style=result.selection.style;
  // The catalogue number stays: an edited slot is a variant of the same cast.
  const saved=commit(cur().seed,result,'edit',k,{lock:!random});
@@ -333,10 +329,7 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
   showEditReceipt(k,true);
   if(message)void saved.then(ok=>{if(ok&&cur().id===castId&&editReceipt?.key===k)showEditReceipt(k,true,message)});
  }
- if(replaced.length||unlocked.length)notify(()=>[
-  replaced.length&&t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(label).join(t('、'))}),
-  unlocked.length&&t('已解除「{labels}」的锁定。',{labels:unlocked.map(label).join(t('、'))}),
- ].filter(Boolean).join(' '));
+ if(replaced.length)notify(()=>t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(label).join(t('、'))}));
 }
 function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s)){return materialChoices(profile,k,s,manual)}
 function labelFor(k,s,profile=characterProfile(),manual){return materialText(choicesFor(k,s,profile,manual).find(e=>e.id===s[k]))||t('无')}
@@ -530,7 +523,7 @@ function rowFor(k){
  const row=document.createElement('tr');row.dataset.key=k;row.setAttribute('role','row');
  const editorPopup=matchMedia('(pointer: coarse)').matches?'dialog':'listbox';
  row.innerHTML='<th scope="row" role="rowheader" id="slot-label-'+k+'"><span class="row-head"><i class="glyph" aria-hidden="true"></i><span class="lbl"></span></span></th>'
-  +'<td class="c-val" role="cell" headers="castHeadValue"><button type="button" class="val" id="slot-value-'+k+'" data-edit="'+k+'" aria-haspopup="'+editorPopup+'" aria-expanded="false" aria-labelledby="slot-label-'+k+' slot-value-'+k+'"><span class="val-text"></span></button></td>'
+  +'<td class="c-val" role="cell" headers="castHeadValue"><button type="button" class="val" id="slot-value-'+k+'" data-edit="'+k+'" aria-haspopup="'+editorPopup+'" aria-expanded="false" aria-labelledby="slot-label-'+k+' slot-value-'+k+'"><span class="val-text"></span></button><small class="archived-note" hidden></small></td>'
   +'<td class="c-tools" role="cell" headers="castHeadTools"><button type="button" class="icon-btn sm tool lock" data-lock="'+k+'" aria-pressed="false">'+glyph('lock')+'</button><button type="button" class="icon-btn sm tool reroll" data-roll="'+k+'">'+glyph('reroll')+'</button></td>'
   +'<td class="c-odds" role="cell" headers="castHeadOdds"><span class="odds-value"></span>'
   +'<div class="edit-feedback" hidden><span></span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" data-undo-edit="'+k+'"></button></div></td>';
@@ -572,6 +565,11 @@ function updateRows(motion='none',changed=[]){
   if(k==='palette'&&named(colors,s.palette))parts.push(document.createRange().createContextualFragment(swatches(s.palette)));
   if(k==='branch'&&!locked){const tag=document.createElement('span');tag.className='auto-tag';tag.textContent=t('自动');parts.push(tag)}
   text.replaceChildren(...parts);
+  const archivedNote=row.querySelector('.archived-note');
+  const archivedLocked=isArchivedLockedValue(model,k);
+  const availableInLibrary=archivedLocked&&materialChoices(library,k,s,model.manualMaterials).some(entry=>entry.id===s[k]);
+  archivedNote.hidden=!archivedLocked||availableInLibrary;
+  if(!archivedNote.hidden)archivedNote.textContent=t('素材已从设计库删除');
   const lock=row.querySelector('[data-lock]'),roll=row.querySelector('[data-roll]');
   lock.setAttribute('aria-pressed',locked);
   lock.setAttribute('aria-label',t('锁定{label}',{label:name}));lock.title=lock.getAttribute('aria-label');
@@ -946,7 +944,7 @@ function clearDismissedTip(event){
 recentCasts.addEventListener('pointerout',clearDismissedTip);
 recentCasts.addEventListener('focusout',clearDismissedTip);
 $('output').oninput=()=>{
- promptDrafts.set(cur().id,lang,$('output').value);
+ promptDrafts.set(cur().id,lang,$('output').value,cur().editTimes?.[lang]??cur().time);
  promptUndo=null;
  renderScript();
 };
@@ -955,7 +953,7 @@ document.addEventListener('visibilitychange',()=>promptDrafts.flush());
 window.addEventListener('pagehide',()=>promptDrafts.pagehide());
 $('undoPrompt').onclick=()=>{
  if(promptUndo?.language!==lang)return;
- promptDrafts.set(cur().id,lang,promptUndo.value);
+ promptDrafts.set(cur().id,lang,promptUndo.value,cur().editTimes?.[lang]??cur().time);
  promptUndo=null;
  promptDrafts.flush();
  renderScript();
@@ -1011,7 +1009,7 @@ $('noteForm').onsubmit=e=>{
 $('rateNote').onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeNote()}};
 // Studio shortcuts leave native text editing and input composition alone.
 document.addEventListener('keydown',event=>{
- if(event.defaultPrevented||event.isComposing||event.repeat||event.altKey||event.shiftKey)return;
+ if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.repeat||event.altKey||event.shiftKey)return;
  if($('studio').hidden||document.querySelector('dialog[open]')||!$('siteMenu').hidden)return;
  if(event.key==='Escape'&&!event.ctrlKey&&!event.metaKey){
   if(!seedForm.hidden){event.preventDefault();closeSeedEditor();return}
@@ -1140,8 +1138,8 @@ $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;
  const record=model.history.find(entry=>entry.id===button.dataset.restore);
  if(!record)return;
- promptDrafts.flush();
- clearEditReceipt();
+ if(cur()?.id!==record.id)rememberCast('history-restore');
+ else{promptDrafts.flush();clearEditReceipt()}
  model.current=structuredClone(record);model.active=record.profileId;
  promptUndo=null;
  if(choicesFor('style',sel(),libraryProfile()).some(entry=>entry.id===sel().style))pref.style=sel().style;
@@ -1193,31 +1191,6 @@ const libraryPage=mountLibraryPage({
  saveExploration(value){pref.exploration=value;return persist()},
 });
 const cloudHistory=createCloudHistory();
-function promptImageOwner(record){
- if(!record.castId){
-  if(!record.seed||!record.prompt||!languages.includes(record.language)||!Number.isFinite(record.time))return null;
-  const candidates=new Map();
-  for(const cast of [cur(),...model.history,...Object.values(model.imageRatingOwners)]){
-   if(cast&&matchesLegacyImagePrompt(cast,record))candidates.set(cast.id,cast);
-  }
-  return candidates.size===1?candidates.values().next().value:null;
- }
- const historyOwner=ratingOwnerRecord(cur(),model.history,'image',record.castId);
- const orphan=Object.hasOwn(model.imageRatingOwners,record.castId)?model.imageRatingOwners[record.castId]:null;
- if(historyOwner&&orphan){
-  const imageFeedbackByResult={...orphan.imageFeedbackByResult};
-  for(const [resultId,ratings] of Object.entries(historyOwner.imageFeedbackByResult??{})){
-   imageFeedbackByResult[resultId]={...imageFeedbackByResult[resultId],...ratings};
-  }
-  return {...orphan,...historyOwner,imageFeedbackByResult};
- }
- if(historyOwner)return historyOwner;
- if(orphan)return orphan;
- const snapshot=record.castSnapshot;
- if(snapshot?.id!==record.castId||typeof snapshot.seed!=='string'||!snapshot.selection||typeof snapshot.selection!=='object'||Array.isArray(snapshot.selection))return null;
- return {id:snapshot.id,seed:snapshot.seed,time:Number.isFinite(snapshot.time)?snapshot.time:Number.isFinite(record.time)?record.time:Date.now(),
-  selection:{...snapshot.selection}};
-}
 function imageRatingsForHistory(record){
  return findImageRatings([...model.history,...Object.values(model.imageRatingOwners)],record);
 }
@@ -1227,29 +1200,13 @@ const imageViews=initializeImages(()=>({prompt:$('output').value,seed:cur().seed
  imageRating:record=>findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record),
  imageRatings:imageRatingsForHistory,
  ratingForImage(record,imageIndex){
-  const owner=promptImageOwner(record);
-  return owner?feedbackForImageResult(owner,record.id,imageIndex)
-   ??findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record,imageIndex)
-   :findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record,imageIndex);
+  return feedbackForImageResult(imageRatingOwner(model,record),record.id,imageIndex)
+   ??findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record,imageIndex);
  },
  onRateImage(record,imageIndex,feedback){
-  const owner=promptImageOwner(record);
-  if(!owner||['__proto__','constructor','prototype'].includes(owner.id))return false;
-  const saved=feedback?{...feedback,target:'image',time:feedback.time??Date.now(),imageResultId:record.id,imageIndex,
-   selection:{...owner.selection}}:null;
-  const legacy={allowUnboundLegacy:!record.castId};
-  const updated=withFeedbackForImageResult(owner,record.id,imageIndex,saved,legacy);
-  if(updated===owner)return false;
-  const index=model.history.findIndex(entry=>entry.id===owner.id);
-  if((index>=0||model.current?.id===owner.id)&&Object.hasOwn(model.imageRatingOwners,owner.id)){
-   model.imageRatingOwners[owner.id]=withFeedbackForImageResult(model.imageRatingOwners[owner.id],record.id,imageIndex,null,legacy);
-  }
-  if(model.current?.id===owner.id){model.current=updated;return saveCurrent()}
-  if(index>=0)model.history[index]=updated;
-  else model.imageRatingOwners[owner.id]=updated;
-  return persist();
+  return saveImageResultFeedback(model,imageRatingOwner(model,record),record,imageIndex,feedback) && persist();
  },
- canRate:record=>Boolean(promptImageOwner(record)),
+ canRate:record=>Boolean(imageRatingOwner(model,record)),
 });
 const historyTabs=[$('promptHistoryTab'),$('imageHistoryTab')];
 const filterButtons=[...$('ratingFilter').querySelectorAll('[data-history-rating]')];

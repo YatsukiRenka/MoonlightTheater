@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {archiveIsEncrypted, createHistoryArchive, decryptHistoryArchive, encryptHistoryArchive, readHistoryArchive} from './history-archive.mjs';
+import {generate} from './engine.mjs';
+import {archivedManualMaterialKey} from './manual-materials.mjs';
+import {validatePromptBackup} from './prompt-history.mjs';
 
 const pngBytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jw0cAAAAASUVORK5CYII='),
   value => value.charCodeAt(0));
@@ -40,6 +44,35 @@ test('the archive round-trips the history order, IDs, Unicode, MIME types and or
   assert.deepEqual(await bytes(restored.images[0].images[0]), pngBytes);
   assert.deepEqual(await bytes(restored.images[1].images[0]), await bytes(svg));
   assert.deepEqual(await bytes(restored.images[1].images[1]), pngBytes);
+});
+
+test('scoped archived library materials survive archive write, read and prompt validation', async () => {
+  const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  const hair = profile.pools.hair.at(-1);
+  const branch = profile.branches.at(-1);
+  const reducedProfile = structuredClone(profile);
+  reducedProfile.pools.hair.pop();
+  reducedProfile.branches.pop();
+  reducedProfile.profileVersion = 'archived-values-test';
+  const selection = {...generate(profile, 'archive-round-trip').selection, hair: hair.id, branch: branch.id};
+  const prompts = {
+    records: [{id: 'archived-cast', time: 1, seed: 'archive-round-trip', profileId: 'initial',
+      selection, prompt: {zh: '中文提示词', en: 'English prompt'}, edits: {}}],
+    profiles: {initial: reducedProfile},
+    manualMaterials: {},
+    archivedMaterials: {
+      hair: [{id: hair.id, zh: hair.zh, en: hair.en}],
+      branch: [{id: branch.id, zh: branch.zh}],
+    },
+  };
+
+  const archive = createHistoryArchive({prompts, images: []});
+  const restored = await readHistoryArchive(archive);
+  const validated = validatePromptBackup(restored.prompts);
+
+  assert.equal(validated.records[0].selection.hair, hair.id);
+  assert.equal(validated.records[0].selection.branch, branch.id);
+  assert.equal(validated.archivedMaterials.get(archivedManualMaterialKey('branch', branch.id)).material.zh, branch.zh);
 });
 
 test('Japanese generation language survives image and prompt history archive round-trips', async () => {
@@ -92,6 +125,16 @@ test('archives retain image rating ownership and original slots after a prompt w
   assert.deepEqual(restored.images[0].castSnapshot, castSnapshot);
   assert.deepEqual(restored.images[0].imageIndices, [2]);
   assert.throws(() => createHistoryArchive({prompts, images: [{...input, images: [image, svg], imageIndices: [2, 2]}]}), /格式无效/);
+});
+
+test('image backup preserves catalogue variants and remains compatible with records without them', async () => {
+  const variant = {...record, id: 'variant-image', castNo: 'SEED42·2'};
+  const archive = createHistoryArchive({prompts, images: [variant, record]});
+  const restored = await readHistoryArchive(archive);
+
+  assert.equal(restored.images[0].castNo, 'SEED42·2');
+  assert.equal(Object.hasOwn(restored.images[1], 'castNo'), false);
+  assert.throws(() => createHistoryArchive({prompts, images: [{...record, castNo: 'Nº\nSEED42'}]}), /格式无效/);
 });
 
 test('archive import drops unsafe image source URLs before storing history metadata', async () => {
