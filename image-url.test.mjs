@@ -33,6 +33,7 @@ test('a private provider may return images only from its exact configured HTTPS 
   for (const value of [
     'https://192.168.4.9:9443/result.png',
     'https://localhost/result.png',
+    'https://[::1]/result.png',
     'https://[::ffff:192.168.4.8]/result.png',
     'http://192.168.4.8:9443/result.png',
   ]) {
@@ -40,6 +41,24 @@ test('a private provider may return images only from its exact configured HTTPS 
   }
   assert.equal(safeReturnedImageURL('https://images.example/result.png', {origin, providerOrigin}).href,
     'https://images.example/result.png');
+});
+
+test('HTTP image URLs are allowed only from the exact configured IPv4 or localhost loopback origin', () => {
+  const origin = 'https://moonlight.example';
+  for (const providerOrigin of ['http://127.0.0.1:8765', 'http://localhost:8765']) {
+    assert.equal(safeReturnedImageURL(`${providerOrigin}/result.png`, {origin, providerOrigin}).href,
+      `${providerOrigin}/result.png`);
+  }
+
+  for (const [value, providerOrigin] of [
+    ['http://127.0.0.1:8766/result.png', 'http://127.0.0.1:8765'],
+    ['http://localhost:8765/result.png', 'http://127.0.0.1:8765'],
+    ['http://192.168.4.8:8765/result.png', 'http://192.168.4.8:8765'],
+    ['http://[::1]:8765/result.png', 'http://[::1]:8765'],
+    ['http://127.0.0.1:8765/result.png', 'https://127.0.0.1:8765'],
+  ]) {
+    assert.equal(safeReturnedImageURL(value, {origin, providerOrigin}), null, value);
+  }
 });
 
 test('configured provider exceptions cannot target the application origin or use credentials', () => {

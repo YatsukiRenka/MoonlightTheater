@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setLanguage, t as translate} from './i18n.mjs';
 import {formatImageJobElapsed, imageJobProgress, mountImageJobView} from './image-job-view.mjs';
+import {ImageJobQueue} from './image-jobs.mjs';
+import {createImageJobHistorySaver} from './images.mjs';
 
 class TestElement {
   children = [];
@@ -120,6 +122,25 @@ test('keeps one job status visible through start and shows localized failure rea
   assert.deepEqual(visibleActions(), ['重试', '移除']);
   view.refreshLanguage();
   assert.equal(detail.textContent, reason);
+});
+
+test('a stored upstream failure keeps its specific reason after switching the page language', t => {
+  installDom(t);
+  t.after(() => setLanguage('zh'));
+  const list = new TestElement();
+  const view = mountImageJobView({plate: new TestElement(), section: new TestElement(), list,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0, onWaiting() {}});
+  const reason = '已达到接口速率限制或配额，请稍后再试。';
+  setLanguage('en');
+  view.update({id: 'upstream-failure', snapshot: {context: {seed: 'S'}, model: 'image-model'},
+    status: 'failed', result: {warningStatus: 429}, error: translate(reason), frames: [{status: 'failed'}]});
+  const detail = list.children[0].children[1];
+  assert.equal(detail.textContent, translate(reason));
+  for (const language of ['ja', 'zh', 'en']) {
+    setLanguage(language);
+    view.refreshLanguage();
+    assert.equal(detail.textContent, translate(reason));
+  }
 });
 
 test('refreshes queued authorization notices through their translation closure', t => {
@@ -278,6 +299,112 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
   discard.onclick();
   assert.deepEqual(removed, ['partial-job']);
   assert.equal(cancel.hidden, true);
+});
+
+test('cleared History loses its confirmation after an unsuccessful save and the partial job asks before Remove', async t => {
+  installDom(t);
+  setLanguage('zh');
+  const list = new TestElement();
+  const removed = [];
+  const view = mountImageJobView({plate: new TestElement(), section: new TestElement(), list,
+    cancel() {}, retry() {}, remove(id) { removed.push(id); }, elapsed: () => 0, onWaiting() {}});
+  const history = new Map();
+  const first = {blob: new Blob(['first original'])};
+  let writable = true;
+  let requests = 0;
+  const queue = new ImageJobQueue({storage: null, ownerId: 'owner',
+    onChange({job}) { saver.update(job); view.update(job); },
+    run() { return {images: ++requests === 1 ? [first] : [], warning: 'Missing frame'}; },
+  });
+  const saver = createImageJobHistorySaver({
+    getJob: id => queue.get(id), acknowledge: (id, indices) => queue.acknowledgeSaved(id, indices),
+    async save(job, {indices}) {
+      if (writable) history.set(job.resultId, indices);
+      return {confirmedImageIndices: history.get(job.resultId) ?? []};
+    },
+  });
+  async function waitFor(predicate) {
+    for (let attempt = 0; attempt < 100 && !predicate(); attempt++) await new Promise(resolve => setImmediate(resolve));
+    assert.ok(predicate());
+  }
+
+  const {id, resultId} = queue.enqueue({resourceId: 'resource', resource: {}, options: {n: 2}});
+  await waitFor(() => queue.get(id).settled && queue.get(id).frames[0].confirmed);
+  assert.equal(queue.get(id).hasUnsavedFrames, false);
+  history.delete(resultId);
+  writable = false;
+
+  assert.equal(queue.retry(id), true);
+  await waitFor(() => queue.get(id).settled && requests === 2 && queue.get(id).hasUnsavedFrames);
+  assert.equal(queue.get(id).status, 'partial');
+  assert.equal(queue.get(id).frames[0].confirmed, false);
+  assert.equal(await queue.get(id).frames[0].image.blob.text(), 'first original');
+  const actions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  const [, , remove, discard, keep, notice] = actions.children;
+  remove.onclick();
+  assert.deepEqual(removed, []);
+  assert.equal(notice.textContent, '未保存的原图将被丢弃。');
+  assert.equal(notice.hidden, false);
+  assert.equal(discard.hidden, false);
+  assert.equal(document.activeElement, keep);
+});
+
+test('a released batch stays out of cleared History after a capacity increase and reload, and removes immediately', async t => {
+  installDom(t);
+  const records = new Map();
+  const storage = {
+    async read() { return [...records.values()].map(record => structuredClone(record)); },
+    async write(record) { records.set(record.id, structuredClone(record)); },
+    async delete(id) { records.delete(id); },
+  };
+  const history = new Map();
+  let saves = 0;
+  function setup(run) {
+    const queue = new ImageJobQueue({storage, ownerId: 'owner', run,
+      onChange({type, job}) {
+        if (job) saver.update(job, {recover: type === 'recovered'});
+      },
+    });
+    const saver = createImageJobHistorySaver({
+      getJob: id => queue.get(id), acknowledge: (id, indices) => queue.acknowledgeSaved(id, indices),
+      async save(job, {indices}) {
+        saves++;
+        if (indices.length) history.set(job.resultId, indices);
+        return {confirmedImageIndices: history.get(job.resultId) ?? []};
+      },
+    });
+    return {queue, saver};
+  }
+  async function waitFor(predicate) {
+    for (let attempt = 0; attempt < 100 && !predicate(); attempt++) await new Promise(resolve => setImmediate(resolve));
+    assert.ok(predicate());
+  }
+
+  const source = setup(() => ({images: [{blob: new Blob(['original'])}]}));
+  const {id, resultId} = source.queue.enqueue({resourceId: 'resource', options: {n: 1}});
+  await waitFor(() => records.get(id)?.frames[0].confirmed && records.get(id).frames[0].image === null);
+  assert.deepEqual(history.get(resultId), [0]);
+  history.delete(resultId);
+  await source.saver.update(source.queue.get(id), {capacityRaised: true});
+
+  const reloaded = setup(() => assert.fail('Reload must not dispatch.'));
+  await reloaded.queue.restore();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(saves, 1);
+  assert.equal(history.has(resultId), false);
+  assert.deepEqual(records.get(id).frames.map(frame => [frame.confirmed, frame.image]), [[true, null]]);
+
+  const list = new TestElement();
+  const view = mountImageJobView({plate: new TestElement(), section: new TestElement(), list,
+    cancel() {}, retry() {}, remove: id => reloaded.queue.remove(id), elapsed: () => 0, onWaiting() {},
+  });
+  view.update(reloaded.queue.get(id));
+  const actions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  const [, , remove, discard, , notice] = actions.children;
+  remove.onclick();
+  assert.equal(discard.hidden, true);
+  assert.equal(notice.hidden, true);
+  await waitFor(() => !reloaded.queue.get(id) && !records.has(id));
 });
 
 test('remove confirmation focuses Keep and removal moves focus to the next row or queue heading', t => {

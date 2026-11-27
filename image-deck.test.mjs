@@ -262,6 +262,40 @@ test('an unchanged deck update preserves an open note draft and its focus', asyn
   assert.equal(descendants(container).find(element => element.tag === 'form').hidden, false);
 });
 
+test('an explicit rating closes its note draft across later snapshots', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, createElement: tag => new Element(tag)},
+  });
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  const record = {
+    id: 'batch', model: 'model', language: 'en', seed: 'seed',
+    images: [new Blob(['image'], {type: 'image/png'})], imageIndices: [0],
+  };
+  const container = new Element('div');
+  const deck = mountImageDeck(container, record, {
+    ratingForImage: () => ({rating: 'like', note: 'saved note'}),
+    onRateImage() {},
+  });
+  t.after(() => deck.dispose());
+
+  descendants(container).find(element => element.dataset.rateAction === 'note').onclick();
+  const noteForm = descendants(container).find(element => element.tag === 'form');
+  const input = descendants(container).find(element => element.tag === 'input');
+  input.value = 'unfinished note';
+  input.oninput();
+  descendants(container).find(element => element.classList.contains('rate')).onclick();
+
+  assert.equal(noteForm.hidden, true);
+  deck.updateRecord({...record, metrics: {totalTokens: 3}});
+  assert.equal(noteForm.hidden, true);
+});
+
 test('Download follows local and cloud source changes by frame index', async t => {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const previousSetTimeout = globalThis.setTimeout;
@@ -344,4 +378,154 @@ test('Download follows local and cloud source changes by frame index', async t =
   assert.equal(body.downloadLog.length, 1);
   assert.equal(link.download, 'moonlight-seed-2.png');
   assert.ok(link.href.startsWith('blob:'));
+});
+
+test('a note draft stays bound to its frame while that frame leaves and returns', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, createElement: tag => new Element(tag)},
+  });
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  const frames = [
+    new Blob(['frame zero'], {type: 'image/png'}),
+    new Blob(['frame one'], {type: 'image/png'}),
+  ];
+  const record = {
+    id: 'batch', model: 'model', language: 'en', seed: 'seed',
+    images: frames, imageIndices: [0, 1], partialIndices: [1],
+  };
+  const writes = [];
+  const container = new Element('div');
+  const deck = mountImageDeck(container, record, {
+    initialIndex: 1,
+    ratingForImage: () => ({rating: 'like', note: 'saved note'}),
+    onRateImage(nextRecord, index, feedback) { writes.push({recordId: nextRecord.id, index, feedback}); },
+  });
+  t.after(() => deck.dispose());
+
+  descendants(container).find(element => element.dataset.rateAction === 'note').onclick();
+  const noteForm = descendants(container).find(element => element.tag === 'form');
+  const noteInput = descendants(container).find(element => element.tag === 'input');
+  noteInput.value = 'draft for frame one';
+  noteInput.oninput();
+
+  deck.updateRecord({...record, images: [frames[0]], imageIndices: [0]});
+  assert.equal(noteForm.hidden, true);
+  assert.notEqual(document.activeElement, noteInput);
+  noteForm.onsubmit({preventDefault() {}});
+  assert.equal(writes.length, 0);
+
+  deck.updateRecord({...record, id: 'other-record'});
+  assert.equal(noteForm.hidden, true);
+  noteForm.onsubmit({preventDefault() {}});
+  assert.equal(writes.length, 0);
+
+  deck.updateRecord(record);
+  assert.equal(deck.currentIndex, 1);
+  assert.equal(noteForm.hidden, false);
+  assert.equal(noteInput.value, 'draft for frame one');
+  noteForm.onsubmit({preventDefault() {}});
+
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].recordId, 'batch');
+  assert.equal(writes[0].index, 1);
+  assert.equal(writes[0].feedback.note, 'draft for frame one');
+});
+
+test('unchanged frame snapshots reuse mounted URL, changed source identity revokes it', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const previousCreateObjectURL = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+  const previousRevokeObjectURL = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, createElement: tag => new Element(tag)},
+  });
+  const created = [];
+  const revoked = [];
+  let nextURL = 0;
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value(blob) {
+      const url = `blob:test-${++nextURL}`;
+      created.push({url, blob});
+      return url;
+    },
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    value(url) { revoked.push(url); },
+  });
+
+  let deck;
+  t.after(() => {
+    deck?.dispose();
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+    if (previousCreateObjectURL) Object.defineProperty(URL, 'createObjectURL', previousCreateObjectURL);
+    else Reflect.deleteProperty(URL, 'createObjectURL');
+    if (previousRevokeObjectURL) Object.defineProperty(URL, 'revokeObjectURL', previousRevokeObjectURL);
+    else Reflect.deleteProperty(URL, 'revokeObjectURL');
+  });
+
+  const firstBlob = new Blob(['same bytes'], {type: 'image/png'});
+  const record = {id: 'batch', model: 'model', language: 'en', seed: 'seed', images: [firstBlob], imageIndices: [5]};
+  const container = new Element('div');
+  deck = mountImageDeck(container, record, {compact: true});
+  let image = descendants(container).find(element => element.tag === 'img');
+  const originalURL = image.src;
+
+  deck.updateRecord({...record, images: [new Blob(['same bytes'], {type: 'image/png'})]});
+  assert.equal(image.src, originalURL);
+  assert.equal(created.length, 1);
+  assert.deepEqual(revoked, []);
+
+  deck.updateRecord({...record, images: [new Blob(['different size'], {type: 'image/png'})]});
+  assert.notEqual(image.src, originalURL);
+  assert.deepEqual(revoked, [originalURL]);
+  let currentURL = image.src;
+
+  deck.updateRecord({...record, images: [new Blob(['different size'], {type: 'image/jpeg'})]});
+  assert.notEqual(image.src, currentURL);
+  assert.ok(revoked.includes(currentURL));
+  currentURL = image.src;
+
+  deck.updateRecord({...record, cloud: {
+    version: 1, manifestId: 'manifest-a', batchId: 'batch',
+    renditions: [{}],
+  }});
+  assert.notEqual(image.src, currentURL);
+  assert.ok(revoked.includes(currentURL));
+  currentURL = image.src;
+
+  const cloudRecord = {...record, images: [new Blob(['same bytes'], {type: 'image/png'})], cloud: {
+    version: 1, manifestId: 'manifest-a', batchId: 'batch',
+    renditions: [{}],
+  }};
+  deck.updateRecord(cloudRecord);
+  assert.equal(image.src, currentURL);
+  assert.equal(created.length, 4);
+
+  deck.updateRecord({...cloudRecord, id: 'other-batch'});
+  assert.notEqual(image.src, currentURL);
+  assert.ok(revoked.includes(currentURL));
+  currentURL = image.src;
+
+  deck.updateRecord({...cloudRecord, id: 'other-batch', imageIndices: [6]});
+  image = descendants(container).find(element => element.tag === 'img');
+  assert.notEqual(image.src, currentURL);
+  assert.ok(revoked.includes(currentURL));
+
+  currentURL = image.src;
+  deck.updateRecord({...cloudRecord, id: 'other-batch', imageIndices: [6], cloud: {
+    version: 1, manifestId: 'manifest-b', batchId: 'batch',
+    renditions: [{}],
+  }});
+  assert.notEqual(image.src, currentURL);
+  assert.ok(revoked.includes(currentURL));
+  assert.equal(created.length, 7);
 });

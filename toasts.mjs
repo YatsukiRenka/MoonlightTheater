@@ -12,12 +12,26 @@ export function toastPolicy(tone) {
 
 export function mountToasts(stack, liveRegions) {
   const doc = stack.ownerDocument;
-  const updates = new Set();
+  const active = new Set();
+  doc.addEventListener?.('visibilitychange', () => {
+    for (const toast of active) {
+      if (doc.visibilityState === 'hidden') toast.pause();
+      else toast.restart();
+    }
+  });
+
   function notify(message, tone) {
     const messageText = typeof message === 'function' ? message : () => message;
     const initial = messageText();
     if (!initial) return;
     const policy = toastPolicy(tone);
+    const duplicate = [...active].find(toast =>
+      toast.tone === policy.tone && toast.text.textContent === initial);
+    if (duplicate) {
+      duplicate.restart();
+      return;
+    }
+
     const toast = doc.createElement('div');
     toast.className = 'toast';
     toast.dataset.tone = policy.tone;
@@ -41,14 +55,28 @@ export function mountToasts(stack, liveRegions) {
       if (text.textContent !== next) text.textContent = announcement.textContent = next;
       dismiss.setAttribute('aria-label', t('关闭通知'));
     };
-    updates.add(refresh);
-    let timer;
+    let timer = null;
     let closing = false;
-    function close() {
+    function pause() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    }
+    function restart() {
+      pause();
+      if (!policy.persistent && !closing && doc.visibilityState !== 'hidden' &&
+        !toast.matches(':hover, :focus-within')) {
+        timer = setTimeout(() => close(true), dismissDelay);
+      }
+    }
+    function close(fromTimeout = false) {
       if (closing) return;
+      if (fromTimeout && doc.visibilityState === 'hidden') {
+        pause();
+        return;
+      }
       closing = true;
-      updates.delete(refresh);
-      clearTimeout(timer);
+      active.delete(activeToast);
+      pause();
       if (toast.contains(doc.activeElement)) {
         const sibling = toast.nextElementSibling ?? toast.previousElementSibling;
         (sibling?.querySelector('button') ?? stack)?.focus({preventScroll: true});
@@ -59,21 +87,19 @@ export function mountToasts(stack, liveRegions) {
       if (animation) animation.finished.then(() => toast.remove(), () => toast.remove());
       else toast.remove();
     }
-    dismiss.addEventListener('click', close);
+    const activeToast = {tone: policy.tone, text, pause, restart, refresh};
+    active.add(activeToast);
+    dismiss.addEventListener('click', () => close());
     if (policy.persistent) return;
 
-    function resume() {
-      clearTimeout(timer);
-      if (!closing && !toast.matches(':hover, :focus-within')) timer = setTimeout(close, dismissDelay);
-    }
-    timer = setTimeout(close, dismissDelay);
-    toast.addEventListener('pointerenter', () => clearTimeout(timer));
-    toast.addEventListener('pointerleave', resume);
-    toast.addEventListener('focusin', () => clearTimeout(timer));
-    toast.addEventListener('focusout', () => queueMicrotask(resume));
+    restart();
+    toast.addEventListener('pointerenter', pause);
+    toast.addEventListener('pointerleave', restart);
+    toast.addEventListener('focusin', pause);
+    toast.addEventListener('focusout', () => queueMicrotask(restart));
   }
   notify.refreshLanguage = () => {
-    for (const refresh of updates) refresh();
+    for (const toast of active) toast.refresh();
   };
   return notify;
 }

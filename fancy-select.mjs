@@ -113,9 +113,11 @@ export function disposeSelect(select) {
   state.menu.removeEventListener('click', state.onMenuClick);
   state.menu.removeEventListener('keydown', state.onMenuKeydown);
   state.trigger.removeEventListener('click', state.onTriggerClick);
+  state.trigger.removeEventListener('pointerdown', state.onTriggerPointerdown);
   state.trigger.removeEventListener('keydown', state.onTriggerKeydown);
   select.removeEventListener('invalid', state.onInvalid);
   select.removeEventListener('change', state.onChange);
+  state.form?.removeEventListener('reset', state.onFormReset);
   state.label?.removeEventListener('click', state.onLabelClick);
   if (state.menu.matches(':popover-open')) state.menu.hidePopover();
 
@@ -230,7 +232,19 @@ export function enhanceSelect(select) {
     const items = enabledOptions(state);
     focusOption(state, items.find(item => item.getAttribute('aria-selected') === 'true') ?? items[0]);
   };
-  state.onTriggerClick = () => (menu.matches(':popover-open') ? menu.hidePopover() : open());
+  state.onTriggerClick = event => {
+    const wasDismissedByPointerdown = event.detail > 0 && state.triggerWasOpenOnPointerdown;
+    state.triggerWasOpenOnPointerdown = false;
+    if (wasDismissedByPointerdown) {
+      if (menu.matches(':popover-open')) menu.hidePopover();
+      return;
+    }
+    if (menu.matches(':popover-open')) menu.hidePopover();
+    else open();
+  };
+  state.onTriggerPointerdown = event => {
+    state.triggerWasOpenOnPointerdown = event.button === 0 && menu.matches(':popover-open');
+  };
   state.onTriggerKeydown = event => {
     const items = enabledOptions(state);
     if (handleTypeAhead(state, event, items, items.find(item => item.getAttribute('aria-selected') === 'true'), choose)) return;
@@ -272,15 +286,19 @@ export function enhanceSelect(select) {
   };
   state.onInvalid = () => trigger.focus();
   state.onChange = () => refresh(select);
+  state.form = select.form;
+  state.onFormReset = () => setTimeout(() => refresh(select), 0);
 
   label?.addEventListener('click', state.onLabelClick);
   trigger.addEventListener('click', state.onTriggerClick);
+  trigger.addEventListener('pointerdown', state.onTriggerPointerdown);
   trigger.addEventListener('keydown', state.onTriggerKeydown);
   menu.addEventListener('toggle', state.onToggle);
   menu.addEventListener('click', state.onMenuClick);
   menu.addEventListener('keydown', state.onMenuKeydown);
   select.addEventListener('invalid', state.onInvalid);
   select.addEventListener('change', state.onChange);
+  state.form?.addEventListener('reset', state.onFormReset);
   for (const key of ['value', 'selectedIndex']) {
     const native = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, key);
     Object.defineProperty(select, key, {

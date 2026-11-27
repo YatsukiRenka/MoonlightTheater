@@ -631,6 +631,17 @@ function errorMessage(error) {
   return typeof error === 'string' ? error : error?.message || '';
 }
 
+function localizeLibraryError(error, language) {
+  const message = errorMessage(error);
+  if (!message.startsWith('词库配置有误：')) return localizeAppError(error, {language});
+  if (message.includes('没有正权重候选')) return t('至少保留一项正权重素材。', {}, language);
+  if (message.includes('兼容规则引用了不存在的')) {
+    return t('此素材仍被兼容规则引用，无法删除。', {}, language);
+  }
+  if (message.includes('缺少袜装 none')) return t('袜装中的“无”选项必须保留。', {}, language);
+  return localizeAppError(error, {language});
+}
+
 function showError(element, error, language) {
   const message = errorMessage(error);
   element.dataset.errorMessage = message;
@@ -643,7 +654,7 @@ function showError(element, error, language) {
     element.textContent = t('「{outfits}」需要这项袜装，权重必须大于 0。', {outfits}, language);
   } else {
     libraryErrors.delete(element);
-    element.textContent = localizeAppError(error, {language});
+    element.textContent = localizeLibraryError(error, language);
   }
   element.hidden = !message;
 }

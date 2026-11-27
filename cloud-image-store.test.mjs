@@ -86,7 +86,7 @@ function fakeDrive({checksum = 'immediate', manifestResponseLost = false, maxFil
 
 test('writes separately encrypted image tiers and publishes the manifest without retrieving originals', async () => {
   const {send, events, files} = fakeDrive();
-  const client = createCloudImageStore(auth, password, {send});
+  const client = createCloudImageStore(auth, password, {send, now: () => record.time});
   const cloud = await client.putBatch(record, renditions);
   assert.equal(cloud.version, 1);
   assert.equal(cloud.manifestId, 'file-4');
@@ -129,6 +129,21 @@ test('accepts a generated image-job result ID as the gallery batch ID', async ()
   const cloud = await client.putBatch({...record, id: batchId}, renditions);
 
   assert.equal(cloud.batchId, batchId);
+});
+
+test('a later full manifest sorts ahead of an earlier partial manifest for the same batch', async () => {
+  const {send} = fakeDrive({maxFilesPerPage: 1});
+  const client = createCloudImageStore(auth, password, {send, now: () => record.time + 1000});
+  await client.putBatch({...record, imageIndices: [0]}, renditions);
+  await client.putBatch({...record, imageIndices: [0, 1]}, [...renditions, ...renditions]);
+
+  const {records, skipped} = await createCloudImageStore(auth, password, {send}).listBatches({limit: 1});
+
+  assert.equal(skipped, 0);
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0].imageIndices, [0, 1]);
+  assert.equal(records[0].time, record.time);
+  assert.equal(records[0].cloud.renditions.length, 2);
 });
 
 test('encrypted cloud manifests preserve cast ownership and original image indices', async () => {

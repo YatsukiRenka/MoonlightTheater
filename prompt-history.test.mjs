@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {generate} from './engine.mjs';
+import {importDesignLibrary} from './design-library.mjs';
 import {filterImageHistory, findImageRatings} from './history-page.mjs';
 import {migrateImageJobResultId} from './image-jobs.mjs';
-import {archivedManualMaterialKey} from './manual-materials.mjs';
+import {archivedManualMaterialKey, importManualMaterials} from './manual-materials.mjs';
 import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, imageRatingOwner, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, validatePromptBackup,
   withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
 
@@ -261,6 +262,53 @@ test('archived built-in values export, validate and merge back with scoped IDs',
   assert.equal(merged.patch.archivedManualMaterials[branchKey].zh, removedBranch.zh);
   assert.equal(merged.patch.history[0].selection.hair, removedHair.id);
   assert.equal(merged.patch.history[0].selection.branch, removedBranch.id);
+});
+
+test('a long imported library material survives backup export and import while manual entries stay capped', () => {
+  const longZh = '发'.repeat(512);
+  const longEn = 'hair '.repeat(80).trim();
+  const longJa = '髪'.repeat(300);
+  const imported = importDesignLibrary(profile, {}, {
+    ...structuredClone(profile),
+    pools: {
+      ...structuredClone(profile.pools),
+      hair: [...profile.pools.hair, {id: 'long-library-hair', zh: longZh, en: longEn, ja: longJa, weight: 1, tags: []}],
+    },
+  }, 'replace');
+  const libraryMaterial = imported.profile.pools.hair.at(-1);
+  assert.equal(libraryMaterial.zh, longZh);
+  assert.equal(libraryMaterial.en, longEn);
+  assert.equal(libraryMaterial.ja, longJa);
+
+  const sourceProfile = structuredClone(imported.profile);
+  sourceProfile.profileVersion = 'without-long-library-hair';
+  sourceProfile.pools.hair = sourceProfile.pools.hair.filter(entry => entry.id !== libraryMaterial.id);
+  const cast = record('long-library-backup', 1, {
+    selection: {...generate(imported.profile, 'long-library-backup').selection, hair: libraryMaterial.id},
+  });
+  const archiveKey = archivedManualMaterialKey('hair', libraryMaterial.id);
+  const source = state({
+    history: [cast],
+    profiles: {initial: sourceProfile},
+    archivedManualMaterials: {[archiveKey]: {...libraryMaterial, archivedFromLibrary: true}},
+  });
+
+  const backup = makePromptBackup(source);
+  const validated = validatePromptBackup(backup);
+  const restored = mergePromptBackup(state({profiles: {initial: structuredClone(sourceProfile)}}), validated, 10);
+
+  assert.equal(backup.archivedMaterials.hair[0].zh, longZh);
+  assert.equal(backup.archivedMaterials.hair[0].en, longEn);
+  assert.equal(backup.archivedMaterials.hair[0].ja, longJa);
+  assert.equal(restored.patch.archivedManualMaterials[archiveKey].zh, longZh);
+  assert.equal(restored.patch.archivedManualMaterials[archiveKey].en, longEn);
+  assert.equal(restored.patch.archivedManualMaterials[archiveKey].ja, longJa);
+  const manualBackup = structuredClone(backup);
+  manualBackup.manualMaterials = {hair: [{id: 'manual-too-long', zh: '发'.repeat(241), en: 'Hair'}]};
+  assert.throws(() => validatePromptBackup(manualBackup));
+  assert.throws(() => importManualMaterials({}, {
+    hair: [{id: 'manual-long-hair', zh: '发'.repeat(241), en: 'Hair'}],
+  }), /240/u);
 });
 
 test('with prompt retention off, a current cast’s image rating reaches History and backup and survives the next roll', () => {

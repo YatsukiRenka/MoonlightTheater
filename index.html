@@ -72,7 +72,7 @@
           <label class="field seed-field"><span class="field-label">随机种子</span><input id="seed" maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="seedHint"></label>
           <button type="button" class="pill sm" id="replay">按种子重现</button>
           <button type="button" class="link" id="seedCancel">取消</button>
-          <p class="hint" id="seedHint" aria-live="polite">已保存的种子重现原始角色。新种子使用当前生成设置。</p>
+          <p class="hint" id="seedHint" aria-live="polite">已保存的种子在符合当前锁定值时重现原始角色，否则按当前设计库、设置和锁定值生成。</p>
         </form>
         <p class="class-line" id="classLine"></p>
         <p class="note seed-restore-status" id="restoreStatus" role="status"></p>

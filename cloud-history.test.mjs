@@ -65,12 +65,14 @@ test('cloud optimization leaves jobs with retryable missing frames local', async
         expectedFrameCount: 2, cloud: existingCloud},
       {id: 'complete', images: [new Blob(['frame 1']), new Blob(['frame 2'])]},
     ],
+    readJobStatus: async id => id === 'retryable' ? 'partial' : null,
     replaceHistoryWithCloud: async record => {
       replaced.push(record.id);
       return true;
     },
     makeStore: () => ({
       probePassword: async () => 'empty',
+      async getImage() { return new Blob(['verified cloud original']); },
       async putBatch(record) {
         uploaded.push(record.id);
         return {manifestId: record.id};
@@ -82,9 +84,9 @@ test('cloud optimization leaves jobs with retryable missing frames local', async
 
   const result = await history.optimize(() => {});
 
-  assert.deepEqual(uploaded, ['complete']);
-  assert.deepEqual(replaced, ['complete']);
-  assert.deepEqual(result, {replaced: 1});
+  assert.deepEqual(uploaded, ['mixed', 'complete']);
+  assert.deepEqual(replaced, ['mixed', 'complete']);
+  assert.deepEqual(result, {replaced: 2, skippedGrowing: 1});
 });
 
 test('mixed History batches download cloud-backed frames by their mapped rendition slot', async () => {

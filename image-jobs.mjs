@@ -1,4 +1,5 @@
 import {t} from './i18n.mjs';
+import {combineImageResponses} from './image-client.mjs';
 import {sha256} from './vendor/noble-sha256.mjs';
 import {heldStorageLocks, tryHoldStorageLock} from './storage-locks.mjs';
 
@@ -182,18 +183,12 @@ function makeFrame(index) {
   return {index, status: 'queued', partial: null, image: null, confirmed: false, error: null, errorCode: null};
 }
 
-function cloneFrame(frame) {
-  const {releaseImage, ...publicFrame} = frame;
-  return publicFrame;
-}
-
 function elapsedTime(job, now) {
   if (job.status === 'running') return Math.max(0, job.elapsedMs) + Math.max(0, now - job.elapsedAt);
-  if (job.status === 'queued') return Math.max(0, job.elapsedMs) + Math.max(0, now - job.queuedAt);
   return job.elapsedMs;
 }
 
-function cloneJob(job, now) {
+function cloneJob(job) {
   return {
     ...job,
     retryRequested: Boolean(job.retryRequested),
@@ -208,9 +203,8 @@ function cloneJob(job, now) {
       endpointIdentity: copyEndpointIdentity(job.snapshot.endpointIdentity),
     },
     progress: job.progress ? {...job.progress} : null,
-    frames: job.frames.map(cloneFrame),
+    frames: job.frames.map(frame => ({...frame})),
     result: job.result ? {...job.result, images: Array.isArray(job.result.images) ? [...job.result.images] : job.result.images} : null,
-    elapsedMs: job.status === 'running' ? job.elapsedMs : elapsedTime(job, now),
   };
 }
 
@@ -248,11 +242,6 @@ function persistedSnapshot(snapshot) {
   };
 }
 
-function persistedFrame(frame) {
-  const {releaseImage, ...record} = frame;
-  return {...record, image: releaseImage ? null : frame.image};
-}
-
 function persistedJob(job, now) {
   const {images, ...result} = job.result || {};
   return {
@@ -267,7 +256,7 @@ function persistedJob(job, now) {
     updatedAt: now,
     expiresAt: now + IMAGE_JOB_RETENTION_MS,
     elapsedMs: elapsedTime(job, now),
-    frames: job.frames.map(persistedFrame),
+    frames: job.frames.map(frame => ({...frame, image: job.originalsReleased ? null : frame.image})),
     result: job.result ? safeObject(result) : null,
     error: job.error,
   };
@@ -301,6 +290,35 @@ async function readJobs(ownerId) {
       const request = store.indexNames.contains('ownerId') ? store.index('ownerId').getAll(ownerId) : store.getAll();
       request.onsuccess = () => resolve(request.result.filter(record => record.ownerId === ownerId && !isLegacyResult(record)));
       request.onerror = () => reject(request.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+export async function readImageJobStatus(batchId) {
+  const id = migrateImageJobResultId(batchId);
+  const match = /^image-job-[a-f0-9]{64}-([1-9]\d*)$/.exec(id);
+  if (!match) return null;
+  const attempt = Number(match[1]);
+  const database = await openDatabase();
+  if (!database) return null;
+  try {
+    return await new Promise((resolve, reject) => {
+      const store = database.transaction(storeName).objectStore(storeName);
+      const keys = store.getAllKeys();
+      keys.onerror = () => reject(keys.error);
+      keys.onsuccess = () => {
+        const key = keys.result.find(jobId => historyBatchId(jobId, attempt) === id);
+        if (key === undefined) return resolve(null);
+        const request = store.get(key);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const job = request.result;
+          const resultId = job && migrateImageJobResultId(job.resultId || imageJobResultId(job));
+          resolve(resultId === id ? job.status : null);
+        };
+      };
     });
   } finally {
     database.close();
@@ -388,7 +406,6 @@ function restoredJob(record, now) {
       frame.status = 'interrupted';
       frame.errorCode = 'interrupted';
     }
-    frame.releaseImage = frame.confirmed && !frame.image;
     return frame;
   });
   const done = restoredFrames.filter(frame => frame.status === 'completed').length;
@@ -397,10 +414,7 @@ function restoredJob(record, now) {
   const hasUpdate = Number.isFinite(updatedAt);
   const elapsedMs = record.status === 'running'
     ? savedElapsed + Math.max(0, now - (hasUpdate ? updatedAt : startedAt ?? now))
-    : record.status === 'queued'
-      ? hasUpdate ? savedElapsed + Math.max(0, now - updatedAt)
-        : Math.max(savedElapsed, Math.max(0, now - createdAt))
-      : savedElapsed;
+    : savedElapsed;
   const status = unfinished
     ? done === restoredFrames.length ? 'completed' : done ? 'partial' : 'interrupted'
     : record.status;
@@ -424,6 +438,8 @@ function restoredJob(record, now) {
     queuedAt: now,
     progress: null,
     frames: restoredFrames,
+    recovered: true,
+    originalsReleased: record.status === 'completed' && restoredFrames.every(frame => frame.confirmed && !frame.image),
     result: record.result || images.length ? {...record.result, images, provider: snapshot.provider} : null,
     error: record.error ?? null,
     persistenceError: null,
@@ -500,12 +516,12 @@ export class ImageJobQueue {
   }
 
   get jobs() {
-    return [...this.#jobs.values()].map(job => cloneJob(job, this.#now()));
+    return [...this.#jobs.values()].map(cloneJob);
   }
 
   get(id) {
     const job = this.#jobs.get(String(id));
-    return job ? cloneJob(job, this.#now()) : null;
+    return job ? cloneJob(job) : null;
   }
 
   get restoreError() {
@@ -514,7 +530,10 @@ export class ImageJobQueue {
 
   elapsed(id) {
     const job = this.#jobs.get(String(id));
-    return job ? elapsedTime(job, this.#now()) : 0;
+    if (!job) return 0;
+    const now = this.#now();
+    const elapsed = elapsedTime(job, now);
+    return job.status === 'queued' ? elapsed + Math.max(0, now - job.queuedAt) : elapsed;
   }
 
   async restore() {
@@ -547,7 +566,7 @@ export class ImageJobQueue {
       this.#syncOwnerMaintenance();
       await Promise.all(writes);
       return restored.filter(job => this.#jobs.get(job.id) === job && !job.removing).map(job => {
-        const view = cloneJob(job, this.#now());
+        const view = cloneJob(job);
         this.#notify({type: 'recovered', job: view});
         return view;
       });
@@ -584,6 +603,7 @@ export class ImageJobQueue {
       queuedAt: now,
       progress: null,
       frames: Array.from({length: frameCount(copied.options)}, (_, index) => makeFrame(index)),
+      originalsReleased: false,
       result: null,
       error: null,
       persistenceError: null,
@@ -596,7 +616,7 @@ export class ImageJobQueue {
     this.#persist(job);
     this.#emit(job);
     this.#pump();
-    return cloneJob(job, now);
+    return cloneJob(job);
   }
 
   cancel(id) {
@@ -615,20 +635,20 @@ export class ImageJobQueue {
     return true;
   }
 
-  retry(id, replacement = null, {historyFrameIndices} = {}) {
+  retry(id, replacement = null) {
     const job = this.#jobs.get(String(id));
     if (!job || job.removing || !['partial', 'failed', 'cancelled', 'interrupted'].includes(job.status)
       || job.frames.every(frame => frame.status === 'completed')) return false;
     if (!job.snapshot.resource && !replacement?.resource) return false;
     if (!job.settled) {
-      job.retryRequested = {replacement: cloneValue(replacement), historyFrameIndices: historyFrameIndices?.slice()};
+      job.retryRequested = {replacement: cloneValue(replacement)};
       this.#emit(job);
       return true;
     }
-    return this.#restart(job, replacement, historyFrameIndices);
+    return this.#restart(job, replacement);
   }
 
-  #restart(job, replacement, historyFrameIndices) {
+  #restart(job, replacement) {
     const now = this.#now();
     if (replacement?.resource) {
       job.snapshot.resource = cloneValue(replacement.resource);
@@ -638,22 +658,14 @@ export class ImageJobQueue {
     }
     job.status = 'queued';
     job.retried = true;
+    job.recovered = false;
     job.startedAt = null;
     job.endedAt = null;
-    job.elapsedMs = 0;
     job.elapsedAt = now;
     job.queuedAt = now;
     job.progress = null;
     job.error = null;
     job.persistenceError = null;
-    if (historyFrameIndices) {
-      const saved = new Set(historyFrameIndices);
-      for (const frame of job.frames) {
-        if (!frame.confirmed || !frame.image || saved.has(frame.index)) continue;
-        frame.confirmed = false;
-        frame.releaseImage = false;
-      }
-    }
     job.frames = job.frames.map(frame => frame.status === 'completed' ? frame : makeFrame(frame.index));
     if (job.result) {
       const {warning, warningStatus, warningCode, cancelled, ...previousResult} = job.result;
@@ -682,7 +694,7 @@ export class ImageJobQueue {
         this.#emit(job);
         return;
       }
-      this.#forget(job);
+      this.#forget(job, true);
       this.#pump();
     });
     return true;
@@ -690,33 +702,24 @@ export class ImageJobQueue {
 
   acknowledgeSaved(jobId, frameIndices) {
     const job = this.#jobs.get(String(jobId));
-    if (!job || job.removing || !Array.isArray(frameIndices)) return Promise.resolve(false);
+    if (!job || job.removing || job.originalsReleased || !Array.isArray(frameIndices)) return Promise.resolve(false);
     const indices = new Set(frameIndices);
     const completed = job.frames.filter(frame => frame.status === 'completed');
     let changed = false;
     for (const frame of completed) {
-      if (frame.confirmed || !indices.has(frame.index)) continue;
-      frame.confirmed = true;
+      const confirmed = indices.has(frame.index);
+      if (frame.confirmed === confirmed) continue;
+      frame.confirmed = confirmed;
       changed = true;
     }
-    if (!changed) return Promise.resolve(false);
-    if (completed.every(frame => frame.confirmed)) {
-      for (const frame of completed) frame.releaseImage = true;
-    }
+    // A completed status alone cannot release originals confirmed earlier.
+    const release = job.status === 'completed' && completed.length === job.frames.length
+      && completed.every(frame => frame.confirmed);
+    if (!changed && !release) return Promise.resolve(false);
+    if (release) job.originalsReleased = true;
     const stored = this.#persist(job);
     this.#emit(job);
     return stored;
-  }
-
-  hydrateSavedFrames(jobId, images) {
-    const job = this.#jobs.get(String(jobId));
-    if (!job || job.removing) return;
-    const byIndex = new Map(images.map(image => [image.index, image]));
-    for (const frame of job.frames) {
-      if (!frame.confirmed || frame.image || !byIndex.has(frame.index)) continue;
-      frame.image = byIndex.get(frame.index);
-    }
-    job.result = {...job.result, images: resultImages(job.frames)};
   }
 
   refresh() {
@@ -724,16 +727,16 @@ export class ImageJobQueue {
   }
 
   #emit(job) {
-    this.#notify({type: 'change', job: cloneJob(job, this.#now())});
+    this.#notify({type: 'change', job: cloneJob(job)});
   }
 
-  #forget(job) {
+  #forget(job, discarded = false) {
     this.#jobs.delete(job.id);
     job.frames = [];
     job.result = null;
     job.snapshot.references = [];
     job.snapshot.editLayer = null;
-    this.#notify({type: 'remove', id: job.id});
+    this.#notify({type: 'remove', id: job.id, batchId: job.resultId, finalPartial: discarded && job.status !== 'completed'});
   }
 
   #syncOwnerMaintenance() {
@@ -829,7 +832,6 @@ export class ImageJobQueue {
     job.status = 'running';
     job.startedAt = now;
     job.endedAt = null;
-    job.elapsedMs = 0;
     job.elapsedAt = now;
     job.queuedAt = now;
     job.progress = null;
@@ -857,9 +859,9 @@ export class ImageJobQueue {
       job.settled = true;
       if (!job.removing && this.#jobs.get(job.id) === job) {
         if (job.retryRequested) {
-          const {replacement, historyFrameIndices} = job.retryRequested;
+          const {replacement} = job.retryRequested;
           job.retryRequested = false;
-          this.#restart(job, replacement, historyFrameIndices);
+          this.#restart(job, replacement);
         } else {
           this.#emit(job);
         }
@@ -871,7 +873,7 @@ export class ImageJobQueue {
   async #execute(job, controller) {
     const active = () => job.status === 'running' && !job.removing && this.#controllers.get(job.id) === controller;
     const missing = job.frames.filter(frame => frame.status !== 'completed');
-    const requested = cloneJob(job, this.#now());
+    const requested = cloneJob(job);
     requested.snapshot.options.n = missing.length;
     const received = new Set();
     const frameForRequestIndex = index => Number.isInteger(index)
@@ -907,6 +909,13 @@ export class ImageJobQueue {
       frame.status = 'running';
       publish();
     };
+    let reportedResponse = false;
+    const onResponse = response => {
+      if (!active()) return;
+      reportedResponse = true;
+      job.result = {...job.result, ...combineImageResponses(job.result, response)};
+      publish();
+    };
     const onImage = (image, index) => {
       if (!active() || !image) return;
       // Some providers return extras on the first run. A retry fills only the existing holes.
@@ -930,15 +939,18 @@ export class ImageJobQueue {
     let result;
     let error;
     let errorCode;
+    let warningStatus;
     try {
       result = await this.#run(requested, {
         signal: controller.signal,
         onProgress,
         onRequestStart,
         onPartial,
+        onResponse,
         onImage,
       });
       if (!active()) return;
+      if (result && !reportedResponse) onResponse(result);
       const images = Array.isArray(result?.images) ? result.images : [];
       const published = new Set(received);
       images.forEach((image, index) => {
@@ -947,9 +959,11 @@ export class ImageJobQueue {
       });
       errorCode = result?.warningCode;
       error = result?.warning;
+      warningStatus = result?.warningStatus;
     } catch (failure) {
       errorCode = failure?.code;
       error = publicError(failure);
+      warningStatus = failure?.status;
     }
     if (!active()) return;
     const done = job.frames.filter(frame => frame.status === 'completed').length;
@@ -972,8 +986,9 @@ export class ImageJobQueue {
       ? done ? null : t('接口未返回可显示的图片，请检查模型或调整提示词。')
       : error;
     const images = resultImages(job.frames);
-    if (result || job.result || images.length) {
-      job.result = {...job.result, ...result, images, warning: missingImage ? undefined : error};
+    if (result || job.result || images.length || warningStatus) {
+      const {metrics, text, sources, model, ...dispatchResult} = result || {};
+      job.result = {...job.result, ...dispatchResult, images, warningStatus, warning: missingImage ? undefined : error};
     }
   }
 

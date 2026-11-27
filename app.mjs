@@ -260,20 +260,19 @@ function commit(seed,result,kind='cast',key,{lock=false}={}){
  return saved;
 }
 function make(kind){
- const replaying=kind==='replay',seed=replaying?$('seed').value:newSeed();
+ const replaying=kind==='replay',seed=replaying?$('seed').value.trim():newSeed();
  if(!seed)throw Error(t('请先输入随机种子'));
+ const selected=fixed();
  if(replaying){
   const parent=findParentCast(seed,cur(),model.history);
-  if(parent&&Object.hasOwn(model.profiles,parent.profileId)){
+  if(parent&&Object.hasOwn(model.profiles,parent.profileId)
+   &&Object.entries(selected).every(([key,value])=>parent.selection[key]===value)){
    rememberCast('roll');
-   if(pref.branch)pref.branch=parent.selection.branch;
-   pref.style=parent.selection.style;
    commit(seed,{...parent,variantCount:lastVariantNumber(seed,cur(),model.history)});
    return;
   }
  }
  const profile=libraryProfile();
- const selected=fixed();
  archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],rowKeys);
  const manual=manualFor(selected),f=availableSelection(profile,selected,manual);
  const unavailableLocks=missingLockedValues(model,selected,f);
@@ -835,7 +834,7 @@ $('generate').onclick=roll;
 // The Nº title opens the seed editor in place.
 const seedForm=$('seedForm'),seedHint=$('seedHint');
 let seedError,seedRollAttempted=false;
-const seedReplayHint='已保存的种子重现原始角色。新种子使用当前生成设置。';
+const seedReplayHint='已保存的种子在符合当前锁定值时重现原始角色，否则按当前设计库、设置和锁定值生成。';
 function currentRollState(){
  return seedRollState(!seedForm.hidden,canRollCast(rowKeys,isLocked),seedRollAttempted);
 }

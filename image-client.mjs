@@ -215,13 +215,28 @@ export function authorizeGoogle(resource) {
 }
 
 const upstreamMessages = {
-  400: t('接口拒绝了请求，请检查所选模型、高级设置与参考图片。'),
-  401: t('接口未通过身份验证，请检查 API Key 或重新完成 Google 授权。'),
-  402: t('接口拒绝调用，请检查账单或余额。'),
-  403: t('接口拒绝调用，请检查模型权限、API 启用状态和账单。'),
-  404: t('找不到接口或模型，请检查配置。'),
-  429: t('已达到接口速率限制或配额，请稍后再试。'),
+  400: '接口拒绝了请求，请检查所选模型、高级设置与参考图片。',
+  401: '接口未通过身份验证，请检查 API Key 或重新完成 Google 授权。',
+  402: '接口拒绝调用，请检查账单或余额。',
+  403: '接口拒绝调用，请检查模型权限、API 启用状态和账单。',
+  404: '找不到接口或模型，请检查配置。',
+  429: '已达到接口速率限制或配额，请稍后再试。',
 };
+
+export function imageUpstreamErrorMessage(status) {
+  if (status === undefined || status === null) return undefined;
+  return t(upstreamMessages[status] || '接口返回 HTTP {status}。', {status});
+}
+
+function upstreamError(status) {
+  const error = new Error(imageUpstreamErrorMessage(status));
+  error.status = status;
+  Object.defineProperty(error, 'message', {
+    configurable: true,
+    get: () => imageUpstreamErrorMessage(status),
+  });
+  return error;
+}
 
 const catalogTimeout = 20_000;
 const downloadTimeout = 180_000;
@@ -259,9 +274,7 @@ async function outbound(url, options, send, timeout, parentSignal) {
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
     dispose();
-    const error = new Error(upstreamMessages[response.status] || t('接口返回 HTTP {status}。', {status: response.status}));
-    error.status = response.status;
-    throw error;
+    throw upstreamError(response.status);
   }
   return {response, signal, dispose};
 }
@@ -335,6 +348,36 @@ function providerAuthentication(provider, resource, authorization) {
   if (!resource.key) return {};
   return providerFormat(provider, resource) === 'openai'
     ? {Authorization: 'Bearer ' + resource.key} : {'x-goog-api-key': resource.key};
+}
+
+export function combineImageResponses(previous, incoming) {
+  const first = record(previous);
+  const next = record(incoming);
+  const metricEntries = [first.metrics, next.metrics].filter(metrics => metrics && typeof metrics === 'object');
+  const usageEntries = metricEntries.filter(metrics => metrics.tokens && typeof metrics.tokens === 'object');
+  const usage = usageEntries.length ? combineImageUsage(usageEntries) : {};
+  const metrics = metricEntries.length ? {
+    ...usage,
+    extraCharges: metricEntries.some(entry => entry.extraCharges === true),
+    elapsed: metricEntries.reduce((total, entry) => total
+      + (Number.isFinite(entry.elapsed) && entry.elapsed > 0 ? entry.elapsed : 0), 0),
+  } : undefined;
+  const sources = new Map();
+  for (const source of [...array(first.sources), ...array(next.sources)]) {
+    if (typeof source?.url === 'string' && source.url) sources.set(source.url, source);
+  }
+  const text = [first.text, next.text]
+    .filter(value => typeof value === 'string' && value.length)
+    .join('\n\n')
+    .slice(0, 5000);
+
+  return {
+    ...first,
+    ...next,
+    ...(metrics && {metrics}),
+    text,
+    sources: [...sources.values()],
+  };
 }
 
 export async function verifyImageResourceConfig(provider, values, {
@@ -484,6 +527,16 @@ function geminiDetails(response) {
   return {text: text.join('\n').slice(0, 4000), sources};
 }
 
+function countProviderImages(response, format) {
+  if (format === 'openai') {
+    return array(response.data).filter(item => typeof item?.b64_json === 'string' || typeof item?.url === 'string').length;
+  }
+  return array(response.candidates).reduce((total, candidate) => total + array(candidate?.content?.parts).filter(part => {
+    const data = (part?.inlineData || part?.inline_data)?.data;
+    return typeof data === 'string';
+  }).length, 0);
+}
+
 async function readStreamingImages(request, onPartial, receive, {
   imageIndex, requestIndex, requestCount, partialCount, onProgress,
 }) {
@@ -506,7 +559,7 @@ async function readStreamingImages(request, onPartial, receive, {
     if (type === 'image_generation.completed' || type === 'image_edit.completed') {
       const img = inline(event.b64_json);
       onProgress(requestIndex + 1, requestCount, (requestIndex + 1) / requestCount);
-      if (img) receive([img], event, imageIndex);
+      receive(img ? [img] : [], event, imageIndex);
     }
   }, maxResponse);
 }
@@ -517,7 +570,7 @@ function missingImageError() {
 
 export async function generateImage({provider, model: requestedModel, aspect, prompt, options = {}, references = [], editLayer}, resources, authorization, {
   origin = location.origin, send = globalThis.fetch, signal, onPartial = () => {}, onImage = () => {}, onProgress = () => {},
-  onRequestStart = () => {},
+  onRequestStart = () => {}, onResponse = () => {},
 } = {}) {
   const {providers} = describeImageResources(resources, authorization, origin);
   const entry = providers[provider];
@@ -550,7 +603,6 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
     if (!url) throw new Error(t('请先在设置中填写兼容的参考图编辑接口。'));
   }
   const headers = providerAuthentication(provider, resource, authorization);
-  const started = performance.now();
   let body;
   if (format === 'openai') {
     const payload = {model, prompt, ...params, ...(streaming ? {stream: true, partial_images} : n !== undefined ? {n} : {})};
@@ -570,11 +622,10 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
   } else body = await geminiRequest(prompt, references, params, caps);
   if (typeof body === 'string') headers['Content-Type'] = 'application/json';
   const rate = modelPrice(provider, model, resource.prices);
+  const extraCharges = Boolean(params.search || params.output_format === 'svg');
   const images = [];
   let nextImageIndex = 0;
-  const usages = [];
-  const texts = [];
-  const sources = new Map();
+  const responses = [];
   let warning;
   let warningStatus;
   let warningCode;
@@ -584,53 +635,65 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
     onImage(image, index);
     nextImageIndex = Math.max(nextImageIndex, index + 1);
   }
-  function receive(batch, result, firstImageIndex) {
+  function recordResponse(result, imageCount, elapsed) {
+    const details = format === 'gemini' ? geminiDetails(result) : {text: '', sources: []};
+    const fragment = {
+      model,
+      metrics: {...summarizeImageUsage(result, format, rate, imageCount), extraCharges, elapsed},
+      ...details,
+    };
+    responses.push(fragment);
+    onResponse(fragment);
+  }
+  function receive(batch, result, firstImageIndex, elapsed) {
+    recordResponse(result, batch.length, elapsed);
     const imageIndex = Number.isInteger(firstImageIndex) ? firstImageIndex : nextImageIndex;
     batch.forEach((image, offset) => recordImage(image, imageIndex + offset));
-    usages.push(summarizeImageUsage(result, format, rate, batch.length));
   }
   for (let index = 0; index < requests; index++) {
     let request;
-    let responseResult;
-    let responseImageCount = 0;
-    let responseUsageRecorded = false;
+    let responseRecorded = false;
+    let lastResponseAt;
     try {
       onProgress(index + 1, requests, null);
       throwIfAborted(signal);
+      lastResponseAt = performance.now();
       const firstImageIndex = nextImageIndex;
       onRequestStart(firstImageIndex, requests);
       const initialCount = images.length;
       const timeout = streaming ? streamingTimeout : generationTimeout;
       request = await outbound(url, {method: 'POST', headers, body}, send, timeout, signal);
       if (streaming && request.response.headers.get('content-type')?.includes('text/event-stream')) {
-        await readStreamingImages(request, onPartial, receive, {
+        await readStreamingImages(request, onPartial, (batch, result, imageIndex) => {
+          const now = performance.now();
+          receive(batch, result, imageIndex, now - lastResponseAt);
+          lastResponseAt = now;
+          responseRecorded = true;
+        }, {
           imageIndex: firstImageIndex, requestIndex: index, requestCount: requests, partialCount: Number(partial_images), onProgress,
         });
       } else {
         const result = await readAPIJSON(request);
-        responseResult = result;
+        const now = performance.now();
+        recordResponse(result, countProviderImages(result, format), now - lastResponseAt);
+        responseRecorded = true;
         const providerOrigin = new URL(url).origin;
         const slots = await extractImages(result, format, origin, send, params.output_format, providerOrigin, {
           signal,
           onImage: (image, imageIndex) => {
             recordImage(image, firstImageIndex + imageIndex);
-            responseImageCount++;
           },
         });
         nextImageIndex = firstImageIndex + slots;
-        if (responseImageCount) usages.push(summarizeImageUsage(result, format, rate, responseImageCount));
-        responseUsageRecorded = true;
         onProgress(index + 1, requests, (index + 1) / requests);
-        if (format === 'gemini') {
-          const details = geminiDetails(result);
-          if (details.text) texts.push(details.text);
-          for (const source of details.sources) sources.set(source.url, source);
-        }
       }
       if (images.length === initialCount) throw missingImageError();
     } catch (error) {
-      if (responseResult && responseImageCount && !responseUsageRecorded) {
-        usages.push(summarizeImageUsage(responseResult, format, rate, responseImageCount));
+      if (!responseRecorded && Number.isFinite(lastResponseAt)) {
+        const elapsed = performance.now() - lastResponseAt;
+        const fragment = {model, metrics: {extraCharges, elapsed}, text: '', sources: []};
+        responses.push(fragment);
+        onResponse(fragment);
       }
       if (signal?.aborted) throwIfAborted(signal);
       if (!images.length) throw error;
@@ -643,8 +706,7 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
     }
   }
   if (!images.length) throw missingImageError();
-  const usage = combineImageUsage(usages);
-  const extraCharges = Boolean(params.search || params.output_format === 'svg');
-  return {model, images, warning, warningStatus, warningCode, text: texts.join('\n\n').slice(0, 5000), sources: [...sources.values()],
-    metrics: {...usage, extraCharges, elapsed: performance.now() - started}};
+  const summary = responses.reduce((result, response) => combineImageResponses(result, response), {});
+  return {model, images, warning, warningStatus, warningCode, text: summary.text, sources: summary.sources,
+    metrics: summary.metrics};
 }

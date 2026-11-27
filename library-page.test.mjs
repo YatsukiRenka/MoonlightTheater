@@ -800,6 +800,69 @@ test('a refused library deletion hides confirmation and leaves cancel beside its
   }
 });
 
+test('library validation refusals show translated reasons in the affected row', () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    const cases = [
+      {category: 'outfit', id: 'hoodie', language: 'en', reason: '此素材仍被兼容规则引用，无法删除。'},
+      {category: 'legwear', id: 'none', language: 'ja', reason: '袜装中的“无”选项必须保留。'},
+      {category: 'hair', language: 'en', reason: '至少保留一项正权重素材。'},
+    ];
+
+    for (const {category, id: fixtureId, language, reason} of cases) {
+      let id = fixtureId;
+      setLanguage(language);
+      const profile = cloneProfile();
+      if (category === 'hair') {
+        for (const entry of profile.pools.hair) entry.weight = entry.id === profile.pools.hair[0].id ? 1 : 0;
+        id = profile.pools.hair[0].id;
+      }
+      const doc = new TestDocument();
+      const index = doc.createElement('nav');
+      const materials = doc.createElement('div');
+      const rules = doc.createElement('div');
+      mountLibraryPage({
+        index,
+        materials,
+        rules,
+        getProfile: () => profile,
+        getManual: () => ({}),
+        getSelection: () => ({}),
+        getExploration: () => profile.settings.exploration,
+        getLanguage: () => language,
+        saveProfile: () => assert.fail('refused deletion must not be saved'),
+        saveManual: () => true,
+        saveExploration: () => true,
+      }).show(category);
+
+      let row = materials.querySelector(`tr[data-category="${category}"][data-material-id="${id}"]`);
+      assert.ok(row, `${category} refusal fixture should be present`);
+      materials.dispatch('click', row.querySelector('[data-library-action="delete"]'));
+      row = materials.querySelector(`tr[data-category="${category}"][data-material-id="${id}"]`);
+      materials.dispatch('click', row.querySelector('[data-library-action="confirm-delete"]'));
+      row = materials.querySelector(`tr[data-category="${category}"][data-material-id="${id}"]`);
+
+      const message = row.querySelector('[data-row-error]');
+      assert.equal(message.hidden, false, category);
+      assert.equal(message.textContent, t(reason, {}, language), category);
+    }
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+    setLanguage('zh');
+  }
+});
+
 // Layout itself is verified in the browser (f3c.mjs at 320/390/768); this guards the rule that a
 // visible row error leaves the max-content actions column and takes a full-width row of its own.
 test('mobile row errors take a full-width row instead of widening the actions column', () => {

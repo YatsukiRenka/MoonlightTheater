@@ -6,7 +6,7 @@ import {mountImageDeck} from './image-deck.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 import {imageOptionRatio} from './image-options.mjs';
 import {imageEndpointIdentity, ImageJobQueue, sameImageEndpoint} from './image-jobs.mjs';
-import {isImagePlateOnScreen, mountImageJobView} from './image-job-view.mjs';
+import {isImagePlateOnScreen, localizeImageJobError, mountImageJobView} from './image-job-view.mjs';
 import {IMAGE_PREFERENCES_KEY, mutateImagePreferences, readImagePreferences, readImageSelection, saveImageSelection,
   selectedImageModel, selectedImageResource} from './image-preferences.mjs';
 import {
@@ -49,17 +49,13 @@ export function updateImageResultDeck(entry, record, createDeck) {
   return true;
 }
 
-function finalJobRecord(record) {
-  const slots = record.imageIndices.flatMap((index, slot) => record.partialIndices.includes(index) ? [] : [slot]);
-  return {...record, images: slots.map(slot => record.images[slot]), imageIndices: slots.map(slot => record.imageIndices[slot])};
-}
-
 export async function dispatchImageJob(job, {getResource, getAuthorization = () => undefined, onUnauthorized, callbacks,
   request = generateImage}) {
   const {resourceId, model, options, references, editLayer, context, endpointIdentity} = job.snapshot;
   const retry = Boolean(job.retried);
-  const resource = (!retry && job.snapshot.resource) || getResource(resourceId);
-  if (!resource) throw new Error(t('此任务的接口已移除。'));
+  const current = getResource(resourceId);
+  if (!current) throw new Error(t('此任务的接口已移除。'));
+  const resource = (!retry && job.snapshot.resource) || current;
   if (retry && !sameImageEndpoint(endpointIdentity, resource)) {
     throw new Error(t('目标接口已更改。确认使用当前接口重试？'));
   }
@@ -172,15 +168,8 @@ export function createImageResultSlots({gallery, empty, focusAnchor}) {
 
 const historyTerminal = job => !['queued', 'running'].includes(job.status);
 
-export function createImageJobHistorySaver({getJob, save, acknowledge}) {
+export function createImageJobHistorySaver({getJob, save, acknowledge, autoSync = () => false}) {
   const states = new Map();
-
-  function trackTerminal(state, isTerminal) {
-    const ended = isTerminal && !state.terminal;
-    state.terminal = isTerminal;
-    if (ended) state.terminalRevision++;
-    return ended;
-  }
 
   function cancel(id) {
     const state = states.get(id);
@@ -198,49 +187,40 @@ export function createImageJobHistorySaver({getJob, save, acknowledge}) {
     if (state.pending !== request) return;
     state.pending = null;
     const {signal} = state.controller;
-    const job = getJob(id);
-    if (signal.aborted || !job || job.removing) return;
-    const completed = job.frames.filter(frame => frame.status === 'completed');
-    const isTerminal = historyTerminal(job);
-    trackTerminal(state, isTerminal);
-    const indices = request.retryFrames || completed.length > state.attemptedCount
-      ? completed.filter(frame => frame.image && !frame.confirmed).map(frame => frame.index) : [];
-    const revision = state.terminalRevision;
-    const terminal = isTerminal && revision > state.savedTerminalRevision;
-    if (!indices.length && !(terminal && completed.some(frame => frame.confirmed))) return;
-
-    if (indices.length) state.attemptedCount = completed.length;
-    const outcome = await save(job, {indices, terminal, upload: isTerminal && !state.recovered, signal});
-    if (signal.aborted || !outcome) return;
-    if (terminal && outcome.metadataSaved) state.savedTerminalRevision = revision;
-    if (outcome.confirmedImageIndices?.length) await acknowledge(id, outcome.confirmedImageIndices);
+    const latest = getJob(id);
+    if (signal.aborted || !latest || latest.removing || latest.originalsReleased) return;
+    const {job, terminal, upload, frameArrival} = request;
+    // Frames delivered together can finish the batch before this write starts.
+    if (frameArrival && latest.frames.every(frame => frame.status === 'completed')) return;
+    const indices = job.frames.filter(frame => frame.status === 'completed' && frame.image).map(frame => frame.index);
+    let outcome;
+    try { outcome = await save(job, {indices, terminal, upload, signal}); } catch {}
+    if (signal.aborted || outcome?.cancelled) return;
+    await acknowledge(id, outcome?.confirmedImageIndices ?? []);
   }
 
   function update(job, {recover = false, capacityRaised = false} = {}) {
     if (job.removing) return cancel(job.id);
+    if (job.originalsReleased) return;
     const done = job.frames.filter(frame => frame.status === 'completed').length;
     let state = states.get(job.id);
     if (!state) {
       if (!done) return;
-      state = {seenCount: 0, attemptedCount: 0, terminal: false, terminalRevision: 0, savedTerminalRevision: 0,
-        recovered: false,
-        controller: new AbortController(), tail: Promise.resolve(), pending: null};
+      state = {seenCount: 0, status: null, controller: new AbortController(), tail: Promise.resolve(), pending: null};
       states.set(job.id, state);
     }
-    if (recover && job.status === 'completed') state.recovered = true;
-    const ended = trackTerminal(state, historyTerminal(job));
-    const received = done > state.seenCount;
+    const terminal = historyTerminal(job);
+    const ended = terminal && state.status !== job.status;
+    const frameArrival = !terminal && done > state.seenCount && done < job.frames.length;
+    state.status = job.status;
     state.seenCount = done;
-    // The last frames and the terminal metadata from one response belong in a single save.
-    const retryFrames = recover || capacityRaised;
-    if (!(retryFrames || ended || (received && done < job.frames.length))) return;
-    if (state.controller.signal.aborted) {
-      if (!retryFrames && !received) return;
-      state.controller = new AbortController();
-    }
-    if (state.pending) state.pending.retryFrames ||= retryFrames;
-    else {
-      const request = {retryFrames};
+    if (!done || !(recover || capacityRaised || ended || frameArrival)) return;
+    if (state.controller.signal.aborted) state.controller = new AbortController();
+    const upload = !recover && !job.recovered && ended && job.status === 'completed' && autoSync();
+    const request = state.pending ?? {};
+    Object.assign(request, {job, terminal, upload: request.upload || upload,
+      frameArrival: (request.frameArrival ?? true) && frameArrival && !recover && !capacityRaised});
+    if (!state.pending) {
       state.pending = request;
       const saving = state.tail.then(() => flush(job.id, state, request));
       state.tail = saving.catch(() => {});
@@ -249,6 +229,59 @@ export function createImageJobHistorySaver({getJob, save, acknowledge}) {
   }
 
   return {update, cancel, remove};
+}
+
+const imageJobHistory = {
+  read: readImageHistoryRecord,
+  save: saveImageJobHistory,
+  stage: stageCloudImageHistory,
+  release: releaseStagedCloudImageHistory,
+};
+
+export async function saveImageJobBatch(record, {cloud, queueUpload, upload, terminal = true, signal,
+  original = record, requireExisting = false, completedFrameIndices = original.imageIndices,
+  limits = readHistoryLimits(), history = imageJobHistory}) {
+  let send;
+  let uploadError;
+  const sync = upload && cloud.enabled && record.images.length > 0;
+  const locked = sync && !cloud.ready;
+  if (sync && !locked) {
+    try {
+      send = cloud.prepareUpload();
+    } catch (error) {
+      uploadError = error;
+    }
+  }
+  if (signal?.aborted) return {};
+
+  let local;
+  let writeError;
+  try {
+    const persist = send && limits.imageCount ? history.stage : history.save;
+    local = await persist(original, limits, {updateProviderFields: terminal, signal, completedFrameIndices, requireExisting});
+  } catch (error) {
+    writeError = error;
+  }
+  if (send) {
+    if (!signal?.aborted && !local?.cancelled && !local?.missing) queueUpload(record, local, send);
+    else if (local?.saved) await history.release(record.id).catch(() => {});
+  }
+  return {local, writeError, uploadError, locked};
+}
+
+export async function syncRemovedImageJobBatch({batchId, finalPartial}, {cloud, queueUpload, history = imageJobHistory}) {
+  if (!finalPartial || !cloud.enabled || !cloud.ready) return {};
+  try {
+    const record = await history.read(batchId);
+    if (!record) return {};
+    const slots = record.images.flatMap((_, slot) => imageHistoryCloudFrame(record, slot) ? [] : [slot]);
+    if (!slots.length) return {};
+    const original = {...record, cloud: undefined, images: slots.map(slot => record.images[slot]),
+      imageIndices: slots.map(slot => record.imageIndices?.[slot] ?? slot)};
+    return await saveImageJobBatch(record, {cloud, queueUpload, history, original, requireExisting: true, upload: true});
+  } catch (uploadError) {
+    return {uploadError};
+  }
 }
 
 export function initializeImages(getPrompt, cloud, {
@@ -293,7 +326,6 @@ export function initializeImages(getPrompt, cloud, {
   });
   const jobStates = new Map();
   const historyEntries = new Map();
-  const cloudUploadJobs = new Set();
   let historyRecords = [];
   let activePreview;
   let historyOpen = false;
@@ -317,6 +349,7 @@ export function initializeImages(getPrompt, cloud, {
   const historySaver = createImageJobHistorySaver({
     getJob: id => jobQueue.get(id), save: persistJobHistory,
     acknowledge: (id, indices) => jobQueue.acknowledgeSaved(id, indices),
+    autoSync: () => cloud.enabled,
   });
   const jobsView = mountImageJobView({
     plate, section: byId('imageQueue'), list: byId('imageJobs'),
@@ -412,7 +445,7 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   function jobMessage(job) {
-    if (job.status === 'failed') return () => localizeAppError(job.error);
+    if (job.status === 'failed') return () => localizeImageJobError(job);
     if (job.status === 'cancelled' && job.startedAt != null) return () => t('已发送的请求仍可能计费。');
     if (job.status === 'partial') return () => t('{done}/{total} 张完成', {
       done: job.frames.filter(frame => frame.status === 'completed').length, total: job.frames.length,
@@ -421,7 +454,7 @@ export function initializeImages(getPrompt, cloud, {
     return () => {
       const done = job.frames.filter(frame => frame.status === 'completed').length;
       let message = t('已生成 {n} 张图片。', {n: done}).trim();
-      if (job.result?.warning) message += ' ' + t('后续请求未完成。').trim() + ' ' + localizeAppError(job.result.warning);
+      if (job.result?.warning) message += ' ' + t('后续请求未完成。').trim() + ' ' + localizeImageJobError(job, job.result.warning);
       return message;
     };
   }
@@ -609,6 +642,7 @@ export function initializeImages(getPrompt, cloud, {
 
   function canRunImageJob(job) {
     if (job.snapshot.provider !== 'gemini-oauth') return true;
+    if (!resources.has(job.snapshot.resourceId)) return true;
     const resource = jobResource(job);
     // Dispatch reports endpoint changes; waiting for authorization cannot resolve them.
     if (job.retried && !sameImageEndpoint(job.snapshot.endpointIdentity, resource)) return true;
@@ -835,71 +869,39 @@ export function initializeImages(getPrompt, cloud, {
     return record;
   }
 
-  function recordForFrameIndices(record, indices) {
-    const included = new Set(indices);
-    const slots = record.imageIndices.flatMap((index, slot) => included.has(index) ? [slot] : []);
-    const imageIndices = slots.map(slot => record.imageIndices[slot]);
-    return {
-      ...record,
-      images: slots.map(slot => record.images[slot]),
-      imageIndices,
-      partialIndices: record.partialIndices.filter(index => included.has(index)),
-    };
+  function showCloudSaveError({locked, uploadError}) {
+    if (uploadError) showCloudStatus(() => `${t('云图库同步失败。')} ${localizeAppError(uploadError)}`, true);
+    else if (locked) showCloudStatus(() => t('请在保存与备份中解锁 Google Drive。'), true);
   }
 
   async function persistJobHistory(job, {indices, terminal, upload, signal}) {
-    const record = jobResultRecord(job, entries.get(job.resultId)?.historyRecord);
+    const completed = job.frames.filter(frame => frame.status === 'completed');
+    const record = {...jobResultRecord({...job, frames: completed}), expectedFrameCount: job.frames.length};
     if (!record.provider || signal.aborted) return;
-    const autoSync = cloud.enabled;
-    const cloudEligible = upload && job.status === 'completed' && autoSync && !cloudUploadJobs.has(job.id);
-    const uploadFullBatch = cloudEligible && cloud.ready && !record.cloud && record.images.length === job.frames.length
-      && (indices.length > 0 || job.frames.every(frame => frame.confirmed));
-    let send;
-    let uploadError;
-    if (uploadFullBatch) {
-      try { send = cloud.prepareUpload(); }
-      catch (error) { uploadError = error; }
-    }
-    const candidate = send ? finalJobRecord(record) : recordForFrameIndices(record, indices);
-    const original = {...candidate, cloud: undefined, expectedFrameCount: job.frames.length};
-    let local;
     function warnCurrent(warning) {
       const state = jobStates.get(job.id);
       if (!state || state.batchId !== record.id || signal.aborted) return;
       state.historyWarning = warning;
       jobsView.warn(job.id, warning);
     }
-    try {
-      const options = {updateProviderFields: terminal, signal};
-      if (send) {
-        local = await stageCloudImageHistory(original, readHistoryLimits(), {...options, enforceLimits: true});
-      } else {
-        local = await saveImageJobHistory(original, readHistoryLimits(), options);
-      }
-    } catch {
+    const outcome = await saveImageJobBatch(record, {cloud, queueUpload: queueCloudUpload, terminal, signal,
+      upload: upload && indices.length === job.frames.length, completedFrameIndices: completed.map(frame => frame.index)});
+    const {local, writeError} = outcome;
+    if ((local?.saved || local?.metadataSaved || local?.confirmedImageIndices?.length) && historyOpen) void refreshHistorySnapshot();
+    if (signal.aborted || local?.cancelled) return;
+    if (writeError) {
       warnCurrent(() => t(' 此浏览器无法保存本次生图记录。可在保存与备份检查容量，或下载当前原图。').trim());
-      return;
-    }
-    if ((local.saved || local.metadataSaved || local.confirmedImageIndices.length) && historyOpen) void refreshHistorySnapshot();
-    if (signal.aborted || local.cancelled) {
-      if (send && local.saved) void releaseStagedCloudImageHistory(original.id).catch(() => {});
-      return;
-    }
-    if (indices.length && local.disabled) warnCurrent(() => t('本机生图历史已停用。').trim());
-    else if (indices.length && !local.saved) {
+    } else if (indices.length && local?.disabled) warnCurrent(() => t('本机生图历史已停用。').trim());
+    else if (indices.length && !local?.saved) {
       warnCurrent(() => t(' 本机历史容量已满。可等待正在上传的批次处理完毕、在保存与备份调高上限，或下载当前原图。').trim());
     } else if (indices.length) warnCurrent('');
-    if (send && (local.saved || local.disabled)) {
-      cloudUploadJobs.add(job.id);
-      queueCloudUpload(original, local, send);
-    } else if (uploadError) showCloudStatus(() => `${t('云图库同步失败。')} ${localizeAppError(uploadError)}`, true);
-    else if (cloudEligible && !cloud.ready) showCloudStatus(() => t('请在保存与备份中解锁 Google Drive。'), true);
-    else if (!uploadsPending) showCloudStatus('');
+    showCloudSaveError(outcome);
     return local;
   }
-  function receiveJobUpdate({type, job, id}) {
+
+  function receiveJobUpdate({type, job, id, batchId: removedBatchId, finalPartial}) {
     if (type === 'remove') {
-      const batchId = jobStates.get(id)?.batchId;
+      const batchId = removedBatchId;
       if (activePreview?.resultId === batchId) {
         closePreviewDeck();
         if (preview.open) preview.close();
@@ -908,10 +910,10 @@ export function initializeImages(getPrompt, cloud, {
       pendingEndpointIdentities.delete(id);
       jobStates.delete(id);
       historySaver.remove(id);
-      cloudUploadJobs.delete(id);
       jobsView.remove(id);
       entries.removeJob(id);
       updateQueueBusy();
+      void syncRemovedImageJobBatch({batchId, finalPartial}, {cloud, queueUpload: queueCloudUpload}).then(showCloudSaveError);
       return;
     }
     const recovered = type === 'recovered';
@@ -946,16 +948,8 @@ export function initializeImages(getPrompt, cloud, {
     }
   }
 
-  function hydrateLocalHistoryFrames(id, record) {
-    if (!record?.images?.length) return;
-    jobQueue.hydrateSavedFrames(id, record.images.flatMap((blob, slot) => imageHistoryCloudFrame(record, slot) ? [] : [{
-      index: record.imageIndices?.[slot] ?? slot, blob, mime: blob.type,
-    }]));
-  }
-
   async function hydrateRecoveredHistory(job) {
     const record = await readImageHistoryRecord(job.resultId).catch(() => null);
-    hydrateLocalHistoryFrames(job.id, record);
     const latest = jobQueue.get(job.id);
     if (!latest || latest.removing) return;
     historySaver.update(latest, {recover: true});
@@ -1001,21 +995,12 @@ export function initializeImages(getPrompt, cloud, {
       }
     }
 
-    let historyFrameIndices = [];
-    try {
-      const historyRecord = await readImageHistoryRecord(job.resultId);
-      if (historyRecord) {
-        hydrateLocalHistoryFrames(id, historyRecord);
-        historyFrameIndices = historyRecord.imageIndices?.length === historyRecord.images.length
-          ? [...historyRecord.imageIndices] : historyRecord.images.map((_, index) => index);
-      }
-    } catch {
-      historyFrameIndices = [];
-    }
+    const historyRecord = job.frames.some(frame => frame.status === 'completed' && !frame.image)
+      ? await readImageHistoryRecord(job.resultId).catch(() => null) : null;
 
     const latest = jobQueue.get(id);
     const latestResource = resources.get(job.snapshot.resourceId);
-    if (!latest || latest.resultId !== job.resultId || latest.status !== job.status || !latestResource) return false;
+    if (!latest || latest.removing || latest.resultId !== job.resultId || latest.status !== job.status || !latestResource) return false;
     const latestIdentity = imageEndpointIdentity(latestResource);
     if (!sameImageEndpoint(initialIdentity, latestResource)
       || (endpointChanged && !sameImageEndpoint(presentedIdentity, latestResource))) {
@@ -1026,9 +1011,10 @@ export function initializeImages(getPrompt, cloud, {
 
     pendingEndpointIdentities.delete(id);
     jobsView.clearEndpointConfirmation(id);
+    if (historyRecord) renderJobResult(latest, historyRecord);
     const replacement = endpointChanged || !latest.snapshot.resource
       ? {resource: latestResource, endpointIdentity: latestIdentity} : null;
-    return jobQueue.retry(id, replacement, {historyFrameIndices});
+    return jobQueue.retry(id, replacement);
   }
   function releaseHistory() {
     for (const {deck} of historyEntries.values()) deck.dispose();

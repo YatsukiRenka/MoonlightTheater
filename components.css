@@ -510,7 +510,8 @@
   }
 
   #dialog,
-  #historyImportDialog {
+  #historyImportDialog,
+  #bootError {
     position: fixed;
     width: min(32rem, calc(100vw - 1.5rem));
     max-height: min(90dvh, calc(100dvh - 1.5rem));
@@ -523,7 +524,22 @@
     box-shadow: var(--shadow);
   }
 
-  :is(#dialog, #historyImportDialog)::backdrop { background: var(--scrim); }
+  #bootError {
+    visibility: visible;
+    justify-items: start;
+    gap: 1.25rem;
+    font-family: var(--f-serif);
+    font-size: var(--fs-2);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+  }
+
+  #bootError[open] { display: grid; }
+
+  #bootError p { margin: 0; }
+  #bootError .pill { max-inline-size: 100%; white-space: normal; }
+
+  :is(#dialog, #historyImportDialog, #bootError)::backdrop { background: var(--scrim); }
 
   .import-modes { display: grid; gap: .625rem; }
 
@@ -1103,14 +1119,16 @@
 
   @media (max-width: 24.9999em) {
     #dialog,
-    #historyImportDialog { padding: 1rem; }
+    #historyImportDialog,
+    #bootError { padding: 1rem; }
 
     .dialoghead { flex-wrap: wrap; }
   }
 
   @media (max-width: 15.9999em) {
     #dialog,
-    #historyImportDialog { padding: .875rem; }
+    #historyImportDialog,
+    #bootError { padding: .875rem; }
 
     .import-modes > div { padding: .5rem 0; }
   }

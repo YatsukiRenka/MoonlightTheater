@@ -115,7 +115,8 @@ function manifestRecord(data, manifestId) {
     if (item.mime !== item.details.original.mime || item.bytes !== item.details.original.bytes) throw invalidManifest();
   }
   const size = data.renditions.reduce((total, item) => total + item.bytes, 0);
-  return {...record, size, cloud: {version, manifestId, batchId: record.id, renditions: data.renditions}};
+  return {...record, size, cloud: {version, manifestId, batchId: record.id, renditions: data.renditions,
+    ...(record.imageIndices && {imageIndices: record.imageIndices})}};
 }
 
 function randomHeader(bytes, salt) {
@@ -162,12 +163,13 @@ async function transform(blob, header, key, context, decrypting, mime) {
   return {blob: new Blob(parts, {type: decrypting && mime ? mime : 'application/octet-stream'}), digest};
 }
 
-export function createCloudImageStore(auth, password, {send = globalThis.fetch} = {}) {
+export function createCloudImageStore(auth, password, {send = globalThis.fetch, now = Date.now} = {}) {
   if (typeof password !== 'string' || !password.length || password.length > 1024) throw new Error(t('请输入有效的云端备份密码。'));
   if (!globalThis.crypto?.subtle) throw new Error(t('此浏览器未提供云端图片加密功能，请通过安全连接打开应用。'));
   const options = {send};
   const keys = new Map();
   const manifests = new Map();
+  const generatedAtByBatch = new Map();
   let passwordKey;
 
   function keyFor(salt) {
@@ -208,16 +210,22 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch} 
     return blob;
   }
 
-  async function putBatch(record, images) {
-    // This API appends a manifest instead of replacing a batch, so image jobs upload once at full completion.
+  async function putBatch(record, images, {generatedAt: requestedGeneratedAt} = {}) {
+    // This API appends manifests, so jobs upload only after their batches can no longer grow.
     if (!Array.isArray(images) || !images.length || images.length > 100 || !images.every(item => tiers.every(tier => {
       const blob = item?.[tier];
       return blob instanceof Blob && validMedia(tier, blob.type, blob.size);
     }))) throw new Error(t('云端图片分档无效或超过大小限制。'));
     const metadata = projectRecord(record, images.length);
+    const previousGeneratedAt = generatedAtByBatch.get(metadata.id);
+    const generatedAt = requestedGeneratedAt !== undefined
+      ? Math.max(requestedGeneratedAt, metadata.time, (previousGeneratedAt ?? metadata.time) + 1)
+      : previousGeneratedAt === undefined ? metadata.time : Math.max(now(), metadata.time, previousGeneratedAt + 1);
+    generatedAtByBatch.set(metadata.id, generatedAt);
     const salt = crypto.getRandomValues(new Uint8Array(saltSize));
     const created = [];
-    const cloud = {version, batchId: metadata.id, renditions: []};
+    const cloud = {version, batchId: metadata.id, renditions: [],
+      ...(metadata.imageIndices && {imageIndices: metadata.imageIndices})};
     let submitted = false;
     try {
       for (const [index, image] of images.entries()) {
@@ -242,7 +250,7 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch} 
       if (json.size > manifestLimit) throw new Error(t('云端生图记录超过大小限制。'));
       const {blob} = await seal(json, salt, 'manifest');
       submitted = true;
-      const {id} = await uploadDriveImageObject(auth, blob, 'manifest', {...options, generatedAt: metadata.time});
+      const {id} = await uploadDriveImageObject(auth, blob, 'manifest', {...options, generatedAt});
       return {...cloud, manifestId: id};
     } catch (error) {
       // Once manifest submission starts, an ambiguous network error can hide a successful commit.

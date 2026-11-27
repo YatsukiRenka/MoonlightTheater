@@ -2,7 +2,7 @@ const curtain = document.getElementById('bootCurtain');
 const root = document.documentElement;
 const blockedEvents = ['pointerdown', 'mousedown', 'click', 'keydown', 'keyup', 'submit'];
 
-if (curtain && ['first', 'repeat'].includes(root.dataset.bootMode)) {
+if (curtain && root.dataset.bootState !== 'done' && ['first', 'repeat'].includes(root.dataset.bootMode)) {
   const maximumVisible = 6000;
   const startedAt = Number(root.dataset.bootStartedAt ?? performance.now());
   const image = curtain.querySelector('img');

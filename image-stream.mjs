@@ -100,7 +100,14 @@ export async function readImageStream(request, onEvent, maxBytes) {
     data = [];
     if (payload !== '[DONE]') {
       let item;
-      try { item = JSON.parse(payload); } catch { throw new Error(t('接口返回了无效的流式生图数据。')); }
+      try {
+        item = JSON.parse(payload);
+      } catch {
+        item = null;
+      }
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+        throw new Error(t('接口返回了无效的流式生图数据。'));
+      }
       onEvent(item.type || event, item);
     }
     event = '';

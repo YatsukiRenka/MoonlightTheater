@@ -255,6 +255,56 @@ test('type-ahead in the open list focuses the matching enabled option until Ente
   disposeSelect(select);
 });
 
+test('a pointer click on an open trigger closes it without reopening the menu', t => {
+  installDom(t, new Map());
+  const select = new TestSelect();
+  select.append(new TestOption('First', 'first'), new TestOption('Second', 'second'));
+  enhanceSelect(select);
+  const [trigger, menu] = select.afterElements;
+
+  trigger.dispatchEvent({type: 'click', detail: 1});
+  assert.equal(menu.open, true);
+  trigger.dispatchEvent({type: 'pointerdown', button: 0});
+  if (menu.open) menu.hidePopover();
+  trigger.dispatchEvent({type: 'click', detail: 1});
+  assert.equal(menu.open, false);
+
+  trigger.dispatchEvent({type: 'keydown', key: 'Enter', preventDefault() {}});
+  assert.equal(menu.open, true);
+  trigger.dispatchEvent({type: 'click', detail: 0});
+  assert.equal(menu.open, false);
+  disposeSelect(select);
+});
+
+test('form reset refreshes the drawn select after the native value resets and dispose removes listener', async t => {
+  installDom(t, new Map());
+  const form = new TestElement();
+  const select = new TestSelect();
+  const first = new TestOption('Resource A model', 'a');
+  const second = new TestOption('Resource B model', 'b');
+  select.append(first, second);
+  select.form = form;
+  form.reset = () => {
+    form.dispatchEvent({type: 'reset'});
+    first.selected = true;
+    second.selected = false;
+  };
+  enhanceSelect(select);
+  const [trigger] = select.afterElements;
+  const drawnValue = trigger.querySelector('.fs-value');
+
+  select.value = 'b';
+  assert.equal(drawnValue.textContent, 'Resource B model');
+  form.reset();
+  assert.equal(select.value, 'a');
+  assert.equal(drawnValue.textContent, 'Resource B model');
+
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(drawnValue.textContent, 'Resource A model');
+  disposeSelect(select);
+  assert.equal(form.listeners.get('reset').length, 0);
+});
+
 test('detached drawn controls disconnect observers, remove handlers and restore the native select', t => {
   installDom(t, new Map());
   const select = new TestSelect();

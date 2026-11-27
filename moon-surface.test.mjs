@@ -488,6 +488,11 @@ test('moon draws at most 60 fps and only while visible or in need of a frame', t
       for (const callback of callbacks) callback(now);
     }
   };
+  const assertSustainedCadence = (segment, label) => {
+    const duration = segment.at(-1).now - segment[0].now;
+    const fps = (segment.length - 1) * 1000 / duration;
+    assert.ok(Math.abs(fps - 60) < 3, `${label} averaged ${fps.toFixed(1)} fps`);
+  };
   const intersect = visible => observer([{isIntersecting: visible, intersectionRatio: Number(visible)}]);
   const tab = visible => {
     document.visibilityState = visible ? 'visible' : 'hidden';
@@ -541,7 +546,8 @@ test('moon draws at most 60 fps and only while visible or in need of a frame', t
     assert.equal(phases.length, readoutsBefore + 1, 'readout updates once after lunation settles');
     assert.equal(phases.at(-1).phase, target);
     assert.equal(phases.at(-1).paints, paints.length, 'final readout follows the final transition paint');
-    assert.ok(paints.slice(before).every((paint, i) => paint.now - paints[before + i - 1].now >= 1000 / 60 - 1e-8));
+    assertSustainedCadence(paints.slice(before, hidden), 'visible transition before suspension');
+    assertSustainedCadence(paints.slice(hidden, phases.at(-1).paints), 'resumed transition');
     assert.equal(frames.size, 0, 'finished transition reaches rest');
   }
 

@@ -606,8 +606,7 @@ export function validatePromptBackup(backup) {
       if (!validId(entry?.id) || typeof entry.zh !== 'string' || !entry.zh.trim()
         || (englishRequired && (typeof entry.en !== 'string' || !entry.en.trim()))
         || (!englishRequired && entry.en !== undefined && typeof entry.en !== 'string')
-        || entry.zh.length > 240 || (typeof entry.en === 'string' && entry.en.length > 240)
-        || (Object.hasOwn(entry, 'ja') && (typeof entry.ja !== 'string' || entry.ja.length > 240))) fail();
+        || (Object.hasOwn(entry, 'ja') && typeof entry.ja !== 'string')) fail();
       const key = archivedManualMaterialKey(slot, entry.id);
       if (archivedMaterials.has(key)) fail();
       const material = {...pick(entry, ['id', ...promptLanguages]), manual: true, archivedFromLibrary: true};

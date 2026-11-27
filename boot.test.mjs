@@ -2,9 +2,150 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {bootArcOffset, bootFlip, bootLiftTimeout} from './boot-controller.mjs';
+import {bootArcOffset, bootFlip, bootLiftTimeout, startBootCurtain} from './boot-controller.mjs';
 import {advanceBootState, bootMilestones, bootProgress, bootTimings, createBootState, nextBootDeadline} from './boot-state.mjs';
 import {dictionary} from './i18n-dict.mjs';
+
+class BootElement extends EventTarget {
+  constructor(localName, ownerDocument) {
+    super();
+    this.localName = localName;
+    this.ownerDocument = ownerDocument;
+    this.attributes = new Map();
+    this.children = [];
+    this.style = {};
+    this.open = false;
+  }
+
+  setAttribute(name, value) {
+    this.attributes.set(name, value);
+    if (name === 'open') this.open = true;
+  }
+
+  append(...children) {
+    this.children.push(...children);
+  }
+
+  showModal() {
+    this.modal = true;
+    this.open = true;
+    this.previousFocus = this.ownerDocument.activeElement;
+  }
+
+  focus(options) {
+    this.focused = true;
+    this.focusOptions = options;
+    this.ownerDocument.activeElement = this;
+  }
+
+  close() {
+    this.open = false;
+    this.ownerDocument.activeElement = this.previousFocus ?? this.ownerDocument.body;
+  }
+}
+
+function startClassicBoot({
+  savedLanguage = 'en',
+  browserLanguage = 'en',
+  readyState = 'complete',
+  bodyPresent = true,
+  curtainCloseResetsFocus = false,
+} = {}) {
+  const source = readFileSync(new URL('./boot.js', import.meta.url), 'utf8');
+  const listeners = new Map();
+  const animationFrames = [];
+  let reloads = 0;
+  let curtainHides = 0;
+  const window = {
+    location: {reload() { reloads++; }},
+    addEventListener(type, listener, options) {
+      const entries = listeners.get(type) ?? [];
+      entries.push({listener, options});
+      listeners.set(type, entries);
+    },
+    removeEventListener(type, listener) {
+      listeners.set(type, (listeners.get(type) ?? []).filter(entry => entry.listener !== listener));
+    },
+    dispatchEvent(event) {
+      const dispatched = {
+        type: event.type,
+        target: window,
+        preventDefault: () => event.preventDefault(),
+        get defaultPrevented() { return event.defaultPrevented; },
+      };
+      for (const {listener} of [...(listeners.get(event.type) ?? [])]) listener(dispatched);
+      return !event.defaultPrevented;
+    },
+    requestAnimationFrame(callback) {
+      animationFrames.push(callback);
+      return animationFrames.length;
+    },
+    moonlightBootCurtain: {
+      hide() {
+        curtainHides++;
+        if (curtainCloseResetsFocus) animationFrames.push(() => { document.activeElement = document.body; });
+      },
+    },
+  };
+  const root = {
+    dataset: {},
+    classList: {add() {}},
+    hasAttribute: name => name === 'data-boot-page',
+  };
+  const document = new EventTarget();
+  const body = new BootElement('body', document);
+  document.documentElement = root;
+  document.body = bodyPresent ? body : null;
+  document.activeElement = document.body ?? root;
+  document.readyState = readyState;
+  document.createElement = name => new BootElement(name, document);
+  const storage = new Map([['moonlight-lang', savedLanguage], ['moonlight-theme', 'dark']]);
+
+  runInNewContext(source, {
+    document,
+    window,
+    location: {hash: ''},
+    navigator: {language: browserLanguage},
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    sessionStorage: {getItem: () => null, setItem() {}},
+    performance: {now: () => 0},
+    Event,
+  });
+
+  return {
+    root,
+    body,
+    document,
+    window,
+    emit(type, event = {}) {
+      for (const {listener} of [...(listeners.get(type) ?? [])]) listener({type, target: window, ...event});
+    },
+    completeDom() {
+      document.body = body;
+      document.activeElement = body;
+      document.readyState = 'interactive';
+      document.dispatchEvent(new Event('DOMContentLoaded'));
+    },
+    flushAnimationFrames() {
+      const callbacks = animationFrames.splice(0);
+      for (const callback of callbacks) callback(0);
+    },
+    simulateEscape(dialog) {
+      const cancel = new Event('cancel', {cancelable: true});
+      dialog.dispatchEvent(cancel);
+      if (!cancel.defaultPrevented) dialog.close();
+      return cancel;
+    },
+    listenerOptions(type) {
+      return (listeners.get(type) ?? []).map(entry => entry.options);
+    },
+    get reloads() { return reloads; },
+    get curtainHides() { return curtainHides; },
+  };
+}
 
 const completeReadiness = state => {
   let next = state;
@@ -220,6 +361,7 @@ test('session skip bypasses the curtain without consuming the first visible load
     const root = {dataset: {}, hasAttribute: name => name === 'data-boot-page'};
     runInNewContext(source, {
       document: {documentElement: root},
+      window: new EventTarget(),
       sessionStorage: {getItem: key => session.get(key), setItem: (key, value) => session.set(key, value)},
       localStorage: {getItem: key => key === 'moonlight-theme' ? 'dark' : 'zh'},
       performance: {now: () => 0},
@@ -269,4 +411,226 @@ test('boot copy shown before translation modules load matches the dictionary', (
     ['ja', key, dictionary[key][1]],
   ]);
   assert.deepEqual(copies, expected);
+});
+
+test('startup alert uses the shared dialog theme from a static stylesheet', () => {
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('./components.css', import.meta.url), 'utf8');
+  assert.match(html, /<link\b[^>]*\brel="stylesheet"[^>]*\bhref="components\.css"/);
+
+  const surface = css.match(/#dialog\s*,\s*#historyImportDialog\s*,\s*#bootError\s*\{([^}]+)\}/)?.[1];
+  assert.ok(surface, 'Startup alert shares the app dialog surface');
+  assert.match(surface, /\bbackground:\s*var\(--paper-2\)/);
+  assert.match(surface, /\bborder:\s*1px solid var\(--line-2\)/);
+  assert.match(surface, /\bcolor:\s*var\(--ink\)/);
+  assert.match(surface, /\bpadding:/);
+  assert.match(css, /#bootError\s*\{[^}]*\bfont-family:\s*var\(--f-serif\)/);
+  assert.match(css, /#bootError\s*\{[^}]*\bvisibility:\s*visible/);
+  assert.match(css, /#bootError\)\s*::backdrop\s*\{[^}]*\bbackground:\s*var\(--scrim\)/);
+});
+
+test('a module startup error lifts curtain and focuses localized reload dialog', () => {
+  const boot = startClassicBoot({savedLanguage: 'ja'});
+  const script = {localName: 'script', type: 'module'};
+  assert.deepEqual(boot.listenerOptions('error'), [true]);
+
+  boot.emit('error', {target: script});
+
+  assert.equal(boot.curtainHides, 1);
+  assert.equal(boot.root.dataset.bootState, 'done');
+  assert.equal(boot.body.children.length, 1);
+  const [dialog] = boot.body.children;
+  const [message, reload] = dialog.children;
+  assert.equal(dialog.localName, 'dialog');
+  assert.equal(dialog.attributes.get('role'), 'alertdialog');
+  assert.equal(dialog.modal, true);
+  assert.equal(dialog.open, true);
+  assert.equal(message.textContent, 'アプリを起動できませんでした。');
+  assert.equal(reload.textContent, '再読み込み');
+  assert.equal(reload.focused, true);
+  assert.equal(boot.document.activeElement, reload);
+  reload.dispatchEvent(new Event('click'));
+  assert.equal(boot.reloads, 1);
+  const cancel = boot.simulateEscape(dialog);
+  assert.equal(cancel.defaultPrevented, false);
+  assert.equal(dialog.open, false);
+  assert.equal(boot.document.activeElement, boot.body);
+
+  boot.emit('error', {target: script});
+  assert.equal(boot.body.children.length, 1);
+  assert.equal(boot.curtainHides, 1);
+});
+
+test('an uncaught startup error uses browser language when saved language is unavailable', () => {
+  const boot = startClassicBoot({savedLanguage: null, browserLanguage: 'zh-TW'});
+  boot.emit('error', {target: boot.window, error: new Error('startup failed'), message: 'startup failed'});
+
+  const [dialog] = boot.body.children;
+  assert.equal(dialog.children[0].textContent, '页面启动失败。');
+  assert.equal(dialog.children[1].textContent, '重新加载');
+});
+
+test('an error event without an error object does not report a failed start', () => {
+  const boot = startClassicBoot();
+  boot.emit('error', {target: boot.window, message: 'ResizeObserver loop completed with undelivered notifications'});
+
+  assert.equal(boot.body.children.length, 0);
+  assert.equal(boot.curtainHides, 0);
+  assert.deepEqual(boot.listenerOptions('error'), [true]);
+});
+
+test('an unhandled startup rejection lifts curtain and focuses reload dialog', () => {
+  const boot = startClassicBoot();
+  boot.emit('unhandledrejection', {reason: new Error('startup rejected')});
+
+  const [dialog] = boot.body.children;
+  assert.equal(boot.curtainHides, 1);
+  assert.equal(dialog.modal, true);
+  assert.equal(boot.document.activeElement, dialog.children[1]);
+});
+
+test('a module failure before DOMContentLoaded waits for the body and opens focused dialog', () => {
+  const boot = startClassicBoot({readyState: 'loading', bodyPresent: false});
+  boot.emit('error', {target: {localName: 'script', type: 'module'}});
+
+  assert.equal(boot.body.children.length, 0);
+  assert.equal(boot.root.dataset.bootState, 'done');
+  boot.completeDom();
+
+  const [dialog] = boot.body.children;
+  assert.equal(dialog.modal, true);
+  assert.equal(boot.document.activeElement, dialog.children[1]);
+});
+
+test('focus returns to reload after curtain teardown or parsing steals it', () => {
+  const boot = startClassicBoot({readyState: 'loading', curtainCloseResetsFocus: true});
+  boot.emit('error', {target: {localName: 'script', type: 'module'}});
+  const [dialog] = boot.body.children;
+  const reload = dialog.children[1];
+
+  boot.flushAnimationFrames();
+  assert.equal(boot.document.activeElement, reload);
+
+  boot.document.activeElement = boot.body;
+  boot.completeDom();
+  assert.equal(boot.document.activeElement, reload);
+});
+
+test('a startup error uses saved English before translation modules load', () => {
+  const boot = startClassicBoot({savedLanguage: 'en', browserLanguage: 'ja-JP'});
+  boot.emit('error', {target: {localName: 'script', type: 'module'}});
+
+  const [dialog] = boot.body.children;
+  assert.equal(dialog.children[0].textContent, 'The app could not start.');
+  assert.equal(dialog.children[1].textContent, 'Reload');
+});
+
+test('app readiness removes startup error listeners without showing a dialog', () => {
+  const boot = startClassicBoot();
+  boot.emit('moonlightappready');
+  assert.deepEqual(boot.listenerOptions('error'), []);
+  boot.emit('error', {target: boot.window, error: new Error('later error'), message: 'later error'});
+  assert.equal(boot.body.children.length, 0);
+  assert.equal(boot.curtainHides, 0);
+});
+
+test('a startup failure event cancels curtain timers and consumes fallback hide', () => {
+  const root = {dataset: {bootMode: 'first', bootState: 'visible', bootStartedAt: '0', bootVisibleAt: '0'}};
+  const progressArc = {style: {setProperty() {}}};
+  const aperture = {style: {setProperty() {}}};
+  const curtain = new EventTarget();
+  curtain.dataset = {bootWax: 'done'};
+  curtain.querySelector = selector => selector === '.boot-progress circle' ? progressArc : aperture;
+  curtain.showPopover = () => {};
+  curtain.hidePopover = () => {};
+  const document = new EventTarget();
+  document.documentElement = root;
+  document.readyState = 'complete';
+  document.getElementById = () => curtain;
+  document.querySelector = () => null;
+  const window = new EventTarget();
+  let curtainHides = 0;
+  window.moonlightBootCurtain = {
+    show() {},
+    hide() { curtainHides++; },
+    activate() {},
+  };
+  const pendingTimers = new Map();
+  let nextTimer = 0;
+  const original = new Map();
+  const injected = {
+    window,
+    document,
+    matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}}),
+    location: {hash: ''},
+    innerHeight: 800,
+    performance: {now: () => 50},
+    getComputedStyle: () => ({getPropertyValue: () => '280ms'}),
+    setTimeout(callback) {
+      const timer = ++nextTimer;
+      pendingTimers.set(timer, callback);
+      return timer;
+    },
+    clearTimeout(timer) {
+      pendingTimers.delete(timer);
+    },
+  };
+
+  for (const [name, value] of Object.entries(injected)) {
+    original.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, {configurable: true, writable: true, value});
+  }
+
+  try {
+    startBootCurtain();
+    assert.ok(pendingTimers.size > 0);
+
+    const failure = new Event('moonlightbootfailure', {cancelable: true});
+    window.dispatchEvent(failure);
+
+    assert.equal(failure.defaultPrevented, true);
+    assert.equal(pendingTimers.size, 0);
+    assert.equal(root.dataset.bootState, 'done');
+    assert.equal(curtainHides, 1);
+  } finally {
+    for (const name of Object.keys(injected)) {
+      const descriptor = original.get(name);
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+});
+
+test('a late curtain script does not reopen after an earlier startup failure', () => {
+  const boot = startClassicBoot({bodyPresent: false});
+  boot.emit('error', {target: boot.window, error: new Error('early startup failure')});
+  assert.equal(boot.root.dataset.bootState, 'done');
+
+  const curtain = {
+    dataset: {},
+    querySelector: () => null,
+    showPopover() { this.shown = true; },
+    hidePopover() { this.hidden = true; },
+  };
+  const curtainDocument = {
+    documentElement: boot.root,
+    getElementById: id => id === 'bootCurtain' ? curtain : null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const source = readFileSync(new URL('./boot-curtain.js', import.meta.url), 'utf8');
+
+  runInNewContext(source, {
+    document: curtainDocument,
+    window: boot.window,
+    matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}}),
+    performance: {now: () => 0},
+    requestAnimationFrame() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+    Event,
+  });
+
+  assert.equal(curtain.shown, undefined);
+  assert.equal(boot.root.dataset.bootState, 'done');
 });

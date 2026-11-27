@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-  describeImageResources, generateImage, readImageResources, resolveImageResourceConfig, verifyImageResourceConfig,
+  combineImageResponses, describeImageResources, generateImage, imageUpstreamErrorMessage,
+  readImageResources, resolveImageResourceConfig, verifyImageResourceConfig,
 } from './image-client.mjs';
 import {combineAbortSignals} from './image-stream.mjs';
+import {localizeAppError} from './app-errors.mjs';
+import {lang, setLanguage, t as translate} from './i18n.mjs';
 
 const origin = 'https://moonlight.example';
 
@@ -132,8 +135,148 @@ test('gateway pricing is saved during verification and used with returned image 
   assert.deepEqual(billed.metrics.cost, {value: 0, currency: 'USD', source: 'reported'});
 });
 
+test('response aggregation adds usage, text and elapsed time while deduplicating sources by URL', () => {
+  const combined = combineImageResponses({
+    model: 'fixture-model',
+    metrics: {tokens: {total: 140}, cost: {value: 0.04, currency: 'USD', source: 'reported'}, extraCharges: true, elapsed: 10},
+    text: 'First response',
+    sources: [{url: 'https://source-one.example/', title: 'S1'}, {url: 'https://shared.example/', title: 'Old title'}],
+  }, {
+    metrics: {tokens: {total: 100}, cost: {value: 0.03, currency: 'USD', source: 'reported'}, extraCharges: false, elapsed: 15},
+    text: 'Retry response',
+    sources: [{url: 'https://source-two.example/', title: 'S2'}, {url: 'https://shared.example/', title: 'Updated title'}],
+  });
+
+  assert.equal(combined.metrics.tokens.total, 240);
+  assert.deepEqual(combined.metrics.cost, {value: 0.07, currency: 'USD', source: 'reported', upperBound: false});
+  assert.equal(combined.metrics.extraCharges, true);
+  assert.equal(combined.metrics.elapsed, 25);
+  assert.equal(combined.text, 'First response\n\nRetry response');
+  assert.deepEqual(combined.sources, [
+    {url: 'https://source-one.example/', title: 'S1'},
+    {url: 'https://shared.example/', title: 'Updated title'},
+    {url: 'https://source-two.example/', title: 'S2'},
+  ]);
+});
+
+test('upstream status errors translate at response time and reverse-localize after language changes', async () => {
+  const model = 'fixture-model';
+  const request = {provider: 'custom', model, aspect: 'auto', prompt: 'A character'};
+  const resources = {custom: {
+    url: 'https://gateway.example/v1/images/generations', format: 'openai', models: [model], model,
+  }};
+  const statuses = [
+    [400, '接口拒绝了请求，请检查所选模型、高级设置与参考图片。'],
+    [401, '接口未通过身份验证，请检查 API Key 或重新完成 Google 授权。'],
+    [402, '接口拒绝调用，请检查账单或余额。'],
+    [403, '接口拒绝调用，请检查模型权限、API 启用状态和账单。'],
+    [404, '找不到接口或模型，请检查配置。'],
+    [429, '已达到接口速率限制或配额，请稍后再试。'],
+  ];
+  const languagePairs = [['zh', 'en'], ['en', 'ja'], ['ja', 'zh']];
+  const previousLanguage = lang;
+
+  try {
+    assert.equal(imageUpstreamErrorMessage(undefined), undefined);
+    for (const [status, key] of statuses) {
+      for (const [createdLanguage, nextLanguage] of languagePairs) {
+        setLanguage(createdLanguage);
+        const error = await generateImage(request, resources, null, {
+          origin,
+          send: async () => new Response(null, {status}),
+        }).then(() => assert.fail(`Expected HTTP ${status} to reject`), failure => failure);
+        assert.equal(error.status, status);
+        assert.equal(error.message, translate(key, undefined, createdLanguage));
+
+        setLanguage(nextLanguage);
+        assert.equal(localizeAppError(error), translate(key, undefined, nextLanguage));
+      }
+    }
+  } finally {
+    setLanguage(previousLanguage);
+  }
+});
+
 const fixturePNG = 'iVBORw0KGgoAAAANSUhEUg==';
 const referenceFile = name => new File([Uint8Array.from(atob(fixturePNG), char => char.charCodeAt(0))], name, {type: 'image/png'});
+
+test('each provider response reports its metadata before images and final output uses same aggregate', async () => {
+  const model = 'gemini-nano-banana-2.1';
+  const responses = [];
+  const order = [];
+  let requests = 0;
+  const result = await generateImage({provider: 'gemini', prompt: 'A character', options: {n: '3'}}, {
+    gemini: {key: 'fixture-key', models: [model], model},
+  }, null, {
+    origin,
+    onResponse: response => {
+      responses.push(response);
+      order.push('response');
+    },
+    onImage: () => order.push('image'),
+    send: async () => {
+      requests++;
+      if (requests === 3) return new Response(null, {status: 429});
+      const first = requests === 1;
+      return Response.json({
+        candidates: [{
+          content: {parts: [
+            {text: first ? 'First response' : 'Retry response'},
+            {inlineData: {data: fixturePNG}},
+          ]},
+          groundingMetadata: {groundingChunks: [{web: {
+            uri: first ? 'https://source-one.example/' : 'https://source-two.example/',
+            title: first ? 'S1' : 'S2',
+          }}]},
+        }],
+        usageMetadata: first
+          ? {promptTokenCount: 100, candidatesTokenCount: 30, totalTokenCount: 140, cost_usd: 0.04}
+          : {promptTokenCount: 80, candidatesTokenCount: 10, totalTokenCount: 100, cost_usd: 0.03},
+      });
+    },
+  });
+
+  assert.deepEqual(order, ['response', 'image', 'response', 'image', 'response']);
+  assert.equal(responses.length, 3);
+  assert.deepEqual(responses.slice(0, 2).map(response => response.metrics.tokens.total), [140, 100]);
+  assert.equal(responses[2].metrics.tokens, undefined);
+  assert.equal(result.metrics.tokens.total, 240);
+  assert.deepEqual(result.metrics.cost, {value: 0.07, currency: 'USD', source: 'reported', upperBound: false});
+  assert.equal(result.metrics.elapsed, responses.reduce((total, response) => total + response.metrics.elapsed, 0));
+  assert.equal(result.text, 'First response\n\nRetry response');
+  assert.deepEqual(result.sources.map(source => source.url), [
+    'https://source-one.example/', 'https://source-two.example/',
+  ]);
+});
+
+test('parsed provider usage is reported before a linked image download can fail', async () => {
+  const model = 'fixture-model';
+  const generationURL = 'https://gateway.example/v1/images/generations';
+  const imageURL = 'https://images.example/image.png';
+  const responses = [];
+  const sent = [];
+
+  await assert.rejects(generateImage({provider: 'custom', model, prompt: 'A character'}, {
+    custom: {url: generationURL, format: 'openai', models: [model], model},
+  }, null, {
+    origin,
+    onResponse: response => responses.push(response),
+    send: async url => {
+      sent.push(url);
+      if (url === generationURL) {
+        return Response.json({data: [{url: imageURL}], usage: {
+          input_tokens: 140, output_tokens: 0, total_tokens: 140, cost_usd: 0.04,
+        }});
+      }
+      throw new Error('image download failed');
+    },
+  }));
+
+  assert.deepEqual(sent, [generationURL, imageURL]);
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].metrics.tokens.total, 140);
+  assert.deepEqual(responses[0].metrics.cost, {value: 0.04, currency: 'USD', source: 'reported'});
+});
 
 test('request failures include local network permission hint only for loopback endpoints', async () => {
   const model = 'fixture-model';
@@ -271,6 +414,57 @@ test('linked image URLs are parsed and cannot make a remote provider fetch local
     }));
     assert.deepEqual(sent, [generationURL]);
   });
+});
+
+test('HTTP loopback gateways accept returned images only on their exact configured origin', async t => {
+  const model = 'fixture-model';
+  const request = {provider: 'custom', model, aspect: 'auto', prompt: 'A character'};
+  const png = Uint8Array.from(atob(fixturePNG), char => char.charCodeAt(0));
+
+  for (const gatewayOrigin of ['http://127.0.0.1:8765', 'http://localhost:8765']) {
+    await t.test(gatewayOrigin, async () => {
+      const generationURL = gatewayOrigin + '/v1/images/generations';
+      const imageURL = gatewayOrigin + '/image.png';
+      const sent = [];
+      const result = await generateImage(request, {custom: {
+        url: generationURL, format: 'openai', models: [model], model,
+      }}, null, {
+        origin,
+        send: async url => {
+          sent.push(url);
+          return sent.length === 1
+            ? Response.json({data: [{url: imageURL}]})
+            : new Response(png, {headers: {'Content-Type': 'image/png'}});
+        },
+      });
+
+      assert.deepEqual(sent, [generationURL, imageURL]);
+      assert.equal(result.images.length, 1);
+      assert.equal(result.images[0].mime, 'image/png');
+    });
+  }
+
+  for (const [gatewayOrigin, imageURL] of [
+    ['http://127.0.0.1:8765', 'http://127.0.0.1:8766/image.png'],
+    ['http://127.0.0.1:8765', 'http://localhost:8765/image.png'],
+    ['http://127.0.0.1:8765', 'http://[::1]:8765/image.png'],
+    ['http://127.0.0.1:8765', 'http://192.168.1.8:8765/image.png'],
+  ]) {
+    await t.test(`${gatewayOrigin} rejects ${imageURL}`, async () => {
+      const generationURL = gatewayOrigin + '/v1/images/generations';
+      const sent = [];
+      await assert.rejects(generateImage(request, {custom: {
+        url: generationURL, format: 'openai', models: [model], model,
+      }}, null, {
+        origin,
+        send: async url => {
+          sent.push(url);
+          return Response.json({data: [{url: imageURL}]});
+        },
+      }), error => error.message === '接口返回了无效的外部图片地址。');
+      assert.deepEqual(sent, [generationURL]);
+    });
+  }
 });
 
 test('OpenAI reference images go to edits as multipart and streamed images report final usage', async () => {

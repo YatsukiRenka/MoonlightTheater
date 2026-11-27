@@ -25,7 +25,11 @@ export function startBootCurtain() {
   const curtain = document.getElementById('bootCurtain');
   if (!curtain || !['first', 'repeat'].includes(root.dataset.bootMode)
     || ['lifting', 'done'].includes(root.dataset.bootState)) {
-    return {milestone() {}};
+    return {
+      milestone(name) {
+        if (name === 'app') window.dispatchEvent(new Event('moonlightappready'));
+      },
+    };
   }
 
   const startedAt = Number(root.dataset.bootStartedAt ?? performance.now());
@@ -42,6 +46,7 @@ export function startBootCurtain() {
   function hide() {
     clearTimeout(timer);
     clearTimeout(liftTimer);
+    window.removeEventListener('moonlightbootfailure', onBootFailure);
     curtain.removeEventListener('bootwaxend', onWaxEnd);
     curtain.removeEventListener('animationend', finishLift);
     reducedMotion.removeEventListener('change', stopLiftForReducedMotion);
@@ -63,6 +68,11 @@ export function startBootCurtain() {
 
   function onWaxEnd() {
     dispatch('deadline');
+  }
+
+  function onBootFailure(event) {
+    hide();
+    event.preventDefault();
   }
 
   function show() {
@@ -148,6 +158,7 @@ export function startBootCurtain() {
   }
 
   curtain.addEventListener('bootwaxend', onWaxEnd);
+  window.addEventListener('moonlightbootfailure', onBootFailure, {once: true});
   reducedMotion.addEventListener('change', stopLiftForReducedMotion);
   for (const milestone of bootMilestones) {
     if (milestone === 'dom') {
@@ -168,7 +179,9 @@ export function startBootCurtain() {
 
   return {
     milestone(name) {
-      if (bootMilestones.includes(name)) dispatch('milestone', name);
+      if (!bootMilestones.includes(name)) return;
+      dispatch('milestone', name);
+      if (name === 'app') window.dispatchEvent(new Event('moonlightappready'));
     },
   };
 }

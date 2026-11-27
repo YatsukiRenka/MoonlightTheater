@@ -22,6 +22,21 @@ export function phaseReadoutIsStable(move) {
   return move?.kind !== 'lunation';
 }
 
+export function moonFramePacing(now, lastPaintAt, frameInterval = 1000 / 60) {
+  if (!Number.isFinite(lastPaintAt)) return {paint: true, lastPaintAt: now};
+
+  // Allow 1 ms for early frames and one microsecond for timestamp rounding.
+  const tolerance = 1.001;
+  const elapsed = now - lastPaintAt;
+  if (elapsed < frameInterval - tolerance) return {paint: false, lastPaintAt};
+
+  // Advance an early frame to its next cadence slot, so the tolerance does not cause bursts.
+  return {
+    paint: true,
+    lastPaintAt: now + tolerance - ((elapsed + tolerance) % frameInterval),
+  };
+}
+
 const quadVertex = `#version 300 es
 layout(location = 0) in vec2 aPos;
 void main() { gl_Position = vec4(aPos, 0., 1.); }`;
@@ -576,7 +591,8 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
       syncRendering();
       return;
     }
-    if (now - lastPaintAt >= frameInterval) {
+    const pacing = moonFramePacing(now, lastPaintAt, frameInterval);
+    if (pacing.paint) {
       initializeRenderer();
       step(now);
       settle();
@@ -586,7 +602,7 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
         notifiedFirstFrame = true;
         onFirstFrame?.();
       }
-      lastPaintAt = now;
+      lastPaintAt = pacing.lastPaintAt;
       pendingPaint = false;
     }
     wake();

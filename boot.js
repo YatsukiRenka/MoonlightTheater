@@ -46,4 +46,90 @@
   root.lang = lang === 'zh' ? 'zh-CN' : lang;
   if (!isStudio) root.dataset.legalLanguage = lang;
   if (lang !== 'zh') root.classList.add('i18n-pending');
+
+  if (isStudio) {
+    const startupCopy = {
+      zh: {message: '页面启动失败。', reload: '重新加载'},
+      en: {message: 'The app could not start.', reload: 'Reload'},
+      ja: {message: 'アプリを起動できませんでした。', reload: '再読み込み'},
+    };
+    let appReady = false;
+    let failureShown = false;
+
+    function clearStartupListeners() {
+      window.removeEventListener('moonlightappready', onAppReady);
+      window.removeEventListener('error', onError, true);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    }
+
+    function onAppReady() {
+      appReady = true;
+      clearStartupListeners();
+    }
+
+    function presentFailure() {
+      const copy = startupCopy[lang] ?? startupCopy.en;
+      const dialog = document.createElement('dialog');
+      dialog.id = 'bootError';
+      dialog.setAttribute('role', 'alertdialog');
+      dialog.setAttribute('aria-labelledby', 'bootErrorMessage');
+
+      const message = document.createElement('p');
+      message.id = 'bootErrorMessage';
+      message.textContent = copy.message;
+
+      const reload = document.createElement('button');
+      reload.type = 'button';
+      reload.autofocus = true;
+      reload.className = 'pill primary';
+      reload.textContent = copy.reload;
+      reload.addEventListener('click', () => window.location.reload());
+
+      dialog.append(message, reload);
+      (document.body ?? root).append(dialog);
+      try {
+        dialog.showModal();
+      } catch {
+        dialog.setAttribute('open', '');
+      }
+
+      function focusReload() {
+        if (dialog.open && document.activeElement !== reload) reload.focus({preventScroll: true});
+      }
+
+      focusReload();
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', focusReload, {once: true});
+      }
+      window.requestAnimationFrame?.(focusReload);
+    }
+
+    function onBootFailure() {
+      if (failureShown || appReady) return;
+      failureShown = true;
+      clearStartupListeners();
+      const failure = new Event('moonlightbootfailure', {cancelable: true});
+      window.dispatchEvent(failure);
+      if (!failure.defaultPrevented) window.moonlightBootCurtain?.hide?.();
+      root.dataset.bootState = 'done';
+      if (document.body) presentFailure();
+      else document.addEventListener('DOMContentLoaded', presentFailure, {once: true});
+    }
+
+    function onError(event) {
+      if (appReady || failureShown) return;
+      const target = event.target;
+      const moduleScriptFailed = target?.localName === 'script' && target.type === 'module';
+      const uncaughtBeforeReady = target === window && event.error != null;
+      if (moduleScriptFailed || uncaughtBeforeReady) onBootFailure();
+    }
+
+    function onUnhandledRejection() {
+      if (!appReady && !failureShown) onBootFailure();
+    }
+
+    window.addEventListener('moonlightappready', onAppReady, {once: true});
+    window.addEventListener('error', onError, true);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+  }
 })();

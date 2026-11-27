@@ -87,11 +87,16 @@ export function safeExternalLink(value) {
 
 export function safeReturnedImageURL(value, {origin, providerOrigin} = {}) {
   const url = parseAbsoluteURL(value);
-  if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash || url.origin === origin) return null;
+  if (!url || url.username || url.password || url.hash || url.origin === origin || url.hostname === '[::1]') return null;
   const configuredProvider = parseAbsoluteURL(providerOrigin);
-  const isConfiguredPrivateOrigin = configuredProvider?.protocol === 'https:'
+  const validProvider = configuredProvider && !configuredProvider.username && !configuredProvider.password && !configuredProvider.hash;
+  const isConfiguredPrivateOrigin = validProvider && configuredProvider.protocol === 'https:'
     && configuredProvider.origin === url.origin
     && isPrivateImageDestination(url.hostname);
-  if (!isPrivateImageDestination(url.hostname) || isConfiguredPrivateOrigin) return url;
+  const isConfiguredHttpLoopbackOrigin = validProvider && configuredProvider.protocol === 'http:'
+    && configuredProvider.origin === url.origin
+    && ['localhost', '127.0.0.1'].includes(url.hostname);
+  if (url.protocol === 'https:' && (!isPrivateImageDestination(url.hostname) || isConfiguredPrivateOrigin)) return url;
+  if (url.protocol === 'http:' && isConfiguredHttpLoopbackOrigin) return url;
   return null;
 }

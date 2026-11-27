@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   claimImageJobOwner, imageEndpointIdentity, imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
-  sameImageEndpoint, staleImageJobIds,
+  readImageJobStatus, sameImageEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
 import {dispatchImageJob} from './images.mjs';
 
@@ -34,6 +34,33 @@ test('image result IDs are stable gallery batch IDs and migrate legacy job IDs',
   assert.match(legacyThirdResult, /-3$/);
   assert.equal(migrateImageJobResultId(current), current);
   assert.equal(migrateImageJobResultId('image-job:unrelated'), 'image-job:unrelated');
+});
+
+test('History can read a matching job status from another tab until that tab removes its job', async t => {
+  const jobs = new Map([
+    ['first-tab-job', {id: 'first-tab-job', ownerId: 'tab-a', status: 'completed'}],
+    ['second-tab-job', {id: 'second-tab-job', ownerId: 'tab-b', status: 'partial'}],
+  ]);
+  function read(result) {
+    const request = {result};
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', {configurable: true, value: {
+    open: () => read({close() {}, transaction: () => ({objectStore: () => ({
+      getAllKeys: () => read([...jobs.keys()]), get: key => read(jobs.get(key)),
+    })})}),
+  }});
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+
+  assert.equal(await readImageJobStatus(imageJobResultId({id: 'first-tab-job'})), 'completed');
+  assert.equal(await readImageJobStatus('image-job:second-tab-job:1'), 'partial');
+  jobs.delete('second-tab-job');
+  assert.equal(await readImageJobStatus(imageJobResultId({id: 'second-tab-job'})), null);
 });
 
 function memoryStorage(records = [], {ownerAlive = () => false} = {}) {
@@ -161,6 +188,27 @@ test('cancelling before first dispatch settles all unfinished frames and allows 
     && event.job.status === 'cancelled' && event.job.settled));
   assert.equal(queue.remove('cancel-early'), true);
   await waitFor(() => queue.get('cancel-early') === null && !storage.saved.has('cancel-early'));
+});
+
+test('a job queued before its API resource was deleted fails without sending a provider request', async () => {
+  const resource = {id: 'deleted-resource', provider: 'custom', config: {key: 'fixture-key'}};
+  let savedResource = resource;
+  let dispatch = false;
+  let requests = 0;
+  const queue = new ImageJobQueue({storage: memoryStorage(), ownerId: 'owner', canRun: () => dispatch,
+    run: (job, callbacks) => dispatchImageJob(job, {
+      getResource: () => savedResource, callbacks, request() { requests++; return {images: []}; },
+    }),
+  });
+  const {id} = queue.enqueue(snapshot(resource.id, {}, {resource}));
+  await waitFor(() => queue.get(id)?.status === 'queued');
+  savedResource = undefined;
+  dispatch = true;
+  queue.refresh();
+  await waitFor(() => queue.get(id)?.settled && queue.get(id).status === 'failed');
+
+  assert.equal(requests, 0);
+  assert.equal(queue.get(id).error, '此任务的接口已移除。');
 });
 
 test('persists queued snapshots while scheduling up to each resource concurrency', async () => {
@@ -646,7 +694,7 @@ test('a recovered job retried with a confirmed Google endpoint waits for that pr
   assert.equal(starts, 1);
 });
 
-test('restored elapsed time adds only time since the last persisted update', async () => {
+test('restored elapsed time adds running time since the last persisted update', async () => {
   let now = 1_250;
   const records = [
     {id: 'running-clock', ownerId: 'tab-a', status: 'running', snapshot: snapshot(),
@@ -657,11 +705,11 @@ test('restored elapsed time adds only time since the last persisted update', asy
   const queue = new ImageJobQueue({storage: memoryStorage(records), ownerId: 'tab-a', now: () => now, run: async () => ({images: []})});
   const restored = await queue.restore();
 
-  assert.deepEqual(restored.map(job => [job.id, job.elapsedMs]), [['running-clock', 290], ['queued-clock', 250]]);
+  assert.deepEqual(restored.map(job => [job.id, job.elapsedMs]), [['running-clock', 290], ['queued-clock', 50]]);
   now = 1_200;
-  assert.deepEqual([queue.elapsed('running-clock'), queue.elapsed('queued-clock')], [290, 250]);
+  assert.deepEqual([queue.elapsed('running-clock'), queue.elapsed('queued-clock')], [290, 50]);
   now = 1_300;
-  assert.deepEqual([queue.elapsed('running-clock'), queue.elapsed('queued-clock')], [290, 250]);
+  assert.deepEqual([queue.elapsed('running-clock'), queue.elapsed('queued-clock')], [290, 50]);
 });
 
 test('runs abandoned-owner cleanup before recovering the current tab', async () => {
@@ -859,4 +907,46 @@ test('elapsed time advances for running and queued jobs without queue mutations'
   queue.cancel('timed-1');
   queue.cancel('timed-2');
   await waitFor(() => queue.get('timed-1').settled);
+});
+
+test('time spent queued before cancel and retry is excluded from generation elapsed time', async () => {
+  let now = 100;
+  const retryRun = deferred();
+  const starts = [];
+  const queue = new ImageJobQueue({
+    storage: memoryStorage(),
+    ownerId: 'tab-a',
+    id: (() => { let value = 0; return () => `queued-retry-${++value}`; })(),
+    now: () => now,
+    run(job, {signal}) {
+      starts.push(job.id);
+      if (job.id === 'queued-retry-1') {
+        return new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {once: true});
+        });
+      }
+      return retryRun.promise;
+    },
+  });
+
+  queue.enqueue(snapshot());
+  queue.enqueue(snapshot());
+  await waitFor(() => starts.length === 1);
+  await waitFor(() => queue.get('queued-retry-2').status === 'queued');
+  now += 500;
+  assert.equal(queue.elapsed('queued-retry-2'), 500);
+  assert.equal(queue.get('queued-retry-2').elapsedMs, 0);
+  assert.equal(queue.cancel('queued-retry-2'), true);
+  assert.equal(queue.get('queued-retry-2').elapsedMs, 0);
+
+  assert.equal(queue.retry('queued-retry-2'), true);
+  assert.equal(queue.get('queued-retry-2').status, 'queued');
+  queue.cancel('queued-retry-1');
+  await waitFor(() => queue.get('queued-retry-1').settled);
+  await waitFor(() => starts.length === 2);
+  now += 75;
+  retryRun.resolve({images: [image('done')]});
+  await waitFor(() => queue.get('queued-retry-2').status === 'completed');
+
+  assert.equal(queue.get('queued-retry-2').elapsedMs, 75);
 });

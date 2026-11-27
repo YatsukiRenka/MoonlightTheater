@@ -258,3 +258,22 @@ test('background sync marks controls busy while allowing progress and restores f
   assert.equal(cloudEnabled.attributes.has('aria-busy'), false);
   assert.equal(document.activeElement, cloudEnabled);
 });
+
+test('manual optimization reports retryable batches without saying zero images were replaced', async t => {
+  let result = {replaced: 0, skippedGrowing: 2};
+  const cloud = {enabled: false, interval: 15, ready: true, lock() {}, configure() {}, optimize: async () => result};
+  const {elements} = initializeFixture(t, cloud);
+  const optimize = elements.get('optimizeCloudGallery');
+  const status = elements.get('driveHistoryStatus');
+
+  optimize.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(status.textContent, /2 批仍可重试补全，已跳过。/);
+  assert.doesNotMatch(status.textContent, /0 批本地原图/);
+
+  result = {replaced: 1, skippedGrowing: 2};
+  optimize.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(status.textContent, /已将 1 批本地原图替换为缩略图。/);
+  assert.match(status.textContent, /2 批仍可重试补全，已跳过。/);
+});

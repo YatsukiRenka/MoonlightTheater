@@ -1,5 +1,10 @@
 import {t} from './i18n.mjs';
 import {localizeAppError} from './app-errors.mjs';
+import {imageUpstreamErrorMessage} from './image-client.mjs';
+
+export function localizeImageJobError(job, message = job.error) {
+  return imageUpstreamErrorMessage(job.result?.warningStatus) ?? localizeAppError(message);
+}
 
 const labels = {
   queued: '排队中', running: '生成中', completed: '已完成', failed: '失败',
@@ -280,7 +285,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
           if (frame.errorCode === 'missing-image') return [t('第 {index} 张未返回图片', {index: frameIndex})];
           if (frame.errorCode === 'interrupted') return [t('第 {index} 张因页面重载中断', {index: frameIndex})];
           const reason = frame.error ?? job.error;
-          return reason ? [localizeAppError(reason)] : [t('第 {index} 张生成失败', {index: frameIndex})];
+          return reason ? [localizeImageJobError(job, reason)] : [t('第 {index} 张生成失败', {index: frameIndex})];
         })
         : [];
       const messageText = typeof message === 'function' ? message() : message;
@@ -292,7 +297,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       const endpointMessage = view.endpointConfirmation ? t('目标接口已更改。确认使用当前接口重试？') : '';
       const detailMessage = job.status === 'partial'
         ? [partialMessage, endpointMessage].filter(Boolean).join(' ')
-        : endpointMessage || (job.status === 'failed' ? message || localizeAppError(job.error) : message);
+        : endpointMessage || (job.status === 'failed' ? message || localizeImageJobError(job) : message);
       const detailText = typeof detailMessage === 'function' ? detailMessage() : detailMessage;
       detail.textContent = detailText;
       detail.hidden = !detailText;

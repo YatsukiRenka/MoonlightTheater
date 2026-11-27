@@ -268,9 +268,10 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const imageResult = await mergeImageHistory(images);
     try {
       const promptResult = await mergePrompts(validPrompts, await readImageHistory());
-      const skipped = imageResult.skipped + imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
+      const skipped = imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
       const removed = imageResult.removed + promptResult.removed;
       return () => [
+        imageResult.skippedFrames && t('已略过 {n} 张图片。', {n: imageResult.skippedFrames}),
         t('已导入 {prompts} 条提示词、{images} 张图片。', {prompts: promptResult.added, images: imageResult.addedFrames}),
         skipped && t('已略过 {n} 项重复或超限记录。', {n: skipped}),
         removed && t('已依照本地上限清理 {n} 项较旧记录。', {n: removed}),
@@ -547,7 +548,14 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
         status(driveStatus, () => t(t('正在验证云端原图 · {done} / {total}'), {done: completed, total}));
       });
       refreshHistory();
-      return () => t('已将 {n} 批本地原图替换为缩略图。', {n: result.replaced});
+      return () => {
+        const messages = [
+          result.replaced > 0 && t('已将 {n} 批本地原图替换为缩略图。', {n: result.replaced}),
+          result.skippedGrowing > 0 && t('{n} 批仍可重试补全，已跳过。', {n: result.skippedGrowing}),
+        ].filter(Boolean);
+        return messages.length ? messages.join(' ')
+          : t('已将 {n} 批本地原图替换为缩略图。', {n: result.replaced});
+      };
     });
   };
 
