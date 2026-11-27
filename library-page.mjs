@@ -1,6 +1,6 @@
 import {labels, materialChoices, validate} from './engine.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
-import {materialText, t} from './i18n.mjs';
+import {lang, materialText, t} from './i18n.mjs';
 import {placeIndicator, watchIndicator} from './moving-indicator.mjs';
 
 const unweightedCategories = new Set(['style', 'presentation']);
@@ -52,6 +52,13 @@ export function isWeightedCategory(category) {
 
 export function materialWeight(entry) {
   return Number.isFinite(entry?.weight) && entry.weight >= 0 ? entry.weight : 1;
+}
+
+export function secondaryMaterialText(entry, language = lang) {
+  if (!entry) return '';
+  const secondary = language === 'zh' ? entry.en : entry.zh;
+  const primary = language === 'zh' ? entry.zh : entry.en || t(entry.zh);
+  return secondary && secondary !== primary ? secondary : '';
 }
 
 export function materialShares(entries, category) {
@@ -514,6 +521,14 @@ export function mountLibraryPage({
       const name = doc.createElement('span');
       name.textContent = materialText(entry);
       materialCell.append(name);
+      const secondaryText = secondaryMaterialText(entry);
+      if (secondaryText && secondaryText !== name.textContent) {
+        const secondary = doc.createElement('small');
+        secondary.className = 'library-material-secondary';
+        secondary.lang = lang === 'zh' ? 'en' : 'zh-CN';
+        secondary.textContent = secondaryText;
+        materialCell.append(secondary);
+      }
       if (entry.manual) {
         const tag = doc.createElement('small');
         tag.className = 'library-manual-tag';

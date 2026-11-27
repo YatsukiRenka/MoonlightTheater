@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, retainImageHistory, saveImageHistory} from './image-history.mjs';
+import {historyRecord, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, retainImageHistory, saveImageHistory} from './image-history.mjs';
 
 const cloud = {version: 1, manifestId: 'manifest', renditions: [{}]};
 const limits = {imageCount: 2, imageBytes: 10};
@@ -8,6 +8,21 @@ const limits = {imageCount: 2, imageBytes: 10};
 function record(id, size, time, metadata = {}) {
   return {id, size, time, ...metadata};
 }
+
+test('image history keeps cast owner and sparse original image indices', () => {
+  const owner = historyRecord({id: 'image-job', castId: 'cast-snapshot', castSnapshot: {
+    id: 'cast-snapshot', seed: 'A42', time: 5, selection: {hair: 'braid'},
+  }, imageIndices: [0, 2],
+    images: [new Blob(['first']), new Blob(['third'])]});
+  assert.equal(owner.castId, 'cast-snapshot');
+  assert.equal(owner.castSnapshot.seed, 'A42');
+  assert.deepEqual(owner.castSnapshot.selection, {hair: 'braid'});
+  assert.deepEqual(owner.imageIndices, [0, 2]);
+
+  const old = historyRecord({id: 'old-image-job', images: [new Blob(['legacy'])]});
+  assert.equal(Object.hasOwn(old, 'castId'), false);
+  assert.equal(Object.hasOwn(old, 'imageIndices'), false);
+});
 
 function keptIds(existing, result) {
   return [...existing.filter(row => !result.removed.includes(row)), ...result.added].map(row => row.record.id).sort();

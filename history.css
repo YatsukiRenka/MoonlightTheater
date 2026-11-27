@@ -150,13 +150,20 @@
     padding: .1875rem .625rem;
     border-block-end: 1px solid var(--line);
     color: var(--ink);
-    font-size: var(--fs-1);
-    font-weight: 500;
+    font-family: var(--f-latin);
+    font-size: var(--fs-2);
+    font-weight: 600;
     line-height: 1.35;
-    font-family: var(--f-mono);
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: lining-nums tabular-nums;
     overflow-wrap: anywhere;
     vertical-align: middle;
+  }
+
+  .history-ledger-designation {
+    color: var(--ink-3);
+    font-size: .875em;
+    font-style: italic;
+    font-weight: 500;
   }
 
   .history-ledger td:nth-child(4) {
@@ -262,7 +269,8 @@
       content: attr(data-label);
     }
 
-    .history-ledger tbody th { white-space: normal; }
+    .history-ledger tbody th { white-space: normal; font-size: var(--fs-2); }
+    .history-ledger tbody th::before { display: none; }
     .history-ledger td:nth-child(4) { font-size: var(--fs-1); }
     .history-ledger td:last-child { text-align: start; }
   }

@@ -1,0 +1,195 @@
+import {t} from './i18n.mjs';
+import {localizeAppError} from './app-errors.mjs';
+
+const labels = {
+  queued: '排队中', running: '生成中', completed: '已完成', failed: '失败',
+  cancelled: '已取消', interrupted: '已中断',
+};
+const active = status => status === 'queued' || status === 'running';
+const retryable = status => ['failed', 'cancelled', 'interrupted'].includes(status);
+const waitDelay = 300;
+
+export function formatImageJobElapsed(ms) {
+  const seconds = Math.floor(Math.max(0, ms) / 1000);
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+export function imageJobProgress(progress) {
+  if (!progress || !(progress.total > 0)) return null;
+  const {current, total, fraction} = progress;
+  if (Number.isFinite(fraction)) return Math.max(0, Math.min(1, fraction));
+  return current > 1 ? (current - 1) / total : null;
+}
+
+export function isImagePlateOnScreen(plate) {
+  if (document.hidden || !plate.getClientRects().length) return false;
+  const {top, bottom, left, right} = plate.getBoundingClientRect();
+  return bottom > 0 && top < innerHeight && right > 0 && left < innerWidth;
+}
+
+export function mountImageJobView({plate, section, list, focusAnchor, cancel, retry, remove, elapsed, onWaiting}) {
+  const rows = new Map();
+  let timer;
+
+  function create(job) {
+    const row = document.createElement('li');
+    row.className = 'image-job';
+    row.dataset.jobId = job.id;
+    row.tabIndex = -1;
+    const header = document.createElement('div');
+    header.className = 'image-job-header';
+    const cast = document.createElement('span');
+    cast.className = 'image-job-cast';
+    cast.textContent = `Nº ${job.snapshot.context.castNo ?? job.snapshot.context.seed}`;
+    const model = document.createElement('span');
+    model.textContent = job.snapshot.model;
+    const status = document.createElement('strong');
+    status.className = 'image-job-status';
+    status.setAttribute('role', 'status');
+    const time = document.createElement('time');
+    const actions = document.createElement('div');
+    actions.className = 'image-job-actions';
+    const buttons = [
+      ['取消', cancel], ['重试', retry], ['移除', remove],
+    ].map(([label, handler]) => {
+      const button = document.createElement('button');
+      button.className = 'link';
+      button.type = 'button';
+      button.textContent = t(label);
+      button.onclick = () => handler(job.id);
+      actions.append(button);
+      return button;
+    });
+    row.onkeydown = event => {
+      if (event.key === 'Escape' && !buttons[0].hidden) {
+        event.preventDefault();
+        cancel(job.id);
+      }
+    };
+    header.append(cast, model, status, time, actions);
+    const frames = document.createElement('ol');
+    frames.className = 'image-job-frames';
+    frames.setAttribute('aria-label', t('各张图片状态'));
+    const detail = document.createElement('p');
+    detail.className = 'note';
+    detail.hidden = true;
+    const warning = document.createElement('p');
+    warning.className = 'note';
+    warning.hidden = true;
+    const progress = document.createElement('div');
+    progress.className = 'image-job-progress';
+    progress.setAttribute('role', 'progressbar');
+    progress.setAttribute('aria-label', t('生图进度'));
+    progress.hidden = true;
+    row.append(header, detail, frames, warning, progress);
+    list.append(row);
+    const view = {row, status, time, buttons, frames, detail, warning, progress, waiting: false, job};
+    rows.set(job.id, view);
+    return view;
+  }
+
+  function updateWait(view, now = Date.now()) {
+    const {job, progress, time, frames} = view;
+    const waiting = job.status === 'running' && now - job.startedAt >= waitDelay;
+    if (view.waiting !== waiting) {
+      view.waiting = waiting;
+      onWaiting(job.id, waiting);
+    }
+    progress.hidden = !waiting;
+    const frameLabels = job.frames.length > 1 ? job.frames.map((frame, i) => t('第 {n} 张 · {status}', {
+      n: i + 1,
+      status: t(frame.partial && frame.status !== 'running' ? '部分结果'
+        : frame.status === 'running' && !waiting ? labels.queued : labels[frame.status]),
+    })) : [];
+    if (frameLabels.join('\n') !== [...frames.children].map(node => node.textContent).join('\n')) {
+      frames.replaceChildren(...frameLabels.map(label => Object.assign(document.createElement('li'), {textContent: label})));
+    }
+    frames.hidden = !frameLabels.length;
+    const ms = elapsed(job.id) ?? 0;
+    const label = formatImageJobElapsed(ms);
+    if (time.textContent !== label) {
+      time.dateTime = `PT${Math.floor(ms / 1000)}S`;
+      time.textContent = label;
+      time.setAttribute('aria-label', t('已用时间 {time}', {time: label}));
+    }
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    const now = Date.now();
+    const visible = isImagePlateOnScreen(plate);
+    plate.classList.toggle('is-on-screen', visible);
+    if (!visible) return;
+    let delay = Infinity;
+    for (const view of rows.values()) {
+      if (!active(view.job.status)) continue;
+      updateWait(view, now);
+      delay = Math.min(delay, 1000);
+      if (view.job.status === 'running' && !view.waiting) {
+        delay = Math.min(delay, Math.max(1, waitDelay - (now - view.job.startedAt)));
+      }
+    }
+    if (Number.isFinite(delay)) timer = setTimeout(schedule, delay);
+  }
+
+  if (typeof IntersectionObserver === 'function') new IntersectionObserver(schedule).observe(plate);
+  else {
+    window.addEventListener('scroll', schedule, {passive: true});
+    window.addEventListener('resize', schedule);
+  }
+  document.addEventListener('visibilitychange', schedule);
+
+  function removeRow(id) {
+    const view = rows.get(id);
+    if (!view) return;
+    if (view.row.contains(document.activeElement)) {
+      const sibling = view.row.nextElementSibling ?? view.row.previousElementSibling;
+      (sibling?.querySelector('button:not([hidden])') ?? focusAnchor()).focus({preventScroll: true});
+    }
+    view.row.remove();
+    rows.delete(id);
+    section.hidden = !rows.size;
+    schedule();
+  }
+
+  return {
+    update(job, message = '', error = false) {
+      const view = rows.get(job.id) ?? create(job);
+      const {row, status, buttons, detail, progress} = view;
+      const changed = status.dataset.state !== job.status;
+      view.job = job;
+      if (changed) {
+        status.dataset.state = job.status;
+        status.textContent = t(labels[job.status]);
+        const focused = buttons.find(button => button === document.activeElement);
+        buttons[0].hidden = !active(job.status);
+        buttons[1].hidden = !retryable(job.status);
+        buttons[2].hidden = job.status === 'running';
+        if (focused?.hidden) (buttons.find(button => !button.hidden && !button.disabled) ?? row).focus({preventScroll: true});
+        row.classList.toggle('is-complete', job.status === 'completed');
+      }
+      const detailMessage = job.status === 'failed' ? message || localizeAppError(job.error) : message;
+      detail.textContent = detailMessage;
+      detail.hidden = !detailMessage;
+      detail.classList.toggle('image-error', error || job.status === 'failed');
+      const fraction = imageJobProgress(job.progress);
+      if (fraction === null) {
+        progress.removeAttribute('aria-valuenow');
+        progress.style.removeProperty('--job-progress');
+      } else {
+        progress.setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
+        progress.style.setProperty('--job-progress', String(fraction));
+      }
+      updateWait(view);
+      section.hidden = false;
+      if (changed) schedule();
+    },
+    warn(id, message) {
+      const warning = rows.get(id)?.warning;
+      if (!warning) return;
+      warning.textContent = message;
+      warning.hidden = !message;
+    },
+    remove: removeRow,
+  };
+}

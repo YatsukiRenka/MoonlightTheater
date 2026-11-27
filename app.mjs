@@ -7,8 +7,8 @@ import {mountLibraryPage} from './library-page.mjs';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {readHistoryLimits} from './history-limits.mjs';
-import {feedbackForTarget, makePromptBackup, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, withFeedbackForTarget} from './prompt-history.mjs';
-import {filterPromptHistory, findImageRating, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
+import {feedbackForImageResult, feedbackForTarget, makePromptBackup, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
+import {filterPromptHistory, findImageRating, findImageRatings, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {watchIndicator} from './moving-indicator.mjs';
 import {setupDrawer} from './drawer.mjs';
 import {mountToasts} from './toasts.mjs';
@@ -36,6 +36,7 @@ const colors={strawberry:['#fff3e0','#f2a9c6','#9b3557'],soda:['#afd6ea','#fff3d
 let model;try{model=JSON.parse(localStorage.getItem(storage))}catch{}
 if(!model||model.schemaVersion!==1)model={schemaVersion:1,profiles:{initial:base},active:'initial',prefs:{branch:'',style:base.settings.defaultStyle,exploration:base.settings.exploration,lang:'zh'},history:[],current:null,locks:[]};
 model.manualMaterials ??= {};
+model.imageRatingOwners ??= {};
 model.library ??= model.active;
 model.active = model.current?.profileId ?? model.library;
 validate(model.profiles[model.library]);
@@ -182,8 +183,8 @@ const swatches=id=>'<span class="swatches">'+(named(colors,id)||[]).map(color=>'
 
 // ---------- Studio: the instrument and the ephemeris ----------
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
-let instrument,shownSelection=null,similar=false,reading=null,rateUndo=null,ratingTarget='design',
- imageResultId=null,imageResultCastId=null,copyTimer,promptUndo=null,castEditor=null,editReceipt=null,editReceiptTimer;
+let instrument,shownSelection=null,similar=false,reading=null,rateUndo=null,
+ copyTimer,promptUndo=null,castEditor=null,editReceipt=null,editReceiptTimer;
 function announce(message){
  setLiveRegionText($('castStatus'),message,{repeat:true});
 }
@@ -461,43 +462,23 @@ function markPhrase(k){
  }
 }
 function resetRating(){
- rateUndo=null;ratingTarget='design';$('noteForm').hidden=true;
+ rateUndo=null;$('noteForm').hidden=true;
 }
-function ratingRecord(target=ratingTarget){
- if(target==='image'&&imageResultId!==null&&!imageResultCastId)return null;
- return ratingOwnerRecord(cur(),model.history,target,imageResultCastId);
-}
+function ratingRecord(){return cur()}
 function selectedRating(record=ratingRecord()){
- return record?feedbackForTarget(record,ratingTarget,ratingTarget==='image'?imageResultId:undefined):null;
+ return record?feedbackForTarget(record,'design'):null;
 }
-function updateRatingRecord(record,target,feedback){
+function updateRatingRecord(record,feedback){
  if(!record)return false;
- const updated=withFeedbackForTarget(record,target,feedback);
+ const updated=withFeedbackForTarget(record,'design',feedback);
  if(record.id===cur().id){model.current=updated;return saveCurrent()}
  const index=model.history.findIndex(entry=>entry.id===record.id);
  if(index<0)return false;
  model.history[index]=updated;
  return persist();
 }
-function renderRatingTargets(){
- const group=$('ratingTargets');
- if(group.dataset.targetsReady!=='true'){
-  group.replaceChildren(...[['design','设计'],['image','成图']].map(([target,label])=>{
-   const button=document.createElement('button');button.type='button';button.dataset.ratingTarget=target;button.textContent=t(label);
-   return button;
-  }));
-  group.dataset.targetsReady='true';
- }
- group.hidden=imageResultId===null&&!feedbackForTarget(cur(),'image');
- for(const button of group.querySelectorAll('[data-rating-target]')){
-  const selected=button.dataset.ratingTarget===ratingTarget;
-  button.disabled=button.dataset.ratingTarget==='image'&&!ratingRecord('image');
-  button.classList.toggle('selected',selected);button.setAttribute('aria-pressed',selected);
- }
-}
 function renderRating(pulse){
  const record=ratingRecord(),feedback=selectedRating(record);
- renderRatingTargets();
  for(const button of $('ratings').querySelectorAll('[data-rate]')){
   const on=feedback?.rating===button.dataset.rate;
   button.disabled=!record;
@@ -505,15 +486,20 @@ function renderRating(pulse){
   if(on&&pulse===button.dataset.rate)replay(button,'pulse');
  }
  const status=$('rateStatus');
- if(!record||!rateUndo||rateUndo.id!==record.id||rateUndo.target!==ratingTarget
-     ||ratingTarget==='image'&&rateUndo.imageResultId!==imageResultId){status.replaceChildren();return}
- const done=document.createElement('span');done.textContent=t(rateUndo.cleared?'已清除':'已记录');
- const undo=document.createElement('button');undo.type='button';undo.className='link';undo.dataset.rateAction='undo';undo.textContent=t('撤销');
+ const undo=rateUndo?.id===record?.id?rateUndo:null;
+ if(!record||(!undo&&!feedback)){status.replaceChildren();return}
+ const done=document.createElement('span');done.textContent=t(undo?.cleared?'已清除':'已记录');
  const dot=()=>{const mark=document.createElement('span');mark.className='dot';mark.setAttribute('aria-hidden','true');mark.textContent='·';return mark};
- const children=[done,dot(),undo];
- if(!rateUndo.cleared&&feedback){
+ const children=[done];
+ if(undo){
+  children.push(dot());
+  const revert=document.createElement('button');revert.type='button';revert.className='link';revert.dataset.rateAction='undo';revert.textContent=t('撤销');
+  children.push(revert);
+ }
+ if(feedback){
+  children.push(dot());
   const note=document.createElement('button');note.type='button';note.className='link';note.dataset.rateAction='note';note.textContent=t('添加备注');
-  children.push(dot(),note);
+  children.push(note);
  }
  status.replaceChildren(...children);
 }
@@ -775,28 +761,22 @@ async function copyPrompt(){
 }
 $('copy').onclick=copyPrompt;
 $('dockCopy').onclick=copyPrompt;
-// A rating belongs to one target. The other target's value remains available on this cast.
-$('ratingTargets').onclick=e=>{
- const button=e.target.closest('[data-rating-target]');if(!button||button.disabled)return;
- ratingTarget=button.dataset.ratingTarget;$('noteForm').hidden=true;renderRating();
-};
 $('ratings').onclick=e=>{
  const b=e.target.closest('[data-rate]');if(!b)return;
  const record=ratingRecord();if(!record)return;
- const before=selectedRating(record),prior=feedbackForTarget(record,ratingTarget);
+ const before=selectedRating(record),prior=feedbackForTarget(record,'design');
  const previous=prior?structuredClone(prior):null,rating=b.dataset.rate,cleared=before?.rating===rating;
- const feedback=cleared?null:{rating,target:ratingTarget,note:before?.note||'',time:Date.now(),selection:{...record.selection},
-  ...(ratingTarget==='image'&&(imageResultId||before?.imageResultId)?{imageResultId:imageResultId||before.imageResultId}: {})};
- updateRatingRecord(record,ratingTarget,feedback);
+ const feedback=cleared?null:{rating,target:'design',note:before?.note||'',time:Date.now(),selection:{...record.selection}};
+ updateRatingRecord(record,feedback);
  if(cleared)$('noteForm').hidden=true;
- rateUndo={id:record.id,target:ratingTarget,feedback:previous,cleared,imageResultId:ratingTarget==='image'?imageResultId:null};
+ rateUndo={id:record.id,feedback:previous,cleared};
  renderRating(rating);
 };
 $('rateStatus').onclick=e=>{
  const action=e.target.closest('[data-rate-action]')?.dataset.rateAction;
  if(action==='undo'){
   const record=ratingRecord();
-  if(record&&rateUndo?.id===record.id&&rateUndo.target===ratingTarget)updateRatingRecord(record,ratingTarget,rateUndo.feedback);
+  if(record&&rateUndo?.id===record.id)updateRatingRecord(record,rateUndo.feedback);
   rateUndo=null;$('noteForm').hidden=true;renderRating();
   ($('ratings').querySelector('[aria-pressed="true"]')||$('ratings').querySelector('[data-rate]')).focus();
  }else if(action==='note'){
@@ -807,7 +787,7 @@ function closeNote(){$('noteForm').hidden=true;$('rateStatus').querySelector('[d
 $('noteForm').onsubmit=e=>{
  e.preventDefault();
  const record=ratingRecord(),feedback=selectedRating(record);
- if(feedback)updateRatingRecord(record,ratingTarget,{...feedback,note:$('rateNote').value.trim()});
+ if(feedback)updateRatingRecord(record,{...feedback,note:$('rateNote').value.trim()});
  closeNote();
 };
 $('rateNote').onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeNote()}};
@@ -971,14 +951,64 @@ const libraryPage=mountLibraryPage({
  saveExploration(value){pref.exploration=value;return persist()},
 });
 const cloudHistory=createCloudHistory();
-const imageViews=initializeImages(()=>({prompt:$('output').value,seed:cur().seed,language:pref.lang,castId:cur().id}),cloudHistory,{
- onResult(record,{castId}){
-  const replaced=Boolean(imageResultId&&imageResultId!==record.id);
-  imageResultId=record.id;imageResultCastId=castId;
-  if(replaced&&rateUndo?.target==='image'){rateUndo=null;$('noteForm').hidden=true}
-  renderRating();
+function promptImageOwner(record){
+ if(!record.castId){
+  if(!record.seed||!record.prompt||!['zh','en'].includes(record.language)||!Number.isFinite(record.time))return null;
+  const candidates=new Map();
+  for(const cast of [cur(),...model.history,...Object.values(model.imageRatingOwners)]){
+   const prompt=cast?.edits?.[record.language]??cast?.prompt?.[record.language];
+   if(cast?.seed===record.seed&&prompt===record.prompt&&cast.time<=record.time)candidates.set(cast.id,cast);
+  }
+  return candidates.size===1?candidates.values().next().value:null;
+ }
+ const historyOwner=ratingOwnerRecord(cur(),model.history,'image',record.castId);
+ const orphan=Object.hasOwn(model.imageRatingOwners,record.castId)?model.imageRatingOwners[record.castId]:null;
+ if(historyOwner&&orphan){
+  const imageFeedbackByResult={...orphan.imageFeedbackByResult};
+  for(const [resultId,ratings] of Object.entries(historyOwner.imageFeedbackByResult??{})){
+   imageFeedbackByResult[resultId]={...imageFeedbackByResult[resultId],...ratings};
+  }
+  return {...orphan,...historyOwner,imageFeedbackByResult};
+ }
+ if(historyOwner)return historyOwner;
+ if(orphan)return orphan;
+ const snapshot=record.castSnapshot;
+ if(snapshot?.id!==record.castId||typeof snapshot.seed!=='string'||!snapshot.selection||typeof snapshot.selection!=='object'||Array.isArray(snapshot.selection))return null;
+ return {id:snapshot.id,seed:snapshot.seed,time:Number.isFinite(snapshot.time)?snapshot.time:Number.isFinite(record.time)?record.time:Date.now(),
+  selection:{...snapshot.selection}};
+}
+function imageRatingsForHistory(record){
+ return findImageRatings([...model.history,...Object.values(model.imageRatingOwners)],record);
+}
+const imageViews=initializeImages(()=>({prompt:$('output').value,seed:cur().seed,language:pref.lang,castId:cur().id,
+ castNo:formatSeed(cur().seed,cur().variant),castSnapshot:{id:cur().id,seed:cur().seed,time:cur().time,selection:{...cur().selection}}}),cloudHistory,{
+ notify,
+ imageRating:record=>findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record),
+ imageRatings:imageRatingsForHistory,
+ ratingForImage(record,imageIndex){
+  const owner=promptImageOwner(record);
+  return owner?feedbackForImageResult(owner,record.id,imageIndex)
+   ??findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record,imageIndex)
+   :findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record,imageIndex);
  },
- imageRating:record=>findImageRating(model.history,record),
+ onRateImage(record,imageIndex,feedback){
+  const owner=promptImageOwner(record);
+  if(!owner||['__proto__','constructor','prototype'].includes(owner.id))return false;
+  const saved=feedback?{...feedback,target:'image',time:feedback.time??Date.now(),imageResultId:record.id,imageIndex,
+   selection:{...owner.selection}}:null;
+  const legacy={allowUnboundLegacy:!record.castId};
+  const updated=withFeedbackForImageResult(owner,record.id,imageIndex,saved,legacy);
+  if(updated===owner)return false;
+  const index=model.history.findIndex(entry=>entry.id===owner.id);
+  if((index>=0||model.current?.id===owner.id)&&Object.hasOwn(model.imageRatingOwners,owner.id)){
+   model.imageRatingOwners[owner.id]=withFeedbackForImageResult(model.imageRatingOwners[owner.id],record.id,imageIndex,null,legacy);
+  }
+  if(model.current?.id===owner.id){model.current=updated;return saveCurrent()}
+  if(index>=0)model.history[index]=updated;
+  else model.imageRatingOwners[owner.id]=updated;
+  return persist();
+ },
+ canRate:record=>Boolean(promptImageOwner(record)),
 });
 const historyTabs=[$('promptHistoryTab'),$('imageHistoryTab')];
 const filterButtons=[...$('ratingFilter').querySelectorAll('[data-history-rating]')];
@@ -1062,6 +1092,7 @@ $('toggleImageStudio').onclick=()=>{
  const visible=$('imageStudio').hidden;
  setImageVisibility(visible);
  try{localStorage.setItem(visibilityKey,String(!visible))}catch{}
+ if(visible&&imageViews.openSetup($('toggleImageStudio'),{onlyWhenEmpty:true}))return;
  if(visible)$('imageStudio').scrollIntoView({behavior:reduced()?'auto':'smooth',block:'nearest'});
  if(!visible&&location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
 };

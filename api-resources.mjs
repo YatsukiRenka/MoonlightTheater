@@ -14,6 +14,15 @@ const savedProofs = new WeakMap();
 const resourceId = /^[A-Za-z0-9_-]{1,120}$/;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+export function normalizeAPIResourceConcurrency(value, fallback = 1) {
+  const numeric = Number(value);
+  if (value === null || value === undefined || value === '' || !Number.isFinite(numeric)) {
+    const defaultValue = Number(fallback);
+    return Math.max(1, Math.min(4, Math.round(Number.isFinite(defaultValue) ? defaultValue : 1)));
+  }
+  return Math.max(1, Math.min(4, Math.round(numeric)));
+}
+
 function validatedProvider(provider) {
   if (typeof provider !== 'string' || !Object.hasOwn(apiProviderNames, provider)) throw new Error(t('请选择一个有效的接口。'));
 }
@@ -54,7 +63,7 @@ export function readAPIResources(storage = globalThis.localStorage) {
   if (raw === null) {
     // Legacy provider IDs stay stable so the previous studio selection can be kept.
     return Object.entries(readImageResources(storage)).map(([provider, config]) => ({
-      id: provider, provider, name: apiProviderNames[provider], config: savedConfig(provider, config),
+      id: provider, provider, name: apiProviderNames[provider], concurrency: 1, config: savedConfig(provider, config),
     }));
   }
   let saved;
@@ -65,7 +74,8 @@ export function readAPIResources(storage = globalThis.localStorage) {
     if (!isObject(row) || typeof row.id !== 'string' || !resourceId.test(row.id) || rows.has(row.id)
       || typeof row.provider !== 'string' || !Object.hasOwn(apiProviderNames, row.provider) || !isObject(row.config)) continue;
     const {id, provider} = row;
-    rows.set(id, {id, provider, name: resourceName(row.name, provider), config: savedConfig(provider, row.config)});
+    rows.set(id, {id, provider, name: resourceName(row.name, provider),
+      concurrency: normalizeAPIResourceConcurrency(row.concurrency), config: savedConfig(provider, row.config)});
   }
   return [...rows.values()];
 }
@@ -113,7 +123,7 @@ function withWriteLock(action) {
   return typeof locks?.request === 'function' ? locks.request(storageKey, async () => action()) : action();
 }
 
-export async function saveAPIResource({id, provider, name, values, verification}, {
+export async function saveAPIResource({id, provider, name, values, verification, concurrency}, {
   storage = globalThis.localStorage, origin = location.origin,
 } = {}) {
   validatedProvider(provider);
@@ -126,7 +136,8 @@ export async function saveAPIResource({id, provider, name, values, verification}
     const label = (typeof name === 'string' ? name.trim() : '') || previous?.name || unusedResourceName(provider, all);
     if (label.length > 80 || /[\x00-\x1f\x7f]/.test(label)) throw new Error(t('接口名称最多可填写 80 个字符。'));
     const config = resolveImageResourceConfig(provider, values, {previous: previous?.config, origin, verification: match?.verified});
-    const row = {id: previous?.id ?? 'api-' + crypto.randomUUID(), provider, name: label, config};
+    const row = {id: previous?.id ?? 'api-' + crypto.randomUUID(), provider, name: label,
+      concurrency: normalizeAPIResourceConcurrency(concurrency, previous?.concurrency ?? 1), config};
     const updated = previous ? all.map(saved => saved.id === previous.id ? row : saved) : [...all, row];
     persistResources(storage, updated);
     if (verification) savedProofs.delete(verification);

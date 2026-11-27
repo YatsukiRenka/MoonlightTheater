@@ -60,6 +60,20 @@ test('backup projection excludes unrelated controls, credentials and extra image
   assert.equal(restored.images[0].size, undefined);
 });
 
+test('archives retain image rating ownership and original slots after a prompt was pruned', async () => {
+  const castId = 'cast-1';
+  const castSnapshot = {id: castId, seed: record.seed, time: record.time, selection: {hairColor: 'black'}};
+  const owner = {...castSnapshot, imageFeedbackByResult: {'batch-1': {2: {rating: '喜欢'}}}};
+  const input = {...record, id: 'batch-1', castId, castSnapshot, imageIndices: [2]};
+  const archive = createHistoryArchive({prompts: {...prompts, imageRatingOwners: {[castId]: owner}}, images: [input]});
+  const restored = await readHistoryArchive(archive);
+  assert.deepEqual(restored.prompts.imageRatingOwners, {[castId]: owner});
+  assert.equal(restored.images[0].castId, castId);
+  assert.deepEqual(restored.images[0].castSnapshot, castSnapshot);
+  assert.deepEqual(restored.images[0].imageIndices, [2]);
+  assert.throws(() => createHistoryArchive({prompts, images: [{...input, images: [image, svg], imageIndices: [2, 2]}]}), /格式无效/);
+});
+
 test('archive import drops unsafe image source URLs before storing history metadata', async () => {
   const archive = createHistoryArchive({prompts, images: [{...record, sources: []}]});
   const urls = [

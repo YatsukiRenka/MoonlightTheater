@@ -90,7 +90,6 @@
         <p class="prompt-undo" id="promptUndo" role="status" aria-live="polite" hidden><span data-i18n="提示词已按新设定重写">提示词已按新设定重写</span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" id="undoPrompt" data-i18n="撤销">撤销</button></p>
         <div class="script-foot">
           <span class="label rating-label" id="ratingLabel" data-i18n="评价">评价</span>
-          <div class="seg rating-targets" id="ratingTargets" role="group" aria-label="评价对象" hidden></div>
           <div class="rate-group" id="ratings" role="group" aria-labelledby="ratingLabel"><button type="button" class="pill sm rate" data-rate="喜欢" aria-pressed="false"><span data-glyph="love"></span><span>喜欢</span></button><button type="button" class="pill sm rate" data-rate="一般" aria-pressed="false"><span data-glyph="okay"></span><span>一般</span></button><button type="button" class="pill sm rate" data-rate="不喜欢" aria-pressed="false"><span data-glyph="dislike"></span><span>不喜欢</span></button></div>
           <p class="rate-status" id="rateStatus" aria-live="polite"></p>
           <button type="button" class="link plate-toggle" id="toggleImageStudio" aria-expanded="false" aria-controls="imageStudio"><span data-glyph="aperture"></span><span>显示生图</span></button>
@@ -98,56 +97,66 @@
         <form class="note-form" id="noteForm" hidden><label class="field"><span class="field-label">备注</span><input id="rateNote" maxlength="500" autocomplete="off" placeholder="哪些细节合你的口味？"></label><button type="submit" class="pill sm">保存备注</button></form>
       </section>
     </div>
-    <section id="imageStudio" class="panel image-studio" aria-labelledby="imageHeading" hidden>
-  <div class="section-heading">
-    <h2 id="imageHeading">图片生成</h2>
-    <span class="aside" lang="en" aria-hidden="true">The Stage</span>
-    <button class="link right image-settings-link" id="openStudioResource" type="button" aria-haspopup="dialog" aria-controls="apiResourceEditor" disabled>添加 API 资源</button>
-  </div>
-  <div class="image-workspace">
-    <form id="imageForm" class="image-form" aria-describedby="imageConnection">
-      <label class="settinglabel">API 资源
-        <select id="imageProvider" disabled><option value="">请先添加 API 资源</option></select>
-      </label>
-      <div class="image-fields">
-        <label class="settinglabel">模型 ID
-          <select id="imageModel" disabled><option value="">请先验证接口</option></select>
-        </label>
-        <div id="imageShapeField"></div>
+    <section id="imageStudio" class="image-studio" aria-labelledby="imageHeading" hidden>
+      <div class="image-plate-head">
+        <h2 class="label" id="imageHeading">图像底片</h2>
+        <button class="link" id="openStudioResource" type="button" aria-haspopup="dialog" aria-controls="apiResourceEditor" disabled>添加接口</button>
       </div>
-      <details id="imageAdvanced" class="image-advanced" hidden>
-        <summary><i data-icon="tune"></i>高级图像设置</summary>
-        <fieldset id="imageAdvancedFields"></fieldset>
-        <div id="imageEditLayer" class="image-edit-layer" hidden>
-          <label class="settinglabel">局部编辑<select id="imageEditType"></select></label>
-          <label class="settinglabel" id="imageLayerLabel" hidden>上传透明 PNG<input type="file" id="imageLayerFile" accept="image/png"></label>
-          <p class="note">遮罩或标注图须与第一张参考图尺寸一致。</p>
+      <form id="imageForm" class="image-form" aria-describedby="imageConnection">
+        <div class="image-control-row">
+          <label class="settinglabel">API 资源
+            <select id="imageProvider" disabled><option value="">请先添加 API 资源</option></select>
+          </label>
+          <label class="settinglabel">模型
+            <select id="imageModel" disabled><option value="">请先验证接口</option></select>
+          </label>
+          <div id="imageShapeField"></div>
+          <div id="imageCountField"></div>
+          <button class="pill primary" type="submit" id="imageGenerate" disabled>生成</button>
         </div>
-        <p class="note" id="imageAdvancedNote" hidden></p>
-      </details>
-      <p class="note" id="imageConnection">正在读取本地设置…</p>
-      <div class="image-auth" id="imageAuth" hidden>
-        <button class="secondary" type="button" id="imageGoogle"></button>
-      </div>
-      <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
-      <p class="note" id="imageReferenceStatus" role="status" hidden></p>
-      <div class="image-submit">
-        <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-        <button class="secondary image-add" type="button" id="imageAddReference" aria-label="添加参考图片" title="添加参考图片" disabled><i data-icon="imageAdd"></i></button>
-        <button class="copy" type="submit" id="imageGenerate" disabled><i data-icon="spark"></i>使用当前提示词生成</button>
-      </div>
-    </form>
-    <div class="image-results">
-      <p id="imageStatus" class="image-status" role="status" aria-live="polite"></p>
-      <p id="imageCloudStatus" class="image-status" role="status" hidden></p>
-      <div id="imageMetrics" class="image-metrics" hidden></div>
-      <div id="imageEmpty" class="image-empty"><i data-icon="image"></i><span>生成的角色图将在这里显示</span></div>
-      <figure class="image-partial" id="imagePartial" hidden><img id="imagePartialAsset" alt="生成中的图片预览"><figcaption>生成中 · 流式预览</figcaption></figure>
-      <div id="imageGallery" hidden></div>
-      <div id="imageResultDetails" hidden></div>
-    </div>
-  </div>
-</section>
+        <p class="note" id="imageConnection" hidden></p>
+        <div class="image-auth" id="imageAuth" hidden><button class="secondary" type="button" id="imageGoogle"></button></div>
+        <p class="note" id="imageAdjustments" role="status" hidden></p>
+        <p id="imageStatus" class="image-status" role="status"></p>
+        <details id="imageAdvanced" class="image-advanced" hidden>
+          <summary>高级图像设置</summary>
+          <fieldset id="imageAdvancedFields"></fieldset>
+          <div>
+            <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+            <button class="link" type="button" id="imageAddReference" disabled>添加参考图片</button>
+            <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
+            <p class="note" id="imageReferenceStatus" role="status" hidden></p>
+          </div>
+          <div id="imageEditLayer" class="image-edit-layer" hidden>
+            <label class="settinglabel">局部编辑<select id="imageEditType"></select></label>
+            <label class="settinglabel" id="imageLayerLabel" hidden>上传透明 PNG<input type="file" id="imageLayerFile" accept="image/png"></label>
+            <p class="note">遮罩或标注图须与第一张参考图尺寸一致。</p>
+          </div>
+          <p class="note" id="imageAdvancedNote" hidden></p>
+          <div class="image-presets">
+            <label class="settinglabel">预设<select id="imagePreset" disabled></select></label>
+            <label class="settinglabel">预设名称<input id="imagePresetName" maxlength="80" autocomplete="off"></label>
+            <div class="image-preset-actions">
+              <button class="link" type="button" id="applyImagePreset" disabled>应用</button>
+              <button class="link" type="button" id="saveImagePreset" disabled>保存预设</button>
+              <button class="link" type="button" id="renameImagePreset" disabled>重命名</button>
+              <button class="link" type="button" id="deleteImagePreset" disabled>删除</button>
+            </div>
+            <p class="note" id="imagePresetStatus" role="status" hidden></p>
+          </div>
+        </details>
+      </form>
+      <section class="image-queue" id="imageQueue" aria-labelledby="imageQueueHeading" hidden>
+        <h3 class="label" id="imageQueueHeading">生图队列</h3>
+        <ol id="imageJobs" class="image-jobs"></ol>
+      </section>
+      <section class="image-results" aria-labelledby="imageResultsHeading">
+        <h3 class="label" id="imageResultsHeading">生图结果</h3>
+        <p id="imageCloudStatus" class="image-status" role="status" hidden></p>
+        <p id="imageEmpty" class="note">生成的角色图将在这里显示</p>
+        <div id="imageGallery"></div>
+      </section>
+    </section>
   </div>
   <div class="dock" id="dock" hidden><div class="dock-roll-slot" id="dockRollSlot"></div><button type="button" class="icon-btn dock-copy" id="dockCopy" aria-label="复制提示词" title="复制提示词"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text" data-i18n="复制提示词">复制提示词</span><span class="copy-done" data-i18n="已复制">已复制</span></span></button></div>
   <p class="vh" id="castStatus" role="status"></p>
@@ -312,6 +321,7 @@
     <fieldset data-resource-fields disabled>
       <label class="settinglabel">接口类型<select name="provider" required></select></label>
       <label class="settinglabel">资源名称（选填）<input name="name" maxlength="80" autocomplete="off" placeholder="留空自动命名"></label>
+      <label class="settinglabel">同时生成任务数<select name="concurrency"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
       <fieldset data-provider-fields="custom" hidden disabled>
         <label class="settinglabel">兼容协议
           <select name="format"><option value="openai">OpenAI Images</option><option value="gemini">Gemini</option></select>
@@ -349,8 +359,8 @@
       <label class="settinglabel">默认模型<select name="model" disabled><option value="">验证后获取模型</option></select></label>
       <p class="note resource-price" data-price hidden></p>
       <div class="resource-actions">
-        <button class="secondary" type="button" data-verify>验证并获取模型</button>
-        <button class="copy" type="submit" disabled>保存资源</button>
+        <button class="secondary" type="button" data-verify><span data-busy-indicator aria-hidden="true" hidden></span><span data-busy-label>验证并获取模型</span></button>
+        <button class="copy" type="submit" disabled><span data-busy-indicator aria-hidden="true" hidden></span><span data-busy-label>保存资源</span></button>
       </div>
     </fieldset>
     <p class="resource-message" id="apiResourceEditorFeedback" role="status"></p>

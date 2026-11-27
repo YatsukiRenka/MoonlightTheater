@@ -2,14 +2,40 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {generate} from './engine.mjs';
-import {feedbackForTarget, feedbackTargetsForRating, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, validatePromptBackup,
-  withFeedbackForTarget} from './prompt-history.mjs';
+import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, validatePromptBackup,
+  withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 const manualId = 'manual-history-fixture';
 const record = (id, time, overrides = {}) => ({id, time, profileId: 'initial', seed: id, selection: generate(profile, id).selection,
   prompt: {zh: '中文提示词', en: 'English prompt'}, edits: {}, ...overrides});
 const state = overrides => ({library: 'initial', profiles: {initial: structuredClone(profile)}, history: [], manualMaterials: {}, ...overrides});
+
+test('updating and clearing a legacy image rating retires its fallback without touching design', () => {
+  const design = {rating: '一般', target: 'design'};
+  const image = {rating: '喜欢', target: 'image', imageResultId: 'old-result'};
+  const owner = record('legacy-rating', 1, {feedbackByTarget: {design, image}});
+
+  const unrelated = withFeedbackForImageResult(owner, 'other-result', 0, null);
+  assert.equal(feedbackForImageResult(unrelated, 'old-result', 0), image);
+
+  const changed = withFeedbackForImageResult(owner, 'old-result', 0, {rating: '不喜欢'});
+  const cleared = withFeedbackForImageResult(changed, 'old-result', 0, null);
+  assert.equal(feedbackForImageResult(cleared, 'old-result', 0), null);
+  assert.equal(feedbackForTarget(cleared, 'design'), design);
+
+  const orphan = record('pruned-rating', 1, {legacyImageFeedback: image});
+  assert.equal(feedbackForTarget(orphan, 'image', 'other-result'), null);
+  assert.equal(feedbackForImageResult(withFeedbackForImageResult(orphan, 'old-result', 0, null), 'old-result', 0), null);
+});
+
+test('an unbound legacy rating is retired only after a legacy result is matched', () => {
+  const image = {rating: '喜欢', target: 'image'};
+  const owner = record('unbound-rating', 1, {feedback: image});
+  assert.equal(feedbackForTarget(withFeedbackForImageResult(owner, 'new-result', 0, null), 'image'), image);
+  const cleared = withFeedbackForImageResult(owner, 'matched-result', 0, null, {allowUnboundLegacy: true});
+  assert.equal(feedbackForTarget(cleared, 'image'), null);
+});
 
 test('prompt export includes only relevant profiles and saved manual entries and strips unrelated data', () => {
   const entry = record('one', 1);
@@ -177,6 +203,58 @@ test('clearing a target preserves other rating and restoring undo restores its n
   const clearedBoth = withFeedbackForTarget(cleared, 'image', null);
   assert.equal(Object.hasOwn(clearedBoth, 'feedback'), false);
   assert.equal(Object.hasOwn(clearedBoth, 'feedbackByTarget'), false);
+});
+
+test('image ratings stay independent by result and image index on their cast', () => {
+  const entry = record('rated-cast-images', 1);
+  const first = {rating: '喜欢', target: 'image', note: 'First image', time: 2, selection: {...entry.selection}};
+  const second = {rating: '一般', target: 'image', note: 'Second image', time: 3, selection: {...entry.selection}};
+  const anotherResult = {rating: '不喜欢', target: 'image', note: 'Later result', time: 4, selection: {...entry.selection}};
+  const rated = withFeedbackForImageResult(
+    withFeedbackForImageResult(
+      withFeedbackForImageResult(entry, 'image-batch-one', 0, first), 'image-batch-one', 1, second),
+    'image-batch-two', 0, anotherResult);
+
+  assert.equal(feedbackForImageResult(rated, 'image-batch-one', 0).note, 'First image');
+  assert.equal(feedbackForImageResult(rated, 'image-batch-one', 1).rating, '一般');
+  assert.equal(feedbackForImageResult(rated, 'image-batch-two', 0).rating, '不喜欢');
+  assert.equal(feedbackForImageResult(rated, 'image-batch-one', 2), null);
+  assert.equal(feedbackForTarget(rated, 'image').rating, '不喜欢');
+  assert.deepEqual(feedbackTargetsForRating(rated, '喜欢'), ['image']);
+  assert.deepEqual(feedbackTargetsForRating(rated, '一般'), ['image']);
+
+  const cleared = withFeedbackForImageResult(rated, 'image-batch-one', 0, null);
+  assert.equal(feedbackForImageResult(cleared, 'image-batch-one', 0), null);
+  assert.equal(feedbackForImageResult(cleared, 'image-batch-one', 1).note, 'Second image');
+  assert.equal(feedbackForImageResult(cleared, 'image-batch-two', 0).note, 'Later result');
+});
+
+test('per-image feedback survives backup round trip and history pruning', () => {
+  const owner = record('rated-cast-images-backup', 1);
+  const feedback = {rating: '一般', target: 'image', note: 'Keep this image', time: 3, selection: {...owner.selection}};
+  const rated = withFeedbackForImageResult(owner, 'image-batch-backup', 2, feedback);
+  const restored = validatePromptBackup(makePromptBackup(state({history: [rated]}))).records[0];
+
+  assert.equal(feedbackForImageResult(restored, 'image-batch-backup', 2).note, 'Keep this image');
+  assert.equal(feedbackForImageResult(restored, 'image-batch-backup', 0), null);
+  assert.equal(feedbackForTarget(restored, 'image').imageIndex, 2);
+  assert.deepEqual(trimPromptHistory({history: [restored], profiles: {initial: profile}, library: 'initial'}, 1).history, [restored]);
+});
+
+test('pruning moves rated image owners into compact backup metadata', () => {
+  const cast = record('pruned-image-owner', 1);
+  const rated = withFeedbackForImageResult(cast, 'image-kept-after-prune', 1, {
+    rating: '喜欢', target: 'image', note: 'Still reachable', time: 2, selection: {...cast.selection},
+  });
+  const trimmed = trimPromptHistory(state({history: [rated]}), 0);
+  assert.deepEqual(trimmed.history, []);
+  assert.equal(feedbackForImageResult(trimmed.imageRatingOwners[cast.id], 'image-kept-after-prune', 1).note, 'Still reachable');
+
+  const backup = makePromptBackup(state({imageRatingOwners: trimmed.imageRatingOwners}));
+  const validated = validatePromptBackup(backup);
+  const restored = mergePromptBackup(state({}), validated, 10).patch;
+  assert.equal(restored.history.length, 0);
+  assert.equal(feedbackForImageResult(restored.imageRatingOwners[cast.id], 'image-kept-after-prune', 1).note, 'Still reachable');
 });
 
 test('prompt backup round trips design and image feedback separately', () => {

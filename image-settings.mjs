@@ -1,5 +1,5 @@
 import {setupDrawer} from './drawer.mjs';
-import {apiProviderNames} from './api-resources.mjs';
+import {apiProviderNames, normalizeAPIResourceConcurrency} from './api-resources.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 import {modelPrice, priceLabel} from './image-usage.mjs';
@@ -40,6 +40,10 @@ export function resourceListState(rows) {
   return {available, empty, tableVisible: available && !empty};
 }
 
+export function resourceProviderChoice(row, provider) {
+  return row?.provider || (Object.hasOwn(apiProviderNames, provider) ? provider : '');
+}
+
 export function initializeImageSettings({verify, save, remove, google}) {
   const byId = id => document.getElementById(id);
   const list = byId('apiResourceList');
@@ -61,9 +65,12 @@ export function initializeImageSettings({verify, save, remove, google}) {
   const clearKey = form.elements.namedItem('clearKey');
   const format = form.elements.namedItem('format');
   const model = form.elements.namedItem('model');
+  const concurrencyInput = form.elements.namedItem('concurrency');
   const price = form.querySelector('[data-price]');
   const verifyButton = form.querySelector('[data-verify]');
   const saveButton = form.querySelector('[type="submit"]');
+  const verifyIndicator = verifyButton.querySelector('[data-busy-indicator]');
+  const saveIndicator = saveButton.querySelector('[data-busy-indicator]');
   const origin = byId('oauthOrigin');
   const editsLabel = byId('customEditsLabel');
   const transportFields = ['clientId', 'project', 'url', 'format', 'modelsURL', 'editsURL'];
@@ -77,6 +84,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
   let verification;
   let connectionChanged = false;
   let saveFeedback = listFeedback;
+  let afterSave;
   let confirmingDeleteId;
 
   origin.defaultValue = location.origin;
@@ -205,7 +213,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const custom = provider === 'custom';
     const oauth = provider === 'gemini-oauth';
     const usesKey = custom || provider === 'openai' || provider === 'gemini';
-    fields.disabled = !Array.isArray(rows) || Boolean(editingId && !row);
+    fields.disabled = !Array.isArray(rows) || Boolean(editingId && !row) || operation?.kind === 'save';
     providerInput.disabled = Boolean(editingId);
     customFields.hidden = customFields.disabled = !custom;
     keyFields.hidden = keyFields.disabled = !usesKey;
@@ -226,12 +234,18 @@ export function initializeImageSettings({verify, save, remove, google}) {
     model.disabled = !availableModels.length;
     for (const select of form.querySelectorAll('select')) syncDrawnSelectDisabled(select);
     if (operation?.kind === 'save' && document.activeElement === saveButton) close.focus();
-    verifyButton.textContent = t(operation?.kind === 'verify' ? '正在验证并获取模型…' : oauth ? '授权并获取模型' : '验证并获取模型');
-    verifyButton.disabled = !provider;
+    const verifyLabel = verifyButton.querySelector('[data-busy-label]');
+    if (verifyLabel) verifyLabel.textContent = t(oauth ? '授权并获取模型' : '验证并获取模型');
+    else verifyButton.textContent = t(oauth ? '授权并获取模型' : '验证并获取模型');
+    verifyButton.disabled = Boolean(operation) || !provider;
     verifyButton.setAttribute('aria-busy', String(operation?.kind === 'verify'));
-    saveButton.textContent = t('保存资源');
+    if (verifyIndicator) verifyIndicator.hidden = operation?.kind !== 'verify' || !operation.indicatorVisible;
+    const saveLabel = saveButton.querySelector('[data-busy-label]');
+    if (saveLabel) saveLabel.textContent = t('保存资源');
+    else saveButton.textContent = t('保存资源');
     saveButton.disabled = Boolean(operation) || !model.value;
     saveButton.setAttribute('aria-busy', String(operation?.kind === 'save'));
+    if (saveIndicator) saveIndicator.hidden = operation?.kind !== 'save' || !operation.indicatorVisible;
     price.hidden = !model.value;
     price.textContent = model.value ? priceLabel(modelPrice(provider, model.value, verification?.prices || row?.prices)) : '';
   }
@@ -247,28 +261,52 @@ export function initializeImageSettings({verify, save, remove, google}) {
     operation = current;
     feedback(element, '');
     render();
+    let finish;
+    let failure;
+    let failed = false;
+    if (kind === 'verify' || kind === 'save') {
+      current.waitTimer = setTimeout(() => {
+        if (operation !== current) return;
+        current.indicatorVisible = true;
+        current.indicatorShownAt = performance.now();
+        feedback(element, t(kind === 'verify' ? '正在验证并获取模型…' : '正在保存资源…'));
+        renderEditor();
+      }, 300);
+    }
     try {
-      await work(current);
+      finish = await work(current);
     } catch (error) {
-      if (operation === current) feedback(element, localizeAppError(error), true);
-    } finally {
-      if (operation === current && !dialog.classList.contains('is-closing')) {
-        operation = undefined;
-        render();
-      }
+      failed = true;
+      failure = error;
+    }
+    clearTimeout(current.waitTimer);
+    if (operation === current && current.indicatorVisible) {
+      const visibleFor = performance.now() - current.indicatorShownAt;
+      if (visibleFor < 600) await new Promise(resolve => setTimeout(resolve, 600 - visibleFor));
+    }
+    if (failed) {
+      if (operation === current) feedback(element, localizeAppError(failure), true);
+    } else if (typeof finish === 'function') {
+      finish();
+    }
+    if (operation === current && !dialog.classList.contains('is-closing')) {
+      operation = undefined;
+      render();
     }
   }
 
-  function edit(row, opener = add, completion = listFeedback) {
+  function edit(row, opener = add, completion = listFeedback, {provider, onSaved} = {}) {
     if (operation) return;
     editingId = row?.id;
     verification = undefined;
     connectionChanged = false;
     saveFeedback = completion;
+    afterSave = onSaved;
     selectedModel = row?.model || '';
     form.reset();
     nameInput.value = row?.name || '';
-    providerInput.value = row?.provider || '';
+    providerInput.value = resourceProviderChoice(row, provider);
+    concurrencyInput.value = String(normalizeAPIResourceConcurrency(row?.concurrency));
     for (const field of transportFields) form.elements.namedItem(field).value = row?.[field] || (field === 'format' ? 'openai' : '');
     byId('apiResourceEditorTitle').textContent = t(row ? '编辑 API 资源' : '添加 API 资源');
     feedback(formFeedback, '');
@@ -282,6 +320,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const draft = Object.fromEntries(new FormData(form));
     delete draft.name;
     delete draft.provider;
+    delete draft.concurrency;
     if (draft.clearKey) draft.clearKey = true;
     return draft;
   }
@@ -302,7 +341,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
       selectedModel = '';
       invalidateConnection();
     } else if (target === model) selectedModel = model.value;
-    else if (target !== nameInput) invalidateConnection();
+    else if (target !== nameInput && target !== concurrencyInput) invalidateConnection();
     renderEditor();
   };
   verifyButton.onclick = () => {
@@ -313,27 +352,33 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const snapshot = JSON.stringify(input);
     void run(formFeedback, 'verify', async current => {
       verification = undefined;
-      feedback(formFeedback, t('正在验证并获取模型…'));
       const verified = await verify(provider, input, targetId);
-      if (operation !== current || !dialog.open || dialog.classList.contains('is-closing')) return;
-      if (editingId !== targetId || providerInput.value !== provider || JSON.stringify(values()) !== snapshot) {
-        feedback(formFeedback, t('设置已更改，请重新验证'));
-        return;
-      }
-      verification = verified;
-      selectedModel = verified.models.includes(selectedModel) ? selectedModel : '';
-      feedback(formFeedback, t('已获取 {n} 个模型。', {n: verified.models.length}));
+      return () => {
+        if (operation !== current || !dialog.open || dialog.classList.contains('is-closing')) return;
+        if (editingId !== targetId || providerInput.value !== provider || JSON.stringify(values()) !== snapshot) {
+          feedback(formFeedback, t('设置已更改，请重新验证'));
+          return;
+        }
+        verification = verified;
+        selectedModel = verified.models.includes(selectedModel) ? selectedModel : '';
+        feedback(formFeedback, t('已获取 {n} 个模型。', {n: verified.models.length}));
+      };
     });
   };
   form.onsubmit = event => {
     event.preventDefault();
     if (!dialog.open || dialog.classList.contains('is-closing') || saveButton.disabled || fields.disabled || operation) return;
-    const resource = {id: editingId, provider: providerInput.value, name: nameInput.value.trim(), values: values(), verification};
+    const resource = {id: editingId, provider: providerInput.value, name: nameInput.value.trim(),
+      values: values(), verification, concurrency: normalizeAPIResourceConcurrency(concurrencyInput.value)};
     const completion = saveFeedback;
+    const onSaved = afterSave;
     void run(formFeedback, 'save', async current => {
       const saved = await save(resource);
-      feedback(completion, t('已保存「{name}」。', {name: saved?.name || resource.name || t(apiProviderNames[resource.provider])}));
-      if (operation === current && dialog.open && editingId === resource.id) drawer.close();
+      return () => {
+        feedback(completion, t('已保存「{name}」。', {name: saved?.name || resource.name || t(apiProviderNames[resource.provider])}));
+        onSaved?.(saved);
+        if (operation === current && dialog.open && editingId === resource.id) drawer.close();
+      };
     });
   };
   add.onclick = () => edit(undefined);
@@ -372,6 +417,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     verification = undefined;
     editingId = undefined;
     connectionChanged = false;
+    afterSave = undefined;
   });
   byId('copyOAuthOrigin').onclick = async () => {
     try {
@@ -385,7 +431,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
   };
 
   return {
-    openAdd(opener, completion) { if (Array.isArray(rows)) edit(undefined, opener, completion); },
+    openAdd(opener, completion, options) { if (Array.isArray(rows)) edit(undefined, opener, completion, options); },
     update(value) { rows = value; render(); },
   };
 }

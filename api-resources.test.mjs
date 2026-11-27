@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource} from './api-resources.mjs';
+import {
+  normalizeAPIResourceConcurrency, readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
+} from './api-resources.mjs';
 
 const origin = 'https://moonlight.example';
 const legacy = 'moonlight-image-resources-v1';
@@ -48,6 +50,24 @@ test('legacy resource IDs migrate without reviving entries removed from the newe
   assert.equal(storage.getItem(current), '[]');
   assert.deepEqual(readAPIResources(storage), []);
   assert.equal(await removeAPIResource('openai', {storage}), false);
+});
+
+test('resource concurrency defaults for old records, clamps to 1 through 4, and survives edits', async () => {
+  const storage = browserStorage();
+  storage.setItem(current, JSON.stringify([{id: 'legacy-openai', provider: 'openai', name: '旧接口', config: {
+    key: 'fixture-key', model, models: [model],
+  }}]));
+  assert.equal(readAPIResources(storage)[0].concurrency, 1);
+  assert.deepEqual([0, 1, 2.6, 4, 9, 'invalid'].map(value => normalizeAPIResourceConcurrency(value)), [1, 1, 3, 4, 4, 1]);
+
+  const options = {storage, origin};
+  const verified = await verifyAPIResource('openai', {}, {...options, id: 'legacy-openai', send: openaiCatalog('fixture-key')});
+  const updated = await saveAPIResource({id: 'legacy-openai', provider: 'openai', values: {model}, verification: verified,
+    concurrency: 3}, options);
+  assert.equal(updated.concurrency, 3);
+  const edited = await saveAPIResource({id: updated.id, provider: 'openai', values: {model: alternative}}, options);
+  assert.equal(edited.concurrency, 3);
+  assert.equal(readAPIResources(storage)[0].concurrency, 3);
 });
 
 test('failing to write the new library leaves the old credentials untouched', async () => {

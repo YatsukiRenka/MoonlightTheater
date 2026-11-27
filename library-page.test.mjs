@@ -12,6 +12,7 @@ import {
   parseRulePercentage,
   ruleValues,
   saveManualLibraryMaterial,
+  secondaryMaterialText,
   setLibraryMaterialWeight,
   undoLibraryDeletion,
   updateLibraryRule,
@@ -56,6 +57,15 @@ test('library material shares exclude hand-entered values that generation does n
     materialShares([{weight: Number.MAX_VALUE}, {weight: Number.MAX_VALUE}], 'hair'),
     [0.5, 0.5],
   );
+});
+
+test('library material names show a distinct secondary language value', () => {
+  const material = {zh: '银色编发', en: 'Silver braid'};
+  assert.equal(secondaryMaterialText(material, 'zh'), 'Silver braid');
+  assert.equal(secondaryMaterialText(material, 'en'), '银色编发');
+  assert.equal(secondaryMaterialText(material, 'ja'), '银色编发');
+  assert.equal(secondaryMaterialText({zh: '单色', en: '单色'}, 'zh'), '');
+  assert.equal(secondaryMaterialText({zh: '只用中文'}, 'zh'), '');
 });
 
 test('manual material edits archive old identity so history selections remain resolvable', () => {

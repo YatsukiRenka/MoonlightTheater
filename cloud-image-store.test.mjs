@@ -120,6 +120,22 @@ test('writes separately encrypted image tiers and publishes the manifest without
   await assert.rejects(nextDevice.getImage(cloud, 0, 'thumbnail'), /完整性校验/);
 });
 
+test('encrypted cloud manifests preserve cast ownership and original image indices', async () => {
+  const {send} = fakeDrive();
+  const owner = {...record, castId: 'cast-42', castSnapshot: {
+    id: 'cast-42', seed: 'A42', time: 4, selection: {hair: 'Silver braid'},
+  }, imageIndices: [2]};
+  const client = createCloudImageStore(auth, password, {send});
+  await client.putBatch(owner, renditions);
+  const {records, skipped} = await createCloudImageStore(auth, password, {send}).listBatches();
+
+  assert.equal(skipped, 0);
+  assert.equal(records[0].castId, 'cast-42');
+  assert.equal(records[0].castSnapshot.seed, 'A42');
+  assert.deepEqual(records[0].castSnapshot.selection, {hair: 'Silver braid'});
+  assert.deepEqual(records[0].imageIndices, [2]);
+});
+
 test('verifies the exact large original SHA-256 through a metadata-only fallback', async () => {
   const {send, events} = fakeDrive({checksum: 'later'});
   const client = createCloudImageStore(auth, password, {send});

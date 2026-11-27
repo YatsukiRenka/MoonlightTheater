@@ -1023,9 +1023,6 @@
 
   .plate-toggle > span:first-child { display: inline-grid; }
 
-  /* The image studio opens below the prompt in the same column. */
-  #imageStudio { margin-block: 2.5rem 1rem; }
-
   .boot-curtain {
     --boot-diameter: min(56vmin, 26rem);
     --boot-center: 44%;

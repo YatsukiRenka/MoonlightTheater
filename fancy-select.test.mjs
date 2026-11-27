@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {enhanceSelect} from './fancy-select.mjs';
 import {initializeImageControls} from './image-controls.mjs';
+import {createImagePreferences} from './image-preferences.mjs';
 
 class TestElement {
   constructor() {
@@ -28,6 +29,7 @@ class TestElement {
 
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
+  get childElementCount() { return this.children.length; }
   after(...elements) { this.afterElements = elements; }
   closest(selector) { return selector === '[role="option"]' && this.role === 'option' ? this : null; }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
@@ -129,6 +131,8 @@ test('drawn image setting select dispatches bubbling input and change to its rea
   const elements = new Map([
     ['imageAdvanced', new TestElement()],
     ['imageShapeField', new TestElement()],
+    ['imageCountField', new TestElement()],
+    ['imageAdjustments', new TestElement()],
     ['imageAdvancedFields', Object.assign(new TestElement(), {elements: {namedItem() { return null; }}})],
     ['imageAdvancedNote', new TestElement()],
     ['imageReferences', Object.assign(new TestElement(), {files: []})],
@@ -139,12 +143,15 @@ test('drawn image setting select dispatches bubbling input and change to its rea
     ['imageEditType', new TestSelect()],
     ['imageLayerFile', Object.assign(new TestElement(), {files: []})],
     ['imageLayerLabel', new TestElement()],
+    ['imagePreset', new TestSelect()],
+    ...['imagePresetName', 'imagePresetStatus', 'applyImagePreset', 'saveImagePreset', 'renameImagePreset', 'deleteImagePreset']
+      .map(id => [id, new TestElement()]),
   ]);
   installDom(t, elements);
 
   let saves = 0;
-  const controls = initializeImageControls({}, () => { saves++; });
-  controls.update('openai', 'openai', 'gpt-image-2.6-sunburst', false, false);
+  const controls = initializeImageControls(createImagePreferences(), () => { saves++; return true; });
+  controls.update('openai', 'openai', 'gpt-image-2.6-sunburst', true);
   const select = elements.get('imageShapeField').querySelector('select');
   assert(select);
 
@@ -160,4 +167,6 @@ test('drawn image setting select dispatches bubbling input and change to its rea
   assert.deepEqual(events, [['input', true, true], ['change', true, false]]);
   assert.equal(controls.capture().options.size, '1024x1536');
   assert.equal(saves, 1);
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  assert.equal(controls.capture().options.size, '1024x1536');
 });

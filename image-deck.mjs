@@ -1,4 +1,4 @@
-import {icon} from './icons.mjs';
+import {glyph, icon} from './icons.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 
@@ -6,6 +6,7 @@ const extensions = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp
 
 export function mountImageDeck(container, record, {
   compact = false, preview = false, initialIndex = 0, initialRatio = 1, keyboardScope, openPreview, cloud,
+  ratingForImage, onRateImage, canRate = () => true, develop = false,
 } = {}) {
   const {images, model, language, seed} = record;
   const urls = images.map(image => URL.createObjectURL(image));
@@ -13,6 +14,7 @@ export function mountImageDeck(container, record, {
   deck.className = 'image-deck';
   deck.classList.toggle('image-deck-compact', compact);
   deck.classList.toggle('image-deck-preview', preview);
+  deck.classList.toggle('is-developing', develop);
   deck.style.setProperty('--image-ratio', String(initialRatio));
   const stage = document.createElement('div');
   stage.className = 'image-deck-stage';
@@ -66,6 +68,11 @@ export function mountImageDeck(container, record, {
     metadata.textContent = model + ' · ' + (language === 'en' ? 'EN' : t('中文')) + ' · ' + seed;
     caption.append(metadata);
   }
+  const partial = document.createElement('span');
+  partial.className = 'image-deck-partial';
+  partial.textContent = t('部分结果');
+  partial.hidden = true;
+  caption.append(partial);
   const counter = document.createElement('span');
   counter.className = 'image-deck-count';
   counter.setAttribute('aria-live', 'polite');
@@ -74,6 +81,52 @@ export function mountImageDeck(container, record, {
   link.textContent = t('下载原图');
   const fileSeed = seed.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40);
   caption.append(counter, link);
+  const ratingPanel = document.createElement('div');
+  ratingPanel.className = 'image-rating';
+  ratingPanel.setAttribute('role', 'group');
+  ratingPanel.setAttribute('aria-label', t('评价'));
+  const ratingControls = document.createElement('div');
+  ratingControls.className = 'rate-group';
+  const ratingStatus = document.createElement('p');
+  ratingStatus.className = 'rate-status image-rate-status';
+  ratingStatus.setAttribute('aria-live', 'polite');
+  ratingStatus.hidden = true;
+  const noteForm = document.createElement('form');
+  noteForm.className = 'note-form image-rate-note';
+  noteForm.hidden = true;
+  const noteLabel = document.createElement('label');
+  noteLabel.className = 'field';
+  const noteCaption = document.createElement('span');
+  noteCaption.className = 'field-label';
+  noteCaption.textContent = t('备注');
+  const noteInput = document.createElement('input');
+  noteInput.maxLength = 500;
+  noteInput.autocomplete = 'off';
+  noteInput.placeholder = t('哪些细节合你的口味？');
+  noteLabel.append(noteCaption, noteInput);
+  const noteSave = document.createElement('button');
+  noteSave.type = 'submit';
+  noteSave.className = 'pill sm';
+  noteSave.textContent = t('保存备注');
+  noteForm.append(noteLabel, noteSave);
+  const ratingUndo = new Map();
+  const ratingButtons = ['喜欢', '一般', '不喜欢'].map(value => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'pill sm rate';
+    button.dataset.rate = value;
+    button.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-label', t('记录评价 · {rating}', {rating: t(value)}));
+    button.insertAdjacentHTML('afterbegin', glyph(value === '喜欢' ? 'love' : value === '一般' ? 'okay' : 'dislike'));
+    const label = document.createElement('span');
+    label.textContent = t(value);
+    button.append(label);
+    button.onclick = () => updateImageRating(value);
+    ratingControls.append(button);
+    return button;
+  });
+  ratingPanel.append(ratingControls, ratingStatus, noteForm);
+  if (!preview && ratingForImage && onRateImage) caption.append(ratingPanel);
   const progress = document.createElement('p');
   let originalButton;
   if (remote) {
@@ -116,6 +169,103 @@ export function mountImageDeck(container, record, {
     mediaURLs.add(card.remoteURL);
     card.image.src = card.remoteURL;
   }
+
+  function recordImageIndex(index = current) {
+    return record.imageIndices?.[index] ?? index;
+  }
+
+  function currentImageRating() {
+    return ratingForImage?.(record, recordImageIndex()) ?? null;
+  }
+
+  function renderImageRating() {
+    if (!ratingForImage || !onRateImage || preview) return;
+    const index = recordImageIndex();
+    const feedback = currentImageRating();
+    for (const button of ratingButtons) {
+      const selected = feedback?.rating === button.dataset.rate;
+      button.disabled = !canRate(record);
+      button.setAttribute('aria-pressed', String(selected));
+    }
+    const undo = ratingUndo.get(index);
+    if (!undo && !feedback) {
+      ratingStatus.replaceChildren();
+      ratingStatus.hidden = true;
+      return;
+    }
+    const done = document.createElement('span');
+    done.textContent = t(undo?.cleared ? '已清除' : '已记录');
+    const separator = document.createElement('span');
+    separator.className = 'dot';
+    separator.setAttribute('aria-hidden', 'true');
+    separator.textContent = '·';
+    const statusChildren = [done];
+    if (undo) {
+      const revert = document.createElement('button');
+      revert.type = 'button';
+      revert.className = 'link';
+      revert.dataset.rateAction = 'undo';
+      revert.textContent = t('撤销');
+      revert.onclick = () => {
+        onRateImage(record, index, undo.feedback);
+        ratingUndo.delete(index);
+        noteForm.hidden = true;
+        renderImageRating();
+        (ratingButtons.find(button => button.getAttribute('aria-pressed') === 'true') || ratingButtons[0]).focus({preventScroll: true});
+      };
+      statusChildren.push(separator, revert);
+    }
+    if (feedback) {
+      const noteSeparator = separator.cloneNode(true);
+      const note = document.createElement('button');
+      note.type = 'button';
+      note.className = 'link';
+      note.dataset.rateAction = 'note';
+      note.textContent = t('添加备注');
+      note.onclick = () => {
+        noteInput.value = feedback.note || '';
+        noteForm.hidden = false;
+        noteInput.focus();
+      };
+      statusChildren.push(noteSeparator, note);
+    }
+    ratingStatus.replaceChildren(...statusChildren);
+    ratingStatus.hidden = false;
+  }
+
+  function updateImageRating(rating) {
+    if (!canRate(record)) return;
+    const index = recordImageIndex();
+    const previous = currentImageRating();
+    const cleared = previous?.rating === rating;
+    const feedback = cleared ? null : {
+      rating,
+      target: 'image',
+      note: previous?.note || '',
+      time: Date.now(),
+    };
+    onRateImage(record, index, feedback);
+    ratingUndo.set(index, {feedback: previous, cleared});
+    noteForm.hidden = true;
+    renderImageRating();
+    const button = ratingButtons.find(item => item.dataset.rate === rating);
+    if (button) {
+      button.classList.remove('pulse');
+      void button.offsetWidth;
+      button.classList.add('pulse');
+    }
+  }
+
+  noteForm.onsubmit = event => {
+    event.preventDefault();
+    const feedback = currentImageRating();
+    if (!feedback || !canRate(record)) return;
+    const index = recordImageIndex();
+    onRateImage(record, index, {...feedback, note: noteInput.value.trim()});
+    noteForm.hidden = true;
+    renderImageRating();
+    ratingStatus.querySelector('[data-rate-action="note"]')?.focus({preventScroll: true});
+  };
 
   async function loadPreview() {
     const index = current;
@@ -161,6 +311,10 @@ export function mountImageDeck(container, record, {
 
   function show(index, focus = false) {
     if (!deck.parentNode) return;
+    const closingNote = !noteForm.hidden && noteForm.contains(document.activeElement);
+    const closingStatusAction = ratingStatus.contains(document.activeElement);
+    const nextIndex = ((index % cards.length) + cards.length) % cards.length;
+    if (nextIndex !== current) noteForm.hidden = true;
     current = ((index % cards.length) + cards.length) % cards.length;
     const next = (current + 1) % cards.length;
     const back = (current + 2) % cards.length;
@@ -177,6 +331,7 @@ export function mountImageDeck(container, record, {
     const active = cards[current];
     setImageRatio(active.image);
     counter.textContent = (current + 1) + ' / ' + cards.length;
+    partial.hidden = !record.partialIndices?.includes(recordImageIndex());
     if (remote) {
       progress.textContent = active.tier === 3 ? t('原图') : preview && active.tier === 2 ? t('预览图') : '';
       if (preview) void loadPreview();
@@ -184,11 +339,16 @@ export function mountImageDeck(container, record, {
       link.href = urls[current];
       link.download = 'moonlight-' + fileSeed + '-' + (current + 1) + '.' + extensions[images[current].type];
     }
+    renderImageRating();
     if (focus) active.card.focus({preventScroll: true});
+    else if (closingNote || closingStatusAction) {
+      (ratingButtons.find(button => button.getAttribute('aria-pressed') === 'true') || ratingButtons[0]).focus({preventScroll: true});
+    }
   }
 
   function handleKeys(event) {
-    if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input, textarea, select, [contenteditable="true"]')
+        || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     show(current + (event.key === 'ArrowLeft' ? -1 : 1), event.target === cards[current].card);
   }

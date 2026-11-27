@@ -76,12 +76,20 @@ function recordId(record) {
   return id === undefined || id === null || id === '' ? legacyId(record) : String(id);
 }
 
-function historyRecord(record) {
-  const {images = [], model, provider, prompt, seed, language, time, metrics, text, sources, cloud} = record;
+export function historyRecord(record) {
+  const {images = [], model, provider, prompt, seed, language, time, metrics, text, sources, cloud, castId, castSnapshot, imageIndices} = record;
   if (!Array.isArray(images) || images.some(image => !(image instanceof Blob))) throw new Error(t('生图记录中的图片格式无效。'));
   const size = images.reduce((total, image) => total + image.size, 0);
+  const owner = typeof castId === 'string' && castId.length <= 128 && !/[\u0000-\u001f\u007f]/.test(castId)
+    ? {castId} : {};
+  const indices = Array.isArray(imageIndices) && imageIndices.length === images.length
+    && imageIndices.every(index => Number.isSafeInteger(index) && index >= 0) ? {imageIndices: [...imageIndices]} : {};
+  const ownerSnapshot = castId && castSnapshot?.id === castId && typeof castSnapshot.seed === 'string'
+    && castSnapshot.selection && typeof castSnapshot.selection === 'object' && !Array.isArray(castSnapshot.selection)
+    ? {castSnapshot: {id: castId, seed: castSnapshot.seed,
+      ...(Number.isFinite(castSnapshot.time) && {time: castSnapshot.time}), selection: {...castSnapshot.selection}}} : {};
   return {id: recordId({...record, images}), images, model, provider, prompt, seed, language, time, size, metrics, text, sources,
-    ...(cloud && {cloud})};
+    ...owner, ...ownerSnapshot, ...indices, ...(cloud && {cloud})};
 }
 
 function newestFirst(a, b) {

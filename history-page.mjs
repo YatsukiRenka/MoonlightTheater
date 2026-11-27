@@ -1,4 +1,4 @@
-import {feedbackForTarget, filterPromptHistory, promptHistorySearchText} from './prompt-history.mjs';
+import {feedbackForImageResult, feedbackForTarget, feedbacksForImageResult, filterPromptHistory, promptHistorySearchText} from './prompt-history.mjs';
 import {t} from './i18n.mjs';
 
 export {filterPromptHistory, promptHistorySearchText};
@@ -24,24 +24,52 @@ export function filterImageHistory(records, {
 } = {}) {
   const needle = normalized(query);
   return records.filter(record => {
-    if (rating && ratingForRecord(record)?.rating !== rating) return false;
-    return includesQuery(searchText(record), needle);
+    if (rating) {
+      const feedback = ratingForRecord(record);
+      const feedbacks = Array.isArray(feedback) ? feedback : [feedback];
+      if (!feedbacks.some(item => item?.rating === rating)) return false;
+    }
+    return !needle || includesQuery(searchText(record), needle);
   });
 }
 
-export function findImageRating(promptRecords, imageRecord) {
-  if (!imageRecord?.id) return null;
+export function findImageRatings(promptRecords, imageRecord) {
+  if (!imageRecord?.id) return [];
+  const indexed = new Map();
   const candidates = [];
+  let exact;
   for (const record of promptRecords) {
-    const feedback = feedbackForTarget(record, 'image');
-    if (feedback?.imageResultId === imageRecord.id) return feedback;
+    if (imageRecord.castId && record.id !== imageRecord.castId) continue;
+    for (const feedback of feedbacksForImageResult(record, imageRecord.id)) {
+      if (!indexed.has(feedback.imageIndex)) indexed.set(feedback.imageIndex, feedback);
+    }
+    const feedback = feedbackForTarget(record, 'image', imageRecord.id);
+    if (feedback?.imageResultId === imageRecord.id) exact ??= feedback;
+    if (imageRecord.castId) continue;
     // Older feedback did not store the image result ID. Match only an unambiguous cast.
     const language = imageRecord.language;
     const prompt = record.edits?.[language] ?? record.prompt?.[language];
     if (feedback && !feedback.imageResultId && imageRecord.seed === record.seed
         && imageRecord.prompt && imageRecord.prompt === prompt && record.time <= imageRecord.time) candidates.push(feedback);
   }
-  return candidates.length === 1 ? candidates[0] : null;
+  if (indexed.size) return [...indexed.values()];
+  if (exact) return [exact];
+  return candidates.length === 1 ? candidates : [];
+}
+
+export function findImageRating(promptRecords, imageRecord, imageIndex) {
+  if (!imageRecord?.id) return null;
+  if (imageIndex !== undefined) {
+    for (const record of promptRecords) {
+      if (imageRecord.castId && record.id !== imageRecord.castId) continue;
+      const feedback = feedbackForImageResult(record, imageRecord.id, imageIndex);
+      if (feedback) return feedback;
+    }
+    const legacy = findImageRatings(promptRecords, imageRecord);
+    return legacy.find(feedback => feedback.imageIndex === undefined || feedback.imageIndex === imageIndex) ?? null;
+  }
+  return findImageRatings(promptRecords, imageRecord)
+    .reduce((latest, feedback) => !latest || feedback.time > latest.time ? feedback : latest, null);
 }
 
 const labels = {
@@ -99,7 +127,16 @@ function appendRowHeading(row, value) {
   const heading = document.createElement('th');
   heading.scope = 'row';
   heading.setAttribute('role', 'rowheader');
-  heading.dataset.label = 'Nº';
-  heading.textContent = String(value ?? '');
+  heading.dataset.label = t('Nº');
+  const text = String(value ?? '');
+  const prefix = /^Nº\s*/u.exec(text);
+  if (prefix) {
+    const designation = document.createElement('span');
+    designation.className = 'history-ledger-designation';
+    designation.textContent = t('Nº');
+    heading.append(designation, document.createTextNode(` ${text.slice(prefix[0].length)}`));
+  } else {
+    heading.textContent = text;
+  }
   row.append(heading);
 }

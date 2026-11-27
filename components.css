@@ -95,9 +95,13 @@
     line-height: var(--lh-body);
   }
 
-  .image-form .settinglabel { margin: 0; }
+  .image-form .settinglabel {
+    margin: 0;
+    font-family: var(--f-serif);
+  }
 
   .field-label,
+  .image-form .settinglabel,
   .settinglabel > .fs-name {
     color: var(--ink-3);
     font-size: var(--fs-1);
@@ -209,6 +213,8 @@
     background: var(--ink);
     color: var(--paper);
   }
+
+  .image-studio #imageGenerate { min-height: var(--h-m); }
 
   .pill.ghost { border-color: var(--line); }
 
@@ -330,20 +336,6 @@
   .fs-trigger.is-open svg { rotate: 180deg; stroke: var(--accent); }
 
   .image-deck .cloud-image-action { min-height: var(--h-m); padding-inline: .5rem; font-size: var(--fs-1); }
-
-  .image-submit .image-add {
-    display: inline-grid;
-    place-items: center;
-    flex: 0 0 var(--h-m);
-    width: var(--h-m);
-    min-width: var(--h-m);
-    height: var(--h-m);
-    min-height: var(--h-m);
-    padding: 0;
-    border-radius: var(--r-disc);
-  }
-
-  .image-submit .image-add svg { width: 1.1875rem; height: 1.1875rem; }
 
   .fs-menu {
     position: fixed;
@@ -862,13 +854,7 @@
     letter-spacing: var(--track-caps);
   }
 
-  :root:lang(en) :is(.field-label, .settinglabel > .fs-name) {
-    font-size: var(--fs-2);
-    font-variant-caps: all-small-caps;
-    letter-spacing: var(--track-caps);
-  }
-
-  :root:lang(en) .settinglabel {
+  :root:lang(en) :is(.field-label, .settinglabel, .settinglabel > .fs-name) {
     font-size: var(--fs-2);
     font-variant-caps: all-small-caps;
     letter-spacing: var(--track-caps);

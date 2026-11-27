@@ -69,7 +69,7 @@ function projectMetrics(metrics) {
   } : null, extraCharges: metrics.extraCharges === true};
 }
 
-function projectRecord(record) {
+function projectRecord(record, imageCount) {
   if (!record || !validId(record.id) || !Number.isFinite(record.time) || record.time < 0 || record.time > 8.64e15
     || !['zh', 'en'].includes(record.language) || typeof record.prompt !== 'string' || record.prompt.length > 65_536
     || !['model', 'provider', 'seed'].every(key => typeof record[key] === 'string' && record[key].length <= 1024)) {
@@ -85,14 +85,24 @@ function projectRecord(record) {
       if (link.protocol === 'https:' && !link.username && !link.password) sources.push({url: link.href, title: item.title.slice(0, 512)});
     } catch {}
   }
-  return {id, model, provider, prompt, seed, language, time, metrics: projectMetrics(record.metrics), text, sources};
+  const castId = validId(record.castId) && record.castSnapshot?.id === record.castId ? {castId: record.castId} : {};
+  const castSnapshot = castId.castId && typeof record.castSnapshot.seed === 'string'
+    && record.castSnapshot.selection && typeof record.castSnapshot.selection === 'object' && !Array.isArray(record.castSnapshot.selection)
+    ? {castSnapshot: {id: castId.castId, seed: record.castSnapshot.seed,
+      ...(Number.isFinite(record.castSnapshot.time) && {time: record.castSnapshot.time}),
+      selection: {...record.castSnapshot.selection}}} : {};
+  const imageIndices = Array.isArray(record.imageIndices) && record.imageIndices.length === imageCount
+    && record.imageIndices.every(index => Number.isSafeInteger(index) && index >= 0)
+    ? {imageIndices: [...record.imageIndices]} : {};
+  return {id, model, provider, prompt, seed, language, time, metrics: projectMetrics(record.metrics), text, sources,
+    ...castId, ...castSnapshot, ...imageIndices};
 }
 
 function manifestRecord(data, manifestId) {
   if (data?.version !== version || !Array.isArray(data.renditions) || !data.renditions.length || data.renditions.length > 100) {
     throw invalidManifest();
   }
-  const record = projectRecord(data.record);
+  const record = projectRecord(data.record, data.renditions.length);
   for (const item of data.renditions) {
     for (const tier of tiers) {
       const detail = item?.details?.[tier];
@@ -196,11 +206,11 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch} 
   }
 
   async function putBatch(record, images) {
-    const metadata = projectRecord(record);
     if (!Array.isArray(images) || !images.length || images.length > 100 || !images.every(item => tiers.every(tier => {
       const blob = item?.[tier];
       return blob instanceof Blob && validMedia(tier, blob.type, blob.size);
     }))) throw new Error(t('云端图片分档无效或超过大小限制。'));
+    const metadata = projectRecord(record, images.length);
     const salt = crypto.getRandomValues(new Uint8Array(saltSize));
     const created = [];
     const cloud = {version, batchId: metadata.id, renditions: []};

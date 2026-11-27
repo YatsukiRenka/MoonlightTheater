@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {
   describeImageResources, generateImage, readImageResources, resolveImageResourceConfig, verifyImageResourceConfig,
 } from './image-client.mjs';
+import {combineAbortSignals} from './image-stream.mjs';
 
 const origin = 'https://moonlight.example';
 
@@ -275,11 +276,16 @@ test('linked image URLs are parsed and cannot make a remote provider fetch local
 test('OpenAI reference images go to edits as multipart and streamed images report final usage', async () => {
   const model = 'gpt-image-2.6-flare';
   const partials = [];
+  const completed = [];
+  const progress = [];
   let requests = 0;
   const result = await generateImage({provider: 'openai', prompt: 'Use both references', references: [referenceFile('one.png'), referenceFile('two.png')],
     options: {n: '2', complexity: 'low', output_format: 'png', partial_images: '1'},
   }, {openai: {key: 'fixture-token', models: [model], model}}, null, {
-    origin, onPartial: image => partials.push(image.mime),
+    origin,
+    onPartial: (image, imageIndex, detail) => partials.push({mime: image.mime, imageIndex, detail}),
+    onImage: (image, imageIndex) => completed.push({mime: image.mime, imageIndex}),
+    onProgress: (requestIndex, requestCount, fraction) => progress.push({requestIndex, requestCount, fraction}),
     send: async (url, request) => {
       assert.equal(url, 'https://api.openai.com/v1/images/edits');
       assert.equal(request.headers['Content-Type'], undefined);
@@ -289,7 +295,7 @@ test('OpenAI reference images go to edits as multipart and streamed images repor
       assert.equal(request.body.get('n'), null);
       requests++;
       const events = [
-        {type: 'image_edit.partial_image', b64_json: fixturePNG},
+        {type: 'image_edit.partial_image', partial_image_index: 0, b64_json: fixturePNG},
         {type: 'image_edit.completed', b64_json: fixturePNG, usage: {input_tokens: 2, output_tokens: 18}},
       ];
       const stream = new ReadableStream({start(controller) {
@@ -304,8 +310,125 @@ test('OpenAI reference images go to edits as multipart and streamed images repor
   });
   assert.equal(requests, 2);
   assert.equal(result.images.length, 2);
-  assert.deepEqual(partials, ['image/png', 'image/png']);
+  assert.deepEqual(partials, [
+    {mime: 'image/png', imageIndex: 0, detail: {partialImageIndex: 0}},
+    {mime: 'image/png', imageIndex: 1, detail: {partialImageIndex: 0}},
+  ]);
+  assert.deepEqual(completed, [{mime: 'image/png', imageIndex: 0}, {mime: 'image/png', imageIndex: 1}]);
+  assert.deepEqual(progress.filter(({fraction}) => fraction !== null).map(({fraction}) => fraction), [0.25, 0.5, 0.75, 1]);
   assert.equal(result.metrics.tokens.total, 40);
+});
+
+test('non-streaming OpenAI batches emit each final image with its own index', async () => {
+  const model = 'gpt-image-2.6-flare';
+  const resources = {openai: {key: 'fixture-key', models: [model], model}};
+  const completed = [];
+  const result = await generateImage({provider: 'openai', prompt: 'A character', options: {n: '2'}}, resources, null, {
+    origin,
+    onImage: (image, index) => completed.push({mime: image.mime, index}),
+    send: async (url, request) => {
+      assert.equal(url, 'https://api.openai.com/v1/images/generations');
+      assert.equal(JSON.parse(request.body).n, 2);
+      return Response.json({data: [{b64_json: fixturePNG}, {b64_json: fixturePNG}]});
+    },
+  });
+  assert.equal(result.images.length, 2);
+  assert.deepEqual(completed, [{mime: 'image/png', index: 0}, {mime: 'image/png', index: 1}]);
+});
+
+test('job cancellation relays to streaming fetch and retains completed and partial image callbacks', async () => {
+  const model = 'gpt-image-2.6-flare';
+  const resources = {openai: {key: 'fixture-key', models: [model], model}};
+  const job = new AbortController();
+  const partials = [];
+  const completed = [];
+  let requests = 0;
+  const events = values => values.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('');
+
+  const pending = generateImage({provider: 'openai', prompt: 'A character', options: {n: '2', partial_images: '2'}}, resources, null, {
+    origin,
+    signal: job.signal,
+    onPartial: (image, index, detail) => {
+      partials.push({image, index, detail});
+      job.abort();
+    },
+    onImage: (image, index) => completed.push({image, index}),
+    send: async (url, request) => {
+      requests++;
+      assert.equal(request.signal.aborted, false);
+      if (requests === 1) {
+        const stream = new ReadableStream({start(controller) {
+          controller.enqueue(new TextEncoder().encode(events([
+            {type: 'image_generation.completed', b64_json: fixturePNG},
+          ])));
+          controller.close();
+        }});
+        return new Response(stream, {headers: {'Content-Type': 'text/event-stream'}});
+      }
+      const stream = new ReadableStream({start(controller) {
+        controller.enqueue(new TextEncoder().encode(events([
+          {type: 'image_generation.partial_image', partial_image_index: 0, b64_json: fixturePNG},
+        ])));
+      }});
+      return new Response(stream, {headers: {'Content-Type': 'text/event-stream'}});
+    },
+  });
+
+  await assert.rejects(pending, error => error.name === 'AbortError');
+  assert.equal(requests, 2);
+  assert.deepEqual(completed.map(({index}) => index), [0]);
+  assert.equal(partials.length, 1);
+  assert.equal(partials[0].index, 1);
+  assert.equal(partials[0].detail.partialImageIndex, 0);
+});
+
+test('abort combination relays reasons and removes fallback listeners on disposal', () => {
+  const job = new AbortController();
+  const timeout = new AbortController();
+  const combined = combineAbortSignals([job.signal, timeout.signal], null);
+  const reason = new DOMException('The operation was aborted', 'AbortError');
+  job.abort(reason);
+  assert.equal(combined.signal.reason, reason);
+  combined.dispose();
+
+  const first = new AbortController();
+  const second = new AbortController();
+  const detached = combineAbortSignals([first.signal, second.signal], null);
+  detached.dispose();
+  second.abort();
+  assert.equal(detached.signal.aborted, false);
+
+  const request = new AbortController();
+  const deadline = new AbortController();
+  const timed = combineAbortSignals([request.signal, deadline.signal], null);
+  const timeoutReason = new DOMException('The operation timed out', 'TimeoutError');
+  deadline.abort(timeoutReason);
+  assert.equal(timed.signal.reason, timeoutReason);
+  timed.dispose();
+});
+
+test('job cancellation reaches linked image downloads', async () => {
+  const model = 'gpt-image-2.6-flare';
+  const resources = {openai: {key: 'fixture-key', models: [model], model}};
+  const job = new AbortController();
+  const completed = [];
+  let requests = 0;
+  await assert.rejects(generateImage({provider: 'openai', prompt: 'A character'}, resources, null, {
+    origin,
+    signal: job.signal,
+    onImage: (image, index) => completed.push({image, index}),
+    send: async (url, request) => {
+      requests++;
+      if (requests === 1) return Response.json({data: [
+        {b64_json: fixturePNG}, {url: 'https://images.example/image.png'},
+      ]});
+      assert.equal(request.signal.aborted, false);
+      job.abort();
+      return new Response(Uint8Array.from(atob(fixturePNG), char => char.charCodeAt(0)));
+    },
+  }), error => error.name === 'AbortError');
+  assert.equal(requests, 2);
+  assert.deepEqual(completed.map(({index}) => index), [0]);
 });
 
 test('Gemini sends references inline, batches explicit requests, and retains completed results on failure', async () => {

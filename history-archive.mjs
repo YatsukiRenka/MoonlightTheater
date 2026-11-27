@@ -1,5 +1,6 @@
 import {t} from './i18n.mjs';
 import {safeExternalLink} from './image-url.mjs';
+import {labels, optional} from './engine.mjs';
 const encoder = new TextEncoder();
 const archiveMagic = 'MLHIST01';
 const encryptedMagic = 'MLHENC01';
@@ -40,11 +41,12 @@ function validNumber(value) {
 
 function promptMetadata(prompts) {
   if (!isObject(prompts) || !Array.isArray(prompts.records) || prompts.records.length > 1000
-    || !prompts.records.every(isObject) || !isObject(prompts.profiles) || !isObject(prompts.manualMaterials)) {
+    || !prompts.records.every(isObject) || !isObject(prompts.profiles) || !isObject(prompts.manualMaterials)
+    || (prompts.imageRatingOwners !== undefined && !isObject(prompts.imageRatingOwners))) {
     throw invalidArchive();
   }
   // The prompt-history layer validates and projects its nested profiles and records.
-  return fields(prompts, ['records', 'profiles', 'manualMaterials']);
+  return fields(prompts, ['records', 'profiles', 'manualMaterials', 'imageRatingOwners']);
 }
 
 function imageMetrics(metrics) {
@@ -89,6 +91,31 @@ function cloudRecord(value, count) {
   return {version: 1, manifestId: value.manifestId, batchId: value.batchId, renditions};
 }
 
+function imageOwnership(value) {
+  const {castId, castSnapshot, imageIndices} = value;
+  const metadata = {};
+  if (castId !== undefined) {
+    if (typeof castId !== 'string' || !validId(castId)) throw invalidArchive();
+    metadata.castId = castId;
+  }
+  if (castSnapshot !== undefined) {
+    if (!isObject(castSnapshot) || !castId || castSnapshot.id !== castId || castSnapshot.seed !== value.seed
+      || !isObject(castSnapshot.selection) || (castSnapshot.time !== undefined && !validNumber(castSnapshot.time))) throw invalidArchive();
+    const selection = fields(castSnapshot.selection, Object.keys(labels));
+    if (Object.entries(selection).some(([slot, id]) => typeof id !== 'string' && !(id === null && Object.hasOwn(optional, slot)))) {
+      throw invalidArchive();
+    }
+    metadata.castSnapshot = {...fields(castSnapshot, ['id', 'seed', 'time']), selection};
+  }
+  if (imageIndices !== undefined) {
+    if (!Array.isArray(imageIndices) || imageIndices.length !== value.images.length
+      || !imageIndices.every(index => Number.isSafeInteger(index) && index >= 0)
+      || new Set(imageIndices).size !== imageIndices.length) throw invalidArchive();
+    metadata.imageIndices = [...imageIndices];
+  }
+  return metadata;
+}
+
 function imageGroup(value, mapImage) {
   if (!isObject(value) || !Array.isArray(value.images) || !value.images.length
     || (value.id !== undefined && !validId(value.id))
@@ -108,7 +135,7 @@ function imageGroup(value, mapImage) {
       return url ? {url: url.href, title: source.title} : null;
     }).filter(Boolean);
   }
-  return {...result, images: value.images.map(mapImage)};
+  return {...result, ...imageOwnership(value), images: value.images.map(mapImage)};
 }
 
 function historyMetadata(snapshot, mapImage) {

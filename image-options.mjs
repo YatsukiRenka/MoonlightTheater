@@ -19,6 +19,30 @@ export function legacyImageOptions(format, aspect) {
   return format === 'openai' ? {size: legacySizes[aspect]} : {aspectRatio: legacyRatios[aspect]};
 }
 
+export function imageOptionRatio(caps, values = {}, fallback = 1) {
+  const dimensions = value => {
+    if (typeof value !== 'string') return undefined;
+    const match = value.match(/^\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*$/i);
+    if (!match) return undefined;
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    return width > 0 && height > 0 ? width / height : undefined;
+  };
+  const ratio = value => {
+    if (typeof value !== 'string') return undefined;
+    const match = value.match(/^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/);
+    if (!match) return undefined;
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    return width > 0 && height > 0 ? width / height : undefined;
+  };
+  const custom = Number(values.width) / Number(values.height);
+  if (values.size === 'custom' && Number.isFinite(custom) && custom > 0) return custom;
+  const sizeRatio = dimensions(values.size);
+  const aspectRatio = ratio(values.aspectRatio);
+  return (caps?.format === 'openai' ? sizeRatio ?? aspectRatio : aspectRatio ?? sizeRatio) ?? fallback;
+}
+
 export function imageCapabilities(provider, format, model) {
   const id = (model || '').split('/').at(-1).replace(/-(?:preview(?:-\d{2}-\d{2})?|\d{4}-\d{2}-\d{2})$/, '');
   if (format === 'openai') {

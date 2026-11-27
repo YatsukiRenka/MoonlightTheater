@@ -1,12 +1,23 @@
 import {icon} from './icons.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
-import {imageCapabilities, imageOptionFields, legacyImageOptions, validateReferenceImages} from './image-options.mjs';
+import {imageCapabilities, imageOptionFields, imageOptionRatio, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
+import {
+  applyImagePreset, deleteImagePreset, renameImagePreset, resolveImagePreference, saveImagePreset, updateImagePreference,
+} from './image-preferences.mjs';
 
-export function initializeImageControls(optionsByModel, save, legacyAspect) {
+const presetErrors = {
+  'preset-name-required': '请填写预设名称。',
+  'preset-name-exists': '此预设名称已使用。',
+  'preset-not-found': '找不到此预设。',
+};
+
+export function initializeImageControls(initialPreferences, save) {
   const byId = id => document.getElementById(id);
   const advanced = byId('imageAdvanced');
   const size = byId('imageShapeField');
+  const count = byId('imageCountField');
+  const adjustments = byId('imageAdjustments');
   const advancedFields = byId('imageAdvancedFields');
   const note = byId('imageAdvancedNote');
   const picker = byId('imageReferences');
@@ -17,20 +28,27 @@ export function initializeImageControls(optionsByModel, save, legacyAspect) {
   const layerType = byId('imageEditType');
   const layerFile = byId('imageLayerFile');
   const layerLabel = byId('imageLayerLabel');
+  const preset = byId('imagePreset');
+  const presetName = byId('imagePresetName');
+  const presetStatus = byId('imagePresetStatus');
+  const selectPreset = byId('applyImagePreset');
+  const savePreset = byId('saveImagePreset');
+  const renamePreset = byId('renameImagePreset');
+  const deletePreset = byId('deleteImagePreset');
+  let preferences = initialPreferences;
   let caps;
   let key = '';
-  let busy = false;
   let canAttach = false;
-  let items = [];
+  const items = [];
   let current = {};
 
-  function control(field) {
+  function control(field, disabled = false) {
     const label = document.createElement('label');
     label.className = 'settinglabel';
     label.textContent = field.label;
     const input = document.createElement(field.values ? 'select' : 'input');
     input.name = field.key;
-    input.disabled = busy;
+    input.disabled = disabled;
     if (field.values) {
       input.append(...field.values.map(([value, title]) => new Option(title, value)));
       if (field.values.some(([value]) => value === current[field.key])) input.value = current[field.key];
@@ -38,28 +56,55 @@ export function initializeImageControls(optionsByModel, save, legacyAspect) {
       Object.assign(input, {type: 'number', min: field.min, max: field.max, step: field.step, value: current[field.key] ?? ''});
     }
     input.oninput = () => {
-      current[field.key] = input.value;
-      save();
+      if (disabled) return;
+      preferences = updateImagePreference(preferences, key, field.key, input.value, caps);
+      if (!save(preferences)) showPresetStatus(t('浏览器存储空间不足，当前修改仅在本页保留'), true);
+      refreshValues();
     };
-    if (['size', 'output_format', 'mimeType', 'n', 'partial_images', 'search'].includes(field.key)) input.onchange = () => {
-      if (field.key === 'size' && input.value === 'custom') advanced.open = true;
-      renderSettings();
-      if (field.key === 'size') size.querySelector('select')?.focus({preventScroll: true});
-      else advancedFields.elements.namedItem(field.key)?.focus();
-    };
+    if (['size', 'output_format', 'mimeType'].includes(field.key)) {
+      input.onchange = () => {
+        if (field.key === 'size' && input.value === 'custom') advanced.open = true;
+        renderSettings();
+        const updated = field.key === 'size' ? size.querySelector('select') : advancedFields.elements.namedItem(field.key);
+        queueMicrotask(() => (updated?.parentElement?.querySelector('.fs-trigger') ?? updated)?.focus({preventScroll: true}));
+      };
+    } else if (['n', 'partial_images', 'search'].includes(field.key)) {
+      input.onchange = renderNotes;
+    } else if (!field.values) {
+      input.onchange = () => { input.value = current[field.key] ?? ''; };
+    }
     label.append(input);
     return label;
   }
 
+  function refreshValues() {
+    const resolved = caps ? resolveImagePreference(preferences, key, caps, items.length > 0) : {values: {}, adjusted: []};
+    current = resolved.values;
+    const fields = caps ? imageOptionFields(caps, current, items.length > 0) : [];
+    const changes = resolved.adjusted.map(({key, label, to}) => {
+      const field = fields.find(field => field.key === key);
+      const value = field?.values?.find(([value]) => value === String(to))?.[1] ?? to ?? t('不适用');
+      return t('{label} → {value}', {label: label ?? field?.label ?? key, value});
+    });
+    adjustments.textContent = changes.length ? t('已调整：{changes}', {changes: changes.join(t('、'))}) : '';
+    adjustments.hidden = !changes.length;
+  }
+
   function renderSettings() {
     advanced.hidden = !caps;
-    size.replaceChildren();
-    advancedFields.replaceChildren();
-    if (!caps) return;
+    refreshValues();
+    const none = (label, value = '—') => ({key: '', label: t(label), values: [['', value]]});
+    if (!caps) {
+      size.replaceChildren(control(none('尺寸与方向'), true));
+      count.replaceChildren(control(none('图片数量'), true));
+      advancedFields.replaceChildren();
+      return;
+    }
     const [sizeField, ...fields] = imageOptionFields(caps, current, items.length > 0);
-    size.append(control(sizeField));
-    advancedFields.append(...fields.map(control));
-    advancedFields.disabled = busy;
+    const countField = fields.find(field => field.key === 'n');
+    size.replaceChildren(control(sizeField));
+    count.replaceChildren(countField ? control({...countField, label: t('数量')}) : control(none('数量', '1'), true));
+    advancedFields.replaceChildren(...fields.filter(field => field !== countField).map(field => control(field)));
     layer.hidden = !canAttach || caps.format !== 'openai' || !items.length;
     const modes = ['', 'mask', ...(caps.modern ? ['markup'] : [])];
     const selectedType = layer.hidden ? '' : layerType.value;
@@ -68,8 +113,11 @@ export function initializeImageControls(optionsByModel, save, legacyAspect) {
     layerType.replaceChildren(...modes.map(value => new Option(t({mask: '遮罩', markup: '标注图', '': '关闭'}[value]), value)));
     layerType.value = selected;
     layerLabel.hidden = !selected;
-    layerType.disabled = busy;
-    layerFile.disabled = busy || !selected;
+    layerFile.disabled = !selected;
+    renderNotes();
+  }
+
+  function renderNotes() {
     const notes = [];
     if (caps.format === 'gemini' || (current.partial_images && !['svg', 'gif'].includes(current.output_format))) {
       if (Number(current.n) > 1) notes.push(t('多张图会分次请求，各次分别计费。'));
@@ -80,13 +128,71 @@ export function initializeImageControls(optionsByModel, save, legacyAspect) {
     note.hidden = !notes.length;
   }
 
+  function showPresetStatus(message = '', error = false) {
+    presetStatus.textContent = message;
+    presetStatus.classList.toggle('image-error', error);
+    presetStatus.hidden = !message;
+  }
+
+  function updatePresetActions() {
+    const name = presetName.value.trim();
+    const saved = preferences.presets.some(entry => entry.name === name);
+    selectPreset.disabled = !preset.value;
+    savePreset.disabled = !name || saved;
+    renamePreset.disabled = !preset.value || !name || saved;
+    deletePreset.disabled = !preset.value;
+  }
+
+  function renderPresets(selected = '') {
+    preset.replaceChildren(new Option(t('选择预设'), ''), ...preferences.presets.map(({name}) => new Option(name, name)));
+    preset.value = preferences.presets.some(entry => entry.name === selected) ? selected : '';
+    preset.disabled = !preferences.presets.length;
+    presetName.value = preset.value;
+    updatePresetActions();
+  }
+
+  function changePreset(change, message, selected) {
+    try {
+      preferences = change();
+      const saved = save(preferences);
+      renderPresets(selected);
+      showPresetStatus(t(saved ? message : '浏览器存储空间不足，当前修改仅在本页保留'), !saved);
+    } catch (error) {
+      showPresetStatus(presetErrors[error.code] ? t(presetErrors[error.code]) : localizeAppError(error), true);
+    }
+  }
+
+  preset.onchange = () => { presetName.value = preset.value; updatePresetActions(); showPresetStatus(); };
+  presetName.oninput = updatePresetActions;
+  presetName.onkeydown = event => { if (event.key === 'Enter') event.preventDefault(); };
+  selectPreset.onclick = () => {
+    changePreset(() => applyImagePreset(preferences, preset.value), '已应用预设', preset.value);
+    renderSettings();
+    if (current.size === 'custom') advanced.open = true;
+  };
+  savePreset.onclick = () => {
+    const name = presetName.value.trim();
+    changePreset(() => saveImagePreset(preferences, name), '已保存预设', name);
+    selectPreset.focus();
+  };
+  renamePreset.onclick = () => {
+    const name = presetName.value.trim();
+    changePreset(() => renameImagePreset(preferences, preset.value, name), '已重命名预设', name);
+    selectPreset.focus();
+  };
+  deletePreset.onclick = () => {
+    changePreset(() => deleteImagePreset(preferences, preset.value), '已删除预设', '');
+    presetName.focus();
+  };
+  renderPresets();
+
   function showNotice(message = '') {
     notice.hidden = !message;
     notice.textContent = message;
   }
 
   function renderReferences() {
-    add.disabled = busy || !canAttach || (caps && items.length >= caps.maxReferences);
+    add.disabled = !canAttach || (caps && items.length >= caps.maxReferences);
     add.title = t(!canAttach && caps ? '请在设置中配置参考图接口' : '添加参考图片');
     list.hidden = !items.length;
     list.replaceChildren(...items.map(({file, url}, index) => {
@@ -99,7 +205,6 @@ export function initializeImageControls(optionsByModel, save, legacyAspect) {
       remove.className = 'image-remove-reference';
       remove.innerHTML = icon('x');
       remove.setAttribute('aria-label', t('移除参考图片 {n}', {n: index + 1}));
-      remove.disabled = busy;
       remove.onclick = () => {
         URL.revokeObjectURL(url);
         items.splice(index, 1);
@@ -134,22 +239,20 @@ export function initializeImageControls(optionsByModel, save, legacyAspect) {
   };
 
   return {
-    update(provider, format, model, pending, supportsReferences) {
+    update(provider, format, model, supportsReferences) {
       const next = model ? provider + ':' + format + ':' + model : '';
       const nextCanAttach = Boolean(next && supportsReferences);
-      if (next === key && pending === busy && nextCanAttach === canAttach) return;
+      if (next === key && nextCanAttach === canAttach && size.childElementCount) return;
       if (next !== key) {
         key = next;
-        current = key ? (optionsByModel[key] ??= legacyImageOptions(format, legacyAspect)) : {};
         caps = key ? imageCapabilities(provider, format, model) : null;
-        if (caps?.flexible && current.size === 'custom') advanced.open = true;
         layerType.value = '';
         layerFile.value = '';
         showNotice();
       }
-      busy = pending;
       canAttach = nextCanAttach;
       renderSettings();
+      if (current.size === 'custom') advanced.open = true;
       renderReferences();
     },
     capture() {
@@ -158,7 +261,10 @@ export function initializeImageControls(optionsByModel, save, legacyAspect) {
       const type = layerType.value;
       const file = layerFile.files[0];
       if (type && !file) throw new Error(t('请选择要上传的透明 PNG。'));
-      return {options: {...current}, references, editLayer: type && file ? {type, file} : undefined};
+      validateReferenceImages(references, caps);
+      prepareImageOptions(caps, current, references.length > 0);
+      return {options: {...current}, references, ratio: imageOptionRatio(caps, current),
+        editLayer: type && file ? {type, file} : undefined};
     },
   };
 }

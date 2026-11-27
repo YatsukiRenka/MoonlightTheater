@@ -116,7 +116,46 @@
   }
 
   #apiResourceForm [data-verify],
-  #apiResourceForm [type="submit"] { min-height: var(--h-m); }
+  #apiResourceForm [type="submit"] {
+    position: relative;
+    min-height: var(--h-m);
+    max-inline-size: 100%;
+    padding-inline: 1.875rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #apiResourceForm [data-busy-indicator] {
+    position: absolute;
+    inset-block-start: calc(50% - .45em);
+    inset-inline-start: .625rem;
+    inline-size: .9em;
+    block-size: .9em;
+    overflow: hidden;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+  }
+
+  #apiResourceForm [data-busy-indicator]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+    transform: scaleX(.45);
+    transform-origin: right;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #apiResourceForm [data-busy-indicator]::after {
+      animation: resource-moon-phase 1.4s steps(3, end) infinite alternate;
+    }
+
+    @keyframes resource-moon-phase {
+      from { transform: scaleX(.2); }
+      to { transform: scaleX(1); }
+    }
+  }
 
   #apiResourceEditorFeedback:empty { display: none; }
 

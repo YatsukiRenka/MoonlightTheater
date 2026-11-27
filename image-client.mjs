@@ -1,7 +1,7 @@
 import {rasterMime, sanitizeSVG} from './image-file.mjs';
 import {catalogPrice, combineImageUsage, modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {imageCapabilities, legacyImageOptions, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
-import {isResponseTimeout, readImageStream, readResponseChunk} from './image-stream.mjs';
+import {combineAbortSignals, isResponseTimeout, readImageStream, readResponseChunk, throwIfAborted} from './image-stream.mjs';
 import {requestGoogleToken, validGoogleClientId} from './google-oauth.mjs';
 import {isPrivateImageDestination, safeExternalLink, safeReturnedImageURL} from './image-url.mjs';
 import {t} from './i18n.mjs';
@@ -227,35 +227,49 @@ const downloadTimeout = 180_000;
 const generationTimeout = 600_000;
 const streamingTimeout = 900_000;
 
-async function outbound(url, options, send, timeout) {
-  const signal = AbortSignal.timeout(timeout);
+async function outbound(url, options, send, timeout, parentSignal) {
+  const timeoutSignal = AbortSignal.timeout(timeout);
+  const combined = combineAbortSignals([parentSignal, timeoutSignal]);
+  const {signal} = combined;
   let response;
   try {
+    throwIfAborted(signal);
     response = await send(url, {
       ...options, mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer',
       redirect: 'error', signal,
     });
   } catch (error) {
+    combined.dispose();
+    if (isResponseTimeout(error, signal)) throw new Error(t('连接接口超时。'), {cause: error});
+    if (signal.aborted) throwIfAborted(signal);
     const message = loopbackHost(new URL(url).hostname)
       ? t('无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。本机服务还需在浏览器网站设置中允许本站访问本地网络。')
       : t('无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。');
-    throw new Error(isResponseTimeout(error, signal) ? t('连接接口超时。') : message, {cause: error});
+    throw new Error(message, {cause: error});
+  }
+  if (signal.aborted) {
+    combined.dispose();
+    throwIfAborted(signal);
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
-    const error = new Error(upstreamMessages[response.status] || t(t('接口返回 HTTP {status}。'), {status: response.status}));
+    combined.dispose();
+    const error = new Error(upstreamMessages[response.status] || t('接口返回 HTTP {status}。', {status: response.status}));
     error.status = response.status;
     throw error;
   }
-  return {response, signal};
+  return {response, signal, dispose: combined.dispose};
 }
 
-async function boundedBlob({response, signal}, limit = maxResponse) {
-  if (!response.body) throw new Error(t('接口未返回数据。'));
-  const reader = response.body.getReader();
-  let size = 0;
-  const chunks = [];
+async function boundedBlob(request, limit = maxResponse) {
+  const {response, signal} = request;
+  let reader;
   try {
+    throwIfAborted(signal);
+    if (!response.body) throw new Error(t('接口未返回数据。'));
+    reader = response.body.getReader();
+    let size = 0;
+    const chunks = [];
     for (;;) {
       const {value, done} = await readResponseChunk(reader, signal);
       if (done) break;
@@ -266,10 +280,11 @@ async function boundedBlob({response, signal}, limit = maxResponse) {
       }
       chunks.push(value);
     }
+    return new Blob(chunks);
   } finally {
-    reader.releaseLock();
+    if (reader) reader.releaseLock();
+    request.dispose?.();
   }
-  return new Blob(chunks);
 }
 
 async function readAPIJSON(request, limit) {
@@ -353,8 +368,12 @@ export async function verifyImageResourceConfig(provider, values, {
   if (provider === 'custom' && draft.key) {
     let status;
     try {
-      const {response} = await outbound(firstPage, {}, send, catalogTimeout);
-      await response.body?.cancel();
+      const probe = await outbound(firstPage, {}, send, catalogTimeout);
+      try {
+        await probe.response.body?.cancel();
+      } finally {
+        probe.dispose?.();
+      }
     } catch (error) {
       status = error.status;
     }
@@ -379,29 +398,41 @@ function inline(data, output) {
   return blob ? {mime: blob.type, blob} : null;
 }
 
-async function linkedImage(value, origin, send, localProvider) {
+async function linkedImage(value, origin, send, localProvider, signal) {
   const url = safeReturnedImageURL(value, {localProvider, origin});
   if (!url) throw new Error(t('接口返回了无效的外部图片地址。'));
-  const data = await boundedBlob(await outbound(url.href, {}, send, downloadTimeout));
+  const data = await boundedBlob(await outbound(url.href, {}, send, downloadTimeout, signal));
   const mime = rasterMime(String.fromCharCode(...new Uint8Array(await data.slice(0, 12).arrayBuffer())));
   if (!mime) throw new Error(t('外部图片地址没有返回受支持的图片。'));
   return {mime, blob: data.slice(0, data.size, mime)};
 }
 
-async function extractImages(response, format, origin, send, output, localProvider) {
+async function extractImages(response, format, origin, send, output, localProvider, {
+  signal, firstImageIndex = 0, onImage = () => {},
+} = {}) {
+  const images = [];
+  function add(image, index) {
+    images.push(image);
+    onImage(image, index);
+  }
+
   if (format === 'openai') {
-    const images = [];
-    for (const item of array(response.data)) {
-      const image = inline(item?.b64_json, output);
-      if (image) images.push(image);
-      else if (item?.url) images.push(await linkedImage(item.url, origin, send, localProvider));
+    for (const [index, item] of array(response.data).entries()) {
+      let image = inline(item?.b64_json, output);
+      if (!image && item?.url) image = await linkedImage(item.url, origin, send, localProvider, signal);
+      if (image) add(image, index);
     }
     return images;
   }
-  return array(response.candidates).flatMap(candidate => array(candidate?.content?.parts).flatMap(part => {
-    const image = part && !part.thought && inline((part.inlineData || part.inline_data)?.data);
-    return image ? [image] : [];
-  }));
+
+  let index = firstImageIndex;
+  for (const candidate of array(response.candidates)) {
+    for (const part of array(candidate?.content?.parts)) {
+      const image = part && !part.thought && inline((part.inlineData || part.inline_data)?.data);
+      if (image) add(image, index++);
+    }
+  }
+  return images;
 }
 
 async function base64File(file) {
@@ -453,22 +484,35 @@ function geminiDetails(response) {
   return {text: text.join('\n').slice(0, 4000), sources};
 }
 
-async function readStreamingImages(request, onPartial, receive) {
+async function readStreamingImages(request, onPartial, receive, {
+  imageIndex, requestIndex, requestCount, partialCount, onProgress,
+}) {
+  let reportedProgress = 0;
+  const report = progress => {
+    reportedProgress = Math.max(reportedProgress, progress);
+    onProgress(requestIndex + 1, requestCount, (requestIndex + reportedProgress) / requestCount);
+  };
   await readImageStream(request, (type, event) => {
     if (type === 'error') throw new Error(t('接口报告流式生图失败。'));
     if (type === 'image_generation.partial_image' || type === 'image_edit.partial_image') {
+      const partialImageIndex = Number.isInteger(event.partial_image_index) && event.partial_image_index >= 0
+        ? event.partial_image_index : undefined;
+      if (partialImageIndex !== undefined && partialCount > 0) {
+        report(Math.min(0.95, (partialImageIndex + 1) / (partialCount + 1)));
+      }
       const img = inline(event.b64_json);
-      if (img) onPartial(img);
+      if (img) onPartial(img, imageIndex, {partialImageIndex});
     }
     if (type === 'image_generation.completed' || type === 'image_edit.completed') {
       const img = inline(event.b64_json);
-      if (img) receive([img], event);
+      onProgress(requestIndex + 1, requestCount, (requestIndex + 1) / requestCount);
+      if (img) receive([img], event, imageIndex);
     }
   }, maxResponse);
 }
 
 export async function generateImage({provider, model: requestedModel, aspect, prompt, options = {}, references = [], editLayer}, resources, authorization, {
-  origin = location.origin, send = globalThis.fetch, onPartial = () => {}, onProgress = () => {},
+  origin = location.origin, send = globalThis.fetch, signal, onPartial = () => {}, onImage = () => {}, onProgress = () => {},
 } = {}) {
   const {providers} = describeImageResources(resources, authorization, origin);
   const entry = providers[provider];
@@ -522,27 +566,53 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
   if (typeof body === 'string') headers['Content-Type'] = 'application/json';
   const rate = modelPrice(provider, model, resource.prices);
   const images = [];
+  let nextImageIndex = 0;
   const usages = [];
   const texts = [];
   const sources = new Map();
   let warning;
   let warningStatus;
-  function receive(batch, result) {
-    images.push(...batch);
+  function recordImage(image, imageIndex) {
+    const index = Number.isInteger(imageIndex) ? imageIndex : nextImageIndex;
+    images.push(image);
+    onImage(image, index);
+    nextImageIndex = Math.max(nextImageIndex, index + 1);
+  }
+  function receive(batch, result, firstImageIndex) {
+    const imageIndex = Number.isInteger(firstImageIndex) ? firstImageIndex : nextImageIndex;
+    batch.forEach((image, offset) => recordImage(image, imageIndex + offset));
     usages.push(summarizeImageUsage(result, format, rate, batch.length));
   }
   for (let index = 0; index < requests; index++) {
+    let request;
+    let responseResult;
+    let responseImageCount = 0;
+    let responseUsageRecorded = false;
     try {
-      onProgress(index + 1, requests);
+      onProgress(index + 1, requests, null);
+      throwIfAborted(signal);
       const initialCount = images.length;
       const timeout = streaming ? streamingTimeout : generationTimeout;
-      const request = await outbound(url, {method: 'POST', headers, body}, send, timeout);
+      request = await outbound(url, {method: 'POST', headers, body}, send, timeout, signal);
       if (streaming && request.response.headers.get('content-type')?.includes('text/event-stream')) {
-        await readStreamingImages(request, onPartial, receive);
+        await readStreamingImages(request, onPartial, receive, {
+          imageIndex: index, requestIndex: index, requestCount: requests, partialCount: Number(partial_images), onProgress,
+        });
       } else {
         const result = await readAPIJSON(request);
-        receive(await extractImages(result, format, origin, send, params.output_format,
-          isPrivateImageDestination(new URL(url).hostname)), result);
+        responseResult = result;
+        const localProvider = isPrivateImageDestination(new URL(url).hostname);
+        await extractImages(result, format, origin, send, params.output_format, localProvider, {
+          signal,
+          firstImageIndex: nextImageIndex,
+          onImage: (image, imageIndex) => {
+            recordImage(image, imageIndex);
+            responseImageCount++;
+          },
+        });
+        if (responseImageCount) usages.push(summarizeImageUsage(result, format, rate, responseImageCount));
+        responseUsageRecorded = true;
+        onProgress(index + 1, requests, (index + 1) / requests);
         if (format === 'gemini') {
           const details = geminiDetails(result);
           if (details.text) texts.push(details.text);
@@ -551,10 +621,16 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
       }
       if (images.length === initialCount) throw new Error(t('接口未返回可显示的图片，请检查模型或调整提示词。'));
     } catch (error) {
+      if (responseResult && responseImageCount && !responseUsageRecorded) {
+        usages.push(summarizeImageUsage(responseResult, format, rate, responseImageCount));
+      }
+      if (signal?.aborted) throwIfAborted(signal);
       if (!images.length) throw error;
       warning = error.message;
       warningStatus = error.status;
       break;
+    } finally {
+      request?.dispose?.();
     }
   }
   if (!images.length) throw new Error(t('接口未返回可显示的图片，请检查模型或调整提示词。'));

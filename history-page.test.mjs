@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {filterImageHistory, filterPromptHistory, findImageRating, imageHistorySearchText, promptHistorySearchText} from './history-page.mjs';
+import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistorySearchText, promptHistorySearchText} from './history-page.mjs';
+import {trimPromptHistory, withFeedbackForImageResult} from './prompt-history.mjs';
 
 function promptRecord(id, seed, metadata = {}) {
   return {
@@ -66,6 +67,20 @@ test('image rating filter uses feedback supplied for each image batch', () => {
   assert.deepEqual(matched.map(record => record.id), ['image-a']);
 });
 
+test('image rating filter matches any image rating in a batch', () => {
+  const images = [
+    {id: 'batch-with-like', ratings: [{rating: '喜欢'}, {rating: '一般'}]},
+    {id: 'batch-with-dislike', ratings: [{rating: '不喜欢'}]},
+  ];
+  const filtered = filterImageHistory(images, {rating: '一般', ratingForRecord: record => record.ratings});
+  assert.deepEqual(filtered.map(record => record.id), ['batch-with-like']);
+});
+
+test('unfiltered image history skips rating lookups', () => {
+  const images = [{id: 'image-a'}];
+  assert.deepEqual(filterImageHistory(images, {ratingForRecord() { throw new Error('unexpected lookup'); }}), images);
+});
+
 test('image rating lookup follows image result ID', () => {
   const unrelated = promptRecord('cast-old', 'A42', {feedbackByTarget: {
     image: {rating: '喜欢', target: 'image', imageResultId: 'image-old'},
@@ -78,11 +93,48 @@ test('image rating lookup follows image result ID', () => {
   assert.equal(findImageRating([related], null), null);
 });
 
+test('image rating lookup follows original result index within one batch', () => {
+  const owner = promptRecord('cast-image-index', 'A42');
+  const rated = withFeedbackForImageResult(owner, 'image-batch', 0, {
+    rating: '喜欢', target: 'image', note: 'First', time: 2, selection: {...owner.selection},
+  });
+  const both = withFeedbackForImageResult(rated, 'image-batch', 2, {
+    rating: '不喜欢', target: 'image', note: 'Third', time: 3, selection: {...owner.selection},
+  });
+  const image = {id: 'image-batch', castId: owner.id};
+
+  assert.equal(findImageRating([both], image, 0).note, 'First');
+  assert.equal(findImageRating([both], image, 2).note, 'Third');
+  assert.equal(findImageRating([both], image, 1), null);
+  assert.equal(findImageRating([both], image).note, 'Third');
+  assert.deepEqual(findImageRatings([both], image).map(feedback => feedback.imageIndex), [0, 2]);
+});
+
 test('legacy image ratings match an unambiguous seed and prompt without rewriting history', () => {
   const old = promptRecord('cast-old', 'A42', {feedback: {rating: '喜欢', target: 'image'}});
   const duplicate = promptRecord('cast-copy', 'A42', {feedback: {rating: '不喜欢', target: 'image'}});
   const image = {id: 'image-a', seed: 'A42', language: 'en', prompt: old.prompt.en, time: 2};
   assert.equal(findImageRating([old], image), old.feedback);
+  assert.equal(findImageRating([old], image, 0), old.feedback);
   assert.equal(findImageRating([old, duplicate], image), null);
   assert.equal(findImageRating([old], {...image, prompt: 'Another prompt'}), null);
+});
+
+test('legacy image ratings stay findable after cast history pruning', () => {
+  const old = promptRecord('cast-pruned-image', 'A42', {feedback: {rating: '喜欢', target: 'image'}});
+  const image = {id: 'image-old', seed: 'A42', language: 'en', prompt: old.prompt.en, time: 2};
+  const trimmed = trimPromptHistory({history: [old], profiles: {}, library: 'initial'}, 0);
+
+  assert.equal(trimmed.history.length, 0);
+  assert.equal(findImageRating([trimmed.imageRatingOwners[old.id]], image).rating, '喜欢');
+});
+
+test('a new result with an owner does not inherit unbound legacy feedback or another cast rating', () => {
+  const owner = promptRecord('cast-original', 'A42', {feedback: {rating: '喜欢', target: 'image'}});
+  const unrelated = promptRecord('cast-other', 'A42', {feedbackByTarget: {
+    image: {rating: '一般', target: 'image', imageResultId: 'new-image'},
+  }});
+  const image = {id: 'new-image', castId: owner.id, seed: owner.seed, language: 'en', prompt: owner.prompt.en, time: 2};
+  assert.deepEqual(findImageRatings([owner, unrelated], image), []);
+  assert.equal(findImageRating([owner, unrelated], image, 0), null);
 });
