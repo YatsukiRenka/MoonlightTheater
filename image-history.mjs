@@ -1,4 +1,5 @@
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
+import {migrateImageJobResultId} from './image-jobs.mjs';
 import {t} from './i18n.mjs';
 import {heldStorageLocks, tryHoldStorageLock, withWriteLock} from './storage-locks.mjs';
 
@@ -42,7 +43,7 @@ function legacyId({images, model, provider, prompt, seed, language, time}) {
 
 function recordId(record) {
   const {id} = record;
-  return id === undefined || id === null || id === '' ? legacyId(record) : String(id);
+  return id === undefined || id === null || id === '' ? legacyId(record) : migrateImageJobResultId(String(id));
 }
 
 export function historyRecord(record) {
@@ -275,7 +276,7 @@ async function sameImages(expected, actual) {
 
 export async function imageHistoryContainsOriginals(record, candidate) {
   if (!Array.isArray(record?.images) || !Array.isArray(candidate?.images)
-    || String(record.id) !== String(candidate.id)) return false;
+    || recordId(record) !== recordId(candidate)) return false;
   const expectedIndices = record.imageIndices;
   const storedIndices = candidate.imageIndices;
   if (!Array.isArray(expectedIndices) || !Array.isArray(storedIndices)

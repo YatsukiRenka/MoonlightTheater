@@ -130,6 +130,44 @@ test('the catalogue mark is the same on all pages and in every language', () => 
   assert.doesNotMatch(html, /data-i18n="Nº"/);
 });
 
+test('library navigation, title, actions, index, and archive note share one localized name', () => {
+  const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('app.mjs', import.meta.url), 'utf8');
+  const headings = [...html.matchAll(/<a href="#library" data-page="library">([^<]+)<\/a>/g)]
+    .map(([, label]) => label);
+  headings.push(html.match(/id="libraryHeading">([^<]+)</)[1]);
+  const subtitle = html.match(/id="libraryHeading">[^<]+<\/h1><p>([^<]+)</)[1];
+  const title = app.match(/library:'([^']+)'/)[1];
+  const index = html.match(/id="libraryIndex" aria-label="([^"]+)"/)[1];
+  const actions = ['import', 'exportConfig'].map(id => html.match(new RegExp(`id="${id}"><i[^>]*></i>([^<]+)<`))[1]);
+  const archive = app.match(/archivedNote\.textContent=t\('([^']+)'\)/)[1];
+  assert.equal(headings.length, 3);
+
+  const expected = {
+    zh: ['设计库', '素材、权重与生成规则', '设计库 · 月光剧场', '设计库分类', '导入设计库', '导出设计库', '素材已从设计库删除'],
+    en: ['Library', 'Materials, weights and generation rules', 'Library · Moonlight Theater', 'Library categories',
+      'Import library', 'Export library', 'Removed from the library'],
+    ja: ['ライブラリ', '素材・重み・生成ルール', 'ライブラリ · 月光劇場', 'ライブラリの分類',
+      'ライブラリを読み込む', 'ライブラリを書き出す', 'ライブラリから削除されました'],
+  };
+  for (const [language, [pageName, ...localized]] of Object.entries(expected)) {
+    const localize = key => t(key, undefined, language);
+    assert.deepEqual(headings.map(localize), Array(3).fill(pageName));
+    assert.deepEqual([subtitle, title, index, ...actions, archive].map(localize), localized);
+  }
+});
+
+test('legend phrases translate on either side of a single break after the separator', () => {
+  const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
+  const legend = html.match(/<dl class="legend"[^>]*>([\s\S]*?)<\/dl>/)[1];
+  const phrases = [...legend.matchAll(/<dd><span>([^<]+)<\/span>&nbsp;·<wbr> <span>([^<]+)<\/span><\/dd>/g)]
+    .map(([, label, action]) => [label, action]);
+  assert.deepEqual(phrases, [['可变', '随机生成时重抽'], ['已锁定', '随机生成时保留']]);
+  for (const language of ['en', 'ja']) {
+    for (const key of phrases.flat()) assert.notEqual(t(key, undefined, language), key);
+  }
+});
+
 test('legal page titles name each document in the selected interface language', () => {
   const pages = ['privacy.html', 'terms.html'];
   const sourceTitles = pages.map(page => readFileSync(new URL(page, import.meta.url), 'utf8').match(/<title>([^<]+)<\/title>/)[1]);

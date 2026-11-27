@@ -413,17 +413,19 @@
     gap: .5rem;
   }
 
-  .legend > div:nth-child(1) { grid-area: 1 / 1; }
-  .legend > div:nth-child(2) { grid-area: 1 / 2; }
-  .legend > div:nth-child(3) { grid-area: 2 / 1; }
-  .legend > div:nth-child(4) { grid-area: 2 / 2; }
-  .legend > div:nth-child(5) { grid-area: 2 / 3; }
-
   .legend dd { white-space: nowrap; }
 
   :root:is(:lang(zh), :lang(ja)) .legend dd { letter-spacing: var(--track-cjk); }
 
   .legend .undo-key { display: none; }
+
+  @media (min-width: 56.25em) {
+    .legend > div:nth-child(1) { grid-area: 1 / 1; }
+    .legend > div:nth-child(2) { grid-area: 1 / 2; }
+    .legend > div:nth-child(3) { grid-area: 2 / 1; }
+    .legend > div:nth-child(4) { grid-area: 2 / 2; }
+    .legend > div:nth-child(5) { grid-area: 2 / 3; }
+  }
 
   @media (min-width: 120rem) and (min-height: 56.25rem) {
     .legend .undo-key { display: flex; }
@@ -1726,20 +1728,18 @@
 
     .seed-field { grid-column: 1 / -1; }
 
-    .legend-row { padding-block: .75rem 0; }
-
-    .legend-row { block-size: auto; min-block-size: 3.25rem; }
+    .legend-row { block-size: auto; min-block-size: 3.25rem; padding-block: .75rem 0; }
 
     .legend {
       inline-size: 100%;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: auto;
-      gap: .5rem .75rem;
+      grid-template: auto / minmax(0, 1fr);
+      row-gap: .5rem;
     }
 
     .legend > div { min-inline-size: 0; align-items: flex-start; }
 
-    .legend dd { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
+    .legend dd { min-inline-size: 0; white-space: normal; }
+    .legend dd > span { white-space: nowrap; }
 
     .legend .keys { display: none; }
 
@@ -1754,15 +1754,11 @@
 
     .rate-status { flex-basis: 100%; padding: .25rem 0 0; }
 
-    .legend-row { margin-block-end: 0; }
-
     .script-foot { row-gap: .5rem; }
   }
 
-  @media (min-width: 18em) and (max-width: 22em) {
-    :root:lang(ja) .legend { grid-template-columns: minmax(0, 1fr); }
-    :root:lang(ja) .legend > div { grid-area: auto; }
-    :root:lang(ja) .legend dd { white-space: nowrap; }
+  @media (max-width: 15em) {
+    .legend dd > span { letter-spacing: 0; }
   }
 
   @media (pointer: coarse) {

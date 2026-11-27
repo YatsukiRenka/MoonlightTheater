@@ -351,6 +351,34 @@ test('keeps provider image positions when earlier response entries are unusable'
   assert.deepEqual(result.images.map(image => image.index), [1]);
 });
 
+test('keeps separate frame indices for single-image JSON responses to consecutive streaming requests', async () => {
+  const model = 'gpt-image-2.6-flare';
+  const resources = {custom: {
+    url: 'https://gateway.example/v1/images/generations', format: 'openai', models: [model], model,
+  }};
+  const completed = [];
+  const requestStarts = [];
+  let requests = 0;
+  const result = await generateImage({provider: 'custom', prompt: 'A character', options: {n: '2', partial_images: '1'}},
+    resources, null, {
+      origin,
+      onImage: (image, index) => completed.push(index),
+      onRequestStart: (index, total) => requestStarts.push([index, total]),
+      send: async (url, request) => {
+        assert.equal(url, 'https://gateway.example/v1/images/generations');
+        assert.equal(JSON.parse(request.body).stream, true);
+        assert.equal(JSON.parse(request.body).partial_images, 1);
+        requests++;
+        return Response.json({data: [{b64_json: fixturePNG}]});
+      },
+    });
+
+  assert.equal(requests, 2);
+  assert.deepEqual(requestStarts, [[0, 2], [1, 2]]);
+  assert.deepEqual(completed, [0, 1]);
+  assert.deepEqual(result.images.map(image => image.index), [0, 1]);
+});
+
 test('job cancellation relays to streaming fetch and retains completed and partial image callbacks', async () => {
   const model = 'gpt-image-2.6-flare';
   const resources = {openai: {key: 'fixture-key', models: [model], model}};

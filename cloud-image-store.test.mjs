@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {createCloudImageStore} from './cloud-image-store.mjs';
+import {imageJobResultId} from './image-jobs.mjs';
 
 const auth = {token: 'image-token', expires: 8.64e15};
 const password = 'independent image password';
@@ -118,6 +119,16 @@ test('writes separately encrypted image tiers and publishes the manifest without
   }
   files.get(image.thumbnail).bytes[files.get(image.thumbnail).bytes.length - 1] ^= 1;
   await assert.rejects(nextDevice.getImage(cloud, 0, 'thumbnail'), /完整性校验/);
+});
+
+test('accepts a generated image-job result ID as the gallery batch ID', async () => {
+  const {send} = fakeDrive();
+  const client = createCloudImageStore(auth, password, {send});
+  const batchId = imageJobResultId({id: 'job:with:separators', attempts: 2});
+
+  const cloud = await client.putBatch({...record, id: batchId}, renditions);
+
+  assert.equal(cloud.batchId, batchId);
 });
 
 test('encrypted cloud manifests preserve cast ownership and original image indices', async () => {

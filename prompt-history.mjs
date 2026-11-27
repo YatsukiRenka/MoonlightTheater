@@ -1,6 +1,7 @@
 import {availableSelection, compatible, labels, optional, validate} from './engine.mjs';
 import {validateLibraryWeights} from './design-library.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
+import {migrateImageJobResultId} from './image-jobs.mjs';
 import {t} from './i18n.mjs';
 
 const slots = Object.keys(labels);
@@ -14,6 +15,37 @@ const shortText = value => typeof value === 'string' && value.length > 0 && valu
 const validId = value => shortText(value) && !/[\u0000-\u001f\u007f]/.test(value);
 const validRatingId = value => validId(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
 const fail = () => { throw new Error(t('备份中的提示词历史格式无效。')); };
+
+function migrateFeedbackResultId(feedback) {
+  if (!feedback || typeof feedback.imageResultId !== 'string') return feedback;
+  const imageResultId = migrateImageJobResultId(feedback.imageResultId);
+  return imageResultId === feedback.imageResultId ? feedback : {...feedback, imageResultId};
+}
+
+function migrateImageFeedbackByResult(value) {
+  const batches = new Map();
+  for (const [savedResultId, ratings] of Object.entries(value ?? {})) {
+    const resultId = migrateImageJobResultId(savedResultId);
+    const existing = batches.get(resultId);
+    const migratedRatings = Object.fromEntries(Object.entries(ratings ?? {})
+      .map(([imageIndex, feedback]) => [imageIndex, {
+        ...migrateFeedbackResultId(feedback), imageResultId: resultId,
+        ...(Number.isSafeInteger(Number(imageIndex)) && {imageIndex: Number(imageIndex)}),
+      }]));
+    batches.set(resultId, existing
+      ? savedResultId === resultId ? {...existing, ...migratedRatings} : {...migratedRatings, ...existing}
+      : migratedRatings);
+  }
+  return Object.fromEntries(batches);
+}
+
+function mergeImageFeedbackByResult(local, incoming) {
+  const batches = new Map(Object.entries(migrateImageFeedbackByResult(incoming)));
+  for (const [resultId, ratings] of Object.entries(migrateImageFeedbackByResult(local))) {
+    batches.set(resultId, {...batches.get(resultId), ...ratings});
+  }
+  return Object.fromEntries(batches);
+}
 
 function copyPreset(entry, weightField) {
   const preset = {id: entry.id, zh: entry.zh};
@@ -82,7 +114,9 @@ function copyFeedback(value, record, target = value?.target === 'image' ? 'image
     note: typeof value.note === 'string' ? value.note.slice(0, 500) : '',
     time: Number.isFinite(value.time) ? value.time : record.time,
     selection: copySelection(value.selection ?? record.selection)};
-  if (typeof value.imageResultId === 'string' && validId(value.imageResultId)) feedback.imageResultId = value.imageResultId;
+  if (typeof value.imageResultId === 'string' && validId(value.imageResultId)) {
+    feedback.imageResultId = migrateImageJobResultId(value.imageResultId);
+  }
   if (Number.isSafeInteger(value.imageIndex) && value.imageIndex >= 0) feedback.imageIndex = value.imageIndex;
   return feedback;
 }
@@ -90,9 +124,10 @@ function copyFeedback(value, record, target = value?.target === 'image' ? 'image
 function copyImageFeedbackByResult(value, record) {
   if (value === undefined) return undefined;
   if (!plainRecord(value)) fail();
-  const batches = {};
-  for (const [resultId, imageRatings] of Object.entries(value)) {
-    if (!validRatingId(resultId) || !plainRecord(imageRatings)) fail();
+  const batches = new Map();
+  for (const [savedResultId, imageRatings] of Object.entries(value)) {
+    const resultId = migrateImageJobResultId(savedResultId);
+    if (!validRatingId(savedResultId) || !validRatingId(resultId) || !plainRecord(imageRatings)) fail();
     const copied = {};
     for (const [indexText, value] of Object.entries(imageRatings)) {
       const imageIndex = Number(indexText);
@@ -101,9 +136,13 @@ function copyImageFeedbackByResult(value, record) {
       if (!feedback) continue;
       copied[indexText] = {...feedback, imageResultId: resultId, imageIndex};
     }
-    if (Object.keys(copied).length) batches[resultId] = copied;
+    if (!Object.keys(copied).length) continue;
+    const existing = batches.get(resultId);
+    batches.set(resultId, existing
+      ? savedResultId === resultId ? {...existing, ...copied} : {...copied, ...existing}
+      : copied);
   }
-  return Object.keys(batches).length ? batches : undefined;
+  return batches.size ? Object.fromEntries(batches) : undefined;
 }
 
 function copyImageRatingOwner(value) {
@@ -131,12 +170,25 @@ function storedImageFeedback(record) {
   return legacy?.target === 'image' ? copyFeedback(legacy, record, 'image') : undefined;
 }
 
+function imageFeedbackByResultForRecord(record) {
+  const legacy = storedImageFeedback(record) ?? copyFeedback(record?.legacyImageFeedback, record, 'image');
+  if (!legacy?.imageResultId || !Number.isSafeInteger(legacy.imageIndex) || legacy.imageIndex < 0) {
+    return migrateImageFeedbackByResult(record?.imageFeedbackByResult);
+  }
+  const resultId = migrateImageJobResultId(legacy.imageResultId);
+  if (!validRatingId(resultId)) return migrateImageFeedbackByResult(record?.imageFeedbackByResult);
+  const indexedLegacy = {[resultId]: {[legacy.imageIndex]: legacy}};
+  return mergeImageFeedbackByResult(record?.imageFeedbackByResult, indexedLegacy);
+}
+
 export function feedbacksForImageResult(record, resultId) {
-  const batches = record?.imageFeedbackByResult;
+  const batches = migrateImageFeedbackByResult(record?.imageFeedbackByResult);
+  resultId = resultId === undefined ? undefined : migrateImageJobResultId(resultId);
   if (!plainRecord(batches)) return [];
   const selected = resultId === undefined ? Object.values(batches) : Object.hasOwn(batches, resultId) ? [batches[resultId]] : [];
   return selected.flatMap(batch => plainRecord(batch) ? Object.values(batch) : [])
-    .filter(feedback => feedbackRatings.includes(feedback?.rating));
+    .filter(feedback => feedbackRatings.includes(feedback?.rating))
+    .map(migrateFeedbackResultId);
 }
 
 function latestFeedback(feedbacks) {
@@ -262,32 +314,37 @@ export function feedbackTargetsForRating(record, filter) {
 
 export function feedbackForTarget(record, target, imageResultId) {
   if (target !== 'design' && target !== 'image') return null;
+  imageResultId = imageResultId === undefined ? undefined : migrateImageJobResultId(imageResultId);
   const resultFeedback = target === 'image' ? latestFeedback(feedbacksForImageResult(record, imageResultId)) : null;
   if (resultFeedback) return resultFeedback;
   const documented = plainRecord(record?.feedback) && !Object.hasOwn(record.feedback, 'rating')
     ? record.feedback[target] : undefined;
   const feedback = record?.feedbackByTarget?.[target] ?? documented;
   if (feedbackRatings.includes(feedback?.rating)) {
-    if (target === 'image' && imageResultId !== undefined && feedback.imageResultId && feedback.imageResultId !== imageResultId) return null;
-    return feedback;
+    if (target === 'image' && imageResultId !== undefined && feedback.imageResultId
+      && migrateImageJobResultId(feedback.imageResultId) !== imageResultId) return null;
+    return target === 'image' ? migrateFeedbackResultId(feedback) : feedback;
   }
   if (target === 'image' && feedbackRatings.includes(record?.legacyImageFeedback?.rating)) {
-    const legacy = record.legacyImageFeedback;
+    const legacy = migrateFeedbackResultId(record.legacyImageFeedback);
     if (imageResultId === undefined || !legacy.imageResultId || legacy.imageResultId === imageResultId) return legacy;
   }
   const legacy = record?.feedback;
   const legacyTarget = legacy?.target === 'image' ? 'image' : 'design';
   if (legacyTarget !== target || !feedbackRatings.includes(legacy?.rating)) return null;
-  if (target === 'image' && imageResultId !== undefined && legacy.imageResultId && legacy.imageResultId !== imageResultId) return null;
-  return legacy;
+  if (target === 'image' && imageResultId !== undefined && legacy.imageResultId
+    && migrateImageJobResultId(legacy.imageResultId) !== imageResultId) return null;
+  return target === 'image' ? migrateFeedbackResultId(legacy) : legacy;
 }
 
 export function feedbackForImageResult(record, imageResultId, imageIndex) {
+  imageResultId = typeof imageResultId === 'string' ? migrateImageJobResultId(imageResultId) : imageResultId;
   if (!validRatingId(imageResultId) || !Number.isSafeInteger(imageIndex) || imageIndex < 0) return null;
-  const resultFeedback = record?.imageFeedbackByResult?.[imageResultId]?.[String(imageIndex)];
-  if (feedbackRatings.includes(resultFeedback?.rating)) return resultFeedback;
+  const batches = migrateImageFeedbackByResult(record?.imageFeedbackByResult);
+  const resultFeedback = batches[imageResultId]?.[String(imageIndex)];
+  if (feedbackRatings.includes(resultFeedback?.rating)) return migrateFeedbackResultId(resultFeedback);
   const legacy = feedbackForTarget(record, 'image', imageResultId);
-  return legacy && legacy.imageResultId === imageResultId
+  return legacy && migrateImageJobResultId(legacy.imageResultId) === imageResultId
     && (legacy.imageIndex === undefined || legacy.imageIndex === imageIndex) ? legacy : null;
 }
 
@@ -302,7 +359,7 @@ export function withFeedbackForTarget(record, target, feedback) {
     feedbackByTarget[legacyTarget] = legacy;
   }
   if (feedback && feedbackRatings.includes(feedback.rating)) {
-    feedbackByTarget[target] = {...feedback, target};
+    feedbackByTarget[target] = {...migrateFeedbackResultId(feedback), target};
   } else delete feedbackByTarget[target];
 
   const next = {...record};
@@ -315,15 +372,17 @@ export function withFeedbackForTarget(record, target, feedback) {
 }
 
 export function withFeedbackForImageResult(record, imageResultId, imageIndex, feedback, {allowUnboundLegacy = false} = {}) {
+  imageResultId = typeof imageResultId === 'string' ? migrateImageJobResultId(imageResultId) : imageResultId;
   if (!validRatingId(imageResultId) || !Number.isSafeInteger(imageIndex) || imageIndex < 0) return record;
-  const batches = {...record.imageFeedbackByResult};
+  const batches = migrateImageFeedbackByResult(record.imageFeedbackByResult);
   const images = {...batches[imageResultId]};
   if (feedback && feedbackRatings.includes(feedback.rating)) {
     images[imageIndex] = {...feedback, target: 'image', imageResultId, imageIndex};
   } else delete images[imageIndex];
   if (Object.keys(images).length) batches[imageResultId] = images;
   else delete batches[imageResultId];
-  const matchesLegacy = entry => entry && (entry.imageResultId === imageResultId || (allowUnboundLegacy && !entry.imageResultId))
+  const matchesLegacy = entry => entry && (migrateImageJobResultId(entry.imageResultId) === imageResultId
+    || (allowUnboundLegacy && !entry.imageResultId))
     && (entry.imageIndex === undefined || entry.imageIndex === imageIndex);
   const next = matchesLegacy(storedImageFeedback(record)) ? withFeedbackForTarget(record, 'image', null) : {...record};
   if (matchesLegacy(next.legacyImageFeedback)) delete next.legacyImageFeedback;
@@ -345,7 +404,7 @@ export function imageRatingOwner(state, image) {
     const canMatchPrompt = image.seed && image.prompt && promptLanguages.includes(image.language) && Number.isFinite(image.time);
     for (const record of [state.current, ...state.history, ...Object.values(owners)]) {
       if (!record) continue;
-      if (image.id && feedbackForTarget(record, 'image', image.id)?.imageResultId === image.id) exact.add(record.id);
+      if (image.id && feedbackForTarget(record, 'image', image.id)?.imageResultId === migrateImageJobResultId(image.id)) exact.add(record.id);
       if (canMatchPrompt && matchesLegacyImagePrompt(record, image)) matchingPrompts.add(record.id);
     }
     const candidates = exact.size ? exact : matchingPrompts;
@@ -356,10 +415,8 @@ export function imageRatingOwner(state, image) {
   const cast = ratingOwnerRecord(state.current, state.history, 'image', id);
   const archived = Object.hasOwn(owners, id) ? owners[id] : null;
   if (cast && archived) {
-    const imageFeedbackByResult = {...archived.imageFeedbackByResult};
-    for (const [resultId, ratings] of Object.entries(cast.imageFeedbackByResult ?? {})) {
-      imageFeedbackByResult[resultId] = {...imageFeedbackByResult[resultId], ...ratings};
-    }
+    const imageFeedbackByResult = mergeImageFeedbackByResult(
+      imageFeedbackByResultForRecord(cast), imageFeedbackByResultForRecord(archived));
     return {...archived, ...cast, imageFeedbackByResult};
   }
   if (cast || archived) return cast ?? archived;
@@ -372,9 +429,10 @@ export function imageRatingOwner(state, image) {
 
 function archiveImageRatingOwner(record) {
   const legacy = storedImageFeedback(record) ?? copyFeedback(record.legacyImageFeedback, record, 'image');
+  const imageFeedbackByResult = imageFeedbackByResultForRecord(record);
   return {id: record.id, seed: record.seed, time: record.time, selection: record.selection,
     ...(record.language !== undefined && {language: record.language}),
-    ...(record.imageFeedbackByResult && {imageFeedbackByResult: record.imageFeedbackByResult}),
+    ...(Object.keys(imageFeedbackByResult).length && {imageFeedbackByResult}),
     ...(legacy && {legacyImageFeedback: legacy}),
     ...(legacy && !legacy.imageResultId && {prompt: record.prompt, edits: record.edits})};
 }
@@ -416,10 +474,8 @@ export function trimPromptHistory(state, limit) {
     const existing = imageRatingOwners[record.id];
     if (!existing) imageRatingOwners[record.id] = owner;
     else {
-      const batches = {...owner.imageFeedbackByResult};
-      for (const [resultId, ratings] of Object.entries(existing.imageFeedbackByResult ?? {})) {
-        batches[resultId] = {...ratings, ...batches[resultId]};
-      }
+      const batches = mergeImageFeedbackByResult(
+        imageFeedbackByResultForRecord(owner), imageFeedbackByResultForRecord(existing));
       imageRatingOwners[record.id] = {...owner, ...existing,
         ...(Object.keys(batches).length ? {imageFeedbackByResult: batches} : {})};
     }
@@ -459,15 +515,17 @@ export function retainImageRatingOwners(state, images, evicted) {
       const image = byId.get(resultId);
       return image && (!image.castId || image.castId === id);
     };
-    const batches = Object.fromEntries(Object.entries(owner.imageFeedbackByResult ?? {}).filter(([resultId]) => retained(resultId)));
-    const legacy = owner.legacyImageFeedback;
+    const batches = Object.fromEntries(Object.entries(imageFeedbackByResultForRecord(owner))
+      .filter(([resultId]) => retained(resultId)));
+    const legacy = migrateFeedbackResultId(owner.legacyImageFeedback);
     const keepLegacy = legacy && (legacy.imageResultId
-      ? retained(legacy.imageResultId) : images.some(image => matchesLegacyImagePrompt(owner, image))
+      ? retained(migrateImageJobResultId(legacy.imageResultId)) : images.some(image => matchesLegacyImagePrompt(owner, image))
         || (evicted && !evicted.some(image => matchesLegacyImagePrompt(owner, image))));
     if (!keepLegacy && !Object.keys(batches).length) continue;
     const next = {...owner};
     if (Object.keys(batches).length) next.imageFeedbackByResult = batches;
     else delete next.imageFeedbackByResult;
+    if (keepLegacy) next.legacyImageFeedback = legacy;
     if (!keepLegacy) {
       delete next.legacyImageFeedback;
       delete next.prompt;
@@ -584,10 +642,23 @@ export function mergePromptBackup(state, backup, limit) {
   const profiles = {...state.profiles};
   const existing = new Set(state.history.map(record => record.id));
   if (state.current) existing.add(state.current.id);
+  const localRecords = new Map(state.history.map(record => [record.id, record]));
+  if (state.current) localRecords.set(state.current.id, state.current);
   const incoming = new Set();
+  const duplicateImageFeedback = new Map();
   let duplicates = 0;
   for (const record of backup.records) {
-    if (existing.has(record.id)) { duplicates++; continue; }
+    if (existing.has(record.id)) {
+      duplicates++;
+      if (localRecords.has(record.id)) {
+        const feedback = imageFeedbackByResultForRecord(record);
+        if (Object.keys(feedback).length) {
+          duplicateImageFeedback.set(record.id, mergeImageFeedbackByResult(
+            duplicateImageFeedback.get(record.id), feedback));
+        }
+      }
+      continue;
+    }
     existing.add(record.id);
     incoming.add(record);
   }
@@ -614,11 +685,18 @@ export function mergePromptBackup(state, backup, limit) {
       imageRatingOwners[id] = incoming;
       continue;
     }
-    const batches = {...incoming.imageFeedbackByResult};
-    for (const [resultId, ratings] of Object.entries(local.imageFeedbackByResult ?? {})) {
-      batches[resultId] = {...ratings, ...batches[resultId]};
-    }
+    const batches = mergeImageFeedbackByResult(
+      imageFeedbackByResultForRecord(local), imageFeedbackByResultForRecord(incoming));
     imageRatingOwners[id] = {...incoming, ...local,
+      ...(Object.keys(batches).length ? {imageFeedbackByResult: batches} : {})};
+  }
+  for (const [id, incomingFeedback] of duplicateImageFeedback) {
+    const owner = imageRatingOwners[id];
+    if (!owner) continue;
+    const localFeedback = mergeImageFeedbackByResult(imageFeedbackByResultForRecord(localRecords.get(id)),
+      imageFeedbackByResultForRecord(owner));
+    const batches = mergeImageFeedbackByResult(localFeedback, incomingFeedback);
+    imageRatingOwners[id] = {...owner,
       ...(Object.keys(batches).length ? {imageFeedbackByResult: batches} : {})};
   }
   const localMaterials = new Map([...Object.values(archive), ...Object.values(state.manualMaterials).flat()]
@@ -655,8 +733,21 @@ export function mergePromptBackup(state, backup, limit) {
   const remapSelection = selection => Object.fromEntries(Object.entries(selection)
     .map(([key, id]) => [key, remappedMaterials.get(id)
       ?? remappedArchivedMaterials.get(archivedManualMaterialKey(key, id)) ?? id]));
+  const localImageFeedback = (record, importedFeedback = record.imageFeedbackByResult) => {
+    const localRecord = localRecords.get(record.id);
+    const ownerFeedback = imageFeedbackByResultForRecord(imageRatingOwners[record.id]);
+    return localRecord
+      ? mergeImageFeedbackByResult(imageFeedbackByResultForRecord(localRecord), ownerFeedback)
+      : mergeImageFeedbackByResult(ownerFeedback, importedFeedback);
+  };
+  const patchLocalFeedback = record => {
+    const importedFeedback = duplicateImageFeedback.get(record.id);
+    if (!importedFeedback) return record;
+    const batches = mergeImageFeedbackByResult(localImageFeedback(record), importedFeedback);
+    return Object.keys(batches).length ? {...record, imageFeedbackByResult: batches} : record;
+  };
   const patchedHistory = history.map(record => {
-    if (!incoming.has(record)) return record;
+    if (!incoming.has(record)) return patchLocalFeedback(record);
     const imported = {...record, selection: remapSelection(record.selection)};
     const profileId = remapped.get(record.profileId);
     if (profileId) {
@@ -674,12 +765,19 @@ export function mergePromptBackup(state, backup, limit) {
     if (record.feedback) imported.feedback = {...record.feedback, selection: remapSelection(record.feedback.selection)};
     if (record.feedbackByTarget) imported.feedbackByTarget = Object.fromEntries(Object.entries(record.feedbackByTarget)
       .map(([target, feedback]) => [target, {...feedback, selection: remapSelection(feedback.selection)}]));
-    if (record.imageFeedbackByResult) imported.imageFeedbackByResult = Object.fromEntries(Object.entries(record.imageFeedbackByResult)
-      .map(([resultId, ratings]) => [resultId, Object.fromEntries(Object.entries(ratings)
-        .map(([imageIndex, feedback]) => [imageIndex, {...feedback, selection: remapSelection(feedback.selection)}]))]));
+    const importedFeedback = (record.imageFeedbackByResult || record.feedback || record.feedbackByTarget)
+      ? Object.fromEntries(Object.entries(imageFeedbackByResultForRecord(imported))
+        .map(([resultId, ratings]) => [resultId, Object.fromEntries(Object.entries(ratings)
+          .map(([imageIndex, feedback]) => [imageIndex, {...feedback, selection: remapSelection(feedback.selection)}]))]))
+      : undefined;
+    const batches = localImageFeedback(record, importedFeedback);
+    if (Object.keys(batches).length) imported.imageFeedbackByResult = batches;
     return imported;
   });
-  const patch = trimPromptHistory({...state, history: patchedHistory, profiles, archivedManualMaterials: archive, imageRatingOwners}, limit);
+  const patchedCurrent = state.current ? patchLocalFeedback(state.current) : state.current;
+  const patch = trimPromptHistory({...state, current: patchedCurrent, history: patchedHistory,
+    profiles, archivedManualMaterials: archive, imageRatingOwners}, limit);
+  if (patchedCurrent !== state.current) patch.current = patchedCurrent;
   return {patch, added: retainedIncoming.length, duplicates, skipped: incoming.size - retainedIncoming.length,
     removed: state.history.length - (retained.length - retainedIncoming.length)};
 }

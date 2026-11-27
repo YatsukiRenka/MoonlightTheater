@@ -20,7 +20,9 @@ test('maps the engine single-candidate error and its attribute label in every la
 test('translates engine configuration and compatibility errors', () => {
   const en = translate('en');
   assert.equal(localizeAppError(new Error('词库配置有误：展示形式缺少候选项'), {language: 'en', translate: en}),
-    'Design library is invalid. Check the imported data.');
+    'The library configuration is invalid. Check the imported data.');
+  assert.equal(localizeAppError(new Error('没有可选风格'), {language: 'en', translate: en}),
+    'The library has no available style branch.');
   assert.equal(localizeAppError(new Error('当前服装与头饰冲突，请调整或解锁相关项。'), {language: 'en', translate: en}),
     'The current library conflicts with this cast. Adjust its settings or check its materials.');
 });

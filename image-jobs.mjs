@@ -47,7 +47,20 @@ export function sameImageEndpoint(identity, resource) {
 }
 
 export function imageJobResultId(job) {
-  return `image-job:${String(job.id)}:${Math.max(1, Number(job.attempts) || 1)}`;
+  const jobId = String(job.id);
+  const requestedAttempt = Number(job.attempts);
+  const attempt = Number.isSafeInteger(requestedAttempt) && requestedAttempt > 0 ? requestedAttempt : 1;
+  const digest = Array.from(sha256(new TextEncoder().encode(jobId)), byte => byte.toString(16).padStart(2, '0')).join('');
+  return `image-job-${digest}-${attempt}`;
+}
+
+export function migrateImageJobResultId(id) {
+  if (typeof id !== 'string') return id;
+  const match = /^image-job:([A-Za-z0-9_-]+):([1-9]\d*)$/.exec(id);
+  if (!match) return id;
+  const attempt = Number(match[2]);
+  if (!Number.isSafeInteger(attempt)) return id;
+  return imageJobResultId({id: match[1], attempts: attempt});
 }
 
 function copyEndpointIdentity(identity) {

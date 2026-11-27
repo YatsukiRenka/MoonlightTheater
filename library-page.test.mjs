@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {materialChoices, withBuiltInJapanese} from './engine.mjs';
+import {generate, materialChoices, renderPrompt, withBuiltInJapanese} from './engine.mjs';
 import {
   deleteLibraryMaterial,
   addLibraryMaterial,
@@ -13,6 +13,7 @@ import {
   mountLibraryPage,
   parseMaterialWeight,
   parseRulePercentage,
+  preferredBranchTags,
   ruleValues,
   saveManualLibraryMaterial,
   secondaryMaterialText,
@@ -170,6 +171,12 @@ class TestObserver {
   observe() {}
 }
 
+class TestFormData {
+  constructor(form) { this.form = form; }
+
+  get(name) { return this.form.querySelector(`[name="${name}"]`)?.value ?? null; }
+}
+
 test('library opens localized forms and waits for storage before reporting a saved weight', async () => {
   const savedGlobals = {
     CSS: globalThis.CSS,
@@ -304,6 +311,250 @@ test('color weights allow zero while keeping every color pool drawable', () => {
     () => setLibraryMaterialWeight(emptyPool, {}, 'eyeColor', emptyPool.palettes[0].eyeColors[0].zh, {palette: emptyPool.palettes[0].id}, '0'),
     /至少保留一项正权重素材/u,
   );
+});
+
+test('required outfits keep their sole legwear choice available for ordinary and locked rolls', () => {
+  const profile = cloneProfile();
+  const requiredIds = profile.rules.forceLegwearNoneForOutfits;
+  const requiredOutfits = requiredIds.map(id => profile.pools.outfit.find(entry => entry.id === id));
+  assert.equal(requiredOutfits.length, 2);
+
+  assert.throws(
+    () => setLibraryMaterialWeight(profile, {}, 'legwear', 'none', {}, '0'),
+    error => error.name === 'RequiredLegwearWeightError'
+      && error.outfits.map(entry => entry.id).join(',') === requiredIds.join(','),
+  );
+  assert.equal(profile.pools.legwear.find(entry => entry.id === 'none').weight, 2);
+
+  const unavailableOutfits = cloneProfile();
+  for (const outfit of unavailableOutfits.pools.outfit.filter(entry => requiredIds.includes(entry.id))) outfit.weight = 0;
+  const noSeparateLegwear = setLibraryMaterialWeight(unavailableOutfits, {}, 'legwear', 'none', {}, '0');
+  assert.equal(noSeparateLegwear.profile.pools.legwear.find(entry => entry.id === 'none').weight, 0);
+  for (let index = 0; index < 100; index++) {
+    assert.doesNotThrow(() => generate(noSeparateLegwear.profile, `legwear-safe-${index}`));
+  }
+
+  assert.throws(
+    () => setLibraryMaterialWeight(noSeparateLegwear.profile, {}, 'outfit', requiredIds[0], {}, '1'),
+    error => error.name === 'RequiredLegwearWeightError'
+      && error.outfits.some(entry => entry.id === requiredIds[0]),
+  );
+  assert.throws(
+    () => setLibraryMaterialWeight(unavailableOutfits, {}, 'legwear', 'none', {}, '0', requiredIds[1]),
+    error => error.name === 'RequiredLegwearWeightError'
+      && error.outfits.length === 1 && error.outfits[0].id === requiredIds[1],
+  );
+
+  const legacyInvalid = cloneProfile();
+  legacyInvalid.pools.legwear.find(entry => entry.id === 'none').weight = 0;
+  assert.doesNotThrow(() => setLibraryMaterialWeight(legacyInvalid, {}, 'outfit', requiredIds[0], {}, '4'));
+});
+
+test('required legwear weight explanation names outfits and survives language changes', async () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    let language = 'zh';
+    const profile = cloneProfile();
+    const doc = new TestDocument();
+    const index = doc.createElement('nav');
+    const materials = doc.createElement('div');
+    const rules = doc.createElement('div');
+    const library = mountLibraryPage({
+      index,
+      materials,
+      rules,
+      getProfile: () => profile,
+      getManual: () => ({}),
+      getSelection: () => ({}),
+      getLockedOutfit: () => undefined,
+      getExploration: () => profile.settings.exploration,
+      getLanguage: () => language,
+      saveProfile: () => assert.fail('rejected weight must not be saved'),
+      saveManual: () => true,
+      saveExploration: () => true,
+    });
+
+    library.show('legwear');
+    const input = materials.querySelector('tr[data-category="legwear"][data-material-id="none"] [data-library-weight]');
+    input.value = '0';
+    materials.dispatch('change', input);
+
+    const expectedOutfits = profile.rules.forceLegwearNoneForOutfits
+      .map(id => materialText(profile.pools.outfit.find(entry => entry.id === id), language));
+    const error = materials.querySelector('tr[data-material-id="none"] [data-weight-error]');
+    const source = '「{outfits}」需要这项袜装，权重必须大于 0。';
+    const format = currentLanguage => t(source, {
+      outfits: profile.rules.forceLegwearNoneForOutfits
+        .map(id => materialText(profile.pools.outfit.find(entry => entry.id === id), currentLanguage))
+        .join(currentLanguage === 'en' ? ', ' : '、'),
+    }, currentLanguage);
+    assert.equal(error.textContent, format('zh'));
+    assert.ok(expectedOutfits.every(outfit => error.textContent.includes(outfit)));
+
+    for (language of ['en', 'ja']) {
+      setLanguage(language);
+      library.refreshLanguage();
+      const translatedError = materials.querySelector('tr[data-material-id="none"] [data-weight-error]');
+      assert.equal(translatedError.textContent, format(language));
+      assert.ok(profile.rules.forceLegwearNoneForOutfits
+        .map(id => materialText(profile.pools.outfit.find(entry => entry.id === id), language))
+        .every(outfit => translatedError.textContent.includes(outfit)));
+    }
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+    setLanguage('zh');
+  }
+});
+
+test('new and edited branches keep only selected tags from existing material vocabulary', () => {
+  const profile = cloneProfile();
+  const vocabulary = preferredBranchTags(profile);
+  assert.deepEqual(vocabulary, ['airy', 'casual', 'cool', 'doll', 'elegant', 'gothic', 'graphic', 'playful', 'pop', 'soft', 'sweet', 'tailored']);
+
+  const created = addLibraryMaterial(profile, {}, 'branch', {}, {
+    zh: '轨道旅行者',
+    en: 'Orbital explorer',
+    preferredTags: ['cool', 'tailored', 'cool', 'unknown'],
+  });
+  assert.deepEqual(created.entry.preferredTags, ['cool', 'tailored']);
+
+  const defaulted = addLibraryMaterial(cloneProfile(), {}, 'branch', {}, {
+    zh: '森林弓手',
+    en: 'Forest archer',
+  });
+  assert.deepEqual(defaulted.entry.preferredTags, []);
+
+  const builtIn = profile.branches[0];
+  const edited = editLibraryMaterial(profile, {}, 'branch', builtIn.id, {}, {
+    zh: builtIn.zh,
+    en: t(builtIn.zh, undefined, 'en'),
+    ja: t(builtIn.zh, undefined, 'ja'),
+    preferredTags: ['gothic', 'airy', 'unknown'],
+  });
+  assert.deepEqual(edited.profile.branches[0].preferredTags, ['gothic', 'airy']);
+});
+
+test('library branch tags steer same-seed draws and prompts through existing engine logic', () => {
+  const source = cloneProfile();
+  source.settings.branchAffinityMultiplier = 30;
+  source.settings.candidateCount = 1;
+  source.settings.similarityThreshold = 0;
+  source.settings.historySize = 0;
+  const tagged = addLibraryMaterial(source, {}, 'branch', {}, {
+    zh: '轨道旅行者',
+    en: 'Orbital explorer',
+    ja: '軌道の探検家',
+    preferredTags: ['gothic', 'tailored'],
+  });
+  const untagged = cloneProfile();
+  untagged.settings.branchAffinityMultiplier = 30;
+  untagged.settings.candidateCount = 1;
+  untagged.settings.similarityThreshold = 0;
+  untagged.settings.historySize = 0;
+  untagged.branches.push({...tagged.entry, preferredTags: []});
+
+  const branchId = tagged.entry.id;
+  let promptChanged = false;
+  for (let seed = 0; seed < 100 && !promptChanged; seed++) {
+    const key = `branch-tags-${seed}`;
+    const withoutTags = generate(untagged, key, {fixed: {branch: branchId}, exploration: 0}).selection;
+    const withTags = generate(tagged.profile, key, {fixed: {branch: branchId}, exploration: 0}).selection;
+    promptChanged = renderPrompt(tagged.profile, withoutTags, 'en') !== renderPrompt(tagged.profile, withTags, 'en');
+  }
+  assert.equal(promptChanged, true);
+});
+
+test('branch add/edit form exposes translated keyboard-operable tag checkboxes and preserves them on language switch', async () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    FormData: globalThis.FormData,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.FormData = TestFormData;
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    let language = 'zh';
+    let profile = cloneProfile();
+    const doc = new TestDocument();
+    const index = doc.createElement('nav');
+    const materials = doc.createElement('div');
+    const rules = doc.createElement('div');
+    const library = mountLibraryPage({
+      index,
+      materials,
+      rules,
+      getProfile: () => profile,
+      getManual: () => ({}),
+      getSelection: () => ({}),
+      getExploration: () => profile.settings.exploration,
+      getLanguage: () => language,
+      saveProfile: next => { profile = next; return true; },
+      saveManual: () => true,
+      saveExploration: () => true,
+    });
+
+    const branch = profile.branches[0];
+    materials.dispatch('click', materials.querySelector(`tr[data-material-id="${branch.id}"] [data-library-action="edit"]`));
+    let form = materials.querySelector('[data-library-form="edit"]');
+    let tagInputs = form.querySelectorAll('[data-branch-tag]');
+    assert.deepEqual(tagInputs.filter(input => input.checked).map(input => input.value).sort(), [...branch.preferredTags].sort());
+    assert.equal(tagInputs.length, preferredBranchTags(profile).length);
+
+    const sweet = form.querySelector('[data-branch-tag="sweet"]');
+    const cool = form.querySelector('[data-branch-tag="cool"]');
+    assert.equal(sweet.type, 'checkbox');
+    assert.equal(sweet.parentElement.tagName, 'label');
+    assert.equal(sweet.parentElement.textContent, t('甜美'));
+    cool.checked = true;
+    cool.focus();
+    for (language of ['zh', 'en', 'ja']) {
+      setLanguage(language);
+      library.refreshLanguage();
+      form = materials.querySelector('[data-library-form="edit"]');
+      tagInputs = form.querySelectorAll('[data-branch-tag]');
+      const translatedCool = form.querySelector('[data-branch-tag="cool"]');
+      assert.equal(form.querySelector('.library-branch-tag-help').textContent, t('风格分支会通过所选标签影响抽取倾向。', undefined, language));
+      assert.equal(form.querySelector('legend').textContent, t('偏好标签（选填）', undefined, language));
+      assert.equal(form.querySelector('[data-branch-tag="sweet"]').checked, true);
+      assert.equal(translatedCool.checked, true);
+      assert.strictEqual(doc.activeElement, translatedCool);
+      assert.equal(form.querySelector('[data-branch-tag="sweet"]').parentElement.textContent, t('甜美', undefined, language));
+    }
+
+    library.show('branch');
+    materials.dispatch('click', materials.querySelector('[data-library-action="add"]'));
+    const addForm = materials.querySelector('[data-library-form="add"]');
+    assert.ok(addForm.querySelector('.library-branch-tag-help'));
+    assert.ok(addForm.querySelectorAll('[data-branch-tag]').every(input => !input.checked));
+    addForm.querySelector('[name="zh"]').value = '森林弓手';
+    addForm.querySelector('[name="en"]').value = 'Forest archer';
+    addForm.querySelector('[data-branch-tag="cool"]').checked = true;
+    addForm.querySelector('[data-branch-tag="tailored"]').checked = true;
+    materials.dispatch('submit', addForm);
+    await Promise.resolve();
+    assert.deepEqual(profile.branches.at(-1).preferredTags, ['cool', 'tailored']);
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+    setLanguage('zh');
+  }
 });
 
 test('adding optional color weight preserves a valid value and rejects values above the boundary', () => {

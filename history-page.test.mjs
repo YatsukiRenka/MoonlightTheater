@@ -79,11 +79,20 @@ test('prompt ledger renders row header, cast, style, time, rating, and restore i
     const [row] = body.children;
     assert.equal(row.attributes.role, 'row');
     assert.deepEqual(row.children.map(cell => cell.tagName), ['th', 'td', 'td', 'td', 'td', 'td']);
-    assert.deepEqual(row.children.slice(1).map(cell => cell.dataset.label), ['角色', '绘制画风', '时间', '评价', '恢复']);
     assert.equal(row.children[0].attributes.role, 'rowheader');
     assert.equal(row.children[0].attributes['aria-label'], 'Nº A42·2');
+    assert.equal(row.children[1].textContent, '银色发辫');
     assert.equal(row.children[3].children[0].attributes['aria-label'] !== undefined, true);
     assert.deepEqual(row.children[3].children[0].children.map(span => span.className), ['history-time-full', 'history-time-compact']);
+    for (const [cell, label, value] of [
+      [row.children[2], '绘制画风', '柔和彩绘'],
+      [row.children[4], '评价', '喜欢'],
+    ]) {
+      assert.equal(cell.attributes.role, 'cell');
+      assert.equal(cell.className, 'history-ledger-meta');
+      assert.deepEqual(cell.children.map(child => child.textContent), [label, value]);
+      assert.equal(cell.children[0].attributes['aria-hidden'], 'true');
+    }
     assert.equal(row.children[5].children[0].dataset.restore, 'cast-a');
   } finally {
     if (previousDocument === undefined) delete globalThis.document;

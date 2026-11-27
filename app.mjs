@@ -771,7 +771,7 @@ function records(){
  $('promptHistoryEmpty').textContent=empty?message:'';
 }
 function updateTitle(){
- document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'素材与规则 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[currentPage]);
+ document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'设计库 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[currentPage]);
 }
 function page(key) {
  promptDrafts.flush();
@@ -1180,6 +1180,7 @@ if(!cur())make('new');else draw();
 const libraryPage=mountLibraryPage({
  index:$('libraryIndex'),materials:$('libraryMaterials'),rules:$('libraryRules'),
  getProfile:libraryProfile,getManual:()=>model.manualMaterials,getSelection:sel,getExploration:()=>pref.exploration,
+ getLockedOutfit:()=>fixed().outfit,
  getBuiltInBranch:id=>base.branches.find(branch=>branch.id===id),
  saveProfile:saveLibrary,
  saveManual(manual,removedEntries=[]){

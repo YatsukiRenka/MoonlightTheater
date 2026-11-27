@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  claimImageJobOwner, imageEndpointIdentity, imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS,
+  claimImageJobOwner, imageEndpointIdentity, imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
   sameImageEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
 
@@ -19,6 +19,19 @@ function snapshot(resourceId = 'resource-a', options = {}, extra = {}) {
     ...extra,
   };
 }
+
+test('image result IDs are stable gallery batch IDs and migrate legacy job IDs', () => {
+  const current = imageJobResultId({id: 'legacy-job', attempts: 3});
+  const sameBatch = imageJobResultId({id: 'legacy-job', attempts: 3});
+
+  assert.equal(current, sameBatch);
+  assert.match(current, /^[A-Za-z0-9_-]{1,256}$/);
+  assert.notEqual(current, imageJobResultId({id: 'legacy-job', attempts: 4}));
+  assert.notEqual(current, imageJobResultId({id: 'another-job', attempts: 3}));
+  assert.equal(migrateImageJobResultId('image-job:legacy-job:3'), current);
+  assert.equal(migrateImageJobResultId(current), current);
+  assert.equal(migrateImageJobResultId('image-job:unrelated'), 'image-job:unrelated');
+});
 
 function memoryStorage(records = []) {
   const saved = new Map(records.map(record => [record.id, record]));
@@ -390,7 +403,7 @@ test('preserves recovered originals before retry resets frames and assigns each 
 
   await queue.restore();
   const original = queue.get('recovered-job').frames[0].image;
-  assert.equal(imageJobResultId(queue.get('recovered-job')), 'image-job:recovered-job:4');
+  assert.equal(imageJobResultId(queue.get('recovered-job')), imageJobResultId({id: 'recovered-job', attempts: 4}));
   assert.equal(queue.retry('recovered-job', {
     resource: {id: 'resource-a', provider: 'custom', config: {format: 'openai', url: 'https://images.example/v1'}},
   }), true);
@@ -398,7 +411,7 @@ test('preserves recovered originals before retry resets frames and assigns each 
 
   assert.equal(queue.get('recovered-job').status, 'interrupted');
   assert.equal(queue.get('recovered-job').frames[0].image, original);
-  assert.equal(archived.id, 'image-job:recovered-job:4');
+  assert.equal(archived.id, imageJobResultId({id: 'recovered-job', attempts: 4}));
   assert.equal(archived.image.name, 'recovered-original');
   assert.equal(attempts, 0);
 
@@ -407,7 +420,7 @@ test('preserves recovered originals before retry resets frames and assigns each 
   assert.equal(attempts, 1);
   assert.equal(archived.image.name, 'recovered-original');
   assert.equal(queue.get('recovered-job').attempts, 5);
-  assert.equal(imageJobResultId(queue.get('recovered-job')), 'image-job:recovered-job:5');
+  assert.equal(imageJobResultId(queue.get('recovered-job')), imageJobResultId({id: 'recovered-job', attempts: 5}));
 });
 
 test('keeps recovered originals in place when durable preservation declines retry', async () => {

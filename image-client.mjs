@@ -425,7 +425,7 @@ async function extractImages(response, format, origin, send, output, providerOri
     for (const [index, item] of array(response.data).entries()) {
       let image = inline(item?.b64_json, output);
       if (!image && item?.url) image = await linkedImage(item.url, origin, send, providerOrigin, signal);
-      if (image) add(image, index);
+      if (image) add(image, firstImageIndex + index);
     }
     return images;
   }

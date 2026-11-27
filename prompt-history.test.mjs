@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {generate} from './engine.mjs';
 import {filterImageHistory, findImageRatings} from './history-page.mjs';
+import {migrateImageJobResultId} from './image-jobs.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
 import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, imageRatingOwner, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, validatePromptBackup,
   withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
@@ -509,6 +510,103 @@ test('import retention preserves ratings for images whose cast leaves the prompt
   assert.deepEqual(merged.patch.history.map(entry => entry.id), [incomingCast.id]);
   assert.equal(feedbackForImageResult(merged.patch.imageRatingOwners[oldCast.id], 'image-outlives-cast', 0).note,
     'Keep this image rating');
+});
+
+test('backup merge preserves local image notes by result and frame and imports only missing frames', () => {
+  const selection = generate(profile, 'older-image-notes').selection;
+  const feedback = (rating, note, time) => ({rating, target: 'image', note, time, selection: {...selection}});
+  const ownerId = 'pruned-image-notes-owner';
+  const resultId = 'image-job:legacy-batch:1';
+  const localOwner = {
+    id: ownerId, seed: 'older-image-notes', time: 1, selection: {...selection},
+    imageFeedbackByResult: {
+      [resultId]: {
+        0: feedback('喜欢', 'Updated local note', 20),
+        2: feedback('一般', 'Second local note', 22),
+      },
+      'other-result': {0: feedback('不喜欢', 'Other local note', 23)},
+    },
+  };
+  assert.equal(feedbackForImageResult(localOwner, migrateImageJobResultId(resultId), 0).note, 'Updated local note');
+  const backedUpOwner = {
+    ...localOwner,
+    imageFeedbackByResult: {
+      [resultId]: {
+        0: feedback('喜欢', 'Older note', 10),
+        1: feedback('一般', 'Missing frame note', 11),
+        2: feedback('不喜欢', 'Older second note', 12),
+        3: feedback('喜欢', 'Another missing frame note', 13),
+      },
+      'other-result': {
+        0: feedback('喜欢', 'Older other note', 14),
+        1: feedback('一般', 'Other missing frame note', 15),
+      },
+    },
+  };
+  const backup = validatePromptBackup(makePromptBackup(state({imageRatingOwners: {[ownerId]: backedUpOwner}})));
+
+  const merged = mergePromptBackup(state({imageRatingOwners: {[ownerId]: localOwner}}), backup, 10);
+  const restored = merged.patch.imageRatingOwners[ownerId];
+
+  assert.deepEqual(Object.keys(restored.imageFeedbackByResult).sort(), [migrateImageJobResultId(resultId), 'other-result'].sort());
+  assert.equal(feedbackForImageResult(restored, resultId, 0).note, 'Updated local note');
+  assert.equal(feedbackForImageResult(restored, resultId, 1).note, 'Missing frame note');
+  assert.equal(feedbackForImageResult(restored, resultId, 2).note, 'Second local note');
+  assert.equal(feedbackForImageResult(restored, resultId, 3).note, 'Another missing frame note');
+  assert.equal(feedbackForImageResult(restored, 'other-result', 0).note, 'Other local note');
+  assert.equal(feedbackForImageResult(restored, 'other-result', 1).note, 'Other missing frame note');
+});
+
+test('backup image frames merge into an active duplicate without replacing local cast data', () => {
+  const resultId = 'image-job:active-batch:1';
+  const current = record('active-image-cast', 1, {
+    prompt: {zh: '本地提示', en: 'Local prompt'},
+    feedbackByTarget: {image: {
+      rating: '喜欢', target: 'image', imageResultId: resultId, imageIndex: 0,
+      note: 'Current local note', time: 20,
+    }},
+  });
+  const backedUp = record(current.id, 2, {
+    prompt: {zh: '旧提示', en: 'Older backup prompt'},
+    imageFeedbackByResult: {[resultId]: {
+      0: {rating: '不喜欢', note: 'Older active note', time: 10},
+      1: {rating: '一般', note: 'Missing active frame', time: 11},
+    }},
+  });
+  const backup = validatePromptBackup(makePromptBackup(state({history: [backedUp]})));
+
+  const merged = mergePromptBackup(state({current}), backup, 10);
+
+  assert.equal(merged.added, 0);
+  assert.equal(merged.duplicates, 1);
+  assert.equal(merged.patch.current.prompt.en, 'Local prompt');
+  assert.equal(feedbackForImageResult(merged.patch.current, resultId, 0).note, 'Current local note');
+  assert.equal(feedbackForImageResult(merged.patch.current, resultId, 1).note, 'Missing active frame');
+});
+
+test('backup record imports missing frames into its locally archived image owner', () => {
+  const selection = generate(profile, 'archived-image-notes').selection;
+  const ownerId = 'archived-image-notes-owner';
+  const resultId = 'image-job:archived-batch:1';
+  const localOwner = {
+    id: ownerId, seed: 'archived-image-notes', time: 1, selection: {...selection},
+    legacyImageFeedback: {rating: '喜欢', target: 'image', note: 'Archived local note', time: 20,
+      imageResultId: resultId, imageIndex: 0, selection: {...selection}},
+  };
+  const backedUp = record(ownerId, 2, {
+    imageFeedbackByResult: {[resultId]: {
+      0: {rating: '不喜欢', note: 'Older archived note', time: 10},
+      1: {rating: '一般', note: 'Missing archived frame', time: 11},
+    }},
+  });
+  const backup = validatePromptBackup(makePromptBackup(state({history: [backedUp]})));
+
+  const merged = mergePromptBackup(state({imageRatingOwners: {[ownerId]: localOwner}}), backup, 10);
+  const imported = merged.patch.history.find(entry => entry.id === ownerId);
+
+  assert.equal(merged.added, 1);
+  assert.equal(feedbackForImageResult(imported, resultId, 0).note, 'Archived local note');
+  assert.equal(feedbackForImageResult(imported, resultId, 1).note, 'Missing archived frame');
 });
 
 test('prompt backup round trips design and image feedback separately', () => {

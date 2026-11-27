@@ -74,14 +74,6 @@ export function findImageRating(promptRecords, imageRecord, imageIndex) {
     .reduce((latest, feedback) => !latest || feedback.time > latest.time ? feedback : latest, null);
 }
 
-const labels = {
-  character: '角色',
-  style: '绘制画风',
-  time: '时间',
-  rating: '评价',
-  restore: '恢复',
-};
-
 export function renderPromptHistory(container, records, {describe = () => ({}), locale} = {}) {
   const rows = records.map(record => {
     const description = describe(record) ?? {};
@@ -91,8 +83,8 @@ export function renderPromptHistory(container, records, {describe = () => ({}), 
 
     const number = description.number ?? `Nº ${record.seed}${record.variant ? `·${record.variant}` : ''}`;
     appendRowHeading(row, number);
-    appendCell(row, 'character', description.character ?? '');
-    appendCell(row, 'style', description.style ?? '');
+    appendCell(row, description.character ?? '');
+    appendCell(row, description.style ?? '', '绘制画风');
 
     const time = document.createElement('time');
     if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
@@ -114,27 +106,37 @@ export function renderPromptHistory(container, records, {describe = () => ({}), 
       time.setAttribute('title', fullTime);
       time.append(datedTime, clockTime);
     }
-    appendCell(row, 'time', time);
+    appendCell(row, time);
 
     const feedback = feedbackForTarget(record, 'design');
-    appendCell(row, 'rating', feedback ? t(feedback.rating) : t('未评价'));
+    appendCell(row, feedback ? t(feedback.rating) : t('未评价'), '评价');
 
     const action = document.createElement('button');
     action.type = 'button';
     action.className = 'link history-restore';
     action.dataset.restore = record.id;
     action.textContent = t('恢复');
-    appendCell(row, 'restore', action);
+    appendCell(row, action);
     return row;
   });
   container.replaceChildren(...rows);
 }
 
-function appendCell(row, key, value) {
+function appendCell(row, value, mobileLabel) {
   const cell = document.createElement('td');
   cell.setAttribute('role', 'cell');
-  cell.dataset.label = t(labels[key]);
-  if (value instanceof Node) cell.append(value);
+  if (mobileLabel) {
+    cell.className = 'history-ledger-meta';
+    const label = document.createElement('span');
+    label.className = 'history-ledger-label';
+    label.setAttribute('aria-hidden', 'true');
+    label.textContent = t(mobileLabel);
+    const text = document.createElement('span');
+    text.className = 'history-ledger-value';
+    text.textContent = value;
+    text.title = value;
+    cell.append(label, text);
+  } else if (value instanceof Node) cell.append(value);
   else cell.textContent = String(value ?? '');
   row.append(cell);
 }
@@ -143,7 +145,6 @@ function appendRowHeading(row, value) {
   const heading = document.createElement('th');
   heading.scope = 'row';
   heading.setAttribute('role', 'rowheader');
-  heading.dataset.label = 'Nº';
   const text = String(value ?? '');
   heading.setAttribute('aria-label', text);
   heading.setAttribute('title', text);

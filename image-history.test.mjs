@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {imageJobResultId} from './image-jobs.mjs';
 import {historyRecord, imageHistoryContainsOriginals, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory,
   releaseStagedCloudImageHistory, retainImageHistory, saveImageHistory, stageCloudImageHistory} from './image-history.mjs';
 
@@ -37,6 +38,16 @@ test('counts stable history ID as durable only when original bytes and frame ind
   assert.equal(await imageHistoryContainsOriginals(original, thumbnailOnly), false);
   assert.equal(await imageHistoryContainsOriginals(original, wrongFrame), false);
   assert.equal(await imageHistoryContainsOriginals(original, {...fullCopy, id: 'other-record'}), false);
+});
+
+test('reads legacy image-job IDs as gallery-safe batch IDs and matches the old local record', async () => {
+  const legacy = {id: 'image-job:job-1:2', images: [new Blob(['original'])], imageIndices: [1]};
+  const migrated = historyRecord(legacy);
+  const stableId = imageJobResultId({id: 'job-1', attempts: 2});
+
+  assert.equal(migrated.id, stableId);
+  assert.match(migrated.id, /^[A-Za-z0-9_-]{1,256}$/);
+  assert.equal(await imageHistoryContainsOriginals({...legacy, id: stableId}, legacy), true);
 });
 
 function keptIds(existing, result) {
