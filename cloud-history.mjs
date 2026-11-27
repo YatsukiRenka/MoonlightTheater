@@ -1,6 +1,7 @@
 import {createCloudImageStore} from './cloud-image-store.mjs';
 import {makeImageRenditions} from './image-renditions.mjs';
-import {mergeCloudImageHistory, readImageHistory, replaceImageHistoryWithCloud} from './image-history.mjs';
+import {imageHistoryCloudFrame, imageHistoryIsCloudCache, imageHistoryNeedsFrames, mergeCloudImageHistory,
+  readImageHistory, replaceImageHistoryWithCloud} from './image-history.mjs';
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {t} from './i18n.mjs';
 import {withWriteLock} from './storage-locks.mjs';
@@ -9,7 +10,8 @@ const modeKey = 'moonlight-history-cloud-gallery';
 const validInterval = value => Number.isInteger(value) && value >= 1 && value <= 1440;
 
 export function createCloudHistory({storage, events = globalThis.window,
-  makeStore = createCloudImageStore, makeRenditions = makeImageRenditions} = {}) {
+  makeStore = createCloudImageStore, makeRenditions = makeImageRenditions,
+  readHistory = readImageHistory, replaceHistoryWithCloud = replaceImageHistoryWithCloud} = {}) {
   if (!storage) {
     try { storage = globalThis.localStorage; } catch {}
   }
@@ -86,16 +88,17 @@ export function createCloudHistory({storage, events = globalThis.window,
       return record => transfer(record, session, checkConsent);
     },
     image(record, index, tier) {
-      return record.cloud ? connected().getImage(record.cloud, index, tier) : Promise.resolve(record.images[index]);
+      const frame = imageHistoryCloudFrame(record, index);
+      return frame ? connected().getImage(frame.cloud, frame.slot, tier) : Promise.resolve(record.images[index]);
     },
     async optimize(onProgress) {
       connected();
-      const originals = (await readImageHistory()).filter(record => !record.cloud);
+      const originals = (await readHistory()).filter(record => !record.cloud && !imageHistoryNeedsFrames(record));
       let replaced = 0;
       for (const record of originals) {
         onProgress(replaced, originals.length);
         try {
-          if (await replaceImageHistoryWithCloud(record, await transfer(record))) replaced++;
+          if (await replaceHistoryWithCloud(record, await transfer(record))) replaced++;
         } catch (error) {
           const failure = new Error(t('已将 {n} 批换为缩略图。本次遇到错误，余下本地原图继续保留。', {n: replaced}), {cause: error});
           failure.status = error.status ?? error.cause?.status;
@@ -107,8 +110,8 @@ export function createCloudHistory({storage, events = globalThis.window,
     async restore(onProgress) {
       const session = connected();
       const limits = readHistoryLimits();
-      const local = await readImageHistory();
-      const originals = local.filter(record => !record.cloud);
+      const local = await readHistory();
+      const originals = local.filter(record => !imageHistoryIsCloudCache(record));
       let slots = limits.imageCount - originals.length;
       let bytes = imageHistoryByteLimit(limits) - originals.reduce((total, record) => total + record.size, 0);
       if (slots <= 0 || bytes <= 0) {
@@ -116,7 +119,7 @@ export function createCloudHistory({storage, events = globalThis.window,
       }
       const {records, skipped} = await session.listBatches({limit: limits.imageCount});
       const cached = new Set(local.map(record => record.id));
-      const ranked = [...local.filter(record => record.cloud), ...records.filter(record => !cached.has(record.id))]
+      const ranked = [...local.filter(imageHistoryIsCloudCache), ...records.filter(record => !cached.has(record.id))]
         .sort((a, b) => b.time - a.time || a.id.localeCompare(b.id, 'en'));
       const selected = [];
       let limited = false;

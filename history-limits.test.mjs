@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
   defaultHistoryLimits, formatImageCapacity, historyLimitRanges, imageHistoryByteLimit, minimumImageCapacity, parseImageCapacityInput,
-  readHistoryLimits, saveHistoryLimits,
+  onImageHistoryCapacityIncrease, readHistoryLimits, saveHistoryLimits,
 } from './history-limits.mjs';
 
 function storageFixture(initial = null) {
@@ -41,6 +41,27 @@ test('history retention supports decimal MB and GB above the previous cap and ca
   assert.deepEqual(saveHistoryLimits({...settings, imageCapacity: 513.125, imageUnit: 'MB'}, storage), {
     ...settings, imageCapacity: 513.125, imageUnit: 'MB', imageBytes: 513_125_000,
   });
+});
+
+test('pending job saves get a new reason only when image History is enabled or its capacity rises', t => {
+  const storage = storageFixture();
+  const events = new EventTarget();
+  const initial = {...readHistoryLimits(storage), imageCount: 0};
+  saveHistoryLimits(initial, storage);
+  const seen = [];
+  t.after(onImageHistoryCapacityIncrease(() => seen.push(readHistoryLimits(storage)), {storage, events}));
+
+  saveHistoryLimits({...initial, promptCount: 50, imageCapacity: 80}, storage);
+  assert.deepEqual(seen, []);
+  const enabled = saveHistoryLimits({...initial, imageCount: 1, imageCapacity: 80}, storage);
+  saveHistoryLimits({...enabled, promptCount: 25}, storage);
+  saveHistoryLimits({...enabled, imageCapacity: 40}, storage);
+  assert.deepEqual(seen, [enabled]);
+
+  const otherTab = {...enabled, imageCount: 2, imageCapacity: 40};
+  storage.setItem('moonlight-history-limits-v1', JSON.stringify(otherTab));
+  events.dispatchEvent(Object.assign(new Event('storage'), {key: 'moonlight-history-limits-v1'}));
+  assert.deepEqual(seen.map(({imageCount, imageCapacity}) => [imageCount, imageCapacity]), [[1, 80], [2, 40]]);
 });
 
 test('a rounded display preserves a previously saved decimal limit unless the capacity is edited', () => {

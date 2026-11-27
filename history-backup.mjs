@@ -270,9 +270,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       const promptResult = await mergePrompts(validPrompts, await readImageHistory());
       const skipped = imageResult.skipped + imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
       const removed = imageResult.removed + promptResult.removed;
-      return () => t('已新增 {prompts} 条提示词、{images} 批生图。', {prompts: promptResult.added, images: imageResult.added})
-        + (skipped ? t('已略过 {n} 项重复或超限记录。', {n: skipped}) : '')
-        + (removed ? t('已依照本地上限清理 {n} 项较旧记录。', {n: removed}) : '');
+      return () => [
+        t('已导入 {prompts} 条提示词、{images} 张图片。', {prompts: promptResult.added, images: imageResult.addedFrames}),
+        skipped && t('已略过 {n} 项重复或超限记录。', {n: skipped}),
+        removed && t('已依照本地上限清理 {n} 项较旧记录。', {n: removed}),
+      ].filter(Boolean).map(message => message.trim()).join(' ');
     } catch (error) {
       if (imageResult.added || imageResult.removed) throw new Error(t('生图已处理，提示词导入失败。'), {cause: error});
       throw error;

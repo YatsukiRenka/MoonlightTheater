@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {migrateImageJobResultId} from './image-jobs.mjs';
-import {historyRecord, imageHistoryContainsOriginals, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory,
-  readImageHistoryRecord, releaseStagedCloudImageHistory, retainImageHistory, saveImageHistory, saveImageJobHistory, stageCloudImageHistory,
+import {historyRecord, imageHistoryCloudFrame, imageHistoryContainsOriginals, imageHistoryIsCloudCache,
+  mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, readImageHistoryRecord, releaseStagedCloudImageHistory,
+  replaceImageHistoryWithCloud, retainImageHistory, saveImageHistory, saveImageJobHistory, stageCloudImageHistory,
   withCurrentImageHistoryOriginals} from './image-history.mjs';
+import {withWriteLock} from './storage-locks.mjs';
 
 const cloud = {version: 1, manifestId: 'manifest', renditions: [{}]};
 const limits = {imageCount: 2, imageBytes: 10};
@@ -139,7 +141,7 @@ test('drops the oldest eligible batch when one byte over the byte limit', () => 
 
 test('empty history and empty input leave nothing to write or remove', () => {
   assert.deepEqual(retainImageHistory([], [], limits), {
-    removed: [], added: [], migrated: [],
+    removed: [], added: [], updated: [], migrated: [],
     summary: {added: 0, duplicates: 0, skipped: 0, removed: 0, total: 0},
   });
 });
@@ -188,6 +190,98 @@ test('job History confirms each frame independently and leaves oversized frames 
   assert.equal(result.saved, false);
   assert.deepEqual((await readImageHistoryRecord('job-capacity')).imageIndices, [0]);
   assert.equal(rows.size, 1);
+});
+
+test('discard cancels a queued History write and preserves frames written before discard', async t => {
+  const rows = memoryImageHistory(t);
+  replaceGlobal(t, 'navigator', {});
+  const id = 'discard-pending';
+  const first = new Blob(['first original']);
+  const second = new Blob(['second original']);
+  const capacity = {imageCount: 2, imageBytes: 100};
+  const before = await saveImageJobHistory({id, images: [first], imageIndices: [0]}, capacity);
+  assert.deepEqual(before.confirmedImageIndices, [0]);
+
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const held = withWriteLock('moonlight-image-history:retention', () => gate);
+  const discard = new AbortController();
+  const pending = saveImageJobHistory({id, images: [second], imageIndices: [1]}, capacity, {signal: discard.signal});
+  discard.abort();
+  release();
+  await held;
+  const outcome = await pending;
+  assert.equal(outcome.cancelled, true);
+  assert.deepEqual(outcome.confirmedImageIndices, []);
+  assert.equal(rows.size, 1);
+  assert.deepEqual(rows.get(1).imageIndices, [0]);
+  assert.equal(await rows.get(1).images[0].text(), 'first original');
+});
+
+test('extending an optimized batch in either index order keeps the thumbnail linked and the new original local', async t => {
+  const rows = memoryImageHistory(t);
+  const capacity = {imageCount: 2, imageBytes: 100};
+  for (const cloudIndex of [0, 1]) {
+    const id = `mixed-${cloudIndex}`;
+    const manifest = {...cloud, manifestId: id, batchId: id};
+    const localIndex = 1 - cloudIndex;
+    const thumbnail = new Blob(['thumb']);
+    rows.set(cloudIndex + 1, {id, images: [thumbnail], imageIndices: [cloudIndex], cloud: manifest});
+    const outcome = await saveImageJobHistory({id, images: [new Blob(['original'])],
+      imageIndices: [localIndex], expectedFrameCount: 2}, capacity);
+    assert.deepEqual(outcome.confirmedImageIndices, [localIndex]);
+
+    const merged = await readImageHistoryRecord(id);
+    assert.deepEqual(merged.imageIndices, [0, 1]);
+    const reference = imageHistoryCloudFrame(merged, cloudIndex);
+    assert.equal(reference.cloud.manifestId, id);
+    assert.equal(reference.slot, 0);
+    assert.equal(imageHistoryCloudFrame(merged, localIndex), null);
+    assert.equal(await merged.images[localIndex].text(), 'original');
+    assert.equal(imageHistoryIsCloudCache(merged), false);
+  }
+});
+
+test('the cloud write boundary leaves originals intact for a batch with retryable frames', async t => {
+  const id = 'incomplete';
+  const original = {id, images: [new Blob(['original bytes'])], imageIndices: [0]};
+  const rows = memoryImageHistory(t, [{...original, expectedFrameCount: 2}]);
+  const thumbnail = {...original, images: [new Blob(['thumb'])], cloud};
+  assert.equal(await replaceImageHistoryWithCloud(original, thumbnail, {imageCount: 2, imageBytes: 100}), false);
+  assert.equal(await rows.get(1).images[0].text(), 'original bytes');
+  assert.equal(rows.get(1).cloud, undefined);
+});
+
+test('terminal job metadata can update a saved batch without writing originals again or losing feedback', async t => {
+  const id = 'final-metadata';
+  const feedback = {image: {rating: '喜欢', note: 'Keep my original notes'}};
+  const original = new Blob(['my original']);
+  const rows = memoryImageHistory(t, [{id, feedback, notes: ['Retain this note'], images: [original], imageIndices: [2]}]);
+  const metrics = {tokens: {total: 240}, cost: {value: 0.08, currency: 'USD', source: 'reported'}};
+  const text = 'Provider notes';
+  const sources = [{url: 'https://example.test/source', title: 'Source'}];
+  const outcome = await saveImageJobHistory({id, images: [], imageIndices: [], metrics, text, sources},
+    {imageCount: 2, imageBytes: 100}, {updateProviderFields: true});
+
+  assert.equal(outcome.metadataSaved, true);
+  assert.deepEqual(outcome.confirmedImageIndices, []);
+  assert.equal(rows.size, 1);
+  assert.deepEqual(rows.get(1).feedback, feedback);
+  assert.deepEqual(rows.get(1).notes, ['Retain this note']);
+  const stored = await readImageHistoryRecord(id);
+  assert.deepEqual(stored.imageIndices, [2]);
+  assert.equal(await stored.images[0].text(), 'my original');
+  assert.deepEqual({metrics: stored.metrics, text: stored.text, sources: stored.sources}, {metrics, text, sources});
+});
+
+test('a job cannot sidestep its History capacity by staging a completed batch for cloud upload', async t => {
+  const rows = memoryImageHistory(t);
+  replaceGlobal(t, 'navigator', {});
+  const record = {id: 'oversized-cloud-job', images: [new Blob(['original exceeds limit'])], imageIndices: [0]};
+  const outcome = await stageCloudImageHistory(record, {imageCount: 1, imageBytes: 10}, {enforceLimits: true});
+  assert.equal(outcome.saved, false);
+  assert.deepEqual(outcome.confirmedImageIndices, []);
+  assert.equal(rows.size, 0);
 });
 
 test('staging saves a new batch even when local originals already fill both limits', () => {
@@ -388,12 +482,12 @@ test('import leaves all four batches held by another tab in storage', async t =>
   const imported = backupRecord('imported', 8, 5);
   const capacity = {imageCount: 30, imageBytes: 64};
   const active = await mergeImageHistory([imported], capacity);
-  assert.deepEqual(active, {added: 0, duplicates: 0, skipped: 1, removed: 0, total: 4});
+  assert.deepEqual(active, {added: 0, duplicates: 0, skipped: 1, removed: 0, total: 4, addedFrames: 0});
   assert.deepEqual([...rows.values()].map(row => row.id), ['upload-1', 'upload-2', 'upload-3', 'upload-4']);
 
   held.shift();
   const ended = await mergeImageHistory([imported], capacity);
-  assert.deepEqual(ended, {added: 1, duplicates: 0, skipped: 0, removed: 1, total: 4});
+  assert.deepEqual(ended, {added: 1, duplicates: 0, skipped: 0, removed: 1, total: 4, addedFrames: 1});
   assert.deepEqual([...rows.values()].map(row => row.id), ['upload-2', 'upload-3', 'upload-4', 'imported']);
 });
 
@@ -440,4 +534,80 @@ test('without Web Locks, retention serializes within the tab and respects its up
   await releaseStagedCloudImageHistory(original.id);
   assert.equal((await pruneImageHistory({...capacity, imageCount: 0})).removed, 1);
   assert.equal(rows.size, 0);
+});
+
+test('backup import adds only missing frame indices and keeps local originals and feedback', async t => {
+  const localOriginal = new Blob(['local original']);
+  const backupOverlap = new Blob(['backup overlap']);
+  const missingOriginal = new Blob(['missing original']);
+  const feedback = {image: {rating: '鍠滄', note: 'local feedback'}};
+  const notes = ['local note'];
+  const local = {id: 'import-merge', time: 1, images: [localOriginal], imageIndices: [0], feedback, notes};
+  const rows = memoryImageHistory(t, [local]);
+  const backup = {id: local.id, time: 2, images: [backupOverlap, missingOriginal], imageIndices: [0, 2]};
+
+  const imported = await mergeImageHistory([backup], {imageCount: 4, imageBytes: 1000});
+  assert.deepEqual(imported, {added: 1, duplicates: 0, skipped: 0, removed: 0, total: 1, addedFrames: 1});
+
+  const stored = await readImageHistoryRecord(local.id);
+  assert.deepEqual(stored.imageIndices, [0, 2]);
+  assert.deepEqual(await Promise.all(stored.images.map(blob => blob.text())), ['local original', 'missing original']);
+  assert.deepEqual(rows.get(1).feedback, feedback);
+  assert.deepEqual(rows.get(1).notes, notes);
+
+  const duplicate = await mergeImageHistory([backup], {imageCount: 4, imageBytes: 1000});
+  assert.deepEqual(duplicate, {added: 0, duplicates: 1, skipped: 0, removed: 0, total: 1, addedFrames: 0});
+});
+
+test('backup import fills a lower missing index while preserving a local later frame', async t => {
+  const localOriginal = new Blob(['local later frame']);
+  const importedOriginal = new Blob(['imported first frame']);
+  const local = {id: 'import-sparse', time: 1, images: [localOriginal], imageIndices: [2]};
+  const rows = memoryImageHistory(t, [local]);
+  const backup = {id: local.id, time: 2, images: [importedOriginal, new Blob(['overlap'])], imageIndices: [0, 2]};
+
+  const result = await mergeImageHistory([backup], {imageCount: 4, imageBytes: 1000});
+  const stored = await readImageHistoryRecord(local.id);
+  assert.deepEqual(result, {added: 1, duplicates: 0, skipped: 0, removed: 0, total: 1, addedFrames: 1});
+  assert.deepEqual(stored.imageIndices, [0, 2]);
+  assert.deepEqual(await Promise.all(stored.images.map(blob => blob.text())), ['imported first frame', 'local later frame']);
+  assert.equal(rows.get(1).images.length, 2);
+});
+
+test('backup import preserves cloud references for incoming frames outside the local manifest', async t => {
+  const localOriginal = new Blob(['local original']);
+  const importedOriginal = new Blob(['imported original']);
+  const localCloud = {...cloud, manifestId: 'local-manifest', batchId: 'cloud-import', imageIndices: [0]};
+  const backupCloud = {...cloud, manifestId: 'backup-manifest', batchId: 'cloud-import',
+    imageIndices: [null, 1], renditions: [{slot: 'overlap'}, {slot: 'missing'}]};
+  const local = {id: 'cloud-import', time: 1, images: [localOriginal], imageIndices: [0], cloud: localCloud};
+  const rows = memoryImageHistory(t, [local]);
+  const backup = {id: local.id, time: 2, images: [new Blob(['overlap']), importedOriginal], imageIndices: [0, 1], cloud: backupCloud};
+
+  const result = await mergeImageHistory([backup], {imageCount: 4, imageBytes: 1000});
+  const stored = await readImageHistoryRecord(local.id);
+
+  assert.equal(result.addedFrames, 1);
+  assert.equal(result.duplicates, 0);
+  assert.deepEqual(stored.imageIndices, [0, 1]);
+  assert.deepEqual(await Promise.all(stored.images.map(blob => blob.text())), ['local original', 'imported original']);
+  assert.deepEqual(stored.cloud, {...localCloud, additional: [backupCloud]});
+  assert.deepEqual(rows.get(1).cloud, {...localCloud, additional: [backupCloud]});
+});
+
+test('backup import skips an over-capacity extension and keeps the existing local row', async t => {
+  const localOriginal = new Blob(['local']);
+  const feedback = {image: {rating: '鍠滄', note: 'keep feedback'}};
+  const notes = ['keep note'];
+  const local = {id: 'import-limit', time: 1, images: [localOriginal], imageIndices: [0], feedback, notes};
+  const rows = memoryImageHistory(t, [local]);
+  const backup = {id: local.id, time: 2, images: [new Blob(['overlap']), new Blob(['too large'])], imageIndices: [0, 1]};
+
+  const result = await mergeImageHistory([backup], {imageCount: 2, imageBytes: 10});
+
+  assert.deepEqual(result, {added: 0, duplicates: 0, skipped: 1, removed: 0, total: 1, addedFrames: 0});
+  assert.deepEqual(rows.get(1).imageIndices, [0]);
+  assert.deepEqual(await Promise.all(rows.get(1).images.map(blob => blob.text())), ['local']);
+  assert.deepEqual(rows.get(1).feedback, feedback);
+  assert.deepEqual(rows.get(1).notes, notes);
 });

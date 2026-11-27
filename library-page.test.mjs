@@ -800,6 +800,24 @@ test('a refused library deletion hides confirmation and leaves cancel beside its
   }
 });
 
+// Layout itself is verified in the browser (f3c.mjs at 320/390/768); this guards the rule that a
+// visible row error leaves the max-content actions column and takes a full-width row of its own.
+test('mobile row errors take a full-width row instead of widening the actions column', () => {
+  const css = readFileSync(new URL('./library.css', import.meta.url), 'utf8');
+  const mobileStart = css.indexOf('@media (max-width: 56.249em)');
+  const forcedColorsStart = css.indexOf('@media (forced-colors: active)', mobileStart);
+  assert.notEqual(mobileStart, -1);
+  assert.notEqual(forcedColorsStart, -1);
+  const mobileStyles = css.slice(mobileStart, forcedColorsStart);
+
+  assert.match(mobileStyles, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+fit-content\(48%\);/u);
+  assert.match(mobileStyles, /\.library-table tbody td\.library-actions-cell\s*\{[^}]*width:\s*max-content;[^}]*max-width:\s*100%;/u);
+  const errorRow = /td\.library-actions-cell:has\(\[data-row-error\]:not\(\[hidden\]\)\)\s*\{([^}]*)\}/u.exec(mobileStyles);
+  assert.ok(errorRow, 'a visible row error must restyle its actions cell');
+  assert.match(errorRow[1], /grid-column:\s*1\s*\/\s*-1;/u);
+  assert.match(errorRow[1], /width:\s*auto;/u);
+});
+
 test('deleting the last required presentation reports how to restore a valid category', () => {
   const profile = cloneProfile();
   const [onlyPresentation] = profile.presentations;

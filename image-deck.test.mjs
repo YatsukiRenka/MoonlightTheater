@@ -33,6 +33,7 @@ class Element {
   }
 
   insertBefore(child, reference) {
+    if (child.parentNode) child.remove();
     child.parentNode = this;
     const index = this.children.indexOf(reference);
     this.children.splice(index < 0 ? this.children.length : index, 0, child);
@@ -46,6 +47,10 @@ class Element {
   insertAdjacentHTML() {}
   addEventListener() {}
   removeEventListener() {}
+  click() {
+    if (this.parentNode?.downloadLog) this.parentNode.downloadLog.push({href: this.href, download: this.download});
+    this.onclick?.({detail: 0, preventDefault() {}});
+  }
   focus() { document.activeElement = this; }
   get offsetWidth() { return 0; }
 
@@ -80,6 +85,9 @@ class Element {
 
   remove() {
     if (!this.parentNode) return;
+    if (globalThis.document?.activeElement && this.contains(globalThis.document.activeElement)) {
+      globalThis.document.activeElement = null;
+    }
     this.parentNode.children = this.parentNode.children.filter(child => child !== this);
     this.parentNode = undefined;
   }
@@ -175,4 +183,165 @@ test('Studio, History and preview rating controls follow saved rating and note s
 
   historyDeck.dispose();
   assert.equal(historyRating.children.length, 0);
+});
+
+test('an open History deck adds later frames without changing selected frame or focus', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, createElement: tag => new Element(tag)},
+  });
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  const frames = [
+    new Blob(['frame zero'], {type: 'image/png'}),
+    new Blob(['frame one'], {type: 'image/png'}),
+    new Blob(['frame two'], {type: 'image/png'}),
+  ];
+  const record = {
+    id: 'batch', model: 'model', language: 'en', seed: 'seed',
+    images: [frames[0], frames[2]], imageIndices: [0, 2], partialIndices: [],
+  };
+  const container = new Element('div');
+  const deck = mountImageDeck(container, record, {compact: true, initialIndex: 1});
+  t.after(() => deck.dispose());
+
+  const originalCards = descendants(container).filter(element => element.classList.contains('image-deck-card'));
+  const selectedCard = originalCards[1];
+  selectedCard.focus();
+
+  deck.updateRecord({...record, images: frames, imageIndices: [0, 1, 2]});
+
+  const cards = descendants(container).filter(element => element.classList.contains('image-deck-card'));
+  const next = descendants(container).find(element => element.classList.contains('image-deck-nav')
+    && element.classList.contains('right'));
+  const count = descendants(container).find(element => element.classList.contains('image-deck-count'));
+  assert.equal(cards.length, 3);
+  assert.equal(cards[2], selectedCard);
+  assert.equal(deck.currentIndex, 2);
+  assert.equal(document.activeElement, selectedCard);
+  assert.ok(next);
+  assert.equal(count.textContent, '3 / 3');
+});
+
+test('an unchanged deck update preserves an open note draft and its focus', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, createElement: tag => new Element(tag)},
+  });
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  const record = {
+    id: 'batch', model: 'model', language: 'en', seed: 'seed',
+    images: [new Blob(['original'], {type: 'image/png'})], imageIndices: [0],
+  };
+  const container = new Element('div');
+  const deck = mountImageDeck(container, record, {
+    ratingForImage: () => ({rating: '喜欢', note: 'saved note'}),
+    onRateImage() {},
+  });
+  t.after(() => deck.dispose());
+  const image = descendants(container).find(element => element.tag === 'img');
+  descendants(container).find(element => element.dataset.rateAction === 'note').onclick();
+  const input = descendants(container).find(element => element.tag === 'input');
+  input.value = 'draft in progress';
+  input.oninput();
+
+  deck.updateRecord({...record, metrics: {totalTokens: 3}});
+
+  assert.equal(descendants(container).find(element => element.tag === 'img'), image);
+  assert.equal(input.value, 'draft in progress');
+  assert.equal(document.activeElement, input);
+  assert.equal(descendants(container).find(element => element.tag === 'form').hidden, false);
+});
+
+test('Download follows local and cloud source changes by frame index', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const previousSetTimeout = globalThis.setTimeout;
+  const body = new Element('body');
+  body.downloadLog = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, body, createElement: tag => new Element(tag)},
+  });
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  globalThis.setTimeout = callback => { callback(); return 0; };
+  t.after(() => { globalThis.setTimeout = previousSetTimeout; });
+
+  const localFrame = new Blob(['local frame two'], {type: 'image/png'});
+  const localFrameZero = new Blob(['local frame zero'], {type: 'image/png'});
+  const cloudThumbnail = new Blob(['cloud thumbnail'], {type: 'image/png'});
+  const cloudOriginal = new Blob(['cloud original'], {type: 'image/png'});
+  const requests = [];
+  let finishCloudRead;
+  const cloud = {
+    image(record, slot, tier) {
+      requests.push({frameIndex: record.imageIndices[slot], slot, tier});
+      return new Promise(resolve => { finishCloudRead = resolve; });
+    },
+  };
+  const localRecord = {
+    id: 'batch', model: 'model', language: 'en', seed: 'seed',
+    images: [localFrame], imageIndices: [2], partialIndices: [],
+  };
+  const container = new Element('div');
+  const deck = mountImageDeck(container, localRecord, {cloud});
+  t.after(() => deck.dispose());
+  const link = descendants(container).find(element => element.tag === 'a');
+  const cloudLink = descendants(container).find(element => element.tag === 'button'
+    && element.classList.contains('cloud-image-action'));
+  assert.ok(link);
+  assert.ok(cloudLink);
+  assert.equal(cloudLink.hidden, true);
+  link.focus();
+
+  const cloudRecord = {
+    ...localRecord,
+    images: [cloudThumbnail],
+    cloud: {imageIndices: [2]},
+  };
+  deck.updateRecord(cloudRecord);
+  assert.equal(link.hidden, true);
+  assert.equal(cloudLink.hidden, false);
+  assert.equal(document.activeElement, cloudLink);
+  const download = cloudLink.onclick();
+  await Promise.resolve();
+
+  deck.updateRecord({
+    ...cloudRecord,
+    images: [localFrameZero, cloudThumbnail],
+    imageIndices: [0, 2],
+  });
+  assert.equal(deck.currentIndex, 1);
+  finishCloudRead(cloudOriginal);
+  await download;
+
+  assert.deepEqual(requests, [{frameIndex: 2, slot: 0, tier: 'original'}]);
+  assert.equal(body.downloadLog.length, 1);
+  assert.equal(body.downloadLog[0].download, 'moonlight-seed-2.png');
+
+  cloudLink.focus();
+  deck.updateRecord({
+    ...localRecord,
+    images: [localFrameZero, localFrame],
+    imageIndices: [0, 2],
+  });
+  assert.equal(link.hidden, false);
+  assert.equal(cloudLink.hidden, true);
+  assert.equal(document.activeElement, link);
+
+  assert.equal(requests.length, 1);
+  assert.equal(body.downloadLog.length, 1);
+  assert.equal(link.download, 'moonlight-seed-2.png');
+  assert.ok(link.href.startsWith('blob:'));
 });

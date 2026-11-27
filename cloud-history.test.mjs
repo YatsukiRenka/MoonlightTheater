@@ -51,3 +51,69 @@ test('disabling sync in another tab stops queued uploads before and after making
   assert.equal(tabB.enabled, false);
   assert.equal(tabB.interval, 45);
 });
+
+test('cloud optimization leaves jobs with retryable missing frames local', async () => {
+  const uploaded = [];
+  const replaced = [];
+  const existingCloud = {version: 1, manifestId: 'manifest', renditions: [{}, {}], imageIndices: [0, 2]};
+  const history = createCloudHistory({
+    storage: {getItem: () => null, setItem() {}},
+    events: new EventTarget(),
+    readHistory: async () => [
+      {id: 'retryable', images: [new Blob(['frame 1'])], expectedFrameCount: 2},
+      {id: 'mixed', images: [new Blob(['thumb']), new Blob(['frame 2'])], imageIndices: [0, 1],
+        expectedFrameCount: 2, cloud: existingCloud},
+      {id: 'complete', images: [new Blob(['frame 1']), new Blob(['frame 2'])]},
+    ],
+    replaceHistoryWithCloud: async record => {
+      replaced.push(record.id);
+      return true;
+    },
+    makeStore: () => ({
+      probePassword: async () => 'empty',
+      async putBatch(record) {
+        uploaded.push(record.id);
+        return {manifestId: record.id};
+      },
+    }),
+    makeRenditions: async image => ({thumbnail: image, preview: image, original: image}),
+  });
+  await history.unlock({}, 'example passphrase', 'example passphrase');
+
+  const result = await history.optimize(() => {});
+
+  assert.deepEqual(uploaded, ['complete']);
+  assert.deepEqual(replaced, ['complete']);
+  assert.deepEqual(result, {replaced: 1});
+});
+
+test('mixed History batches download cloud-backed frames by their mapped rendition slot', async () => {
+  const requested = [];
+  const history = createCloudHistory({
+    storage: {getItem: () => null, setItem() {}},
+    events: new EventTarget(),
+    makeStore: () => ({
+      probePassword: async () => 'empty',
+      async getImage(cloud, slot, tier) {
+        requested.push([cloud.manifestId, slot, tier]);
+        return new Blob(['cloud frame ' + slot]);
+      },
+    }),
+  });
+  await history.unlock({}, 'example passphrase', 'example passphrase');
+  const record = {
+    id: 'mixed',
+    images: [new Blob(['thumbnail 0']), new Blob(['local original 1']), new Blob(['thumbnail 2'])],
+    imageIndices: [0, 1, 2],
+    cloud: {version: 1, manifestId: 'manifest', renditions: [{}, {}], imageIndices: [0, 2]},
+  };
+
+  const first = await history.image(record, 0, 'original');
+  const middle = await history.image(record, 1, 'original');
+  const last = await history.image(record, 2, 'preview');
+
+  assert.deepEqual(requested, [['manifest', 0, 'original'], ['manifest', 1, 'preview']]);
+  assert.equal(await first.text(), 'cloud frame 0');
+  assert.equal(await middle.text(), 'local original 1');
+  assert.equal(await last.text(), 'cloud frame 1');
+});

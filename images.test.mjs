@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {resolveObjectURL} from 'node:buffer';
 import test from 'node:test';
 import {imageEndpointIdentity, imageJobResultId} from './image-jobs.mjs';
-import {createImageResultSlots, dispatchImageJob} from './images.mjs';
+import {cacheImageFrameBlob, createImageResultSlots, dispatchImageJob, updateImageResultDeck} from './images.mjs';
 
 class Element {
   children = [];
@@ -88,6 +88,51 @@ test('removing a Studio job releases its result and preview URLs and leaves othe
   slots.removeJob(second.id);
   assert.deepEqual(gallery.children, []);
   assert.equal(empty.hidden, false);
+});
+
+test('Studio reuses each decoded frame Blob and releases it with the removed job', async t => {
+  const {slots} = resultSlots(t);
+  const job = imageJob('cached-frame');
+  const entry = slots.mount(job);
+  const cache = entry.frameBlobs;
+  const source = {base64: Buffer.from('decoded frame').toString('base64'), mime: 'image/png'};
+  const first = cacheImageFrameBlob(cache, 2, source, true);
+  const second = cacheImageFrameBlob(cache, 2, source, true);
+  assert.equal(first, second);
+  assert.equal(await first.text(), 'decoded frame');
+  const replacementSource = {base64: Buffer.from('retried frame').toString('base64'), mime: 'image/png'};
+  const replacement = cacheImageFrameBlob(cache, 2, replacementSource, true);
+  assert.notEqual(replacement, first);
+  assert.equal(await replacement.text(), 'retried frame');
+  const historySource = {base64: Buffer.from('history thumbnail').toString('base64'), mime: 'image/png'};
+  assert.equal(cacheImageFrameBlob(cache, 2, historySource), replacement);
+
+  const url = URL.createObjectURL(replacement);
+  entry.deck = {dispose: () => URL.revokeObjectURL(url)};
+  entry.record = {id: job.resultId, images: [replacement], imageIndices: [2], partialIndices: []};
+  slots.removeJob(job.id);
+  assert.equal(resolveObjectURL(url), undefined);
+  assert.equal(entry.frameBlobs, undefined);
+  assert.equal(entry.record, undefined);
+});
+
+test('Studio updates an existing image deck in place during job progress', () => {
+  const image = new Blob(['unchanged frame'], {type: 'image/png'});
+  const record = {images: [image], imageIndices: [0], partialIndices: []};
+  const updates = [];
+  let mounts = 0;
+  const deck = {updateRecord: next => updates.push(next)};
+  const entry = {deck};
+
+  const created = updateImageResultDeck(entry, record, () => {
+    mounts++;
+    return {updateRecord() {}};
+  });
+
+  assert.equal(created, false);
+  assert.equal(entry.deck, deck);
+  assert.deepEqual(updates, [record]);
+  assert.equal(mounts, 0);
 });
 
 test('retry sends the current key to the captured endpoint with the original request inputs', async () => {

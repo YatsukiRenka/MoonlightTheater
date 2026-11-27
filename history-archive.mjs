@@ -70,30 +70,58 @@ function imageMetrics(metrics) {
   return result;
 }
 
-function cloudRecord(value, count) {
+function cloudRecord(value, count, imageIndices) {
   const fileId = /^[A-Za-z0-9_-]{1,256}$/;
-  if (!isObject(value) || value.version !== 1 || typeof value.manifestId !== 'string' || !fileId.test(value.manifestId)
-    || typeof value.batchId !== 'string' || !fileId.test(value.batchId)
-    || !Array.isArray(value.renditions) || value.renditions.length !== count) throw invalidArchive();
-  const renditions = value.renditions.map(item => {
-    if (!isObject(item) || !isObject(item.details) || !mimeTypes.has(item.mime)
-      || !Number.isSafeInteger(item.bytes) || item.bytes < 1) throw invalidArchive();
-    const details = {};
-    for (const tier of ['thumbnail', 'preview', 'original']) {
-      const meta = item.details[tier];
-      if (typeof item[tier] !== 'string' || !fileId.test(item[tier]) || !isObject(meta) || !mimeTypes.has(meta.mime)
-        || !Number.isSafeInteger(meta.bytes) || meta.bytes < 1 || typeof meta.digest !== 'string'
-        || !/^[0-9a-f]{64}$/.test(meta.digest)) throw invalidArchive();
-      details[tier] = fields(meta, ['mime', 'bytes', 'digest']);
+  const frameIndices = imageIndices ?? Array.from({length: count}, (_, index) => index);
+  function descriptor(item, allowAdditional = false) {
+    if (!isObject(item) || item.version !== 1 || typeof item.manifestId !== 'string' || !fileId.test(item.manifestId)
+      || typeof item.batchId !== 'string' || !fileId.test(item.batchId)
+      || !Array.isArray(item.renditions) || !item.renditions.length
+      || (!allowAdditional && Object.hasOwn(item, 'additional'))) throw invalidArchive();
+    if (item.imageIndices === undefined) {
+      if (item.renditions.length !== count) throw invalidArchive();
+    } else if (!Array.isArray(item.imageIndices) || item.imageIndices.length !== item.renditions.length
+      || !item.imageIndices.every(index => index === null
+        || (Number.isSafeInteger(index) && index >= 0 && frameIndices.includes(index)))
+      || new Set(item.imageIndices.filter(index => index !== null)).size !== item.imageIndices.filter(index => index !== null).length) {
+      throw invalidArchive();
     }
-    if (item.mime !== details.original.mime || item.bytes !== details.original.bytes) throw invalidArchive();
-    return {...fields(item, ['thumbnail', 'preview', 'original', 'mime', 'bytes']), details};
-  });
-  return {version: 1, manifestId: value.manifestId, batchId: value.batchId, renditions};
+    const renditions = item.renditions.map(rendition => {
+      if (!isObject(rendition) || !isObject(rendition.details) || !mimeTypes.has(rendition.mime)
+        || !Number.isSafeInteger(rendition.bytes) || rendition.bytes < 1) throw invalidArchive();
+      const details = {};
+      for (const tier of ['thumbnail', 'preview', 'original']) {
+        const meta = rendition.details[tier];
+        if (typeof rendition[tier] !== 'string' || !fileId.test(rendition[tier]) || !isObject(meta) || !mimeTypes.has(meta.mime)
+          || !Number.isSafeInteger(meta.bytes) || meta.bytes < 1 || typeof meta.digest !== 'string'
+          || !/^[0-9a-f]{64}$/.test(meta.digest)) throw invalidArchive();
+        details[tier] = fields(meta, ['mime', 'bytes', 'digest']);
+      }
+      if (rendition.mime !== details.original.mime || rendition.bytes !== details.original.bytes) throw invalidArchive();
+      return {...fields(rendition, ['thumbnail', 'preview', 'original', 'mime', 'bytes']), details};
+    });
+    return {version: 1, manifestId: item.manifestId, batchId: item.batchId,
+      ...(item.imageIndices !== undefined && {imageIndices: [...item.imageIndices]}), renditions};
+  }
+
+  const primary = descriptor(value, true);
+  if (value.additional !== undefined) {
+    if (!Array.isArray(value.additional) || value.additional.length >= count) throw invalidArchive();
+    primary.additional = value.additional.map(item => descriptor(item));
+    if (primary.additional.length) {
+      const claimed = new Set();
+      for (const group of [primary, ...primary.additional]) {
+        const indices = group.imageIndices?.filter(index => index !== null);
+        if (!indices?.length || indices.some(index => claimed.has(index))) throw invalidArchive();
+        for (const index of indices) claimed.add(index);
+      }
+    }
+  }
+  return primary;
 }
 
 function imageOwnership(value) {
-  const {castId, castNo, castSnapshot, imageIndices} = value;
+  const {castId, castNo, castSnapshot, imageIndices, expectedFrameCount} = value;
   const metadata = {};
   if (castNo !== undefined) {
     if (typeof castNo !== 'string' || !castNo.length || castNo.length > 256 || /[\u0000-\u001f\u007f]/.test(castNo)) {
@@ -120,6 +148,12 @@ function imageOwnership(value) {
       || new Set(imageIndices).size !== imageIndices.length) throw invalidArchive();
     metadata.imageIndices = [...imageIndices];
   }
+  if (expectedFrameCount !== undefined) {
+    const indices = metadata.imageIndices ?? value.images.map((_, index) => index);
+    if (!Number.isSafeInteger(expectedFrameCount) || expectedFrameCount < 1
+      || indices.some(index => index >= expectedFrameCount)) throw invalidArchive();
+    metadata.expectedFrameCount = expectedFrameCount;
+  }
   return metadata;
 }
 
@@ -131,7 +165,8 @@ function imageGroup(value, mapImage) {
     || typeof value.seed !== 'string' || typeof value.prompt !== 'string'
     || !['zh', 'en', 'ja'].includes(value.language)) throw invalidArchive();
   const result = fields(value, ['id', 'model', 'provider', 'prompt', 'seed', 'language', 'time', 'text']);
-  if (value.cloud !== undefined) result.cloud = cloudRecord(value.cloud, value.images.length);
+  const ownership = imageOwnership(value);
+  if (value.cloud !== undefined) result.cloud = cloudRecord(value.cloud, value.images.length, ownership.imageIndices);
   if (result.text !== undefined && typeof result.text !== 'string') throw invalidArchive();
   if (value.metrics !== undefined) result.metrics = imageMetrics(value.metrics);
   if (value.sources !== undefined) {
@@ -142,7 +177,7 @@ function imageGroup(value, mapImage) {
       return url ? {url: url.href, title: source.title} : null;
     }).filter(Boolean);
   }
-  return {...result, ...imageOwnership(value), images: value.images.map(mapImage)};
+  return {...result, ...ownership, images: value.images.map(mapImage)};
 }
 
 function historyMetadata(snapshot, mapImage) {

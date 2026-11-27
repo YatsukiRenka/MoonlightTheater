@@ -479,7 +479,18 @@
       padding-inline-start: .25rem;
     }
 
+    /* A visible row error gets the full row below the material, so the reason reads as a sentence
+       and never widens the max-content actions column (R6 round 8, H1). */
+    .library-table tbody td.library-actions-cell:has([data-row-error]:not([hidden])) {
+      grid-column: 1 / -1;
+      grid-row: 3;
+      justify-self: stretch;
+      width: auto;
+      padding-inline-start: 0;
+    }
+
     .library-row-actions { justify-content: flex-end; gap: .125rem .375rem; }
+    .library-row-actions > [data-row-error] { flex: 1 0 100%; text-align: start; }
     .library-row-actions .link { min-height: var(--h-m); padding-inline: .25rem; font-size: var(--fs-1); }
     .library-weight-input { width: min(4.5rem, 55%); font-size: var(--fs-1); }
     .library-table tbody tr[data-editing] { display: block; }

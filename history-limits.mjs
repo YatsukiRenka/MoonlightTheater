@@ -1,5 +1,6 @@
 import {t} from './i18n.mjs';
 const storageKey = 'moonlight-history-limits-v1';
+const limitsSaved = new EventTarget();
 export const imageCapacityUnits = Object.freeze({MB: 1_000_000, GB: 1_000_000_000, MiB: 1024 * 1024});
 
 const defaultImageBytes = 64 * imageCapacityUnits.MiB;
@@ -83,6 +84,26 @@ export function readHistoryLimits(storage) {
   }
 }
 
+export function onImageHistoryCapacityIncrease(listener, {storage, events = globalThis.window} = {}) {
+  let previous = readHistoryLimits(storage);
+  function check() {
+    const next = readHistoryLimits(storage);
+    const increased = next.imageCount > 0
+      && (next.imageCount > previous.imageCount || next.imageBytes > previous.imageBytes);
+    previous = next;
+    if (increased) listener();
+  }
+  limitsSaved.addEventListener('change', check);
+  const storageChanged = event => {
+    if (event.key === storageKey || event.key === null) check();
+  };
+  events?.addEventListener('storage', storageChanged);
+  return () => {
+    limitsSaved.removeEventListener('change', check);
+    events?.removeEventListener('storage', storageChanged);
+  };
+}
+
 export function saveHistoryLimits(values, storage) {
   const limits = historyLimits(values, true);
   try {
@@ -90,5 +111,6 @@ export function saveHistoryLimits(values, storage) {
   } catch {
     throw new Error(t('无法在此浏览器中保存记录保留设置。'));
   }
+  limitsSaved.dispatchEvent(new Event('change'));
   return limits;
 }

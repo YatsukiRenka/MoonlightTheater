@@ -167,6 +167,45 @@ test('cloud-only image records export cached thumbnails and preserve Drive refer
   assert.throws(() => createHistoryArchive({prompts, images: [{...restored, cloud: {...cloud, manifestId: '../escape'}}]}), /格式无效/);
 });
 
+test('archives preserve sparse job frames, partial cloud mappings and expected frame count', async () => {
+  const details = digest => ({mime: 'image/png', bytes: image.size, digest});
+  const rendition = suffix => ({
+    thumbnail: `thumb-${suffix}`,
+    preview: `preview-${suffix}`,
+    original: `original-${suffix}`,
+    mime: 'image/png',
+    bytes: image.size,
+    details: {
+      thumbnail: details('a'.repeat(64)),
+      preview: details('b'.repeat(64)),
+      original: details('c'.repeat(64)),
+    },
+  });
+  const cloud = {
+    version: 1,
+    manifestId: 'manifest-first',
+    batchId: 'partial-job',
+    imageIndices: [1],
+    renditions: [rendition('first')],
+    additional: [{
+      version: 1,
+      manifestId: 'manifest-retry',
+      batchId: 'partial-job',
+      imageIndices: [null, 3],
+      renditions: [rendition('overlap'), rendition('third')],
+    }],
+  };
+  const partial = {...record, id: 'partial-job', images: [image, svg], imageIndices: [1, 3], expectedFrameCount: 4, cloud};
+  const restored = (await readHistoryArchive(createHistoryArchive({prompts, images: [partial]}))).images[0];
+
+  assert.deepEqual(restored.imageIndices, [1, 3]);
+  assert.equal(restored.expectedFrameCount, 4);
+  assert.deepEqual(restored.cloud, cloud);
+  assert.throws(() => createHistoryArchive({prompts, images: [{...partial, expectedFrameCount: 3}]}), /格式无效/);
+  assert.throws(() => createHistoryArchive({prompts, images: [{...partial,
+    cloud: {...cloud, additional: [{...cloud.additional[0], imageIndices: [null, 2]}]}}]}), /格式无效/);
+});
+
 test('malformed headers, unsupported MIME types, invalid IDs and truncation are rejected', async () => {
   assert.throws(() => createHistoryArchive({prompts, images: [{...record, images: [new Blob(['html'], {type: 'text/html'})]}]}), /格式无效/);
   assert.throws(() => createHistoryArchive({prompts, images: [{...record, id: '__proto__'}]}), /格式无效/);

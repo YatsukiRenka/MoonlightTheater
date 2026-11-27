@@ -12,15 +12,41 @@ class TestElement {
   hidden = false;
   textContent = '';
 
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
+  append(...children) {
+    for (const child of children) child.parent = this;
+    this.children.push(...children);
+  }
+  replaceChildren(...children) {
+    for (const child of this.children) child.parent = undefined;
+    this.children = [];
+    this.append(...children);
+  }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   removeAttribute(name) { this.attributes.delete(name); }
+  addEventListener() {}
+  focus() { document.activeElement = this; }
+  contains(element) { return this === element || this.children.some(child => child.contains?.(element)); }
+  querySelector(selector) {
+    if (selector !== 'button:not([hidden]):not([disabled])') return null;
+    return this.children.find(child => child.tagName === 'button' && !child.hidden && !child.disabled)
+      ?? this.children.map(child => child.querySelector?.(selector)).find(Boolean)
+      ?? null;
+  }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this);
+    this.parent = undefined;
+  }
+  get nextElementSibling() {
+    if (!this.parent) return null;
+    const siblings = this.parent.children;
+    return siblings[siblings.indexOf(this) + 1] ?? null;
+  }
 }
 
 function installDom(t) {
   const values = {
-    document: {hidden: true, createElement: () => new TestElement(), addEventListener() {}},
+    document: {hidden: true, activeElement: null,
+      createElement: tag => Object.assign(new TestElement(), {tagName: tag}), addEventListener() {}},
     IntersectionObserver: class { observe() {} },
   };
   for (const [name, value] of Object.entries(values)) {
@@ -211,12 +237,12 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
   const actions = row.children[0].children.find(child => child.className === 'image-job-actions');
   const [cancel, retry, remove, discard, keep, notice] = actions.children;
   assert.equal(status.textContent, '部分完成');
-  assert.equal(row.children[1].textContent, '1/2 张完成 第 2 张未返回图片');
+  assert.equal(row.children[1].textContent, '1/2 张完成。第 2 张未返回图片');
   assert.equal(retry.hidden, false);
   assert.equal(remove.hidden, false);
   assert.equal(notice.hidden, true);
   assert.equal(view.requireEndpointConfirmation(job.id), true);
-  assert.match(row.children[1].textContent, /1\/2 张完成 第 2 张未返回图片/);
+  assert.match(row.children[1].textContent, /1\/2 张完成。第 2 张未返回图片/);
   assert.match(row.children[1].textContent, /目标接口已更改/);
   view.clearEndpointConfirmation(job.id);
 
@@ -233,16 +259,16 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
   setLanguage('en');
   view.refreshLanguage();
   assert.equal(status.textContent, 'Partially complete');
-  assert.equal(row.children[1].textContent, 'Completed 1 of 2 images Image 2 was not returned.');
+  assert.equal(row.children[1].textContent, 'Completed 1 of 2 images. Image 2 was not returned.');
   assert.equal(translate('{done}/{total} 张完成', {done: 1, total: 1}, 'en'), 'Completed 1 of 1 image');
 
   setLanguage('ja');
   view.refreshLanguage();
   assert.equal(status.textContent, '一部完了');
-  assert.equal(row.children[1].textContent, '2枚中1枚完了 画像2枚目が返されませんでした。');
+  assert.equal(row.children[1].textContent, '2枚中1枚完了。画像2枚目が返されませんでした。');
   setLanguage('zh');
   view.refreshLanguage();
-  assert.equal(row.children[1].textContent, '1/2 张完成 第 2 张未返回图片');
+  assert.equal(row.children[1].textContent, '1/2 张完成。第 2 张未返回图片');
 
   keep.onclick();
   assert.equal(remove.hidden, false);
@@ -252,6 +278,63 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
   discard.onclick();
   assert.deepEqual(removed, ['partial-job']);
   assert.equal(cancel.hidden, true);
+});
+
+test('remove confirmation focuses Keep and removal moves focus to the next row or queue heading', t => {
+  installDom(t);
+  const list = new TestElement();
+  const section = new TestElement();
+  const queueHeading = Object.assign(new TestElement(), {tagName: 'h3'});
+  section.append(queueHeading);
+  const generate = Object.assign(new TestElement(), {tagName: 'button', disabled: false});
+  const knownJobs = new Map();
+  let view;
+  const viewOptions = {
+    plate: new TestElement(), section, list,
+    focusAnchor: () => generate.disabled ? queueHeading : generate,
+    cancel() {}, retry() {}, remove(id) {
+      view.update({...knownJobs.get(id), removing: true});
+      document.activeElement = new TestElement();
+      view.remove(id);
+    },
+    elapsed: () => 0, onWaiting() {},
+  };
+  view = mountImageJobView(viewOptions);
+  const first = {
+    id: 'first-remove', snapshot: {context: {seed: 'A'}, model: 'image-model'},
+    status: 'partial', hasUnsavedFrames: true,
+    frames: [{index: 0, status: 'completed'}], progress: null,
+  };
+  const second = {
+    id: 'second-remove', snapshot: {context: {seed: 'B'}, model: 'image-model'},
+    status: 'running', startedAt: Date.now(), frames: [{index: 0, status: 'running'}], progress: null,
+  };
+  knownJobs.set(first.id, first);
+  knownJobs.set(second.id, second);
+  view.update(first);
+  view.update(second);
+
+  const firstActions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  const [, , removeFirst, discardFirst, keepFirst] = firstActions.children;
+  removeFirst.onclick();
+  assert.equal(document.activeElement, keepFirst);
+  discardFirst.onclick();
+  assert.equal(list.children.length, 1);
+  const nextActions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  assert.equal(document.activeElement, nextActions.children[0]);
+
+  const finalJob = {...second, status: 'partial', hasUnsavedFrames: true, frames: [{index: 0, status: 'completed'}]};
+  knownJobs.set(second.id, finalJob);
+  view.update(finalJob);
+  const lastActions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  const [, , removeLast, discardLast, keepLast] = lastActions.children;
+  removeLast.onclick();
+  assert.equal(document.activeElement, keepLast);
+  generate.disabled = true;
+  discardLast.onclick();
+  assert.equal(list.children.length, 0);
+  assert.equal(document.activeElement, queueHeading);
+  assert.equal(section.hidden, false);
 });
 
 test('retry rejection preserves partial count and frame reason', async t => {
@@ -278,10 +361,10 @@ test('retry rejection preserves partial count and frame reason', async t => {
   const row = list.children[0];
   const retry = row.children[0].children.find(child => child.className === 'image-job-actions').children[1];
   await retry.onclick();
-  assert.equal(row.children[1].textContent, '1/2 张完成 第 2 张未返回图片');
+  assert.equal(row.children[1].textContent, '1/2 张完成。第 2 张未返回图片');
 
   setLanguage('en');
   view.refreshLanguage();
-  assert.equal(row.children[1].textContent, 'Completed 1 of 2 images Image 2 was not returned.');
+  assert.equal(row.children[1].textContent, 'Completed 1 of 2 images. Image 2 was not returned.');
   setLanguage('zh');
 });

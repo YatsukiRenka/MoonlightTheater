@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {ImageJobQueue, IMAGE_JOB_RETENTION_MS, staleImageJobIds} from './image-jobs.mjs';
+import {createImageJobHistorySaver} from './images.mjs';
 
 const image = name => ({mime: 'image/png', blob: new Blob([name]), name});
 
@@ -441,6 +442,173 @@ test('owner marker and maintenance timers live as long as durable job row, then 
   assert.equal([...values.keys()].some(key => key.includes('tab-owner')), false);
 });
 
+test('one two-frame response attempts disabled History once and keeps both originals until the limit is raised', async () => {
+  const storage = memoryStorage();
+  const responseFinished = deferred();
+  const published = deferred();
+  const attempts = [];
+  let historyEnabled = false;
+  const queue = new ImageJobQueue({
+    storage, ownerId: 'tab-a', id: () => 'disabled-history',
+    onChange({job}) { if (job) saver.update(job); },
+    async run(_job, {onImage, onProgress}) {
+      onImage(image('first'), 0);
+      onImage(image('second'), 1);
+      onProgress(2, 2);
+      published.resolve();
+      await responseFinished.promise;
+      return {images: []};
+    },
+  });
+  const saver = createImageJobHistorySaver({
+    getJob: id => queue.get(id), acknowledge: (id, indices) => queue.acknowledgeSaved(id, indices),
+    async save(_job, {indices}) {
+      attempts.push(indices);
+      return historyEnabled ? {confirmedImageIndices: indices, metadataSaved: true} : {disabled: true};
+    },
+  });
+  const {id} = queue.enqueue(snapshot(2));
+  await published.promise;
+  responseFinished.resolve();
+  await waitFor(() => queue.get(id).settled && attempts.length);
+  await flush();
+  assert.deepEqual(attempts, [[0, 1]]);
+  assert.deepEqual(storage.saved.get(id).frames.map(frame => [frame.confirmed, Boolean(frame.image?.blob)]),
+    [[false, true], [false, true]]);
+
+  historyEnabled = true;
+  await saver.update(queue.get(id), {capacityRaised: true});
+  assert.deepEqual(attempts, [[0, 1], [0, 1]]);
+  assert.deepEqual(queue.get(id).frames.map(frame => frame.confirmed), [true, true]);
+});
+
+test('a new frame retries all pending originals once after a failed save', async () => {
+  const restOfResponse = deferred();
+  const attempts = [];
+  const queue = new ImageJobQueue({
+    storage: memoryStorage(), ownerId: 'tab-a', id: () => 'frame-retry',
+    onChange({job}) { if (job) saver.update(job); },
+    async run(_job, {onImage, onProgress}) {
+      onImage(image('first'), 0);
+      await restOfResponse.promise;
+      onProgress(1, 2);
+      return {images: [{...image('second'), index: 1}]};
+    },
+  });
+  const saver = createImageJobHistorySaver({
+    getJob: id => queue.get(id), acknowledge: (id, indices) => queue.acknowledgeSaved(id, indices),
+    async save(_job, {indices}) {
+      attempts.push(indices);
+      if (attempts.length === 1) throw new Error('History write failed');
+      return {confirmedImageIndices: indices, metadataSaved: true};
+    },
+  });
+  const {id} = queue.enqueue(snapshot(2));
+  await waitFor(() => attempts.length);
+  await flush();
+  assert.deepEqual(attempts, [[0]]);
+  restOfResponse.resolve();
+  await waitFor(() => queue.get(id).frames.every(frame => frame.confirmed));
+  assert.deepEqual(attempts, [[0], [0, 1]]);
+});
+
+test('terminal History metadata is saved even after all returned frames are confirmed', async () => {
+  const metadata = {metrics: {tokens: {total: 240}, cost: {value: 0.08, currency: 'USD'}},
+    text: 'Provider notes', sources: [{url: 'https://example.test/source', title: 'Source'}]};
+  const finish = deferred();
+  const saves = [];
+  const queue = new ImageJobQueue({
+    storage: memoryStorage(), ownerId: 'tab-a', id: () => 'terminal-metadata',
+    onChange({job}) { if (job) saver.update(job); },
+    async run(_job, {onImage}) {
+      onImage(image('first'), 0);
+      await finish.promise;
+      return {...metadata, images: []};
+    },
+  });
+  const saver = createImageJobHistorySaver({
+    getJob: id => queue.get(id), acknowledge: (id, indices) => queue.acknowledgeSaved(id, indices),
+    async save(job, {indices, terminal}) {
+      saves.push({indices, terminal, result: job.result});
+      return {confirmedImageIndices: indices, metadataSaved: terminal};
+    },
+  });
+  const {id} = queue.enqueue(snapshot(2));
+  await waitFor(() => queue.get(id).frames[0].confirmed);
+  finish.resolve();
+  await waitFor(() => saves.length === 2);
+  assert.equal(queue.get(id).status, 'partial');
+  assert.deepEqual(saves.map(({indices, terminal}) => ({indices, terminal})), [
+    {indices: [0], terminal: false}, {indices: [], terminal: true},
+  ]);
+  for (const [key, value] of Object.entries(metadata)) assert.deepEqual(saves[1].result[key], value);
+});
+
+test('an earlier pending History write cannot clear the terminal metadata of a completed retry', async () => {
+  const finishFirstSave = deferred();
+  const saves = [];
+  let attempts = 0;
+  const queue = new ImageJobQueue({
+    storage: memoryStorage(), ownerId: 'tab-a', id: () => 'retry-metadata',
+    onChange({job}) { if (job) saver.update(job); },
+    run() {
+      const attempt = ++attempts;
+      return {images: [image(`original ${attempt}`)], text: `Provider notes ${attempt}`};
+    },
+  });
+  const saver = createImageJobHistorySaver({
+    getJob: id => queue.get(id), acknowledge: (id, indices) => queue.acknowledgeSaved(id, indices),
+    async save(job, {indices, terminal}) {
+      saves.push({indices, terminal, text: job.result.text});
+      if (saves.length === 1) await finishFirstSave.promise;
+      return {confirmedImageIndices: indices, metadataSaved: terminal};
+    },
+  });
+  const {id} = queue.enqueue(snapshot(2));
+  await waitFor(() => queue.get(id).settled && saves.length === 1);
+  assert.equal(queue.get(id).status, 'partial');
+  assert.equal(queue.retry(id), true);
+  await waitFor(() => queue.get(id).status === 'completed' && queue.get(id).settled);
+  finishFirstSave.resolve();
+  await waitFor(() => queue.get(id).frames.every(frame => frame.confirmed));
+  assert.deepEqual(saves, [
+    {indices: [0], terminal: true, text: 'Provider notes 1'},
+    {indices: [1], terminal: true, text: 'Provider notes 2'},
+  ]);
+});
+
+test('removing a job cancels its open History save before releasing job bytes', async () => {
+  const storage = memoryStorage();
+  const saveStarted = deferred();
+  let token;
+  const queue = new ImageJobQueue({
+    storage, ownerId: 'tab-a', id: () => 'discard-save',
+    onChange({type, id, job}) {
+      if (type === 'remove') saver.remove(id);
+      else saver.update(job);
+    },
+    run: () => ({images: [image('unsaved original')]}),
+  });
+  const acknowledged = [];
+  const saver = createImageJobHistorySaver({
+    getJob: id => queue.get(id), acknowledge: (...args) => acknowledged.push(args),
+    async save(_job, {signal}) {
+      token = signal;
+      saveStarted.resolve();
+      await new Promise(resolve => signal.addEventListener('abort', resolve, {once: true}));
+      return {cancelled: true};
+    },
+  });
+  const {id} = queue.enqueue(snapshot());
+  await saveStarted.promise;
+  assert.equal(token.aborted, false);
+  assert.equal(queue.remove(id), true);
+  assert.equal(token.aborted, true);
+  await waitFor(() => !queue.get(id));
+  assert.equal(storage.saved.has(id), false);
+  assert.deepEqual(acknowledged, []);
+});
+
 test('cancel before dispatch publishes settled state and enables removal', async () => {
   const storage = memoryStorage();
   const gate = deferred();
@@ -466,4 +634,3 @@ test('cancel before dispatch publishes settled state and enables removal', async
   assert.equal(queue.remove('cancel-before-dispatch'), true);
   await waitFor(() => !queue.get('cancel-before-dispatch'));
 });
-

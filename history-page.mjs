@@ -66,11 +66,22 @@ export function reconcileImageHistoryCards(container, entries, records, mountCar
 }
 
 function sameImageHistoryCardContent(left, right) {
+  const leftFrameIndices = historyFrameIndices(left);
+  const rightFrameIndices = historyFrameIndices(right);
   return left.castNo === right.castNo && left.seed === right.seed
     && left.provider === right.provider && left.model === right.model && left.time === right.time
     && left.language === right.language && left.prompt === right.prompt
     && JSON.stringify(left.metrics) === JSON.stringify(right.metrics)
-    && left.text === right.text && JSON.stringify(left.sources) === JSON.stringify(right.sources);
+    && left.text === right.text && JSON.stringify(left.sources) === JSON.stringify(right.sources)
+    && leftFrameIndices.length === rightFrameIndices.length
+    && leftFrameIndices.every((index, slot) => index === rightFrameIndices[slot]);
+}
+
+function historyFrameIndices(record) {
+  if (Array.isArray(record.imageIndices) && record.imageIndices.length === record.images?.length) {
+    return record.imageIndices;
+  }
+  return Array.from({length: record.images?.length ?? 0}, (_, index) => index);
 }
 
 export function findImageRatings(promptRecords, imageRecord) {

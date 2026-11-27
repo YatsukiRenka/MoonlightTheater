@@ -21,11 +21,14 @@ test('English counts inflect for one and other; Chinese and Japanese keep their 
   assert.equal(t('已生成 {n} 张图片。', undefined, 'en').trim(), 'Generated {n} images.');
 });
 
-test('backup messages inflect the prompt and image batch counts independently', () => {
-  const added = '已新增 {prompts} 条提示词、{images} 批生图。';
+test('backup messages inflect prompts and imported frame counts independently', () => {
+  const added = '已导入 {prompts} 条提示词、{images} 张图片。';
+  assert.equal(t(added, {prompts: 1, images: 2}, 'en').trim(), 'Imported 1 prompt and 2 images.');
+  assert.equal(t(added, {prompts: 2, images: 1}, 'en').trim(), 'Imported 2 prompts and 1 image.');
+  assert.equal(t(added, {prompts: 0, images: 0}, 'en').trim(), 'Imported 0 prompts and 0 images.');
+  assert.equal(t(added, {prompts: 1, images: 2}, 'zh'), '已导入 1 条提示词、2 张图片。');
+  assert.equal(t(added, {prompts: 1, images: 2}, 'ja'), 'プロンプト 1 件と画像 2 枚を読み込みました。');
   const removed = '清理了 {prompts} 条提示词、{images} 批生图。';
-  assert.equal(t(added, {prompts: 1, images: 2}, 'en').trim(), 'Added 1 prompt and 2 image batches.');
-  assert.equal(t(added, {prompts: 2, images: 1}, 'en').trim(), 'Added 2 prompts and 1 image batch.');
   assert.equal(t(removed, {prompts: 1, images: 1}, 'en'), 'Removed 1 prompt and 1 image batch.');
   assert.equal(t(removed, {prompts: 0, images: 2}, 'en'), 'Removed 0 prompts and 2 image batches.');
 });

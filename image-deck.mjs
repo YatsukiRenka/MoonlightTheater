@@ -18,7 +18,13 @@ export function mountImageDeck(container, record, {
   compact = false, preview = false, initialIndex = 0, initialRatio = 1, keyboardScope, openPreview, cloud,
   ratingForImage, onRateImage, canRate = () => true, develop = false, ratingContainer,
 } = {}) {
-  const {images, model, language, seed} = record;
+  let images = [...record.images];
+  let imageIndices = record.imageIndices?.length === images.length
+    ? [...record.imageIndices] : images.map((_, index) => index);
+  record = {...record, images, imageIndices};
+  let model = record.model;
+  let language = record.language;
+  let seed = record.seed;
   const urls = images.map(image => URL.createObjectURL(image));
   const deck = document.createElement('figure');
   deck.className = 'image-deck';
@@ -34,7 +40,7 @@ export function mountImageDeck(container, record, {
   let current = initialIndex;
   let swipe;
   let suppressClick = false;
-  const remote = record.cloud && cloud;
+  let remote = record.cloud && cloud;
   const mediaURLs = new Set();
   const pending = new Map();
   const originals = new Map();
@@ -46,35 +52,49 @@ export function mountImageDeck(container, record, {
     }
   }
 
-  const cards = urls.map((url, index) => {
+  const cards = [];
+  function createCard(url, index, before = null) {
     const card = document.createElement(preview ? 'div' : 'button');
     card.className = 'image-deck-card';
     const image = document.createElement('img');
-    image.alt = preview ? t('第 {n} 张生成的角色图', {n: index + 1}) : '';
     let failed = false;
+    const item = {
+      card, image, blob: images[index], frameIndex: imageIndices[index], tier: 0,
+      get failed() { return failed; },
+      clearFailure() { failed = false; },
+    };
+    image.alt = preview ? t('第 {n} 张生成的角色图', {n: index + 1}) : '';
     image.loading = compact ? 'lazy' : 'eager';
     image.draggable = false;
     image.referrerPolicy = 'no-referrer';
-    image.onload = () => { if (current === index) setImageRatio(image); };
+    image.onload = () => { if (cards[current] === item) setImageRatio(image); };
     image.onerror = () => {
       failed = true;
       if (!preview) card.disabled = true;
       card.textContent = t('图片载入失败');
     };
-    image.src = url;
     if (!preview) {
       card.type = 'button';
       card.setAttribute('aria-label', t('放大查看角色图 {n}', {n: index + 1}));
       card.onclick = event => {
         if (suppressClick && event.detail !== 0) return;
         const ratio = image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1;
-        openPreview({record, index, ratio, select: index => show(index, true)});
+        const cardIndex = cards.indexOf(item);
+        const sourceRecord = record;
+        const sourceIndex = sourceRecord.imageIndices?.indexOf(item.frameIndex) ?? cardIndex;
+        openPreview({record: sourceRecord, index: sourceIndex, ratio, select: index => {
+          const frameIndex = sourceRecord.imageIndices?.[index] ?? index;
+          const deckIndex = imageIndices.indexOf(frameIndex);
+          show(deckIndex >= 0 ? deckIndex : cardIndex, true);
+        }});
       };
     }
     card.append(image);
-    stage.append(card);
-    return {card, image, tier: 0, get failed() { return failed; }};
-  });
+    stage.insertBefore(card, before);
+    image.src = url;
+    return item;
+  }
+  for (let index = 0; index < urls.length; index++) cards.push(createCard(urls[index], index));
   const caption = document.createElement('figcaption');
   let metadata;
   if (!compact && !preview) {
@@ -90,11 +110,16 @@ export function mountImageDeck(container, record, {
   const counter = document.createElement('span');
   counter.className = 'image-deck-count';
   counter.setAttribute('aria-live', 'polite');
-  counter.hidden = images.length < 2;
-  const link = document.createElement(remote ? 'button' : 'a');
+  counter.hidden = cards.length < 2;
+  const link = document.createElement('a');
   link.textContent = t('下载原图');
-  const fileSeed = seed.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40);
-  caption.append(counter, link);
+  const cloudLink = document.createElement('button');
+  cloudLink.type = 'button';
+  cloudLink.className = 'secondary cloud-image-action';
+  cloudLink.textContent = t('下载原图');
+  cloudLink.hidden = true;
+  const fileSeed = () => seed.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40);
+  caption.append(counter, link, cloudLink);
   const ratingPanel = document.createElement('div');
   ratingPanel.className = 'image-rating';
   ratingPanel.setAttribute('role', 'group');
@@ -154,37 +179,54 @@ export function mountImageDeck(container, record, {
     progress.setAttribute('aria-live', error ? 'assertive' : 'polite');
   }
   let originalButton;
-  if (remote) {
-    link.type = 'button';
-    link.className = 'secondary cloud-image-action';
-    progress.className = 'note cloud-image-status';
-    progress.setAttribute('role', 'status');
-    caption.append(progress);
+  progress.className = 'note cloud-image-status';
+  progress.setAttribute('role', 'status');
+  progress.hidden = !remote;
+  caption.append(progress);
+  function updateSourceControls() {
+    const focusLocal = document.activeElement === link;
+    const focusCloud = document.activeElement === cloudLink;
+    const focusOriginal = document.activeElement === originalButton;
+    link.hidden = Boolean(remote);
+    cloudLink.hidden = !remote;
     if (preview) {
-      originalButton = document.createElement('button');
-      originalButton.type = 'button';
-      originalButton.className = link.className;
-      originalButton.textContent = t('查看原图');
-      caption.insertBefore(originalButton, link);
-      originalButton.onclick = () => void originalAction(false);
+      if (!originalButton) {
+        originalButton = document.createElement('button');
+        originalButton.type = 'button';
+        originalButton.className = 'secondary cloud-image-action';
+        originalButton.textContent = t('查看原图');
+        caption.insertBefore(originalButton, cloudLink);
+        originalButton.onclick = () => void originalAction(false);
+      }
+      originalButton.hidden = !remote;
     }
-    link.onclick = () => void originalAction(true);
+    if (remote && focusLocal) cloudLink.focus({preventScroll: true});
+    else if (!remote && (focusCloud || focusOriginal)) link.focus({preventScroll: true});
   }
+  cloudLink.onclick = () => originalAction(true);
+  updateSourceControls();
   deck.append(stage, caption);
   container.append(deck);
 
-  function fetchTier(index, tier) {
-    const key = index + ':' + tier;
-    if (tier === 'original' && originals.has(index)) return Promise.resolve(originals.get(index));
-    if (!pending.has(key)) {
-      pending.set(key, Promise.resolve().then(() => remote.image(record, index, tier)).finally(() => pending.delete(key)));
+  function fetchTier(frameIndex, tier) {
+    const key = frameIndex + ':' + tier;
+    if (tier === 'original' && originals.has(frameIndex)) return Promise.resolve(originals.get(frameIndex));
+    const source = remote;
+    const sourceRecord = record;
+    const slot = sourceRecord.imageIndices?.indexOf(frameIndex) ?? frameIndex;
+    const cached = pending.get(key);
+    if (!cached || cached.source !== source || cached.record !== sourceRecord) {
+      const promise = Promise.resolve().then(() => source.image(sourceRecord, slot, tier)).finally(() => {
+        if (pending.get(key)?.promise === promise) pending.delete(key);
+      });
+      pending.set(key, {source, record: sourceRecord, promise});
     }
-    return pending.get(key);
+    return pending.get(key).promise;
   }
 
   function displayTier(index, blob, level) {
     const card = cards[index];
-    if (!deck.parentNode || card.tier >= level) return;
+    if (!deck.parentNode || !card || card.tier >= level) return;
     card.tier = level;
     if (card.remoteURL) {
       URL.revokeObjectURL(card.remoteURL);
@@ -196,7 +238,7 @@ export function mountImageDeck(container, record, {
   }
 
   function recordImageIndex(index = current) {
-    return record.imageIndices?.[index] ?? index;
+    return imageIndices[index] ?? index;
   }
 
   function currentImageRating() {
@@ -302,13 +344,20 @@ export function mountImageDeck(container, record, {
 
   async function loadPreview() {
     const index = current;
-    if (cards[index].tier >= 2) return;
+    const item = cards[index];
+    if (!item || item.tier >= 2) return;
+    const frameIndex = item.frameIndex;
+    const source = remote;
     setProgress(() => t('正在加载预览图…'));
     try {
-      displayTier(index, await fetchTier(index, 'preview'), 2);
-      if (current === index && cards[index].tier === 2) setProgress(() => t('预览图'));
+      const blob = await fetchTier(frameIndex, 'preview');
+      const liveIndex = cards.findIndex(card => card.frameIndex === frameIndex);
+      if (!deck.parentNode || source !== remote || liveIndex < 0 || cards[liveIndex] !== item) return;
+      displayTier(liveIndex, blob, 2);
+      if (current === liveIndex && cards[liveIndex].tier === 2) setProgress(() => t('预览图'));
     } catch (error) {
-      if (current === index && cards[index].tier < 2) {
+      const liveIndex = cards.findIndex(card => card.frameIndex === frameIndex);
+      if (source === remote && current === liveIndex && liveIndex >= 0 && cards[liveIndex].tier < 2) {
         setProgress(() => t('已显示本地缩略图。') + ' ' + localizeAppError(error), true);
       }
     }
@@ -316,40 +365,47 @@ export function mountImageDeck(container, record, {
 
   async function originalAction(download) {
     const index = current;
-    setProgress(() => t('正在读取原图…'));
-    link.disabled = true;
+    const item = cards[index];
+    if (!item) return;
+    const frameIndex = item.frameIndex;
+    const image = item.blob;
+    const source = remote;
+    if (source) setProgress(() => t('正在读取原图…'));
+    cloudLink.disabled = true;
     if (originalButton) originalButton.disabled = true;
     try {
-      const blob = await fetchTier(index, 'original');
-      if (!deck.parentNode) return;
+      const blob = source ? await fetchTier(frameIndex, 'original') : image;
+      const liveIndex = cards.findIndex(card => card.frameIndex === frameIndex);
+      if (!deck.parentNode || liveIndex < 0 || cards[liveIndex] !== item) return;
       if (download) {
         const file = document.createElement('a');
-        const url = URL.createObjectURL(blob);
+        const url = source ? URL.createObjectURL(blob) : urls[liveIndex];
         file.href = url;
-        file.download = 'moonlight-' + fileSeed + '-' + (index + 1) + '.' + extensions[blob.type];
+        file.download = 'moonlight-' + fileSeed() + '-' + (liveIndex + 1) + '.' + extensions[blob.type];
         document.body.append(file);
         file.click();
         file.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        if (source) setTimeout(() => URL.revokeObjectURL(url), 30_000);
       } else {
-        originals.set(index, blob);
-        displayTier(index, blob, 3);
+        originals.set(frameIndex, blob);
+        displayTier(liveIndex, blob, 3);
       }
-      if (index === current) setProgress(() => t(download ? '已准备原图下载。' : '原图'));
+      if (source && liveIndex === current) setProgress(() => t(download ? '已准备原图下载。' : '原图'));
     } catch (error) {
-      if (index === current) setProgress(() => localizeAppError(error), true);
+      const liveIndex = cards.findIndex(card => card.frameIndex === frameIndex);
+      if (source === remote && liveIndex === current && liveIndex >= 0) setProgress(() => localizeAppError(error), true);
     } finally {
-      link.disabled = false;
+      cloudLink.disabled = false;
       if (originalButton) originalButton.disabled = false;
     }
   }
 
-  function show(index, focus = false) {
-    if (!deck.parentNode) return;
+  function show(index, focus = false, preserveFocus = false) {
+    if (!deck.parentNode || !cards.length) return;
     const closingNote = !noteForm.hidden && noteForm.contains(document.activeElement);
     const closingStatusAction = ratingStatus.contains(document.activeElement);
     const nextIndex = ((index % cards.length) + cards.length) % cards.length;
-    if (nextIndex !== current) noteForm.hidden = true;
+    if (!preserveFocus && nextIndex !== current) noteForm.hidden = true;
     current = ((index % cards.length) + cards.length) % cards.length;
     const next = (current + 1) % cards.length;
     const back = (current + 2) % cards.length;
@@ -367,16 +423,20 @@ export function mountImageDeck(container, record, {
     setImageRatio(active.image);
     counter.textContent = (current + 1) + ' / ' + cards.length;
     partial.hidden = !record.partialIndices?.includes(recordImageIndex());
+    link.href = urls[current];
+    link.download = 'moonlight-' + fileSeed() + '-' + (current + 1) + '.' + extensions[images[current].type];
+    updateSourceControls();
     if (remote) {
+      progress.hidden = false;
       setProgress(active.tier === 3 ? () => t('原图') : preview && active.tier === 2 ? () => t('预览图') : '');
       if (preview) void loadPreview();
     } else {
-      link.href = urls[current];
-      link.download = 'moonlight-' + fileSeed + '-' + (current + 1) + '.' + extensions[images[current].type];
+      progress.hidden = true;
+      setProgress('');
     }
-    renderImageRating();
+    if (!preserveFocus) renderImageRating();
     if (focus) active.card.focus({preventScroll: true});
-    else if (closingNote || closingStatusAction) {
+    else if (!preserveFocus && (closingNote || closingStatusAction)) {
       (ratingButtons.find(button => button.getAttribute('aria-pressed') === 'true') || ratingButtons[0]).focus({preventScroll: true});
     }
   }
@@ -389,7 +449,9 @@ export function mountImageDeck(container, record, {
   }
 
   const keyTarget = keyboardScope || deck;
-  if (cards.length > 1) {
+  function enableNavigation() {
+    for (const {button} of navigationButtons) button.hidden = cards.length < 2;
+    if (navigationButtons.length || cards.length < 2) return;
     for (const [offset, name, direction] of [[-1, '上一张', 'left'], [1, '下一张', 'right']]) {
       const arrow = document.createElement('button');
       arrow.type = 'button';
@@ -417,10 +479,94 @@ export function mountImageDeck(container, record, {
       if (suppressClick && Math.abs(dx) > Math.abs(dy)) show(current + (dx < 0 ? 1 : -1));
     };
   }
+  if (cards.length > 1) enableNavigation();
   show(initialIndex);
   let unregisterRatingView = () => {};
   const deckView = {
     get currentIndex() { return current; },
+    updateRecord(nextRecord) {
+      const selectedFrameIndex = recordImageIndex();
+      const incomingIndices = nextRecord.imageIndices?.length === nextRecord.images.length
+        ? nextRecord.imageIndices : nextRecord.images.map((_, index) => index);
+      const incomingFrames = nextRecord.images.map((image, index) => ({image, frameIndex: incomingIndices[index]}))
+        .sort((left, right) => left.frameIndex - right.frameIndex);
+      const existing = new Map(cards.map((item, index) => [item.frameIndex, {item, url: urls[index]}]));
+      const incomingFrameIndices = new Set(incomingFrames.map(frame => frame.frameIndex));
+      const nextCards = cards.filter(item => incomingFrameIndices.has(item.frameIndex));
+      const frameURLs = new Map(cards.map((item, index) => [item, urls[index]]));
+      for (let index = 0; index < incomingFrames.length; index++) {
+        const {frameIndex, image} = incomingFrames[index];
+        const previous = existing.get(frameIndex);
+        let item;
+        if (previous) {
+          item = previous.item;
+          if (item.blob !== image) {
+            const previousURL = frameURLs.get(item);
+            URL.revokeObjectURL(previousURL);
+            if (item.remoteURL) {
+              URL.revokeObjectURL(item.remoteURL);
+              mediaURLs.delete(item.remoteURL);
+              delete item.remoteURL;
+            }
+            const url = URL.createObjectURL(image);
+            item.image.src = url;
+            item.card.replaceChildren(item.image);
+            item.card.disabled = false;
+            item.clearFailure();
+            item.blob = image;
+            item.tier = 0;
+            originals.delete(frameIndex);
+            frameURLs.set(item, url);
+          }
+          existing.delete(frameIndex);
+        } else {
+          const url = URL.createObjectURL(image);
+          const nextExisting = incomingFrames.slice(index + 1).find(frame => existing.has(frame.frameIndex));
+          const beforeItem = nextExisting ? existing.get(nextExisting.frameIndex).item : null;
+          const insertionIndex = beforeItem ? nextCards.indexOf(beforeItem) : nextCards.length;
+          item = createCard(url, insertionIndex, beforeItem?.card ?? null);
+          item.blob = image;
+          item.frameIndex = frameIndex;
+          nextCards.splice(insertionIndex, 0, item);
+          frameURLs.set(item, url);
+        }
+      }
+      for (const [frameIndex, {item, url}] of existing) {
+        item.card.remove();
+        URL.revokeObjectURL(url);
+        if (item.remoteURL) {
+          URL.revokeObjectURL(item.remoteURL);
+          mediaURLs.delete(item.remoteURL);
+        }
+        originals.delete(frameIndex);
+      }
+      cards.splice(0, cards.length, ...nextCards);
+      urls.splice(0, urls.length, ...nextCards.map(item => frameURLs.get(item)));
+      images = nextCards.map(item => item.blob);
+      imageIndices = nextCards.map(item => item.frameIndex);
+      record = {
+        ...nextRecord,
+        images: [...nextRecord.images],
+        imageIndices: [...incomingIndices],
+      };
+      model = record.model;
+      language = record.language;
+      seed = record.seed;
+      remote = record.cloud && cloud;
+      metadata && (metadata.textContent = model + ' · ' + promptLanguageLabel(language) + ' · ' + seed);
+      const selectedSlot = imageIndices.indexOf(selectedFrameIndex);
+      current = selectedSlot >= 0 ? selectedSlot : Math.min(current, cards.length - 1);
+      stage.classList.toggle('has-stack', !preview && cards.length > 1);
+      counter.hidden = cards.length < 2;
+      deck.hidden = !cards.length;
+      for (let index = 0; index < cards.length; index++) {
+        const item = cards[index];
+        item.image.alt = preview ? t('第 {n} 张生成的角色图', {n: index + 1}) : '';
+        if (!preview) item.card.setAttribute('aria-label', t('放大查看角色图 {n}', {n: index + 1}));
+      }
+      enableNavigation();
+      show(current, false, true);
+    },
     refreshRating(imageIndex) {
       ratingUndo.delete(imageIndex);
       if (recordImageIndex() !== imageIndex) return;
@@ -446,6 +592,7 @@ export function mountImageDeck(container, record, {
       if (metadata) metadata.textContent = model + ' · ' + promptLanguageLabel(language) + ' · ' + seed;
       partial.textContent = t('部分结果');
       link.textContent = t('下载原图');
+      cloudLink.textContent = t('下载原图');
       ratingPanel.setAttribute('aria-label', t('评价'));
       noteCaption.textContent = t('备注');
       noteInput.placeholder = t('哪些细节合你的口味？');

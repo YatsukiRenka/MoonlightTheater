@@ -53,6 +53,18 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     actions.className = 'image-job-actions';
     let endpointConfirmation = false;
     let removeConfirmation = false;
+    let view;
+    function requestRemoval() {
+      view.removalHandoff = true;
+      try {
+        const result = remove(job.id);
+        if (result === false) view.removalHandoff = false;
+        return result;
+      } catch (error) {
+        view.removalHandoff = false;
+        throw error;
+      }
+    }
     const buttons = [
       ['取消', cancel], ['重试', retry], ['移除', remove], ['丢弃', remove], ['保留', remove],
     ].map(([label, handler]) => {
@@ -88,13 +100,14 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     };
     buttons[2].onclick = () => {
       if (!view.job.hasUnsavedFrames) {
-        remove(job.id);
+        requestRemoval();
         return;
       }
       removeConfirmation = true;
       viewAPI.update(view.job, view.message, view.error);
+      buttons[4].focus({preventScroll: true});
     };
-    buttons[3].onclick = () => remove(job.id);
+    buttons[3].onclick = requestRemoval;
     buttons[4].onclick = () => {
       removeConfirmation = false;
       viewAPI.update(view.job, view.message, view.error);
@@ -133,12 +146,12 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     progress.hidden = true;
     row.append(header, detail, frames, warning, progress);
     list.append(row);
-    const view = {row, status, time, buttons, frames, detail, warning, progress, waiting: false, job,
+    view = {row, status, time, buttons, frames, detail, warning, progress, waiting: false, job,
       get endpointConfirmation() { return endpointConfirmation; },
       set endpointConfirmation(value) { endpointConfirmation = value; },
       get removeConfirmation() { return removeConfirmation; },
       set removeConfirmation(value) { removeConfirmation = value; },
-      removeNotice,
+      removeNotice, removalHandoff: false,
       message: '', error: false, warningMessage: '', retryPending: false};
     rows.set(job.id, view);
     return view;
@@ -198,21 +211,31 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
   function removeRow(id) {
     const view = rows.get(id);
     if (!view) return;
-    if (view.row.contains(document.activeElement)) {
-      const sibling = view.row.nextElementSibling ?? view.row.previousElementSibling;
-      (sibling?.querySelector('button:not([hidden])') ?? focusAnchor()).focus({preventScroll: true});
+    let preserveSectionForFocus = false;
+    if (view.removalHandoff || view.row.contains(document.activeElement)) {
+      const nextAction = view.row.nextElementSibling?.querySelector('button:not([hidden]):not([disabled])');
+      const fallback = focusAnchor();
+      preserveSectionForFocus = !nextAction && Boolean(fallback && section.contains(fallback));
+      if (preserveSectionForFocus) section.hidden = false;
+      (nextAction ?? fallback)?.focus({preventScroll: true});
     }
+    view.removalHandoff = false;
     view.row.remove();
     rows.delete(id);
-    section.hidden = !rows.size;
+    section.hidden = !rows.size && !preserveSectionForFocus;
     schedule();
   }
+
+  section.addEventListener('focusout', event => {
+    if (!rows.size && !section.contains(event.relatedTarget)) section.hidden = true;
+  });
 
   const viewAPI = {
     update(job, message = '', error = false) {
       const view = rows.get(job.id) ?? create(job);
       const {row, status, buttons, frames, detail, progress} = view;
       const changed = status.dataset.state !== job.status;
+      if (view.job.removing && !job.removing) view.removalHandoff = false;
       view.job = job;
       view.message = message;
       view.error = error;
@@ -238,7 +261,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       view.removeNotice.hidden = !view.removeConfirmation;
       if (focused?.hidden) {
         const nextFocus = focused === buttons[4] ? buttons[2]
-          : focused === buttons[2] && view.removeConfirmation ? buttons[3]
+          : focused === buttons[2] && view.removeConfirmation ? buttons[4]
             : buttons.find(button => !button.hidden && !button.disabled) ?? row;
         nextFocus.focus({preventScroll: true});
       }
@@ -262,8 +285,9 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
         : [];
       const messageText = typeof message === 'function' ? message() : message;
       const partialMessage = job.status === 'partial'
-        ? [t('{done}/{total} 张完成', {done: partialDone, total: job.frames.length}), ...partialReasons,
-          ...(error && messageText ? [messageText] : [])].join(' ')
+        ? t('{done}/{total} 张完成', {done: partialDone, total: job.frames.length})
+          + (partialReasons.length ? t('。') + partialReasons.join(' ') : '')
+          + (error && messageText ? ` ${messageText}` : '')
         : '';
       const endpointMessage = view.endpointConfirmation ? t('目标接口已更改。确认使用当前接口重试？') : '';
       const detailMessage = job.status === 'partial'
