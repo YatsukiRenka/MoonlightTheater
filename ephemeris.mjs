@@ -8,6 +8,16 @@ export function formatSeed(seed, variant) {
   return Number.isInteger(variant) && variant > 0 ? `${text}·${variant}` : text;
 }
 
+export function describeRecentCast(translate, current, number, values) {
+  const description = translate('{number} · {first} · {second}', {
+    number,
+    first: values[0],
+    second: values[1],
+  });
+  const accessibleName = translate(current ? '当前角色 · {details}' : '恢复角色 · {details}', {details: description});
+  return {description, accessibleName};
+}
+
 function castSnapshot(record) {
   return {
     id: record.id,
@@ -107,4 +117,11 @@ export function phraseRange(text, phrase) {
 export function seededStyle(profile, seed) {
   const styles = profile.styles;
   return styles[Math.floor(rngFor(`${seed}|style`)() * styles.length)].id;
+}
+
+// Presentation is a preset too, so the engine otherwise returns only its default. Roll it from the
+// seed when the slot is unlocked; this keeps replays stable and lets custom libraries vary it.
+export function seededPresentation(profile, seed) {
+  const presentations = profile.presentations;
+  return presentations[Math.floor(rngFor(`${seed}|presentation`)() * presentations.length)].id;
 }

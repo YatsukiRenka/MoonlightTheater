@@ -8,11 +8,15 @@ import {createCloudHistory} from './cloud-history.mjs';
 import {readHistoryLimits} from './history-limits.mjs';
 import {feedbackForTarget, feedbackTargetsForRating, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, withFeedbackForTarget} from './prompt-history.mjs';
 import {sigil} from './stage.mjs';
-import {mountInstrument} from './instrument.mjs';
+import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
+import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
-import {deriveCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, phraseRange, releaseCastLocks,
- seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, phraseRange, releaseCastLocks,
+ seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {canRollCast,captureCast,createCastSession,restoreCapturedCast,setCastLock} from './cast-session.mjs';
+import {mountCastEditor} from './cast-editor.mjs';
 import {t, lang, materialText, promptLanguage} from './i18n.mjs';
+import {dictionary} from './i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {setLiveRegionText} from './live-region.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
@@ -44,11 +48,8 @@ model.locks=model.locks.filter(key=>key!=='branch'&&key!=='style');
 const isLocked=k=>k==='branch'?Boolean(pref.branch):k==='style'?!pref.styleAuto:model.locks.includes(k);
 const lockedKeys=()=>rowKeys.filter(isLocked);
 const castLockedKeys=()=>lockedKeys().filter(key=>key!=='style');
-function setLock(k,on){
- if(k==='branch')pref.branch=on?sel().branch:'';
- else if(k==='style'){if(on){pref.style=sel().style;delete pref.styleAuto}else pref.styleAuto=true}
- else model.locks=on?[...new Set([...model.locks,k])]:model.locks.filter(key=>key!==k);
-}
+const setLock=(key,locked)=>setCastLock(model,key,locked);
+const castSession=createCastSession();
 function manualFor(selection, manual=model.manualMaterials) {
  const archived=model.archivedManualMaterials;
  if(!archived)return manual;
@@ -85,7 +86,7 @@ function fixed(){
  return f;
 }
 // kind: 'cast' for a new cast, 'edit' for a changed slot.
-function commit(seed,result,kind='cast',key){
+function commit(seed,result,kind='cast',key,{lock=false}={}){
  const previous=cur(),profileId=result.profileId??model.library,profile=model.profiles[profileId];
  const s=result.selection,manual=manualFor(s);
  const prompt=result.prompt??{zh:renderPrompt(profile,s,'zh',manual),en:renderPrompt(profile,s,'en',manual)};
@@ -95,10 +96,11 @@ function commit(seed,result,kind='cast',key){
  model.active=profileId;
  model.current={id:crypto.randomUUID(),time:Date.now(),seed,algorithmVersion:1,profileVersion:profile.profileVersion,
   profileId,selection:{...s},prompt:{...prompt},edits:{},...derived};
+ if(lock)setLock(key,true);
  model.history.push(cur());
  Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
  if(kind==='cast')similar=Boolean(result.similarityWarning);
- const saved=persist();draw(kind,key);
+ const saved=persist();draw(kind,key?[key]:undefined);
  if(kind==='cast')announceCast();
  return saved;
 }
@@ -108,6 +110,7 @@ function make(kind){
  if(replaying){
   const parent=findParentCast(seed,cur(),model.history);
   if(parent&&Object.hasOwn(model.profiles,parent.profileId)){
+   rememberCast('roll');
    if(pref.branch)pref.branch=parent.selection.branch;
    pref.style=parent.selection.style;
    commit(seed,{...parent,variantCount:lastVariantNumber(seed,cur(),model.history)});
@@ -119,8 +122,10 @@ function make(kind){
  const manual=manualFor(selected),f=availableSelection(profile,selected,manual);
  // An unlocked style rolls too (the engine alone would return to the default style).
  if(pref.styleAuto&&!Object.hasOwn(f,'style'))f.style=seededStyle(profile,seed);
+ if(!Object.hasOwn(f,'presentation'))f.presentation=seededPresentation(profile,seed);
  const history=replaying?[]:model.history.map(entry=>entry.selection);
  const result=generate(profile,seed,{fixed:f,manual,exploration:pref.exploration,history});
+ rememberCast('roll');
  model.locks=model.locks.filter(key=>Object.hasOwn(f,key));
  if(!f.branch)pref.branch='';
  pref.style=result.selection.style;
@@ -135,7 +140,14 @@ function slotSelection(k,value,manual){
  return selected;
 }
 function setSlot(k,value,random=false,manual=model.manualMaterials,message=''){
- if(model.locks.includes(k))throw Error(t('请先解锁{label}',{label:label(k)}));
+ if(random&&isLocked(k))throw Error(t('请先解锁{label}',{label:label(k)}));
+ if(!random&&value===sel()[k]&&manual===model.manualMaterials){
+  if(isLocked(k))return;
+  rememberCast('edit');
+  setLock(k,true);persist();draw('edit',[k]);
+  showEditReceipt(k,true,message);
+  return;
+ }
  const profile=libraryProfile(),s=sel(),selected=slotSelection(k,value,manual);
  if(!random)selected[k]=value;
  const effectiveManual=manualFor(selected,manual),f=availableSelection(profile,selected,effectiveManual);
@@ -143,39 +155,80 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message=''){
  const result=generate(profile,newSeed(),{fixed:f,manual:effectiveManual,exploration:pref.exploration,exclude:random?{[k]:s[k]}:{}});
  const replaced=rowKeys.filter(key=>Object.hasOwn(selected,key)&&!Object.hasOwn(f,key));
  const unlocked=replaced.filter(key=>model.locks.includes(key));
+ rememberCast(random?'reroll':'edit');
  model.manualMaterials=manual;
  model.locks=model.locks.filter(key=>Object.hasOwn(f,key));
- // Choosing a branch or a style pins it; a reroll leaves an auto slot on auto.
- if(k==='branch'&&(pref.branch||!random))pref.branch=result.selection.branch;
- if(k==='style'){pref.style=result.selection.style;if(!random)delete pref.styleAuto}
+ if(k==='style'&&random)pref.style=result.selection.style;
  // The catalogue number stays: an edited slot is a variant of the same cast.
- const saved=commit(cur().seed,result,'edit',k);
+ const saved=commit(cur().seed,result,'edit',k,{lock:!random});
  if(random)announce(t('已重抽{label}：{value}',{label:label(k),value:short(k,sel())}));
+ else showEditReceipt(k,true,saved?message:'');
  if(!saved)return;
- const notices=[message];
+ const notices=[];
  if(replaced.length)notices.push(t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(label).join(t('、'))}));
  if(unlocked.length)notices.push(t('已解除「{labels}」的锁定。',{labels:unlocked.map(label).join(t('、'))}));
- if(notices.some(Boolean))notify(notices.filter(Boolean).join(' '));
+ if(notices.length)notify(notices.join(' '));
 }
-function choicesFor(k,s,profile=characterProfile()){return materialChoices(profile,k,s,manualFor(s))}
-function labelFor(k,s,profile=characterProfile()){return materialText(choicesFor(k,s,profile).find(e=>e.id===s[k]))||t('无')}
+function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s)){return materialChoices(profile,k,s,manual)}
+function labelFor(k,s,profile=characterProfile(),manual){return materialText(choicesFor(k,s,profile,manual).find(e=>e.id===s[k]))||t('无')}
 const named=(dict,id)=>Object.hasOwn(dict,id)?dict[id]:undefined;
-function short(k,s,profile=characterProfile()){const name=k==='palette'?named(paletteNames,s[k]):k==='style'?named(styleNames,s[k]):k==='presentation'&&s[k]==='white_fullbody'?'白底单人全身立绘':'';return name?t(name):labelFor(k,s,profile)}
+function short(k,s,profile=characterProfile(),manual){const name=k==='palette'?named(paletteNames,s[k]):k==='style'?named(styleNames,s[k]):k==='presentation'&&s[k]==='white_fullbody'?'白底单人全身立绘':'';return name?t(name):labelFor(k,s,profile,manual)}
 const swatches=id=>'<span class="swatches">'+(named(colors,id)||[]).map(color=>'<span class="swatch" style="background:'+color+'"></span>').join('')+'</span>';
 
 // ---------- Studio: the instrument and the ephemeris ----------
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 let instrument,shownSelection=null,similar=false,reading=null,rateUndo=null,ratingTarget='design',
- imageResultId=null,imageResultCastId=null,copyTimer,promptUndo=null,announcementFrame;
+ imageResultId=null,imageResultCastId=null,copyTimer,promptUndo=null,castEditor=null,editReceipt=null,editReceiptTimer;
 function announce(message){
- const status=$('castStatus');
- status.textContent='';
- cancelAnimationFrame(announcementFrame);
- announcementFrame=requestAnimationFrame(()=>{status.textContent=message});
+ setLiveRegionText($('castStatus'),message,{repeat:true});
 }
 function announceCast(){
  const s=sel(),[first,second,third]=leadKeys.slice(0,3).map(key=>short(key,s));
  announce(t('新角色 {number}：{first}、{second}、{third}',{number:catalogueNumber(cur()),first,second,third}));
+}
+function rememberCast(change){
+ clearEditReceipt();
+ if(cur())castSession.remember(change,{...captureCast(model),similar,promptUndo});
+}
+function clearEditReceipt(){
+ clearTimeout(editReceiptTimer);
+ if(!editReceipt)return;
+ const row=$('slot-value-'+editReceipt.key)?.closest('tr');
+ if(row){
+  const feedback=row.querySelector('.edit-feedback');
+  if(feedback.contains(document.activeElement))row.querySelector('.val').focus({preventScroll:true});
+  feedback.hidden=true;
+ }
+ editReceipt=null;
+}
+function updateEditReceipt(row){
+ const feedback=row.querySelector('.edit-feedback');
+ feedback.hidden=editReceipt?.key!==row.dataset.key;
+ if(!feedback.hidden){
+  feedback.firstElementChild.textContent=t(editReceipt.locked?'已锁定':'已解锁');
+  feedback.lastElementChild.textContent=t('撤销');
+ }
+}
+function showEditReceipt(key,locked,message){
+ editReceipt={key,locked};
+ const row=$('slot-value-'+key)?.closest('tr');
+ if(row)updateEditReceipt(row);
+ editReceiptTimer=setTimeout(clearEditReceipt,6000);
+ const status=t(locked?'已锁定{label}':'已解锁{label}',{label:label(key)});
+ announce(message?`${message} · ${status}`:status);
+}
+function restoreSessionCast(index){
+ const snapshot=castSession.restore(index);
+ if(!snapshot)return;
+ castEditor?.close({restoreFocus:true});
+ clearEditReceipt();
+ const previous=cur(),oldText=rowKeys.map(key=>short(key,previous.selection));
+ restoreCapturedCast(model,snapshot);
+ similar=snapshot.similar;promptUndo=snapshot.promptUndo;
+ const changed=rowKeys.filter((key,i)=>!Object.is(previous.selection[key],sel()[key])||oldText[i]!==short(key,sel()));
+ saveCurrent();
+ draw('restore',changed);
+ announce(t('已恢复角色 {number}',{number:catalogueNumber(cur())}));
 }
 // Restart a one-shot CSS animation; under reduced motion the change is simply shown. Each element keeps
 // one end handler, so animations cut short by the next roll leave no listeners behind.
@@ -211,10 +264,10 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',event=>
  for(const animation of developments.values())animation.cancel();
  developments.clear();
 });
-function draw(kind,key){
- const s=sel(),first=shownSelection===null,motion=first?'first':kind==='cast'||kind==='edit'?kind:'none';
- const changed=first?[]:rowKeys.filter(k=>!Object.is(shownSelection[k],s[k]));
- if(kind==='cast'||kind==='edit')resetRating();
+function draw(kind,editedKeys=[]){
+ const s=sel(),first=shownSelection===null,motion=first?'first':kind??'none';
+ const changed=motion==='cast'?rowKeys.filter(k=>!Object.is(shownSelection[k],s[k])):editedKeys;
+ if(['cast','edit','restore'].includes(kind))resetRating();
  if($('seedForm').hidden)$('seed').value=cur().seed;
  renderSeed(motion==='cast');
  $('classLine').replaceChildren(...[short('branch',s),short('style',s)].flatMap((text,index)=>{
@@ -224,15 +277,53 @@ function draw(kind,key){
   return [dot,part];
  }));
  syncRows();updateRows(motion,changed);
+ renderRecentCasts();
  $('similarNote').hidden=!similar;
  renderScript(motion);
  renderRating();
  if(motion!=='none')instrument.cast({seed:cur().seed,colors:named(colors,s.palette)||[],style:s.style,kind:motion});
  instrument.locks(lockedKeys());
- if(motion==='edit'&&key)instrument.ping(key);
+ if(motion==='edit'||motion==='restore')changed.forEach(key=>instrument.ping(key));
  shownSelection={...s};
 }
 const catalogueNumber=record=>'Nº '+formatSeed(record.seed,record.variant);
+function renderRecentCasts(){
+ const strip=$('recentCasts'),focused=strip.contains(document.activeElement);
+ const entries=castSession.recent(cur());
+ strip.hidden=!entries.length;
+ strip.replaceChildren(...entries.map(({record,index,current,snapshot})=>{
+  const item=document.createElement('span'),trigger=document.createElement(current?'span':'button');
+  const number=catalogueNumber(record);
+  item.className='recent-cast';
+  trigger.className='recent-cast-trigger';
+  const {dark,light}=tritone(named(colors,record.selection.palette));
+  trigger.style.setProperty('--cast-ink-dark',`rgb(${light.join(', ')})`);
+  trigger.style.setProperty('--cast-ink-light',`rgb(${dark.join(', ')})`);
+  const phase=phaseLitPath(phaseOf(record.seed));
+  trigger.innerHTML='<svg class="phase-glyph" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path d="'+phase+'"/><circle cx="50" cy="50" r="46"/></svg>';
+  item.append(trigger);
+  const profile=snapshot?.profiles[record.profileId]??characterProfile();
+  const material=snapshot?Object.fromEntries(Object.entries(snapshot.materials).map(([slot,entries])=>[slot,[...entries.values()]])):undefined;
+  const [first,second]=leadKeys.slice(0,2).map(slot=>short(slot,record.selection,profile,material));
+  const {description,accessibleName}=describeRecentCast(t,current,number,[first,second]);
+  if(current){
+   trigger.tabIndex=0;
+   trigger.setAttribute('role','img');
+   trigger.setAttribute('aria-current','true');
+  }else{
+   trigger.type='button';
+   trigger.dataset.restoreCast=index;
+  }
+  trigger.setAttribute('aria-label',accessibleName);
+  const tooltip=document.createElement('span');
+  tooltip.className='recent-cast-tip';
+  tooltip.setAttribute('aria-hidden','true');
+  tooltip.textContent=description;
+  item.append(tooltip);
+  return item;
+ }));
+ if(focused)(strip.querySelector('[aria-current]')||$('seedButton')).focus({preventScroll:true});
+}
 function renderSeed(animate){
  const box=$('seedDigits'),record=cur(),text=formatSeed(record.seed,record.variant);
  if(box.dataset.value===text&&!animate)return;
@@ -249,12 +340,13 @@ function renderSeed(animate){
   if(starts)changes.forEach(({span,index},i)=>develop(span,280+38*index,starts[i],520));
  }else box.textContent=text;
  $('seedButton').setAttribute('aria-label',catalogueNumber(record));
- $('dockSeed').textContent=catalogueNumber(record);
 }
 function rowFor(k){
  const row=document.createElement('tr');row.dataset.key=k;row.setAttribute('role','row');
+ const editorPopup=matchMedia('(pointer: coarse)').matches?'dialog':'listbox';
  row.innerHTML='<th scope="row" role="rowheader" id="slot-label-'+k+'"><span class="row-head"><i class="glyph" aria-hidden="true"></i><span class="lbl"></span></span></th>'
-  +'<td class="c-val" role="cell" headers="castHeadValue"><button type="button" class="val" id="slot-value-'+k+'" data-edit="'+k+'" aria-labelledby="slot-label-'+k+' slot-value-'+k+'"><span class="val-text"></span></button></td>'
+  +'<td class="c-val" role="cell" headers="castHeadValue"><button type="button" class="val" id="slot-value-'+k+'" data-edit="'+k+'" aria-haspopup="'+editorPopup+'" aria-expanded="false" aria-labelledby="slot-label-'+k+' slot-value-'+k+'"><span class="val-text"></span></button>'
+  +'<div class="edit-feedback" hidden><span></span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" data-undo-edit="'+k+'"></button></div></td>'
   +'<td class="c-tools" role="cell" headers="castHeadTools"><button type="button" class="icon-btn sm tool lock" data-lock="'+k+'" aria-pressed="false">'+glyph('lock')+'</button><button type="button" class="icon-btn sm tool reroll" data-roll="'+k+'">'+glyph('reroll')+'</button></td>'
   +'<td class="c-odds" role="cell" headers="castHeadOdds"></td>';
  return row;
@@ -280,7 +372,7 @@ function syncRows(){
 function updateRows(motion='none',changed=[]){
  const s=sel(),profile=characterProfile(),library=libraryProfile(),manual=manualFor(s);
  const rows=[...$('castRows').querySelectorAll('tr[data-key]')];
- const animate=(motion==='cast'||motion==='edit')&&!reduced();
+ const animate=(motion==='cast'||motion==='edit'||motion==='restore')&&!reduced();
  // Sample in-flight effects together before changing any rows.
  const animated=animate?rows.filter(row=>changed.includes(row.dataset.key)).map(row=>{
   const text=row.querySelector('.val-text');
@@ -311,6 +403,8 @@ function updateRows(motion='none',changed=[]){
   else roll.removeAttribute('aria-description');
   roll.title=reason||roll.getAttribute('aria-label');
   row.querySelector('.c-odds').textContent=formatShare(weightShare(library,k,s,manual))??t('固定');
+  updateEditReceipt(row);
+  if(motion==='restore'&&changed.includes(k))replay(roll,'spin');
  }
  animated.forEach(({text,from},index)=>develop(text,motion==='cast'?360+45*index:0,from));
  const group=$('castRows').querySelector('tr.group th');
@@ -428,44 +522,46 @@ function restoreButtonFocus(button) {
 function showDialog(title,content,opener=document.activeElement){dialogOpener=opener;$('dtitle').textContent=title;$('dbody').innerHTML=content;setLiveRegionText($('dstatus'),'');$('dialog').showModal()}
 function closeDialog(){$('dialog').close()}
 function choose(key,opener) {
- if (model.locks.includes(key)) throw Error(t('请先解锁{label}',{label:label(key)}));
- const current = sel()[key];
- const list = (model.manualMaterials[key] || []).toReversed().concat(pool(libraryProfile(),key,sel(),manualFor(sel())));
- const selected = choicesFor(key,sel()).find(entry=>entry.id===current);
- if (key in optional) list.unshift({id: null, zh: '无', en: 'None'});
- const manualForm = '<form class="manual-choice" id="manualChoice" method="post">'
-  + '<label class="settinglabel">'+esc(t('手动输入'))+'<input id="manualChoiceText" required maxlength="'+manualTextLimit+'" value="'+esc(selected?.zh)+'"></label>'
-  + '<label class="settinglabel">'+esc(t('英文（选填）'))+'<input id="manualChoiceEnglish" maxlength="'+manualTextLimit+'" placeholder="'+esc(t('留空使用输入的文字'))+'" value="'+esc(selected?.manual&&selected.en!==selected.zh?selected.en:'')+'"></label>'
-  + '<button type="submit" class="copy">'+esc(t('使用手动输入'))+'</button><p class="note" id="manualChoiceError" role="status" hidden></p></form>';
- const options = list.map((entry, index) => {
-  const selected = entry.id === current;
-  const marks = (selected ? '<span>✓</span>' : '') + (entry.manual ? '<span class="choice-manual">'+esc(t('手动条目'))+'</span>' : '');
-  return '<button type="button" data-choice="'+index+'" class="'+(selected?'selected':'')+'"'+(selected?' autofocus':'')+'>'
-   +esc(entry.id===null?t('无'):materialText(entry))+(marks?'<span class="choice-marks">'+marks+'</span>':'')+'</button>';
- }).join('');
- showDialog(t('设置{label}',{label:label(key)}), manualForm+'<h3 class="choice-title">'+esc(t('从素材中选择'))+'</h3><div class="choices">'+options+'</div>',opener);
- $('manualChoice').onsubmit = event => {
-  event.preventDefault();
-  try {
-   const {entry,created,updated} = resolveManualMaterial(list,$('manualChoiceText').value,$('manualChoiceEnglish').value);
-   let manual = model.manualMaterials;
-   const saved = manual[key] || [];
-   if (created || updated) {
-    manual = {...manual,[key]:created?[...saved,entry]:saved.map(item=>item.id===entry.id?entry:item)};
+ const wasOpen=opener.getAttribute('aria-expanded')==='true';
+ castEditor?.close();
+ if(wasOpen)return;
+ const selection=sel(),profile=libraryProfile(),manual=manualFor(selection);
+ const entries=[...(manual[key]||[]).toReversed(),...pool(profile,key,selection,manual)];
+ const choices=[...entries];
+ if(key==='branch')choices.unshift({id:null,zh:'自动',auto:true});
+ if(key in optional)choices.unshift({id:null,zh:'无'});
+ const current=choicesFor(key,selection).find(entry=>entry.id===selection[key])
+  ?? (selection[key]===null?{id:null}:undefined);
+ const englishText=choice=>choice?.en||named(dictionary,choice?.zh)?.[0]||'';
+ const editor=mountCastEditor({trigger:opener,row:opener.closest('tr'),key,label:label(key),choices,current,
+  language:lang,isAuto:key==='branch'&&!isLocked(key),t,englishText,manualTextLimit,
+  displayText:choice=>choice.id===null?t(choice.zh):materialText(choice),
+  weightLabel:choice=>choice.auto?'':formatShare(weightShare(profile,key,{...selection,[key]:choice.id},manual))??t('固定'),
+  onChoose(choice){
+   if(!choice.auto){setSlot(key,choice.id);return}
+   if(!isLocked(key))return;
+   rememberCast('edit');
+   setLock(key,false);persist();draw();showEditReceipt(key,false);
+  },
+  onManual({value,english,language,choice}){
+   // Keep the existing source text when an en/ja user keeps the prefilled English value.
+   const prefill=englishText(choice).trim();
+   const samePrefill=language!=='zh'&&choice?.zh&&prefill&&value.trim()===prefill;
+   const source=samePrefill?choice.zh:value;
+   const translation=samePrefill?english.trim()||prefill:english;
+   const {entry,created,updated}=resolveManualMaterial(entries,source,translation);
+   let manual=model.manualMaterials;
+   if(created||updated){
+    const saved=manual[key]||[];
+    manual={...manual,[key]:saved.some(item=>item.id===entry.id)?saved.map(item=>item.id===entry.id?entry:item):[...saved,entry]};
    }
    const message=t(created?'已使用并保存为新条目':updated?'已更新手动条目':'已使用现有条目');
-   if (entry.id!==current || manual!==model.manualMaterials) setSlot(key,entry.id,false,manual,message);
-   else notify(message);
-   closeDialog();
-  } catch (error) {
-   $('manualChoiceError').hidden=false;
-   $('manualChoiceError').textContent=localizeAppError(error);
-  }
- };
- $('dbody').onclick = event => {
-  const button=event.target.closest('[data-choice]');
-  if(button)attempt(()=>{setSlot(key,list[Number(button.dataset.choice)].id);closeDialog()});
- };
+   setSlot(key,entry.id,false,manual,message);
+  },
+  onError:localizeAppError,
+  onClose(){castEditor=null}
+ });
+ if(opener.getAttribute('aria-expanded')==='true')castEditor=editor;
 }
 function dl(name,obj){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
 function libraryPalette(profile){
@@ -534,6 +630,7 @@ function page(key) {
  document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'设计库 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[key]);
  for (const id of ['studio','library','history','settings']) $(id).hidden=id!==key;
  if(key!=='studio'){
+  castEditor?.close();
   closeSeedEditor(false);
   pointerRow=null;
   syncReading();
@@ -557,15 +654,23 @@ function attempt(fn){try{fn()}catch(error){showError(localizeAppError(error))}}
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(document.createRange().createContextualFragment(icon(el.dataset.icon))));
 document.querySelectorAll('[data-glyph]').forEach(el=>el.insertAdjacentHTML('afterbegin',glyph(el.dataset.glyph)));
 instrument=mountInstrument($('dial'),{keys:rowKeys,text:t,label});
-const roll=()=>{if($('generate').getAttribute('aria-disabled')!=='true')attempt(()=>make('new'))};
+const roll=()=>{
+ const reason=rollBlockReason();
+ if(reason)announce(t(reason));
+ else attempt(()=>make('new'));
+};
 $('generate').onclick=roll;
 // The Nº title opens the seed editor in place.
 const seedForm=$('seedForm'),seedHint=$('seedHint');
 const seedReplayHint='已保存的种子重现原始角色。新种子使用当前生成设置。';
 const seedRollBlock='先应用或取消种子';
+function rollBlockReason(){
+ if(!canRollCast(rowKeys,isLocked))return '所有设定均已锁定';
+ return seedForm.hidden?'':seedRollBlock;
+}
 function updateRollState(){
  const button=$('generate');
- const reason=!seedForm.hidden?seedRollBlock:lockedKeys().length===rowKeys.length?'所有设定均已锁定':'';
+ const reason=rollBlockReason();
  const hint=t(reason||'重抽所有未锁定的设定');
  button.setAttribute('aria-disabled',Boolean(reason));
  button.title=hint;
@@ -596,6 +701,7 @@ $('replay').onclick=()=>{
 };
 seedForm.onsubmit=event=>{event.preventDefault();$('replay').click()};
 $('unlock').onclick=()=>{
+ rememberCast('unlock-all');
  releaseCastLocks(model);
  persist();draw();
  $('expand').focus({preventScroll:true});
@@ -605,8 +711,10 @@ $('slots').onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  attempt(()=>{
   if(b.dataset.edit)choose(b.dataset.edit,b);
+  if(editReceipt&&b.dataset.undoEdit===editReceipt.key)restoreSessionCast();
   if(b.dataset.roll&&b.getAttribute('aria-disabled')!=='true'){replay(b,'spin');setSlot(b.dataset.roll,null,true)}
   if(b.dataset.lock){
+   clearEditReceipt();
    const k=b.dataset.lock,on=!isLocked(k);
    setLock(k,on);persist();draw();
    if(on)instrument.ping(k);
@@ -640,7 +748,21 @@ castTable.addEventListener('pointercancel',leaveTable);
 castTable.addEventListener('focusin',syncReading);
 castTable.addEventListener('focusout',()=>queueMicrotask(syncReading));
 castTable.addEventListener('keydown',()=>queueMicrotask(syncReading));
-$('expand').onclick=()=>{expanded=!expanded;syncRows();updateRows();syncReading()};
+$('expand').onclick=()=>{castEditor?.close();expanded=!expanded;syncRows();updateRows();syncReading()};
+const recentCasts=$('recentCasts');
+recentCasts.addEventListener('click',event=>{
+ const button=event.target.closest('[data-restore-cast]');
+ if(button){
+  button.focus({preventScroll:true});
+  restoreSessionCast(Number(button.dataset.restoreCast));
+ }
+});
+function clearDismissedTip(event){
+ const item=event.target.closest('.recent-cast');
+ if(item&&!item.contains(event.relatedTarget))item.removeAttribute('data-tip-dismissed');
+}
+recentCasts.addEventListener('pointerout',clearDismissedTip);
+recentCasts.addEventListener('focusout',clearDismissedTip);
 $('output').oninput=()=>{
  (cur().edits??={})[pref.lang]=$('output').value;
  promptUndo=null;
@@ -707,18 +829,25 @@ $('noteForm').onsubmit=e=>{
  closeNote();
 };
 $('rateNote').onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeNote()}};
-// R rolls and C copies, unless focus is in a field, a dialog is open or the menu covers the page.
+// Studio shortcuts leave native text editing and input composition alone.
 document.addEventListener('keydown',event=>{
- if(event.defaultPrevented||event.repeat||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+ if(event.defaultPrevented||event.isComposing||event.repeat||event.altKey||event.shiftKey)return;
  if($('studio').hidden||document.querySelector('dialog[open]')||!$('siteMenu').hidden)return;
- if(event.key==='Escape'&&!seedForm.hidden){event.preventDefault();closeSeedEditor();return}
- if(event.target.closest?.('input, textarea, select, [contenteditable="true"], [role="listbox"], [role="option"]'))return;
+ if(event.key==='Escape'&&!event.ctrlKey&&!event.metaKey){
+  if(!seedForm.hidden){event.preventDefault();closeSeedEditor();return}
+  for(const item of recentCasts.querySelectorAll('.recent-cast:hover, .recent-cast:focus-within'))item.dataset.tipDismissed='';
+ }
+ if(event.target.isContentEditable||event.target.closest?.('input, textarea, select, [role="listbox"], [role="option"]'))return;
  const key=event.key.toLowerCase();
- if(key==='r'){event.preventDefault();if(seedForm.hidden)roll()}
+ if(event.ctrlKey||event.metaKey){
+  if(key==='z'&&event.ctrlKey!==event.metaKey){event.preventDefault();restoreSessionCast()}
+  return;
+ }
+ if(key==='r'){event.preventDefault();roll()}
  else if(key==='c'){event.preventDefault();copyPrompt()}
 });
-// Below 900px the same roll docks into a bottom bar once the pin has scrolled away.
-const narrow=matchMedia('(max-width: 899.98px)');
+// Move the original Roll control to the dock on narrow and touch-first devices.
+const dockMedia=matchMedia('(width < 56.25em), (pointer: coarse)');
 const dock=$('dock'),rollPin=$('rollPin'),dockRollSlot=$('dockRollSlot'),rollButton=$('generate');
 const masthead=document.querySelector('.masthead'),rootStyles=document.documentElement.style;
 const studioFooter=document.querySelector('#main > .site-footer');
@@ -731,17 +860,28 @@ function measureStudioSpace(){
  rootStyles.setProperty('--studio-legend-space',legend.offsetHeight+'px');
 }
 function updateDock(){
- const visible=narrow.matches&&!$('studio').hidden&&!pinInView;
+ const studioVisible=!$('studio').hidden;
+ const visible=dockMedia.matches&&studioVisible&&!pinInView;
  const slot=visible?dockRollSlot:rollPin;
- const focused=document.activeElement===rollButton;
+ const active=document.activeElement;
  if(visible)dock.hidden=false;
  if(rollButton.parentElement!==slot){
-  slot.append(rollButton);
-  if(focused)rollButton.focus({preventScroll:true});
+  if(typeof slot.moveBefore==='function')slot.moveBefore(rollButton,null);
+  else{
+   slot.append(rollButton);
+   if(active===rollButton)rollButton.focus({preventScroll:true});
+  }
  }
  dock.hidden=!visible;
+ if(!visible&&studioVisible&&active===$('dockCopy'))rollButton.focus({preventScroll:true});
  rootStyles.setProperty('--dock-reserve',dock.offsetHeight+'px');
 }
+$('colophonBack').addEventListener('click',event=>{
+ if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+ event.preventDefault();
+ rollButton.focus({preventScroll:true});
+ window.scrollTo({top:0,behavior:reduced()?'instant':'smooth'});
+});
 // A pin tucked under the sticky masthead counts as gone.
 let pinObserver;
 function observePin(){
@@ -759,7 +899,7 @@ new ResizeObserver(updateDock).observe(dock);
 const studioSpaceObserver=new ResizeObserver(measureStudioSpace);
 studioSpaceObserver.observe(studioFooter);
 studioSpaceObserver.observe(legend);
-narrow.addEventListener('change',updateDock);
+dockMedia.addEventListener('change',updateDock);
 $('libtabs').onclick=e=>{const b=e.target.closest('[data-lib]');if(b){libKey=b.dataset.lib;libraries();restoreButtonFocus(b)}};
 $('materials').onchange=e=>{if(!e.target.matches('[data-weight]'))return;try{const next=structuredClone(libraryProfile());const v=e.target.valueAsNumber;pool(next,libKey,libraryPalette(next))[+e.target.dataset.weight].weight=v;if(saveLibrary(validate(next)))notify(t('抽取权重已保存，将用于后续生成'))}catch(error){notify(localizeAppError(error));libraries()}};
 $('exportConfig').onclick=()=>{
@@ -788,7 +928,8 @@ $('file').onchange=async()=>{
      saved=saveLibrary(profile);
      draw();
     }else{
-     const seed=newSeed(),result=generate(profile,seed);
+     const seed=newSeed(),result=generate(profile,seed,{fixed:{presentation:seededPresentation(profile,seed)}});
+     rememberCast('roll');
      model.archivedManualMaterials??=Object.create(null);
      for(const entry of Object.values(model.manualMaterials).flat())model.archivedManualMaterials[entry.id]=entry;
      model.manualMaterials=manual;
@@ -806,6 +947,7 @@ $('ratingFilter').onchange=()=>records({repeatEmpty:true});
 $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;
  const record=model.history.find(entry=>entry.id===button.dataset.restore);
+ clearEditReceipt();
  model.current=structuredClone(record);model.active=record.profileId;
  promptUndo=null;
  if(choicesFor('style',sel(),libraryProfile()).some(entry=>entry.id===sel().style))pref.style=sel().style;

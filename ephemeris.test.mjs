@@ -3,8 +3,9 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {generate, optional, pool, renderPrompt, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
-import {deriveCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, phraseRange, releaseCastLocks,
-  seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, phraseRange, releaseCastLocks,
+  seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {dictionary} from './i18n-dict.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
 
@@ -15,6 +16,42 @@ test('a seed displays exactly as the engine receives it', () => {
   for (const seed of ['', 'ABC', '123456789', ' With  Space ', '星河与月光', 'x'.repeat(128)]) assert.equal(formatSeed(seed), seed);
   assert.equal(formatSeed(null), '');
   assert.equal(formatSeed(undefined), '');
+});
+
+test('recent cast descriptions and accessible names include context, number and lead values in every language', () => {
+  const localize = language => (source, values = {}) => {
+    const translated = language === 'zh' ? source : dictionary[source]?.[language === 'en' ? 0 : 1] ?? source;
+    return translated.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? `{${key}}`));
+  };
+  const expected = {
+    zh: {
+      description: 'Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+      current: '当前角色 · Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+      restore: '恢复角色 · Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+    },
+    en: {
+      description: 'Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+      current: 'Current cast · Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+      restore: 'Restore cast · Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+    },
+    ja: {
+      description: 'Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+      current: '現在のキャスト · Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+      restore: 'キャストを復元 · Nº 1BEB6642 · 薰衣草紫 · 高双马尾',
+    },
+  };
+
+  for (const [language, labels] of Object.entries(expected)) {
+    const translate = localize(language);
+    assert.deepEqual(describeRecentCast(translate, true, 'Nº 1BEB6642', ['薰衣草紫', '高双马尾']), {
+      description: labels.description,
+      accessibleName: labels.current,
+    });
+    assert.deepEqual(describeRecentCast(translate, false, 'Nº 1BEB6642', ['薰衣草紫', '高双马尾']), {
+      description: labels.description,
+      accessibleName: labels.restore,
+    });
+  }
 });
 
 test('derived casts retain parent seed and count variants for that parent', () => {
@@ -196,5 +233,31 @@ test('an unlocked style rolls: each seed draws one of the library styles, the sa
   for (const count of drawn.values()) assert.ok(count > 300 / ids.length / 2, `${count}`);
   // A library with one style always draws it.
   assert.equal(seededStyle({...profile, styles: [profile.styles[1]]}, 'any'), profile.styles[1].id);
+});
+
+test('an unlocked presentation varies by seed, while a fixed presentation stays selected', () => {
+  const alternate = {...profile.presentations[0], id: 'alternate_presentation', zh: '双人构图', en: 'Two-character composition'};
+  const dualProfile = {...profile, presentations: [...profile.presentations, alternate]};
+  const available = new Set(dualProfile.presentations.map(presentation => presentation.id));
+  const drawn = new Set();
+
+  for (let index = 0; index < 20; index++) {
+    const seed = `presentation-${index}`;
+    const presentation = seededPresentation(dualProfile, seed);
+    assert.ok(available.has(presentation));
+    assert.equal(seededPresentation(dualProfile, seed), presentation, 'replaying a seed repeats its presentation');
+    assert.equal(generate(dualProfile, seed, {fixed: {presentation}}).selection.presentation, presentation);
+    drawn.add(presentation);
+  }
+  assert.equal(drawn.size, available.size, 'unlocked rolls reach every presentation in the two-value library');
+
+  const fixedPresentation = alternate.id;
+  for (let index = 0; index < 10; index++) {
+    const result = generate(dualProfile, `locked-presentation-${index}`, {fixed: {presentation: fixedPresentation}});
+    assert.equal(result.selection.presentation, fixedPresentation, 'locked presentation survives a new roll');
+  }
+
+  assert.equal(seededPresentation(profile, 'single-presentation'), profile.settings.defaultPresentation,
+    'a one-value library preserves its existing default prompt');
 });
 

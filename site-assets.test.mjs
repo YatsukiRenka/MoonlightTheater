@@ -103,6 +103,36 @@ test('every page establishes the required precedence before applying layered sty
   }
 });
 
+test('every page uses the base hidden rule to override component display', () => {
+  assert.match(stylesheetText('base.css'), /@layer\s+base\s*\{[\s\S]*?\[hidden\]\s*\{\s*display:\s*none\s*!important\s*;?\s*\}/);
+  for (const page of pages) {
+    assert.ok(stylesheetTags(read(page)).some(tag => /\bhref="base\.css"/.test(tag)), page);
+  }
+});
+
+test('the roll pin, recent casts, and legend stay outside the cropped artwork', () => {
+  const html = read('index.html');
+  const ancestors = [];
+  const parents = {};
+  for (const [tag] of html.matchAll(/<\/?div\b[^>]*>/gi)) {
+    if (tag.startsWith('</')) {
+      ancestors.pop();
+    } else {
+      const name = tag.match(/\b(?:class|id)="(dial-viewport|rollPin|recentCasts|legend-row)"/)?.[1];
+      if (name) parents[name] = ancestors.at(-1)?.match(/\bclass="([^"]+)"/)?.[1];
+      ancestors.push(tag);
+    }
+  }
+  assert.deepEqual(parents, {
+    'dial-viewport': 'dial-wrap',
+    rollPin: 'dial-wrap',
+    recentCasts: 'dial-wrap',
+    'legend-row': 'instrument',
+  });
+  assert.match(html, /<div\b[^>]*\bid="rollPin"[^>]*>\s*<button\b[^>]*\bid="generate"/);
+  assert.equal([...html.matchAll(/\bid="generate"/g)].length, 1);
+});
+
 test('stylesheets refer only to listed files', () => {
   for (const sheet of stylesheets) {
     for (const [, url, imported] of stylesheetText(sheet).matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)|@import\s+["']([^"']+)["']/g)) {

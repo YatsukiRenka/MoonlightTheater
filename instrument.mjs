@@ -443,8 +443,10 @@ export function mountInstrument(dial, {keys, text, label}) {
   }
 
   // kind: 'first' places everything at once; 'cast' turns the rete and runs a lunation;
-  // 'edit' re-tints the moon only when the ink or the print changed.
+  // 'edit' re-tints the moon only when the ink or the print changed. Restoring a different
+  // seed places its sky directly, without giving the restore a new cast's lunation.
   function cast({seed: next, colors, style, kind}) {
+    const changedSeed = seed !== String(next ?? '');
     seed = String(next ?? '');
     const phase = phaseOf(seed);
     if (kind === 'first') {
@@ -464,6 +466,14 @@ export function mountInstrument(dial, {keys, text, label}) {
       angles.rete = forwardTurn(visibleRete, reteOf(seed)) - sidereal;
       turn(rete, angles.rete);
       showMoon({phase, colors, style}, 'lunation');
+    } else if (kind === 'restore' && changedSeed) {
+      const sidereal = driftAngle();
+      angles.rete = reteOf(seed) - sidereal;
+      rete.style.transitionProperty = 'none';
+      turn(rete, angles.rete);
+      void rete.getBoundingClientRect();
+      rete.style.removeProperty('transition-property');
+      showMoon({phase, colors, style}, 'instant');
     } else {
       showMoon({phase, colors, style}, 'retint');
     }

@@ -4,7 +4,7 @@
 @layer legacy {
 
 /* Wide CJK tracking reads as gaps in Latin text. */
-:root:lang(en) :is(h1, h2, h3, h4, .choice-title) { letter-spacing: .02em; }
+:root:lang(en) :is(h1, h2, h3, h4) { letter-spacing: .02em; }
 
 button,
 .secondary,
@@ -1268,68 +1268,6 @@ dialog.image-preview:has(.image-deck-nav) {
 }
 
 /* Dialogs and toast */
-.manual-choice {
-  display: grid;
-  gap: .5625rem;
-  margin: 0 0 1rem;
-}
-
-.manual-choice .settinglabel { margin: 0; }
-
-.manual-choice .copy { justify-self: start; }
-
-.choice-title {
-  margin: .5rem 0 .25rem;
-  color: var(--ink-2);
-  font-size: .875rem;
-  font-weight: 600;
-}
-
-.choice-marks {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: .5rem;
-  margin-inline-start: auto;
-}
-
-.choice-manual {
-  flex-shrink: 0;
-  margin-inline-start: auto;
-  color: var(--ink-3);
-  font-size: .6875rem;
-}
-
-.choices {
-  max-height: 55dvh;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-.choices button {
-  width: 100%;
-  min-height: 2.75rem;
-  padding: .625rem .75rem;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  color: var(--ink-2);
-  text-align: start;
-  justify-content: flex-start;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.choices button:last-child { border-bottom: 0; }
-
-.choices button:hover { color: var(--ink); }
-
-.choices .selected {
-  box-shadow: inset 2px 0 0 var(--accent);
-  color: var(--accent);
-}
-
-.choices button:focus-visible { outline-offset: -3px; }
-
 dialog {
   position: fixed;
   max-width: min(32rem, calc(100vw - 1.5rem));
@@ -1461,7 +1399,7 @@ body:has(#dock:not([hidden])) { padding-block-end: var(--dock-reserve, 0px); }
   position: relative;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
-  align-items: center;
+  align-items: baseline;
   gap: 1rem;
   margin-block-start: 4rem;
   padding: 2rem 0 2.5rem;
@@ -1547,19 +1485,31 @@ body:has(#dock:not([hidden])) { padding-block-end: var(--dock-reserve, 0px); }
 
 .legal-copy a { overflow-wrap: anywhere; }
 
-@media (max-width: 44.9999em) {
+@media (width < 56.25em) {
   .site-footer {
-    grid-template-columns: 1fr auto;
-    gap: .75rem 1rem;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+    gap: .75rem;
   }
 
-  .site-footer-links { justify-content: flex-end; }
+  .site-footer-links {
+    min-inline-size: 0;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: .375rem .75rem;
+  }
+
+  .site-footer > span:first-child {
+    white-space: nowrap;
+    font-size: .75rem;
+  }
 
   .site-footer > span:last-child {
     grid-column: 1 / -1;
-    justify-self: start;
+    justify-self: center;
   }
+}
 
+@media (max-width: 44.9999em) {
   .resources-grid { grid-template-columns: minmax(0, 1fr); }
 
   .resource-row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -1611,8 +1561,6 @@ body:has(#dock:not([hidden])) { padding-block-end: var(--dock-reserve, 0px); }
 
 
 
-  .manual-choice .copy { justify-self: stretch; }
-
   .resource-row { grid-template-columns: minmax(0, 1fr); }
 
   .resource-row-actions { grid-column: 1; }
@@ -1627,6 +1575,20 @@ body:has(#dock:not([hidden])) { padding-block-end: var(--dock-reserve, 0px); }
 }
 
 @media (max-width: 21.9999em) {
+  .site-footer {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: .5rem;
+  }
+
+  .site-footer > span:first-child {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .site-footer-links { gap: .25rem .5rem; }
+
+  .site-footer-links a { overflow-wrap: anywhere; }
+
   .copy,
   .primary,
   .ghost,
@@ -1765,29 +1727,7 @@ body:has(#dock:not([hidden])) { padding-block-end: var(--dock-reserve, 0px); }
 
   .dialoghead button { margin-inline-start: auto; }
 
-  .choices button {
-    flex-wrap: wrap;
-    padding-inline: .5rem;
-  }
-
-  .choice-marks {
-    flex-basis: 100%;
-    flex-wrap: wrap;
-    margin-inline-start: 0;
-  }
-
-  .choice-manual { margin-inline-start: 0; }
-
   .import-modes > div { padding: .5rem; }
-
-  .site-footer {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: .5rem;
-  }
-
-  .site-footer-links { justify-content: flex-start; }
 
   .site-footer > * { max-inline-size: 100%; }
 }
@@ -1977,11 +1917,6 @@ select {
 
 
 
-
-  .choices .selected {
-    box-shadow: inset 2px 0 0 Highlight;
-    color: Highlight;
-  }
 
   #toast {
     border-color: CanvasText;

@@ -5,6 +5,7 @@
   *::before,
   *::after { box-sizing: border-box; }
 
+  /* Keep hidden elements out of the layout even when components set their own display. */
   [hidden] { display: none !important; }
 
   html {

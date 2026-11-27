@@ -1,6 +1,10 @@
 /* The studio. Columns 1–6 hold the instrument, sticky; columns 7–12 hold the ephemeris: the Nº,
    the cast table, the prompt and the rating. Below 900px the instrument is cropped at its horizon. */
+@import "./cast-editor.css";
+
 @layer pages {
+  :root { scroll-padding-block-end: var(--dock-reserve, 0px); }
+
   #studio {
     --instrument-space: max(0px, 100svh - var(--masthead-height, var(--head)) - var(--studio-footer-space, 10rem) - var(--studio-legend-space, 3rem));
     --row-tool-size: var(--h-s);
@@ -21,10 +25,108 @@
   }
 
   .dial-wrap {
+    position: relative;
     display: grid;
     place-items: center;
     width: 100%;
   }
+
+  .dial-viewport {
+    display: grid;
+    place-items: center;
+    width: 100%;
+  }
+
+  .recent-casts {
+    position: absolute;
+    z-index: 4;
+    inset-block-start: calc(50% + 4.5rem);
+    inset-inline: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-width: 0;
+  }
+
+  .recent-cast {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    min-width: 0;
+  }
+
+  .recent-cast-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--cast-ink-dark, var(--ink));
+    line-height: 1;
+  }
+
+  :root[data-theme="light"] .recent-cast-trigger {
+    color: color-mix(in srgb, var(--cast-ink-light, var(--ink)) 35%, var(--ink));
+  }
+
+  button.recent-cast-trigger { cursor: pointer; }
+
+  .phase-glyph {
+    flex: none;
+    width: .8125rem;
+    height: .8125rem;
+    fill: currentColor;
+    stroke: currentColor;
+    stroke-width: 4;
+    pointer-events: none;
+  }
+
+  .phase-glyph path { fill: currentColor; stroke: none; }
+
+  .phase-glyph circle { fill: none; }
+
+  .recent-cast-trigger[aria-current="true"] .phase-glyph circle {
+    stroke: var(--accent);
+    stroke-width: 8;
+  }
+
+  .recent-cast-tip {
+    position: absolute;
+    z-index: 5;
+    inset-block-end: calc(100% - .0625rem);
+    inset-inline-start: 50%;
+    width: max-content;
+    max-width: min(18rem, calc(100vw - 2 * var(--margin)));
+    padding: .5rem .625rem;
+    border: 1px solid var(--line-2);
+    background: var(--paper-2);
+    color: var(--ink);
+    font-size: var(--fs-1);
+    line-height: var(--lh-body);
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    opacity: 0;
+    visibility: hidden;
+    translate: -50% 0;
+    pointer-events: none;
+    transition: opacity var(--t2) var(--ease), visibility var(--t2) var(--ease);
+  }
+
+  .recent-cast:not([data-tip-dismissed]):has(.recent-cast-trigger:focus-visible) .recent-cast-tip,
+  .recent-casts:not(:has(.recent-cast-trigger:focus-visible)) .recent-cast:not([data-tip-dismissed]):hover .recent-cast-tip {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .recent-cast[data-tip-dismissed] .recent-cast-tip { display: none; }
 
   .dial {
     position: relative;
@@ -237,10 +339,10 @@
     height: 100%;
   }
 
-  /* The observer measures the fixed pivot even while the single roll button docks. */
+  /* The dock observes the pivot even when it is empty. Keep the roll above recent-cast tooltips. */
   .roll-pin {
     position: absolute;
-    z-index: 2;
+    z-index: 5;
     inset-block-start: 50%;
     inset-inline-start: 50%;
     display: grid;
@@ -304,6 +406,12 @@
     display: flex;
     align-items: center;
     gap: .5rem;
+  }
+
+  .legend .undo-key { display: none; }
+
+  @media (min-width: 120rem) and (min-height: 56.25rem) {
+    .legend .undo-key { display: flex; }
   }
 
   .legend :is(dt, dd) { margin: 0; }
@@ -429,12 +537,14 @@
   .seed-form {
     display: grid;
     grid-template-columns: minmax(0, 14rem) auto auto;
-    align-items: center;
+    align-items: end;
     justify-content: start;
     gap: .75rem 1.25rem;
     inline-size: 100%;
     margin-block-start: .75rem;
   }
+
+  .seed-form > button { min-block-size: var(--h-m); }
 
   .seed-field input {
     font-family: var(--f-latin);
@@ -856,8 +966,6 @@
     line-height: var(--lh-body);
   }
 
-  .prompt-undo[hidden] { display: none; }
-
   .prompt-undo .link { min-height: 1.5rem; font-size: var(--fs-1); }
 
   :is(.rate, .copy-pill, .seed-form .pill, .note-form .pill) {
@@ -920,7 +1028,90 @@
   /* The image studio opens below the prompt in the same column. */
   #imageStudio { margin-block: 2.5rem 1rem; }
 
-  /* ---------- The dock: the same roll, once the pin has scrolled away (below 900px) ---------- */
+  .studio-colophon {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    align-items: center;
+    flex: 0 0 100%;
+    inline-size: 100%;
+    aspect-ratio: 5 / 1;
+    margin: clamp(3rem, 6vw, 5rem) 0 .75rem;
+    overflow: hidden;
+    border: 1px solid var(--line-2);
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  .studio-colophon img {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-inline-size: none;
+    object-fit: cover;
+    object-position: 78% 0%;
+    filter: saturate(.82) brightness(.9);
+  }
+
+  .studio-colophon::before {
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+    background: linear-gradient(90deg,
+      var(--paper) 0%,
+      color-mix(in srgb, var(--paper) 94%, transparent) 28%,
+      color-mix(in srgb, var(--paper) 74%, transparent) 46%,
+      transparent 70%);
+    content: "";
+    pointer-events: none;
+  }
+
+  :where(:root[data-theme="light"]) .studio-colophon img { filter: saturate(.72) contrast(.94); }
+
+  :where(:root[data-theme="light"]) .studio-colophon::before {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--paper) 97%, transparent) 0%, color-mix(in srgb, var(--paper) 88%, transparent) 34%, transparent 61%);
+  }
+
+  .studio-colophon figcaption {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: clamp(.75rem, 2vw, 1.75rem);
+    width: 58%;
+    padding-block: .5rem;
+    padding-inline: clamp(1rem, 4vw, 3.5rem);
+  }
+
+  .colophon-name {
+    color: var(--ink);
+    font-family: var(--f-serif);
+    font-size: clamp(1.25rem, 1rem + 1vw, 2rem);
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: var(--track-cjk);
+    white-space: nowrap;
+  }
+
+  .colophon-return {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 2.5rem;
+    padding-block: .375rem;
+    border-block-end: 1px solid currentColor;
+    color: var(--ink-2);
+    font-size: var(--fs-1);
+    line-height: var(--lh-label);
+    text-decoration: none;
+    text-underline-offset: .2em;
+  }
+
+  .colophon-return:hover { color: var(--accent); }
+
+  /* The dock holds the same roll control when its pin leaves view on narrow or touch layouts. */
   .dock {
     position: fixed;
     z-index: 25;
@@ -929,27 +1120,38 @@
     display: flex;
     align-items: center;
     gap: .5rem;
-    padding: .5rem var(--margin) max(.5rem, env(safe-area-inset-bottom));
+    padding: .375rem max(var(--margin), env(safe-area-inset-right, 0px)) max(.375rem, env(safe-area-inset-bottom, 0px)) max(var(--margin), env(safe-area-inset-left, 0px));
     border-top: 1px solid var(--line-2);
     background: var(--paper);
   }
 
-  .dock-seed {
+  .dock .dock-copy {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: .375rem;
+    width: auto;
     min-width: 0;
-    margin-inline-end: auto;
-    overflow: hidden;
-    color: var(--ink-2);
-    font-family: var(--f-latin);
-    font-size: var(--fs-3);
-    font-weight: 500;
-    font-variant-numeric: lining-nums tabular-nums;
-    text-overflow: ellipsis;
+    height: var(--h-touch);
+    min-height: max(40px, var(--h-touch));
+    padding-inline: .625rem;
+    border-radius: var(--r-pill);
     white-space: nowrap;
   }
 
-  .dock .icon-btn { width: var(--h-touch); height: var(--h-touch); }
+  .dock-copy .copy-icon svg { width: .9375rem; height: .9375rem; }
 
-  .dock-roll-slot { flex: 1 1 8.5rem; min-width: 0; min-height: var(--h-l); }
+  .dock-copy .copy-label { min-width: 0; font-family: var(--f-serif); font-size: var(--fs-1); }
+
+  .dock-copy .copy-text,
+  .dock-copy .copy-done { white-space: nowrap; }
+
+  .dock-copy.is-done .copy-text { visibility: hidden; }
+
+  .dock-copy.is-done .copy-done { visibility: visible; }
+
+  .dock-roll-slot { flex: 1 1 7.5rem; min-width: 0; min-height: var(--h-l); }
 
   .dock .roll {
     width: 100%;
@@ -1067,11 +1269,11 @@
 
     .row-head { gap: .375rem; }
 
-    .cast-table tbody th { grid-area: lbl; align-self: end; width: auto; min-width: 0; padding: 0; }
+    .cast-table tbody th { grid-area: lbl; align-self: center; width: auto; min-width: 0; padding: 0; }
 
     .cast-table td.c-odds {
       grid-area: odds;
-      align-self: end;
+      align-self: center;
       justify-self: end;
       width: auto;
       padding: 0;
@@ -1094,6 +1296,7 @@
     .cast-table td.c-val .val {
       display: grid;
       align-content: start;
+      justify-content: start;
       width: 100%;
       max-inline-size: 100%;
     }
@@ -1109,6 +1312,7 @@
       --ephemeris-width: min(100%, clamp(36rem, calc(30vw + 12rem), 46rem));
       --instrument-width: max(0px, min(86vh, 60rem, var(--instrument-space), calc(100% - var(--ephemeris-width) - var(--gutter))));
       display: flex;
+      flex-wrap: wrap;
       align-items: flex-start;
       justify-content: center;
       gap: var(--gutter);
@@ -1154,7 +1358,6 @@
 
     .legend { flex-wrap: wrap; }
 
-    .dock { display: none; }
   }
 
   /* Short screens preserve the catalogue title and make room for the prompt. */
@@ -1184,24 +1387,54 @@
 
     .dial-wrap {
       --dial: min(170vw, 41.25rem);
-      position: relative;
+      --dial-top: .75rem;
       display: block;
       width: auto;
-      height: calc(var(--dial) * .58 + .75rem);
       margin-inline: calc(-1 * var(--margin));
-      overflow: hidden;
+    }
+
+    /* Crop only the artwork so the roll pin and its focus ring stay outside the clip. */
+    .dial-viewport {
+      position: relative;
+      display: block;
+      width: 100%; /* auto collapsed to 0 here in Chrome, hiding the dial */
+      height: calc(var(--dial-top) + var(--dial) * .58);
+      overflow: clip;
       border-bottom: 1px solid var(--line-2);
     }
 
     .dial {
       position: absolute;
-      inset-block-start: .75rem;
+      inset-block-start: var(--dial-top);
       inset-inline-start: 50%;
       width: var(--dial);
       transform: translateX(-50%);
     }
 
+    .roll-pin { inset-block-start: calc(var(--dial-top) + var(--dial) * .5); }
+
     .reading { display: none; }
+
+    .recent-casts {
+      position: relative;
+      inset: auto;
+      margin-block: .125rem .375rem;
+    }
+
+    .studio-colophon { flex: 0 0 auto; aspect-ratio: 3 / 1; }
+
+    .studio-colophon figcaption {
+      width: 58%;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: .25rem;
+      padding-inline: .75rem;
+    }
+
+    .colophon-name { font-size: clamp(1rem, 4.5vw, 1.375rem); white-space: normal; overflow-wrap: anywhere; }
+
+  .colophon-return { min-block-size: 2.5rem; padding-block: .125rem; font-size: .6875rem; }
 
     .ephem-main { min-height: 0; padding-block: 1.75rem .75rem; }
 
@@ -1241,8 +1474,6 @@
     #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll, .dock-copy) {
       min-block-size: max(40px, var(--h-touch));
     }
-
-    .dock .icon-btn { width: var(--row-tool-size); height: var(--row-tool-size); min-block-size: var(--row-tool-size); }
 
     .roll-pin .roll,
     .dock .roll { min-block-size: max(48px, var(--h-l)); }
@@ -1325,5 +1556,17 @@
     .mirror mark { background: Highlight; forced-color-adjust: none; }
 
     .dock { border-color: CanvasText; }
+
+    .studio-colophon { border-color: CanvasText; background: Canvas; color: CanvasText; }
+
+    .studio-colophon img { filter: none; mix-blend-mode: normal; }
+
+    .studio-colophon::before { background: none; }
+
+    .colophon-name { color: CanvasText; }
+
+    .colophon-return { color: LinkText; }
+
+    .recent-cast-tip { border-color: CanvasText; background: Canvas; color: CanvasText; }
   }
 }
