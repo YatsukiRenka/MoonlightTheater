@@ -87,6 +87,72 @@ test('same cast edits merge with later feedback on design and individual image r
   assert.equal(merged.history[0].imageFeedbackByResult.new['1'].note, 'latest image');
 });
 
+test('rating undo persists its earlier design and image values when no other tab changed them', async () => {
+  const castRecord = cast('same', 1, {feedbackByTarget: {
+    design: {rating: 'dislike', note: 'design note', time: 200},
+  }});
+  const imageOwner = cast('image-owner', 1, {imageFeedbackByResult: {
+    batch: {'0': {rating: 'dislike', note: 'image note', time: 201}},
+  }});
+  const base = model([castRecord], {imageRatingOwners: {'image-owner': imageOwner},
+    storageRevision: 4, storageWriter: 'local-tab'});
+  const local = structuredClone(base);
+  const restoredDesign = {rating: 'like', note: 'design note', time: 100};
+  const restoredImage = {rating: 'like', note: 'image note', time: 101};
+  for (const record of [local.current, local.history[0]]) {
+    record.feedbackByTarget.design = restoredDesign;
+  }
+  local.imageRatingOwners['image-owner'].imageFeedbackByResult.batch['0'] = restoredImage;
+
+  let serialized = JSON.stringify(base);
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => { serialized = value; },
+  };
+  const saved = await writeModelRevision({storage, key: 'history', base, local, writerId: 'local-tab'});
+  const stored = readStoredModel(storage, 'history');
+
+  assert.equal(saved.history[0].feedbackByTarget.design.rating, 'like');
+  assert.equal(stored.history[0].feedbackByTarget.design.time, 100);
+  assert.equal(stored.imageRatingOwners['image-owner'].imageFeedbackByResult.batch['0'].rating, 'like');
+  assert.equal(stored.imageRatingOwners['image-owner'].imageFeedbackByResult.batch['0'].time, 101);
+
+  const anotherTab = structuredClone(base);
+  const separateRating = {rating: 'neutral', note: '', time: 300};
+  anotherTab.imageRatingOwners['image-owner'].imageFeedbackByResult.batch['1'] = separateRating;
+  const merged = mergeModelChanges(base, local, anotherTab);
+  const imageFeedback = merged.imageRatingOwners['image-owner'].imageFeedbackByResult.batch;
+  assert.deepEqual(imageFeedback['0'], restoredImage);
+  assert.deepEqual(imageFeedback['1'], separateRating);
+});
+
+test('rating timestamps choose the latest value only when another tab changed that rating', () => {
+  const castRecord = cast('same', 1, {feedbackByTarget: {
+    design: {rating: 'dislike', note: 'design note', time: 200},
+  }});
+  const imageOwner = cast('image-owner', 1, {imageFeedbackByResult: {
+    batch: {'0': {rating: 'dislike', note: 'image note', time: 201}},
+  }});
+  const base = model([castRecord], {imageRatingOwners: {'image-owner': imageOwner}});
+  const local = structuredClone(base);
+  local.current.feedbackByTarget.design = {rating: 'like', note: 'design note', time: 100};
+  local.history[0].feedbackByTarget.design = local.current.feedbackByTarget.design;
+  local.imageRatingOwners['image-owner'].imageFeedbackByResult.batch['0'] = {
+    rating: 'like', note: 'image note', time: 101,
+  };
+  const latest = structuredClone(base);
+  latest.current.feedbackByTarget.design = {rating: 'neutral', note: 'design note', time: 300};
+  latest.history[0].feedbackByTarget.design = latest.current.feedbackByTarget.design;
+  latest.imageRatingOwners['image-owner'].imageFeedbackByResult.batch['0'] = {
+    rating: 'neutral', note: 'image note', time: 301,
+  };
+
+  const merged = mergeModelChanges(base, local, latest);
+
+  assert.equal(merged.history[0].feedbackByTarget.design.rating, 'neutral');
+  assert.equal(merged.imageRatingOwners['image-owner'].imageFeedbackByResult.batch['0'].rating, 'neutral');
+});
+
 test('prompt edit text and timestamp merge together when newer same-cast save already exists', () => {
   const base = model([cast('same', 1, {edits: {en: 'base edit'}, editTimes: {en: 100}})]);
   const queued = structuredClone(base);

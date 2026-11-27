@@ -91,6 +91,27 @@ export function archiveLockedLibraryValues(state, nextProfile, sourceProfiles, k
   }
 }
 
+export function restoreHistoricalStyle(state, record, sourceProfile, libraryProfile) {
+  const selection = record?.selection;
+  const id = selection?.style;
+  if (id == null) return false;
+
+  state.prefs.style = id;
+  if (materialChoices(libraryProfile, 'style', selection, state.manualMaterials)
+    .some(entry => entry.id === id)) return false;
+
+  delete state.prefs.styleAuto;
+
+  const entry = findArchivedMaterial(state.archivedManualMaterials, 'style', id)
+    ?? (sourceProfile && materialChoices(sourceProfile, 'style', selection).find(item => item.id === id));
+  if (entry) {
+    const archive = state.archivedManualMaterials ??= Object.create(null);
+    const archiveKey = archivedMaterialKey('style', id);
+    archive[archiveKey] ??= {...structuredClone(entry), archivedFromLibrary: true};
+  }
+  return true;
+}
+
 export function isArchivedLockedValue(state, key) {
   const id = state.current?.selection?.[key];
   return id != null && isCastSlotLocked(state, key)

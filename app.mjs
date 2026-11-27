@@ -19,7 +19,7 @@ import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
 import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
  seedRollBlock, seedRollState, seededPresentation, seededStyle, studioDockState, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {archiveLockedLibraryValues,canRollCast,captureCast,castLocksChanged,createCastSession,isArchivedLockedValue,isCastSlotLocked,missingLockedValues,restoreCapturedCast,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
+import {archiveLockedLibraryValues,canRollCast,captureCast,castLocksChanged,createCastSession,isArchivedLockedValue,isCastSlotLocked,missingLockedValues,restoreCapturedCast,restoreHistoricalStyle,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
 import {mountCastEditor} from './cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
@@ -1142,7 +1142,7 @@ $('records').onclick=event=>{
  else{promptDrafts.flush();clearEditReceipt()}
  model.current=structuredClone(record);model.active=record.profileId;
  promptUndo=null;
- if(choicesFor('style',sel(),libraryProfile()).some(entry=>entry.id===sel().style))pref.style=sel().style;
+ restoreHistoricalStyle(model,record,model.profiles[record.profileId],libraryProfile());
  pref.branch='';model.locks=[];similar=false;
  const saved=persist();draw('cast');announceCast();
  location.hash='studio';

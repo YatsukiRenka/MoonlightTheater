@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {archiveLockedLibraryValues, canRollCast, captureCast, castLocksChanged, castUndoLimit, createCastSession,
-  isArchivedLockedValue, missingLockedValues, restoreCapturedCast, setCastLock, undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
+  isArchivedLockedValue, missingLockedValues, restoreCapturedCast, restoreHistoricalStyle, setCastLock,
+  undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
 import {availableSelection, generate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
 
@@ -60,6 +61,102 @@ test('a deleted locked library value stays archived, locked, selectable and mark
   assert.equal(isArchivedLockedValue(state, 'hair'), false);
   setCastLock(state, 'hair', false);
   assert.equal(isArchivedLockedValue(state, 'hair'), false);
+});
+
+test('restoring a historical style removed from the library archives and locks it for every roll', () => {
+  const oldProfile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  const removedStyle = oldProfile.styles.find(entry => entry.id !== oldProfile.settings.defaultStyle);
+  const selection = {...generate(oldProfile, 'historical-style').selection, style: removedStyle.id};
+  const record = {...cast(1), profileId: 'old-library', selection};
+  const state = model(record);
+  state.profiles['old-library'] = oldProfile;
+  state.prefs.style = oldProfile.settings.defaultStyle;
+
+  const libraryProfile = structuredClone(oldProfile);
+  libraryProfile.styles = libraryProfile.styles.filter(entry => entry.id !== removedStyle.id);
+
+  assert.equal(restoreHistoricalStyle(state, record, oldProfile, libraryProfile), true);
+  assert.equal(state.prefs.style, removedStyle.id);
+  assert.equal(state.prefs.styleAuto, undefined);
+  assert.equal(isArchivedLockedValue(state, 'style'), true);
+
+  const manual = withArchivedManualMaterials(state.manualMaterials, state.archivedManualMaterials,
+    selection, ['style']);
+  const archived = state.archivedManualMaterials[JSON.stringify(['style', removedStyle.id])];
+  assert.deepEqual(manual.style, [{...removedStyle, archivedFromLibrary: true}]);
+  assert.equal(archived.id, removedStyle.id);
+
+  for (const seed of ['historical-style-roll-1', 'historical-style-roll-2']) {
+    const selected = {style: state.prefs.style};
+    const fixed = availableSelection(libraryProfile, selected, manual);
+    assert.deepEqual(fixed, selected);
+    assert.deepEqual(missingLockedValues(state, selected, fixed), []);
+    assert.equal(generate(libraryProfile, seed, {fixed, manual}).selection.style, removedStyle.id);
+  }
+});
+
+test('restoring an already archived style works when historical profile no longer contains it', () => {
+  const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  const removedStyle = profile.styles.find(entry => entry.id !== profile.settings.defaultStyle);
+  const libraryProfile = structuredClone(profile);
+  libraryProfile.styles = libraryProfile.styles.filter(entry => entry.id !== removedStyle.id);
+  const selection = {...generate(libraryProfile, 'archived-history').selection, style: removedStyle.id};
+  const record = {...cast(1), profileId: 'library', selection};
+  const currentSelection = {...generate(libraryProfile, 'current-style').selection,
+    style: profile.settings.defaultStyle};
+  const state = model({...cast(2), selection: currentSelection});
+  state.profiles.library = libraryProfile;
+  state.prefs.style = profile.settings.defaultStyle;
+  setCastLock(state, 'style', false);
+  assert.equal(state.prefs.styleAuto, true);
+  state.current = record;
+  state.history = [record];
+  state.archivedManualMaterials = {
+    [JSON.stringify(['style', removedStyle.id])]: {...removedStyle, archivedFromLibrary: true},
+  };
+
+  assert.equal(restoreHistoricalStyle(state, record, libraryProfile, libraryProfile), true);
+  assert.equal(state.prefs.style, removedStyle.id);
+  assert.equal(state.prefs.styleAuto, undefined);
+  assert.equal(isArchivedLockedValue(state, 'style'), true);
+
+  const manual = withArchivedManualMaterials(state.manualMaterials, state.archivedManualMaterials,
+    selection, ['style']);
+  const fixed = availableSelection(libraryProfile, {style: state.prefs.style}, manual);
+  assert.deepEqual(fixed, {style: removedStyle.id});
+  assert.equal(generate(libraryProfile, 'archived-history-roll', {fixed, manual}).selection.style, removedStyle.id);
+});
+
+test('restoring a missing legacy style keeps its lock when no material definition survives', () => {
+  const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  const missingStyle = 'legacy-style-without-definition';
+  const selection = {...generate(profile, 'missing-legacy-style').selection, style: missingStyle};
+  const record = {...cast(1), selection};
+  const state = model(record);
+  state.prefs.style = profile.settings.defaultStyle;
+
+  assert.equal(restoreHistoricalStyle(state, record, profile, profile), true);
+  assert.equal(state.prefs.style, missingStyle);
+  assert.equal(state.prefs.styleAuto, undefined);
+  assert.equal(isArchivedLockedValue(state, 'style'), false);
+
+  const fixed = availableSelection(profile, {style: state.prefs.style}, state.manualMaterials);
+  assert.deepEqual(fixed, {});
+  assert.deepEqual(missingLockedValues(state, {style: state.prefs.style}, fixed), ['style']);
+});
+
+test('restoring a style that remains available updates the preference without changing its lock', () => {
+  const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  const style = profile.settings.defaultStyle;
+  const selection = {...generate(profile, 'available-history-style').selection, style};
+  const record = {...cast(1), selection};
+  const state = model(record);
+  state.prefs.style = 'another-style';
+
+  assert.equal(restoreHistoricalStyle(state, record, profile, profile), false);
+  assert.equal(state.prefs.style, style);
+  assert.equal(state.prefs.styleAuto, true);
+  assert.equal(isArchivedLockedValue(state, 'style'), false);
 });
 
 test('a locked value with no recoverable library entry blocks a roll without releasing its lock', () => {

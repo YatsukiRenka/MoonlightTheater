@@ -38,6 +38,41 @@ export function filterImageHistory(records, {
   });
 }
 
+export function reconcileImageHistoryCards(container, entries, records, mountCard, updateCard, updateRating) {
+  const visibleIds = new Set(records.map(record => record.id));
+  for (const [id, entry] of entries) {
+    if (visibleIds.has(id)) continue;
+    entry.deck?.dispose();
+    entry.card.remove();
+    entries.delete(id);
+  }
+
+  let next = null;
+  for (let index = records.length - 1; index >= 0; index--) {
+    const record = records[index];
+    let entry = entries.get(record.id);
+    if (entry) {
+      if (!sameImageHistoryCardContent(entry.record, record)) updateCard(entry, record);
+      entry.record = record;
+      updateRating?.(entry);
+    } else {
+      entry = mountCard(record);
+    }
+    if (entry.card.parentNode !== container || entry.card.nextElementSibling !== next) {
+      container.insertBefore(entry.card, next);
+    }
+    next = entry.card;
+  }
+}
+
+function sameImageHistoryCardContent(left, right) {
+  return left.castNo === right.castNo && left.seed === right.seed
+    && left.provider === right.provider && left.model === right.model && left.time === right.time
+    && left.language === right.language && left.prompt === right.prompt
+    && JSON.stringify(left.metrics) === JSON.stringify(right.metrics)
+    && left.text === right.text && JSON.stringify(left.sources) === JSON.stringify(right.sources);
+}
+
 export function findImageRatings(promptRecords, imageRecord) {
   if (!imageRecord?.id) return [];
   const indexed = new Map();
@@ -148,12 +183,17 @@ function appendRowHeading(row, value) {
   const text = String(value ?? '');
   heading.setAttribute('aria-label', text);
   heading.setAttribute('title', text);
-  const prefix = /^Nº\s*/u.exec(text);
+  const prefix = /^Nº ?/u.exec(text);
+  const identifier = text.slice(prefix?.[0].length ?? 0);
+  heading.className = prefix && /^[0-9A-Fa-f]{8}$/u.test(identifier)
+    ? 'history-ledger-number-standard'
+    : 'history-ledger-number-wrappable';
   if (prefix) {
     const designation = document.createElement('span');
     designation.className = 'history-ledger-designation';
-    designation.textContent = prefix[0].trim();
-    heading.append(designation, document.createTextNode(` ${text.slice(prefix[0].length)}`));
+    const mark = prefix[0].trimEnd();
+    designation.textContent = mark;
+    heading.append(designation, document.createTextNode(text.slice(mark.length)));
   } else {
     heading.textContent = text;
   }

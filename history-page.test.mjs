@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {formatSeed} from './ephemeris.mjs';
-import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistoryDesignation, imageHistorySearchText, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
+import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistoryDesignation, imageHistorySearchText, promptHistorySearchText, reconcileImageHistoryCards, renderPromptHistory} from './history-page.mjs';
 import {trimPromptHistory, withFeedbackForImageResult} from './prompt-history.mjs';
 
 function promptRecord(id, seed, metadata = {}) {
@@ -46,6 +46,78 @@ test('changing, clearing, and undoing a rating updates batch summary and filter 
   assert.deepEqual(visible(), [batch]);
   assert.equal(summarize(), '喜欢');
 });
+
+test('background history refresh reuses edited batch card and removes records pruned by retention', () => {
+  class Card {
+    constructor(id, parentNode = null) {
+      this.dataset = {imageId: id};
+      this.parentNode = parentNode;
+      this.deck = {currentIndex: 1, frame: 'local original', disposeCount: 0, dispose() { this.disposeCount++; }};
+      this.noteForm = {hidden: false};
+      this.noteInput = {value: 'keep this note'};
+    }
+
+    get nextElementSibling() {
+      if (!this.parentNode) return null;
+      return this.parentNode.children[this.parentNode.children.indexOf(this) + 1] ?? null;
+    }
+
+    remove() {
+      if (!this.parentNode) return;
+      if (this.parentNode.activeElement === this.noteInput) this.parentNode.activeElement = null;
+      this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+      this.parentNode = null;
+    }
+  }
+
+  const container = {
+    children: [],
+    insertBefore(card, next) {
+      card.remove();
+      const index = next ? this.children.indexOf(next) : this.children.length;
+      this.children.splice(index, 0, card);
+      card.parentNode = this;
+    },
+  };
+  const edited = new Card('edited', container);
+  const pruned = new Card('pruned', container);
+  container.children.push(edited, pruned);
+  container.activeElement = edited.noteInput;
+  const localRecord = {id: 'edited', castNo: 'Nº A42', seed: 'A42', provider: 'openai', model: 'image-model',
+    time: 20, language: 'en', prompt: 'stable prompt', metrics: null, text: '', sources: []};
+  const entries = new Map([
+    ['edited', {record: localRecord, card: edited, deck: edited.deck}],
+    ['pruned', {record: {id: 'pruned'}, card: pruned, deck: pruned.deck}],
+  ]);
+  const refreshedRecord = {...localRecord, images: ['cloud thumbnail'], cloud: {manifestId: 'new-manifest'}};
+  const newRecord = {id: 'new', time: 30, cloud: {manifestId: 'new-batch'}};
+  const mounted = [];
+  let cardUpdates = 0;
+  let ratingUpdates = 0;
+
+  reconcileImageHistoryCards(container, entries, [newRecord, refreshedRecord], record => {
+    const card = new Card(record.id);
+    const entry = {record, card, deck: card.deck};
+    entries.set(record.id, entry);
+    mounted.push(entry);
+    return entry;
+  }, () => { cardUpdates++; }, () => { ratingUpdates++; });
+
+  assert.deepEqual(container.children.map(card => card.dataset.imageId), ['new', 'edited']);
+  assert.equal(entries.get('edited').card, edited);
+  assert.equal(entries.get('edited').record, refreshedRecord);
+  assert.equal(edited.noteForm.hidden, false);
+  assert.equal(edited.noteInput.value, 'keep this note');
+  assert.equal(edited.deck.currentIndex, 1);
+  assert.equal(edited.deck.frame, 'local original');
+  assert.equal(container.activeElement, edited.noteInput);
+  assert.equal(pruned.deck.disposeCount, 1);
+  assert.equal(entries.has('pruned'), false);
+  assert.equal(mounted.length, 1);
+  assert.equal(mounted[0].record, newRecord);
+  assert.equal(cardUpdates, 0);
+  assert.equal(ratingUpdates, 1);
+});
 test('prompt ledger renders row header, cast, style, time, rating, and restore in shared desktop order', () => {
   class TestElement {
     constructor(tagName) {
@@ -72,15 +144,32 @@ test('prompt ledger renders row header, cast, style, time, rating, and restore i
 
   try {
     const body = new TestElement('tbody');
-    renderPromptHistory(body, [records[0]], {describe: () => ({
-      number: 'Nº A42·2', character: '银色发辫', style: '柔和彩绘',
-    }), locale: 'en'});
+    const standardNumber = promptRecord('cast-standard-number', 'A1B2C3D4');
+    const variantNumber = promptRecord('cast-variant-number', 'A1B2C3D4', {variant: Number.MAX_SAFE_INTEGER});
+    const customNumber = promptRecord('cast-custom-number', 'midnight-observatory-2026');
+    const wideCustomNumber = promptRecord('cast-wide-custom-number', 'WWWWWWWW');
+    const spacedCustomNumber = promptRecord('cast-spaced-custom-number', '  midnight  observatory  ');
+    const descriptions = new Map([
+      ['cast-a', {number: 'Nº A42·2', character: '银色发辫', style: '柔和彩绘'}],
+    ]);
+    renderPromptHistory(body, [records[0], standardNumber, variantNumber, customNumber, wideCustomNumber, spacedCustomNumber], {
+      describe: record => descriptions.get(record.id), locale: 'en',
+    });
 
     const [row] = body.children;
     assert.equal(row.attributes.role, 'row');
     assert.deepEqual(row.children.map(cell => cell.tagName), ['th', 'td', 'td', 'td', 'td', 'td']);
     assert.equal(row.children[0].attributes.role, 'rowheader');
     assert.equal(row.children[0].attributes['aria-label'], 'Nº A42·2');
+    assert.equal(body.children[1].children[0].className, 'history-ledger-number-standard');
+    assert.equal(body.children[1].children[0].attributes['aria-label'], 'Nº A1B2C3D4');
+    assert.equal(body.children[2].children[0].className, 'history-ledger-number-wrappable');
+    assert.equal(body.children[2].children[0].attributes['aria-label'], 'Nº A1B2C3D4·9007199254740991');
+    assert.equal(body.children[3].children[0].className, 'history-ledger-number-wrappable');
+    assert.equal(body.children[3].children[0].attributes['aria-label'], 'Nº midnight-observatory-2026');
+    assert.equal(body.children[3].children[0].children[1].textContent.trim(), 'midnight-observatory-2026');
+    assert.equal(body.children[4].children[0].className, 'history-ledger-number-wrappable');
+    assert.equal(body.children[5].children[0].children[1].textContent, '   midnight  observatory  ');
     assert.equal(row.children[1].textContent, '银色发辫');
     assert.equal(row.children[3].children[0].attributes['aria-label'] !== undefined, true);
     assert.deepEqual(row.children[3].children[0].children.map(span => span.className), ['history-time-full', 'history-time-compact']);

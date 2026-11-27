@@ -438,6 +438,8 @@ export const dictionary = {
   '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步缩略图。': ['Not written to local history. Tidy originals or raise the limit in Storage & Backup, then sync thumbnails. ', 'ローカル履歴には書き込まれていません。保存とバックアップで原画像を整理するか上限を上げてから、サムネイルを同期してください。'],
   '本机生图历史已停用。': ['Local image history is turned off. ', 'ローカルの画像履歴はオフです。'],
   '本机未保存这一批原图。': ['This batch’s originals were not saved on this device. ', 'このバッチの原画像はこの端末に保存されていません。'],
+  '此批原图来自之前的尝试，尚未保存。': ['These originals are from an earlier attempt and have not been saved.', '以前の試行で生成された原画像です。まだ保存されていません。'],
+  '丢弃未保存的结果': ['Discard unsaved results', '未保存の結果を破棄'],
   '可从当前生图结果下载。': ['You can download them from the current result. ', '現在の生成結果からダウンロードできます。'],
   '暂时无法确认本机历史。': ['Local history could not be checked yet. ', 'ローカル履歴をまだ確認できません。'],
   '断开 Google 授权': ['Disconnect Google', 'Google の認可を解除'],

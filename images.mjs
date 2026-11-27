@@ -14,7 +14,7 @@ import {
 } from './image-history.mjs';
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {money} from './image-usage.mjs';
-import {filterImageHistory, imageHistoryDesignation} from './history-page.mjs';
+import {filterImageHistory, imageHistoryDesignation, reconcileImageHistoryCards} from './history-page.mjs';
 import {
   API_RESOURCES_KEY, localizedAPIProviderName, localizedAPIResourceName,
   readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
@@ -70,6 +70,83 @@ function refreshDetailsLanguage(container) {
   if (sources?.firstChild?.nodeType === 3) sources.firstChild.nodeValue = t('Google 搜索来源');
 }
 
+function clearResultSlot(entry) {
+  entry.deck?.dispose();
+  if (entry.sourceURL) URL.revokeObjectURL(entry.sourceURL);
+  entry.container.replaceChildren();
+  entry.deck = entry.stage = entry.preview = entry.sourceImage = entry.sourceURL = entry.record = undefined;
+  entry.metrics = entry.details = undefined;
+}
+
+export function createImageResultSlots({gallery, empty, focusAnchor}) {
+  const slots = new Map();
+
+  function remove(id) {
+    const entry = slots.get(id);
+    if (!entry) return;
+    if (entry.container.contains(document.activeElement)) focusAnchor()?.focus({preventScroll: true});
+    clearResultSlot(entry);
+    entry.container.remove();
+    slots.delete(id);
+    empty.hidden = slots.size > 0;
+  }
+
+  return {
+    get: id => slots.get(id),
+    values: () => slots.values(),
+    mount(job) {
+      const id = imageJobResultId(job);
+      let entry = slots.get(id);
+      if (!entry) {
+        for (const [previousId, previous] of slots) {
+          if (previous.jobId === job.id && !previous.refreshRetentionLanguage) remove(previousId);
+        }
+        const container = document.createElement('article');
+        container.className = 'image-result-entry';
+        container.dataset.jobId = job.id;
+        const requestedRatio = imageOptionRatio(undefined, job.snapshot.options, null);
+        if (requestedRatio !== null) container.style.setProperty('--plate-ratio', String(requestedRatio));
+        gallery.append(container);
+        entry = {container, jobId: job.id};
+        slots.set(id, entry);
+        empty.hidden = true;
+      }
+      return entry;
+    },
+    prepareRetry(job) {
+      const id = imageJobResultId(job);
+      const entry = slots.get(id);
+      if (!entry || entry.saved || !job.frames.some(frame => frame.image)) return;
+      const note = document.createElement('p');
+      note.className = 'note';
+      const label = document.createElement('span');
+      const discard = document.createElement('button');
+      discard.type = 'button';
+      discard.className = 'link';
+      discard.onclick = () => remove(id);
+      entry.refreshRetentionLanguage = () => {
+        label.textContent = t('此批原图来自之前的尝试，尚未保存。');
+        discard.textContent = t('丢弃未保存的结果');
+      };
+      entry.refreshRetentionLanguage();
+      note.append(label, ' ', discard);
+      entry.container.prepend(note);
+    },
+    markSaved(id) {
+      const entry = slots.get(id);
+      if (!entry) return;
+      if (entry.refreshRetentionLanguage) remove(id);
+      else entry.saved = true;
+    },
+    remove,
+    removeJob(jobId) {
+      for (const [id, entry] of slots) {
+        if (entry.jobId === jobId && !entry.refreshRetentionLanguage) remove(id);
+      }
+    },
+  };
+}
+
 export function initializeImages(getPrompt, cloud, {
   notify = () => {}, imageRating = () => null, imageRatings = imageRating, ratingForImage, onRateImage, canRate,
 } = {}) {
@@ -103,7 +180,8 @@ export function initializeImages(getPrompt, cloud, {
   const authorizations = new Map();
   const pendingEndpointIdentities = new Map();
   let expiryTimer;
-  const entries = new Map();
+  const focusAnchor = () => generate.disabled ? byId('openStudioResource') : generate;
+  const entries = createImageResultSlots({gallery, empty, focusAnchor});
   const jobStates = new Map();
   const historyEntries = new Map();
   const historySaveOperations = new Map();
@@ -130,12 +208,14 @@ export function initializeImages(getPrompt, cloud, {
   });
   const jobsView = mountImageJobView({
     plate, section: byId('imageQueue'), list: byId('imageJobs'),
-    focusAnchor: () => generate.disabled ? byId('openStudioResource') : generate,
+    focusAnchor,
     elapsed: id => jobQueue.elapsed(id),
     cancel: id => jobQueue.cancel(id), retry: id => retryJob(id),
     confirmEndpointChange: id => retryJob(id, true),
     remove: id => { pendingEndpointIdentities.delete(id); return jobQueue.remove(id); },
-    onWaiting(id, waiting) { entries.get(id)?.stage?.classList.toggle('is-waiting', waiting); },
+    onWaiting(id, waiting) {
+      entries.get(jobStates.get(id)?.batchId)?.stage?.classList.toggle('is-waiting', waiting);
+    },
   });
 
   const imageSettings = initializeImageSettings({
@@ -239,6 +319,7 @@ export function initializeImages(getPrompt, cloud, {
       try {
         const thin = await upload(record);
         uploaded = true;
+        entries.markSaved(record.id);
         const replaced = staged?.saved && await replaceImageHistoryWithCloud(record, thin);
         const merged = !replaced && await mergeCloudImageHistory([thin]);
         messages.push(() => t('图片已保存到云图库。'));
@@ -270,7 +351,7 @@ export function initializeImages(getPrompt, cloud, {
             ? '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步缩略图。' : '本机生图历史已停用。'));
           warning = Boolean(limits.imageCount) || warning;
         } else {
-          const available = [...entries.values()].some(entry => entry.record?.id === record.id);
+          const available = Boolean(entries.get(record.id)?.record);
           messages.push(() => t('本机未保存这一批原图。')
             + (available ? ` ${t('可从当前生图结果下载。')}` : ''));
         }
@@ -278,7 +359,7 @@ export function initializeImages(getPrompt, cloud, {
         messages.push(() => t('暂时无法确认本机历史。'));
         warning = true;
       }
-      if (historyOpen) void showHistory();
+      if (historyOpen) void refreshHistorySnapshot();
       uploadsPending--;
       showCloudStatus(() => messages.map(message => message()).join(' '), warning);
     });
@@ -494,41 +575,8 @@ export function initializeImages(getPrompt, cloud, {
     container.hidden = !children.length;
   }
 
-  function resultSlot(job) {
-    let entry = entries.get(job.id);
-    if (!entry) {
-      const container = document.createElement('article');
-      container.className = 'image-result-entry';
-      container.dataset.jobId = job.id;
-      const requestedRatio = imageOptionRatio(undefined, job.snapshot.options, null);
-      if (requestedRatio !== null) container.style.setProperty('--plate-ratio', String(requestedRatio));
-      gallery.append(container);
-      entry = {container};
-      entries.set(job.id, entry);
-      empty.hidden = true;
-    }
-    return entry;
-  }
-
-  function clearResultSlot(entry) {
-    entry.deck?.dispose();
-    if (entry.sourceURL) URL.revokeObjectURL(entry.sourceURL);
-    entry.container.replaceChildren();
-      entry.deck = entry.stage = entry.preview = entry.sourceImage = entry.sourceURL = entry.record = undefined;
-      entry.metrics = entry.details = undefined;
-  }
-
-  function removeResultSlot(id) {
-    const entry = entries.get(id);
-    if (!entry) return;
-    clearResultSlot(entry);
-    entry.container.remove();
-    entries.delete(id);
-    empty.hidden = entries.size > 0;
-  }
-
   function develop(job) {
-    const entry = resultSlot(job);
+    const entry = entries.mount(job);
     if (!entry.stage) {
       clearResultSlot(entry);
       entry.stage = document.createElement('div');
@@ -552,7 +600,7 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   function renderJobResult(job) {
-    const entry = resultSlot(job);
+    const entry = entries.mount(job);
     clearResultSlot(entry);
     const record = jobResultRecord(job);
     entry.deck = mountImageDeck(entry.container, record, {
@@ -585,14 +633,20 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   async function preserveJobImagesBeforeRetry(job) {
-    if (!job.frames.some(frame => frame.image) || !job.result?.images?.length) return true;
-    if (job.status !== 'interrupted') {
-      await historySaveOperations.get(imageJobResultId(job))?.catch(() => {});
-      return true;
+    const id = imageJobResultId(job);
+    const hasFinishedImages = job.frames.some(frame => frame.image) && job.result?.images?.length;
+    if (hasFinishedImages && job.status === 'interrupted') {
+      const record = entries.get(id)?.record ?? jobResultRecord(job);
+      const {saved, warning} = await saveJobHistory(job, record, {preserveOnly: true});
+      if (!saved) {
+        jobsView.warn(job.id, warning || (() => t('本机未保存这一批原图。')));
+        return false;
+      }
+    } else if (hasFinishedImages) {
+      await historySaveOperations.get(id)?.catch(() => {});
     }
-    const {saved, warning} = await saveJobHistory(job, jobResultRecord(job), {preserveOnly: true});
-    if (!saved) jobsView.warn(job.id, warning || t('本机未保存这一批原图。'));
-    return saved;
+    entries.prepareRetry(job);
+    return true;
   }
 
   function saveJobHistory(job, record, options = {}) {
@@ -604,13 +658,16 @@ export function initializeImages(getPrompt, cloud, {
     const clear = () => {
       if (historySaveOperations.get(id) === saving) historySaveOperations.delete(id);
     };
-    saving.then(clear, clear);
+    saving.then(({saved}) => {
+      if (saved) entries.markSaved(id);
+      clear();
+    }, clear);
     return saving;
   }
 
   async function persistJobHistory(job, record, {preserveOnly = false} = {}) {
     const final = record.imageIndices.flatMap((index, slot) => record.partialIndices.includes(index) ? [] : [slot]);
-    if (!final.length || !record.provider) return {saved: true, warning: ''};
+    if (!final.length || !record.provider) return {saved: false, warning: ''};
     const original = {
       ...record, images: final.map(slot => record.images[slot]), imageIndices: final.map(slot => record.imageIndices[slot]),
     };
@@ -618,13 +675,16 @@ export function initializeImages(getPrompt, cloud, {
     let upload;
     let local;
     let warning = '';
+    function warnCurrent() {
+      if (jobStates.get(job.id)?.batchId === record.id) jobsView.warn(job.id, warning);
+    }
     try {
       const existing = preserveOnly && (await readImageHistory()).find(item => item.id === original.id);
       if (existing) {
         const durable = await imageHistoryContainsOriginals(original, existing);
         if (durable) return {saved: true, warning: ''};
         warning = t(' 此浏览器无法保存本次生图记录。可在保存与备份检查容量，或下载当前原图。').trim();
-        if (entries.get(job.id)?.record === record) jobsView.warn(job.id, warning);
+        warnCurrent();
         return {saved: false, warning};
       }
       upload = !preserveOnly && autoSync && cloud.ready ? cloud.prepareUpload() : undefined;
@@ -634,18 +694,18 @@ export function initializeImages(getPrompt, cloud, {
         if (existing) {
           if (await imageHistoryContainsOriginals(original, existing)) return {saved: true, warning: ''};
           warning = t(' 此浏览器无法保存本次生图记录。可在保存与备份检查容量，或下载当前原图。').trim();
-          if (entries.get(job.id)?.record === record) jobsView.warn(job.id, warning);
+          warnCurrent();
           return {saved: false, warning};
         }
       }
-      if (local.saved && historyOpen) void showHistory();
+      if (local.saved && historyOpen) void refreshHistorySnapshot();
       if (!local.saved && !local.disabled && !upload) {
         warning = t(' 本机历史容量已满。可等待正在上传的批次处理完毕、在保存与备份调高上限，或下载当前原图。').trim();
-        if (entries.get(job.id)?.record === record) jobsView.warn(job.id, warning);
+        warnCurrent();
       }
     } catch {
       warning = t(' 此浏览器无法保存本次生图记录。可在保存与备份检查容量，或下载当前原图。').trim();
-      if (entries.get(job.id)?.record === record) jobsView.warn(job.id, warning);
+      warnCurrent();
     }
     if (upload) queueCloudUpload(original, local, upload);
     else if (!preserveOnly && autoSync) showCloudStatus(() => t('请在保存与备份中解锁 Google Drive。'), true);
@@ -658,13 +718,14 @@ export function initializeImages(getPrompt, cloud, {
       pendingEndpointIdentities.delete(id);
       jobStates.delete(id);
       jobsView.remove(id);
-      removeResultSlot(id);
+      entries.removeJob(id);
       updateQueueBusy();
       return;
     }
     if (job.status !== 'interrupted') pendingEndpointIdentities.delete(job.id);
-    const previous = jobStates.get(job.id);
-    jobStates.set(job.id, job.status);
+    const previous = jobStates.get(job.id)?.status;
+    const batchId = imageJobResultId(job);
+    jobStates.set(job.id, {status: job.status, batchId});
     if (job.status === 'running') develop(job);
     const result = job.result;
     const failed = job.status === 'failed';
@@ -681,7 +742,7 @@ export function initializeImages(getPrompt, cloud, {
     else if (result?.images?.length) {
       const record = renderJobResult(job);
       if (job.status !== 'interrupted') void saveJobHistory(job, record);
-    } else if (previous === 'running') removeResultSlot(job.id);
+    } else if (previous === 'running') entries.remove(batchId);
     if ((job.status === 'completed' || failed) && !isImagePlateOnScreen(plate)) {
       const seed = job.snapshot.context.castNo ?? job.snapshot.context.seed;
       notify(() => t('生图 · Nº {seed} · {message}', {
@@ -766,31 +827,41 @@ export function initializeImages(getPrompt, cloud, {
     releaseHistory();
   }
 
-  async function showHistory(criteria) {
+  function showHistory(criteria) {
     if (criteria) historyCriteria = {...historyCriteria, ...criteria};
     historyOpen = true;
-    const read = ++historyRead;
     showHistoryStatus(() => t('正在读取生图记录…'), false, true);
-    let records;
-    try {
-      records = await readImageHistory();
-    } catch {
-      if (read === historyRead) showHistoryStatus(() => t('无法读取此浏览器的生图记录。'), true);
-      return;
-    }
-    if (read !== historyRead) return;
-    releaseHistory();
-    historyRecords = records;
-    for (const record of filterImageHistory(records, {...historyCriteria, ratingForRecord: imageRatings})) {
-      history.append(mountHistoryCard(record).card);
-    }
-    updateHistoryEmpty();
+    return refreshHistorySnapshot();
   }
 
   function updateHistoryEmpty() {
     showHistoryStatus(historyRecords.length
       ? history.childElementCount ? '' : () => t('没有符合筛选条件的生图记录。')
       : () => t('此浏览器还没有生图记录。'));
+  }
+
+  function applyHistorySnapshot(records) {
+    historyRecords = records;
+    const visible = filterImageHistory(records, {...historyCriteria, ratingForRecord: imageRatings});
+    const visibleIds = new Set(visible.map(record => record.id));
+    const focusedCardWillBeRemoved = [...historyEntries].some(([id, entry]) =>
+      !visibleIds.has(id) && entry.card.contains(document.activeElement));
+    reconcileImageHistoryCards(history, historyEntries, visible, mountHistoryCard, updateHistoryCard, updateHistoryRating);
+    if (focusedCardWillBeRemoved) {
+      byId('ratingFilter').querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
+    }
+    updateHistoryEmpty();
+  }
+
+  async function refreshHistorySnapshot() {
+    if (!historyOpen) return;
+    const read = ++historyRead;
+    try {
+      const records = await readImageHistory();
+      if (read === historyRead) applyHistorySnapshot(records);
+    } catch {
+      if (read === historyRead) showHistoryStatus(() => t('无法读取此浏览器的生图记录。'), true);
+    }
   }
 
   function refreshHistoryRating(id) {
@@ -817,6 +888,36 @@ export function initializeImages(getPrompt, cloud, {
     const feedback = imageRating(record);
     rating.textContent = feedback ? t(feedback.rating) : '';
     rating.hidden = !feedback;
+  }
+
+  function updateHistoryCard(entry, record = entry.record, refreshTranslations = false) {
+    const previous = entry.record;
+    const {title, date, metrics, summary, prompt, additional} = entry;
+    title.textContent = imageHistoryDesignation(record) + ' · '
+      + localizedAPIProviderName(record.provider) + ' · ' + record.model;
+    if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
+      const created = new Date(record.time);
+      date.dateTime = created.toISOString();
+      date.textContent = created.toLocaleString(document.documentElement.lang);
+      date.hidden = false;
+    } else {
+      date.removeAttribute('datetime');
+      date.hidden = true;
+    }
+    if (metrics && (refreshTranslations || JSON.stringify(previous.metrics) !== JSON.stringify(record.metrics))) {
+      if (record.metrics) renderMetrics(metrics, record.metrics);
+      else {
+        metrics.replaceChildren();
+        metrics.hidden = true;
+      }
+    }
+    summary.textContent = t('查看生成时的提示词 · {language}', {language: imageLanguageLabel(record.language)});
+    prompt.lang = imageLanguageCode(record.language);
+    prompt.textContent = record.prompt;
+    if (previous.text !== record.text || JSON.stringify(previous.sources) !== JSON.stringify(record.sources)) {
+      renderDetails(additional, record);
+    }
+    if (refreshTranslations) refreshDetailsLanguage(additional);
   }
 
   function mountHistoryCard(record) {
@@ -863,30 +964,17 @@ export function initializeImages(getPrompt, cloud, {
     controls.refreshLanguage();
     jobsView.refreshLanguage(job => job.status === 'completed' && !job.result?.warning ? '' : jobMessage(job));
     for (const entry of entries.values()) {
+      entry.refreshRetentionLanguage?.();
       entry.deck?.refreshLanguage();
       if (entry.metrics) renderMetrics(entry.metrics, entry.record?.metrics);
       if (entry.details) refreshDetailsLanguage(entry.details);
       if (entry.preview) entry.preview.alt = t('生成中的图片预览');
     }
     activePreview?.deck.refreshLanguage();
-    for (const {record, title, date, rating, deck, metrics, summary, prompt, additional} of historyEntries.values()) {
-      title.textContent = imageHistoryDesignation(record) + ' · '
-        + localizedAPIProviderName(record.provider) + ' · ' + record.model;
-      if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
-        const created = new Date(record.time);
-        date.dateTime = created.toISOString();
-        date.textContent = created.toLocaleString(document.documentElement.lang);
-        date.hidden = false;
-      } else {
-        date.removeAttribute('datetime');
-        date.hidden = true;
-      }
-      updateHistoryRating({record, rating});
-      deck.refreshLanguage();
-      if (metrics) renderMetrics(metrics, record.metrics);
-      summary.textContent = t('查看生成时的提示词 · {language}', {language: imageLanguageLabel(record.language)});
-      prompt.lang = imageLanguageCode(record.language);
-      refreshDetailsLanguage(additional);
+    for (const entry of historyEntries.values()) {
+      updateHistoryCard(entry, entry.record, true);
+      updateHistoryRating(entry);
+      entry.deck.refreshLanguage();
     }
     showStatus(statusMessage, statusError);
     showCloudStatus(cloudStatusMessage, cloudStatusError);

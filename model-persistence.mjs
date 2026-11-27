@@ -36,6 +36,7 @@ function newerFeedback(left, right) {
 
 function mergeChangedValue(base, local, latest) {
   if (equal(base, local)) return clone(latest);
+  if (equal(base, latest)) return clone(local);
   if (feedbackWins(local, latest)) return clone(local.time >= latest.time ? local : latest);
   if (!plainRecord(local)) return clone(local);
   const result = plainRecord(latest) ? {...latest} : {};

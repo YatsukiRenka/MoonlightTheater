@@ -172,11 +172,15 @@
     font-weight: 600;
     font-variant-numeric: lining-nums tabular-nums;
     letter-spacing: 0;
-    overflow: hidden;
-    overflow-wrap: normal;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     vertical-align: middle;
+  }
+
+  .history-ledger tbody th.history-ledger-number-standard { white-space: nowrap; }
+
+  .history-ledger tbody th.history-ledger-number-wrappable {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    white-space: break-spaces;
   }
 
   .history-ledger thead th:first-child,
@@ -204,10 +208,7 @@
 
   .history-ledger time {
     display: block;
-    overflow: hidden;
     font-variant-numeric: lining-nums tabular-nums;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .history-time-compact { display: none; }
@@ -331,7 +332,8 @@
       font-size: var(--fs-1);
     }
 
-    .history-ledger tbody th { order: -3; flex: 0 1 min(28vw, 7rem); font-size: var(--fs-2); }
+    .history-ledger tbody th { order: -3; flex: 0 1 auto; max-inline-size: 100%; font-size: var(--fs-2); }
+    .history-ledger td:nth-of-type(3) time { overflow-wrap: anywhere; }
     .history-ledger td:nth-of-type(1) { flex-basis: 100%; font-size: var(--fs-2); }
     .history-ledger td:nth-of-type(3) { order: -2; flex: 1; }
     .history-ledger td:nth-of-type(5) { order: -1; }
