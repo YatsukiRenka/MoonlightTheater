@@ -111,6 +111,26 @@ test('Japanese prompt, edit, parent, profile and material text round-trip withou
   assert.equal(Object.hasOwn(legacyBackup.records[0], 'language'), false);
 });
 
+test('prompt backup preserves validated hair and eye color weights', () => {
+  const weightedProfile = structuredClone(profile);
+  weightedProfile.palettes[0].hairColors[0].weight = 7;
+  weightedProfile.palettes[0].eyeColors[0].weight = 13;
+  const entry = record('weighted-colors', 1);
+  const backup = makePromptBackup(state({profiles: {initial: weightedProfile}, history: [entry]}));
+  const restored = validatePromptBackup(backup).profiles.get('initial');
+
+  assert.equal(restored.palettes[0].hairColors[0].weight, 7);
+  assert.equal(restored.palettes[0].eyeColors[0].weight, 13);
+  assert.equal(Object.hasOwn(restored.palettes[0].hairColors[1], 'weight'), false);
+});
+
+test('prompt backup rejects a color weight above the library import limit', () => {
+  const backup = makePromptBackup(state({history: [record('invalid-weight', 1)]}));
+  backup.profiles.initial.palettes[0].hairColors[0].weight = 1_000_001;
+
+  assert.throws(() => validatePromptBackup(backup), /素材权重必须是 0 到 1,000,000 之间的有限数值。/);
+});
+
 test('manual material merge keeps a conflicting Japanese translation under a remapped ID', () => {
   const existing = record('local-ja-material', 1, {selection: {...generate(profile, 'local-ja-material').selection, hair: manualId}});
   const incoming = record('incoming-ja-material', 2, {selection: {...existing.selection}});
@@ -334,6 +354,22 @@ test('pruning moves rated image owners into compact backup metadata', () => {
   const restored = mergePromptBackup(state({}), validated, 10).patch;
   assert.equal(restored.history.length, 0);
   assert.equal(feedbackForImageResult(restored.imageRatingOwners[cast.id], 'image-kept-after-prune', 1).note, 'Still reachable');
+});
+
+test('import retention preserves ratings for images whose cast leaves the prompt limit', () => {
+  const oldCast = record('older-rated-cast', 1);
+  const ratedOldCast = withFeedbackForImageResult(oldCast, 'image-outlives-cast', 0, {
+    rating: '喜欢', target: 'image', note: 'Keep this image rating', time: 2,
+    selection: {...oldCast.selection},
+  });
+  const incomingCast = record('newer-imported-cast', 3);
+  const backup = validatePromptBackup(makePromptBackup(state({history: [incomingCast]})));
+
+  const merged = mergePromptBackup(state({history: [ratedOldCast]}), backup, 1);
+
+  assert.deepEqual(merged.patch.history.map(entry => entry.id), [incomingCast.id]);
+  assert.equal(feedbackForImageResult(merged.patch.imageRatingOwners[oldCast.id], 'image-outlives-cast', 0).note,
+    'Keep this image rating');
 });
 
 test('prompt backup round trips design and image feedback separately', () => {

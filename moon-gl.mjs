@@ -1,18 +1,16 @@
 // The moon in the eyepiece. WebGL2 bakes the fixed near side once into a cube map (maria, the ray
 // craters, a crater field), then shades it with Lommel–Seeliger reflectance and prints it in the
-// cast's tritone: cel bands, a wash, or a 45° halftone. Frames are drawn only while a transition
+// cast's highland ink: cel bands, a wash, or a 45° halftone. Frames are drawn only while a transition
 // or a pointer lean is running; at rest nothing is scheduled. Without WebGL2, or after a context
 // loss, the Canvas2D print in moon-surface.mjs draws single frames.
 import {program, noise} from './gl-kit.mjs';
 import {
-  CEL_THRESHOLDS, CRATER_PROFILE, CRATERS, DISC, EARTH_MARE_SHADE, MARE_CHROMA, MARE_INK, MARE_WARPS, MARIA, NIGHT, RAYS,
-  SHORE_RANGE, SHORE_WARP, SMALL_MARE_INK, WASH_BLEED, WASH_THRESHOLDS,
-  bezier, createCanvasMoon, lunation, printFor, tritone,
+  CEL_THRESHOLDS, CRATER_PROFILE, CRATERS, DISC, EARTH_MARE_SHADE, HALFTONE_MIN, MARE_TANGENTS, MARIA, NIGHT, NIGHT_HATCH,
+  RAYS, SHORE_RANGE, SHORE_TURN, SHORE_WARP, SHORE_WARP_LIMIT, TERMINATOR_HALF_WIDTH, WASH_BLEED, WASH_THRESHOLDS,
+  bezier, createCanvasMoon, lunation, moonInks, printFor, tritone,
 } from './moon-surface.mjs';
 
 const FACE = 512;
-// A halftone screen needs room: smaller discs (CSS px) use flat ink and paper.
-const HALFTONE_MIN = 240;
 const easeMech = bezier(.62, 0, .22, 1);
 const easeOut = bezier(.2, .7, .1, 1);
 const weights = {wash: [1, 0, 0], cel: [0, 1, 0], halftone: [0, 0, 1]};
@@ -34,7 +32,7 @@ precision highp float;
 uniform int uFace;
 uniform float uSize;
 uniform vec4 uMare[${MARIA.length}];
-uniform vec3 uMareWarp[${MARIA.length}];
+uniform vec3 uMareEast[${MARIA.length}];
 uniform float uDepth[${MARIA.length}];
 uniform vec4 uRay[${RAYS.length}];
 uniform float uGain[${RAYS.length}];
@@ -52,15 +50,19 @@ vec3 faceDir(int face, vec2 st) {
 }
 void main() {
   vec3 p = normalize(faceDir(uFace, gl_FragCoord.xy / uSize));
-  vec3 domain = p * ${SHORE_WARP.frequency};
-  vec3 warp = ${SHORE_WARP.strength} * vec3(
-    ${SHORE_WARP.offsets.map(offset => `vnoise(domain + vec3(${offset.join(', ')}))`).join(',\n    ')}
-  );
   float shore = ${SHORE_RANGE};
   float mare = 0.;
   for (int i = 0; i < ${MARIA.length}; i++) {
     vec4 basin = uMare[i];
-    float d = length(p - basin.xyz + basin.w * (warp - uMareWarp[i])) - basin.w;
+    float distance = length(p - basin.xyz);
+    if (distance > basin.w * (1. + ${SHORE_WARP_LIMIT}) + ${SHORE_RANGE}) continue;
+    vec3 east = uMareEast[i];
+    vec3 north = cross(basin.xyz, east);
+    float x = dot(p, east);
+    float angle = atan(dot(p, north), x == 0. ? 1e-7 : x) + float(i) * ${SHORE_TURN};
+    float warp = ${SHORE_WARP.map(([frequency, amplitude, phase]) =>
+      `${amplitude} * cos(${frequency}. * angle + ${phase.toFixed(2)})`).join(' +\n      ')};
+    float d = distance - basin.w * (1. + warp);
     shore = min(shore, d);
     mare = max(mare, uDepth[i] * (1. - smoothstep(-.02, .02, d)));
   }
@@ -76,8 +78,7 @@ void main() {
     rays = max(rays, uGain[i] * pow(1. - d, 2.2) * mix(1., .25 + 1.1 * streak, smoothstep(.06, .2, d)));
   }
   float grain = fbm(p * 11. + vec3(9., 0., 0.));
-  // A screened print reads through dot area, so reduce the maria's albedo modulation.
-  float albedo = min(1.25, (1. - .42 * ${MARE_INK} * mare) * (.9 + .12 * grain) + rays);
+  float albedo = min(1.25, (1. - .17 * mare) * (.9 + .12 * grain) + rays);
   float crater = 0.;
   float nearest = ${CRATER_PROFILE.outer};
   for (int i = 0; i < ${CRATERS.length}; i++) {
@@ -97,33 +98,34 @@ uniform highp samplerCube uSurface;
 uniform highp samplerCube uCraterIndex;
 uniform vec4 uCrater[${CRATERS.length}];
 uniform vec2 uRes;
-uniform vec3 uNight;
 uniform float uPaperNight;
 uniform float uDisc;
 uniform float uDpr;
 uniform float uHalftone;
 uniform vec3 uLight;
 uniform mat3 uRot;
-uniform vec3 uDark;
-uniform vec3 uMid;
-uniform vec3 uBright;
+uniform vec3 uHighland;
+uniform vec3 uHighlandShade;
+uniform vec3 uMare;
+uniform vec3 uMareShade;
+uniform vec3 uNightGround;
+uniform vec3 uNightInk;
+uniform vec3 uTerminator;
 uniform vec3 uStyle;
 out vec4 outColor;
 const vec2 CEL_THRESHOLDS = vec2(${CEL_THRESHOLDS.join(', ')});
 const vec3 WASH_THRESHOLDS = vec3(${WASH_THRESHOLDS.join(', ')});
-const float MARE_INK = ${MARE_INK};
-const float MARE_CHROMA = ${MARE_CHROMA};
-vec3 softenMareChroma(vec3 color) {
-  float toneLuminance = dot(color, vec3(.2126, .7152, .0722));
-  float midLuminance = dot(uMid, vec3(.2126, .7152, .0722));
-  vec3 toneChroma = color - vec3(toneLuminance);
-  float toneChromaLength = length(toneChroma);
-  float maxChroma = MARE_CHROMA * length(uMid - vec3(midLuminance));
-  float scale = toneChromaLength > 1e-6 ? min(1., maxChroma / toneChromaLength) : 1.;
-  return vec3(toneLuminance) + toneChroma * scale;
-}
-vec3 toned(vec3 shadow, float lit) {
-  return lit < .5 ? mix(shadow, uMid, clamp(lit * 2., 0., 1.)) : mix(uMid, uBright, clamp(lit * 2. - 1., 0., 1.));
+vec3 srgbFromOklab(vec3 lab) {
+  float l = lab.x + .3963377774 * lab.y + .2158037573 * lab.z;
+  float m = lab.x - .1055613458 * lab.y - .0638541728 * lab.z;
+  float s = lab.x - .0894841775 * lab.y - 1.2914855480 * lab.z;
+  vec3 lms = vec3(l * l * l, m * m * m, s * s * s);
+  vec3 linearRgb = clamp(vec3(
+    dot(lms, vec3(4.0767416621, -3.3077115913, .2309699292)),
+    dot(lms, vec3(-1.2684380046, 2.6097574011, -.3413193965)),
+    dot(lms, vec3(-.0041960863, -.7034186147, 1.7076147010))
+  ), 0., 1.);
+  return mix(1.055 * pow(linearRgb, vec3(1. / 2.4)) - .055, 12.92 * linearRgb, lessThanEqual(linearRgb, vec3(.0031308)));
 }
 float lommel(float incidence, float mu) {
   return incidence > 0. ? min(1., 2. * incidence / (incidence + mu)) : 0.;
@@ -186,8 +188,8 @@ float paperGrain(vec2 pixel) {
   p += dot(p, p.zyx + 31.32);
   return fract((p.x + p.y) * p.z);
 }
-vec3 reliefInk(vec3 ink, vec3 shadow, float relief) {
-  return mix(ink, relief > 0. ? uBright : shadow, abs(relief));
+float hatchIntegral(float position) {
+  return floor(position) * ${NIGHT_HATCH.coverage} + min(fract(position), ${NIGHT_HATCH.coverage});
 }
 void main() {
   vec2 p = (gl_FragCoord.xy - .5 * uRes) / (.5 * uRes.y * uDisc);
@@ -196,7 +198,6 @@ void main() {
   float cover = 1. - smoothstep(1. - edge, 1. + edge, r);
   vec3 sphere = vec3(p, sqrt(max(0., 1. - dot(p, p))));
   float incidence = dot(sphere, uLight);
-  float w = max(.002, .65 * fwidth(incidence));
   // Use the full-phase limit on the antialiased limb, where both cosines can be zero.
   bool full = uLight.z == 1.;
   float reflectance = full ? .5 : (incidence > 0. ? incidence / (incidence + sphere.z) : 0.);
@@ -206,52 +207,54 @@ void main() {
   float shore = (texel.g - .5) * (2. * ${SHORE_RANGE});
   float shoreAA = clamp(.65 * fwidth(shore), .002, .02);
   if (cover <= 0.) { outColor = vec4(0.); return; }
+  float pixel = 2. / (uRes.y * uDisc);
+  // Signed screen distance to the projected terminator. Taper into the limb and
+  // leave room for both hemispheres when one is a thin crescent.
+  float span = sqrt(max(0., 1. - p.y * p.y));
+  float normal = span / max(.001, length(vec2(span, uLight.z * p.y)));
+  float distance = ((uLight.x < 0. ? -1. : 1.) * p.x + uLight.z * span) * normal;
+  float day = full ? 1. : uLight.z == -1. ? 0. : smoothstep(-.5 * pixel, .5 * pixel, distance);
+  float bandWidth = min(${TERMINATOR_HALF_WIDTH} * pixel * uDpr * span, .25 * (1. - abs(uLight.z)) * span * normal);
+  float band = bandWidth > 0. ? smoothstep(0., .45, span) * (1. - smoothstep(0., bandWidth, abs(distance))) : 0.;
   float albedo = texel.r * 1.25;
   float softMare = 1. - smoothstep(-.025, .025, shore);
-  float rayBreak = 1. - .7 * smoothstep(1., 1.18, albedo);
-  float mu = max(.02, sphere.z);
-  vec3 shadow = mix(uNight, uDark, .55);
-  // Earthshine: the unlit side keeps a faint ashen light tinted by the darkest ink.
-  float earthTint = (.1 + .16 * (albedo - ${EARTH_MARE_SHADE} * softMare)) * mix(1., .22, uPaperNight);
-  vec3 earth = mix(uNight, uDark, earthTint);
-  float day = smoothstep(0., w, incidence);
-  float bandDay = full ? 1. : day;
-  float baseLight = lommel(incidence, mu);
-  float relief = craterRelief(surface, incidence, sphere.z, baseLight);
+  float earthshine = .1 + .16 * (albedo - ${EARTH_MARE_SHADE} * softMare);
+  vec3 earth = mix(uNightGround, uNightInk, earthshine);
+  if (uPaperNight > 0. && day < 1.) {
+    // Integrate the fine hatch over a device pixel to retain its ink coverage at 1× DPR.
+    float hatchStep = .7071067812 / (${NIGHT_HATCH.period} * uDpr);
+    float hatch = (gl_FragCoord.x - gl_FragCoord.y) * hatchStep;
+    float coverage = (hatchIntegral(hatch + hatchStep) - hatchIntegral(hatch - hatchStep)) / (2. * hatchStep);
+    earth = mix(uNightGround, uNightInk, coverage);
+    earth.x += .035 * earthshine * (1. - coverage);
+  }
+  vec3 daylight = uHighland;
+  if (day > 0.) {
+    float rayBreak = 1. - .7 * smoothstep(1., 1.18, albedo);
+    float baseLight = lommel(incidence, max(.02, sphere.z));
+    float relief = craterRelief(surface, incidence, sphere.z, baseLight);
+    float bleed = max(.5 * ${WASH_BLEED} * mix(.8, 1.2, texel.b), .65 * pixel);
+    float wetMare = 1. - smoothstep(-bleed, bleed, shore);
+    float pools = .025 * rayBreak * pigmentPool(-shore, bleed);
+    float grain = paperGrain(floor(gl_FragCoord.xy / uDpr * 1.3));
+    float paper = .03 * (smoothstep(.15, .85, texel.b) - .5) + .012 * (grain - .5);
+    float wash = washValue(incidence, sphere.z, texel.b, bleed, full) - pools + .22 * relief + 1.8 * paper;
 
-  // Bleed the wash across the band edges and coastlines, pooling pigment just inside.
-  float bleed = max(.5 * ${WASH_BLEED} * mix(.8, 1.2, texel.b), .65 * 2. / (uRes.y * uDisc));
-  float wetMare = (1. - smoothstep(-bleed, bleed, shore)) * rayBreak;
-  float pools = .025 * rayBreak * pigmentPool(-shore, bleed) + (full ? 0. : .022 * pigmentPool(incidence, 2. * bleed));
-  float litWash = washValue(incidence, sphere.z, texel.b, bleed, full) * (1. - .5 * MARE_INK * wetMare) - pools + .22 * relief;
-  float grain = paperGrain(floor(gl_FragCoord.xy / uDpr * 1.3));
-  float paper = 1. + .03 * (smoothstep(.15, .85, texel.b) - .5) + .012 * (grain - .5);
-  float washDay = full ? 1. : smoothstep(0., max(w, 2. * bleed), incidence);
-  vec3 wash = min(vec3(1.), toned(shadow, litWash) * paper);
-  wash = mix(wash, softenMareChroma(wash), wetMare);
+    vec2 bands = smoothstep(CEL_THRESHOLDS - bandEdge, CEL_THRESHOLDS + bandEdge, vec2(reflectance));
+    float cel = mix(.53 * bands.x, 1., bands.y) + .55 * relief;
+    float celMare = 1. - smoothstep(-shoreAA, shoreAA, shore);
 
-  // Set the three cel bands before overprinting the terrain.
-  vec2 bands = smoothstep(CEL_THRESHOLDS - bandEdge, CEL_THRESHOLDS + bandEdge, vec2(reflectance));
-  vec3 cel = mix(mix(mix(shadow, uMid, .56), uMid, bands.x), uBright, bands.y);
-  float mare = (1. - smoothstep(-shoreAA, shoreAA, shore)) * rayBreak;
-  vec3 mareInk = mix(mix(shadow, uDark, bands.x), uMid, bands.y);
-  cel = mix(cel, mareInk, MARE_INK * mix(.4, 1., bands.y) * mare);
-  cel = reliefInk(cel, shadow, .50 * relief);
-  cel = mix(cel, softenMareChroma(cel), mare);
-
-  // Halftone: a 45° screen at large sizes, mid ink on paper when the disc is small.
-  float litDot = clamp(baseLight + .75 * relief, 0., 1.) * albedo;
-  float cell = 4.2 * uDpr;
-  vec2 screen = mat2(.7071, -.7071, .7071, .7071) * gl_FragCoord.xy / cell;
-  float dotInk = clamp((sqrt(max(0., litDot)) * .62 - length(fract(screen) - .5)) * cell + .5, 0., 1.);
-  vec3 printedDots = reliefInk(mix(uMid, uBright, dotInk), shadow, .35 * min(0., relief));
-  vec3 printedFlat = reliefInk(mix(uMid, uBright, 1. - ${SMALL_MARE_INK} * softMare * rayBreak), uMid, .58 * relief);
-  printedDots = mix(printedDots, softenMareChroma(printedDots), softMare * rayBreak);
-  printedFlat = mix(printedFlat, softenMareChroma(printedFlat), softMare * rayBreak);
-  vec3 halftone = mix(mix(earth, printedFlat, bandDay), mix(earth, printedDots, day), uHalftone);
-
-  vec3 color = uStyle.x * mix(earth, wash, washDay) + uStyle.y * mix(earth, cel, bandDay)
-    + uStyle.z * halftone;
+    // The daylight screen becomes flat ink below the minimum disc size.
+    float litDot = full ? 1. : clamp(baseLight + .75 * relief, 0., 1.);
+    float cell = 4.2 * uDpr;
+    vec2 screen = .7071067812 * mat2(1., -1., 1., 1.) * gl_FragCoord.xy / cell;
+    float dotInk = (sqrt(litDot) * .62 - length(fract(screen) - .5)) * cell + .5;
+    float halftone = mix(1. + .58 * relief, dotInk + .35 * min(0., relief), uHalftone);
+    float exposure = dot(uStyle, clamp(vec3(wash, cel, halftone), 0., 1.));
+    float mareCoverage = dot(uStyle, vec3(wetMare, celMare, softMare)) * rayBreak;
+    daylight = mix(mix(uHighlandShade, uHighland, exposure), mix(uMareShade, uMare, exposure), mareCoverage);
+  }
+  vec3 color = srgbFromOklab(mix(mix(earth, daylight, day), uTerminator, band));
   outColor = vec4(color * cover, cover);
 }`;
 
@@ -318,7 +321,7 @@ function createGLRenderer(canvas) {
   const u = bake.uniforms;
   gl.uniform1f(u.uSize, FACE);
   gl.uniform4fv(u.uMare, MARIA.flatMap(([x, y, z, reach]) => [x, y, z, reach]));
-  gl.uniform3fv(u.uMareWarp, MARE_WARPS.flat());
+  gl.uniform3fv(u.uMareEast, MARE_TANGENTS.flatMap(([east]) => east));
   gl.uniform1fv(u.uDepth, MARIA.map(entry => entry[4]));
   gl.uniform4fv(u.uRay, RAYS.flatMap(([x, y, z, reach]) => [x, y, z, reach]));
   gl.uniform1fv(u.uGain, RAYS.map(entry => entry[4]));
@@ -338,7 +341,7 @@ function createGLRenderer(canvas) {
   gl.uniform4fv(shade.uniforms.uCrater, craterData);
 
   return {
-    render({phase, tones, style, lean, dpr, diameter, night, paperNight}) {
+    render({phase, tones, style, lean, dpr, night, paperNight}) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -346,18 +349,23 @@ function createGLRenderer(canvas) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_CUBE_MAP, surface);
       const s = shade.uniforms;
+      const diameter = canvas.height * DISC / dpr;
+      const inks = moonInks(tones, night, paperNight, diameter);
       gl.uniform2f(s.uRes, canvas.width, canvas.height);
-      gl.uniform3fv(s.uNight, night.map(value => value / 255));
       gl.uniform1f(s.uPaperNight, paperNight ? 1 : 0);
       gl.uniform1f(s.uDisc, DISC);
       gl.uniform1f(s.uDpr, dpr);
-      gl.uniform1f(s.uHalftone, diameter * DISC >= HALFTONE_MIN ? 1 : 0);
+      gl.uniform1f(s.uHalftone, diameter >= HALFTONE_MIN ? 1 : 0);
       gl.uniform3f(s.uLight, Math.sin(phase), 0, -Math.cos(phase));
       // The face turns a little toward the pointer (libration), the light stays put.
       gl.uniformMatrix3fv(s.uRot, false, rotation(-lean.x * .16, lean.y * .16));
-      gl.uniform3fv(s.uDark, tones.dark.map(value => value / 255));
-      gl.uniform3fv(s.uMid, tones.mid.map(value => value / 255));
-      gl.uniform3fv(s.uBright, tones.light.map(value => value / 255));
+      gl.uniform3fv(s.uHighland, inks.highland);
+      gl.uniform3fv(s.uHighlandShade, inks.highlandShade);
+      gl.uniform3fv(s.uMare, inks.mare);
+      gl.uniform3fv(s.uMareShade, inks.mareShade);
+      gl.uniform3fv(s.uNightGround, inks.nightGround);
+      gl.uniform3fv(s.uNightInk, inks.nightInk);
+      gl.uniform3fv(s.uTerminator, inks.terminator);
       gl.uniform3fv(s.uStyle, style);
       gl.disable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -370,10 +378,10 @@ function createFlatRenderer(canvas) {
   if (!moon) return null;
   return {
     flat: true,
-    render({phase, tones, style, dpr, diameter, night, paperNight}) {
+    render({phase, tones, style, dpr, night, paperNight}) {
       if (!moon.size) moon.build(Math.max(224, canvas.width));
       const print = ['wash', 'cel', 'halftone'][style.indexOf(Math.max(...style))];
-      moon.render({phase, tones, print, dpr, night, paperNight, halftone: diameter * DISC >= HALFTONE_MIN});
+      moon.render({phase, tones, print, dpr, night, paperNight, halftone: canvas.height * DISC / dpr >= HALFTONE_MIN});
     },
   };
 }
@@ -503,7 +511,7 @@ export function mountMoon(aperture, {pointer, onPhase, onFirstFrame} = {}) {
     const pixels = Math.max(1, Math.round(diameter * dpr));
     if (canvas.width !== pixels || canvas.height !== pixels) canvas.width = canvas.height = pixels;
     const paperNight = document.documentElement.dataset.theme === 'light';
-    renderer.render({...view, lean, dpr, diameter, night: nightColor(aperture), paperNight});
+    renderer.render({...view, lean, dpr, night: nightColor(aperture), paperNight});
     paintedTheme = document.documentElement.dataset.theme;
   }
 

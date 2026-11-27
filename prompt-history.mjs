@@ -1,4 +1,5 @@
 import {availableSelection, compatible, labels, optional, validate} from './engine.mjs';
+import {validateLibraryWeights} from './design-library.mjs';
 import {t} from './i18n.mjs';
 
 const slots = Object.keys(labels);
@@ -25,7 +26,7 @@ function copyPreset(entry, weightField) {
 }
 
 function copyProfile(value) {
-  const profile = validate(value);
+  const profile = validate(validateLibraryWeights(value));
   return {
     schemaVersion: profile.schemaVersion,
     profileVersion: profile.profileVersion,
@@ -33,8 +34,8 @@ function copyProfile(value) {
     styles: profile.styles.map(entry => copyPreset(entry)),
     presentations: profile.presentations.map(entry => copyPreset(entry)),
     palettes: profile.palettes.map(entry => ({...copyPreset(entry, 'tags'),
-      hairColors: entry.hairColors.map(color => pick(color, promptLanguages)),
-      eyeColors: entry.eyeColors.map(color => pick(color, promptLanguages)),
+      hairColors: entry.hairColors.map(color => pick(color, [...promptLanguages, 'weight'])),
+      eyeColors: entry.eyeColors.map(color => pick(color, [...promptLanguages, 'weight'])),
     })),
     pools: Object.fromEntries(slots.filter(key => Array.isArray(profile.pools[key]))
       .map(key => [key, profile.pools[key].map(entry => copyPreset(entry, 'tags'))])),
@@ -487,14 +488,22 @@ export function mergePromptBackup(state, backup, limit) {
   }
   const remapSelection = selection => Object.fromEntries(Object.entries(selection)
     .map(([key, id]) => [key, remappedMaterials.get(id) ?? id]));
-  const patchedHistory = retained.map(record => {
+  const patchedHistory = history.map(record => {
     if (!incoming.has(record)) return record;
-    const imported = {...record, profileId: remapped.get(record.profileId), selection: remapSelection(record.selection),
-      profileVersion: backup.profiles.get(record.profileId).profileVersion};
-    if (record.parentCast) imported.parentCast = {...record.parentCast,
-      profileId: remapped.get(record.parentCast.profileId),
-      profileVersion: backup.profiles.get(record.parentCast.profileId).profileVersion,
-      selection: remapSelection(record.parentCast.selection)};
+    const imported = {...record, selection: remapSelection(record.selection)};
+    const profileId = remapped.get(record.profileId);
+    if (profileId) {
+      imported.profileId = profileId;
+      imported.profileVersion = backup.profiles.get(record.profileId).profileVersion;
+    }
+    if (record.parentCast) {
+      const parentProfileId = remapped.get(record.parentCast.profileId);
+      imported.parentCast = {...record.parentCast, selection: remapSelection(record.parentCast.selection)};
+      if (parentProfileId) {
+        imported.parentCast.profileId = parentProfileId;
+        imported.parentCast.profileVersion = backup.profiles.get(record.parentCast.profileId).profileVersion;
+      }
+    }
     if (record.feedback) imported.feedback = {...record.feedback, selection: remapSelection(record.feedback.selection)};
     if (record.feedbackByTarget) imported.feedbackByTarget = Object.fromEntries(Object.entries(record.feedbackByTarget)
       .map(([target, feedback]) => [target, {...feedback, selection: remapSelection(feedback.selection)}]));

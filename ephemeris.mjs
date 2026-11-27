@@ -8,6 +8,18 @@ export function formatSeed(seed, variant) {
   return Number.isInteger(variant) && variant > 0 ? `${text}·${variant}` : text;
 }
 
+export function matchesBuiltInText(entry, builtIn) {
+  return Boolean(entry && builtIn && ['zh', 'en', 'ja'].every(language => entry[language] === builtIn[language]));
+}
+
+export const seedRollBlock = '随机生成前，请先应用或取消种子';
+
+export function seedRollState(seedOpen, canRoll, attempted = false) {
+  const reason = !canRoll ? '所有设定均已锁定' : seedOpen ? seedRollBlock : '';
+  const description = reason && (reason !== seedRollBlock || attempted) ? reason : '重抽所有未锁定的设定';
+  return {reason, description};
+}
+
 export function describeRecentCast(translate, current, number, values) {
   const description = translate('{number} · {first} · {second}', {
     number,

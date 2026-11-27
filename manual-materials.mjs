@@ -4,21 +4,29 @@ import {t} from './i18n.mjs';
 export const manualTextLimit = 240;
 const normalized = text => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
-export function resolveManualMaterial(choices, text, translation = '') {
-  const zh = text.trim();
-  const en = translation.trim();
-  if (!zh) throw new Error(t('请输入要使用的文字。'));
-  if (zh.length > manualTextLimit || en.length > manualTextLimit) throw new Error(t('每种语言最多 240 字符。'));
+export function resolveManualMaterial(choices, text, translation = '', language = 'zh') {
+  const value = text.trim();
+  const english = translation.trim();
+  if (!value) throw new Error(t('请输入要使用的文字。'));
+  if (value.length > manualTextLimit || english.length > manualTextLimit) throw new Error(t('每种语言最多 240 字符。'));
 
-  const key = normalized(zh);
-  const existing = choices.find(entry => normalized(entry.zh) === key || (typeof entry.en === 'string' && normalized(entry.en) === key));
+  const key = normalized(value);
+  const matches = candidate => typeof candidate === 'string' && normalized(candidate) === key;
+  const existing = choices.find(entry => matches(entry[language])) ?? choices.find(entry => {
+    if (language === 'zh') return matches(entry.en);
+    return language === 'ja' && !entry.ja && matches(entry.en || entry.zh);
+  });
   if (existing) {
-    if (existing.manual && normalized(existing.zh) === key && en && existing.en !== en) {
-      return {entry: {...existing, en}, updated: true};
+    const sameSource = matches(existing[language]) || (language === 'ja' && !existing.ja);
+    if (existing.manual && language !== 'en' && sameSource && english && existing.en !== english) {
+      return {entry: {...existing, en: english}, updated: true};
     }
     return {entry: existing};
   }
-  return {entry: {id: 'manual-' + crypto.randomUUID(), zh, en: en || zh, manual: true}, created: true};
+  // Keep both required legacy fields populated when only one language was entered.
+  const entry = {id: 'manual-' + crypto.randomUUID(), zh: value, en: language === 'en' ? value : english || value, manual: true};
+  if (language === 'ja') entry.ja = value;
+  return {entry, created: true};
 }
 
 export function importManualMaterials(current, imported) {

@@ -341,12 +341,22 @@ function phaseMoonMarkup() {
   </svg>`;
 }
 
+export function instrumentReadingText(phase, text, sighting) {
+  const pct = illumination(phase);
+  const reading = text('{name} · 照明 {pct}%', {
+    name: text(pct === 0 ? '新月' : phaseNames[phaseIndex(phase)]),
+    pct
+  });
+  return sighting ? `${reading} · ${sighting}` : reading;
+}
+
 // Bind the instrument to its markup: `.dial` holds `.dial-art` (the drawing, with `.aperture` and
-// its canvas) and `.reading`. text(key, params) translates; label(key) names an attribute.
+// its canvas), `.reading` and `#settledReading`. text(key, params) translates; label(key) names an attribute.
 export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {}}) {
   const art = dial.querySelector('.dial-art');
   const aperture = art.querySelector('.aperture');
   const reading = dial.querySelector('.reading');
+  const settledReading = dial.querySelector('#settledReading');
   // The engraved SVG has a 1000-unit viewBox. Keep its type on the page's rem scale.
   new ResizeObserver(([{contentRect}]) => {
     if (contentRect.width > 0) dial.style.setProperty('--dial-unit-scale', String(1000 / contentRect.width));
@@ -377,13 +387,12 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
   function renderPhase(phase) {
     currentPhase = phase;
     phaseMoon.setAttribute('d', phaseLitPath(phase));
-    if (!active) {
-      const pct = illumination(phase);
-      reading.textContent = text('{name} · 照明 {pct}%', {
-        name: text(pct === 0 ? '新月' : phaseNames[phaseIndex(phase)]),
-        pct
-      });
-    }
+    if (!active) reading.textContent = instrumentReadingText(phase, text);
+  }
+
+  // Accessible text uses the cast's destination phase, independent of visual phase frames.
+  function readSettled(sighting) {
+    settledReading.textContent = instrumentReadingText(moonState.phase, text, sighting);
   }
 
   if (!forcedColors.matches) moon = mountMoon(aperture, {pointer: dial, onPhase: renderPhase, onFirstFrame: reportFirstFrame});
@@ -417,6 +426,7 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
     angles.rule = nearestTurn(visibleRule, restOf(seed)) - sidereal;
     turn(rule, angles.rule);
     renderPhase(currentPhase);
+    readSettled();
   }
 
   function focus(key) {
@@ -437,7 +447,9 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
     for (const circle of sight) circle.setAttribute('cy', -starRadius(index));
     rule.classList.add('is-sighting');
     const sighted = ((angle % 360) + 360) % 360;
-    reading.textContent = text('{label} · {deg}°', {label: label(key), deg: sighted.toFixed(1)});
+    const sighting = text('{label} · {deg}°', {label: label(key), deg: sighted.toFixed(1)});
+    reading.textContent = sighting;
+    readSettled(sighting);
   }
 
   function ping(key) {
@@ -496,7 +508,10 @@ export function mountInstrument(dial, {keys, text, label, onFirstFrame = () => {
 
   function refreshLanguage() {
     if (active) focus(active.dataset.key);
-    else renderPhase(currentPhase);
+    else {
+      renderPhase(currentPhase);
+      readSettled();
+    }
     locks([...stars].filter(([, star]) => star.classList.contains('is-fixed')).map(([key]) => key));
   }
 

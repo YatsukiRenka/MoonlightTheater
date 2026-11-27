@@ -96,7 +96,21 @@ export function renderPromptHistory(container, records, {describe = () => ({}), 
     if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
       const date = new Date(record.time);
       time.dateTime = date.toISOString();
-      time.textContent = date.toLocaleString(locale || document.documentElement.lang);
+      const activeLocale = locale || document.documentElement.lang;
+      const fullTime = date.toLocaleString(activeLocale);
+      const datedTime = document.createElement('span');
+      datedTime.className = 'history-time-full';
+      datedTime.textContent = date.toLocaleString(activeLocale, {
+        month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+      });
+      const clockTime = document.createElement('span');
+      clockTime.className = 'history-time-compact';
+      clockTime.textContent = date.toLocaleTimeString(activeLocale, {
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      });
+      time.setAttribute('aria-label', fullTime);
+      time.setAttribute('title', fullTime);
+      time.append(datedTime, clockTime);
     }
     appendCell(row, 'time', time);
 
@@ -129,6 +143,8 @@ function appendRowHeading(row, value) {
   heading.setAttribute('role', 'rowheader');
   heading.dataset.label = 'Nº';
   const text = String(value ?? '');
+  heading.setAttribute('aria-label', text);
+  heading.setAttribute('title', text);
   const prefix = /^Nº\s*/u.exec(text);
   if (prefix) {
     const designation = document.createElement('span');

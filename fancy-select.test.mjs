@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {enhanceSelect} from './fancy-select.mjs';
+import {disposeDetachedSelects, disposeSelect, enhanceSelect} from './fancy-select.mjs';
 import {initializeImageControls} from './image-controls.mjs';
 import {createImagePreferences} from './image-preferences.mjs';
 
@@ -11,14 +11,30 @@ class TestElement {
     this.attributes = new Map();
     this.dataset = {};
     this.style = {setProperty() {}};
-    this.classList = {add() {}, toggle() {}};
+    this.classes = new Set();
+    this.classList = {
+      add: name => this.classes.add(name),
+      remove: name => this.classes.delete(name),
+      contains: name => this.classes.has(name),
+      toggle: (name, force) => force === undefined
+        ? (this.classes.has(name) ? this.classes.delete(name) : this.classes.add(name))
+        : (force ? this.classes.add(name) : this.classes.delete(name)),
+    };
     this.afterElements = [];
+    this.isConnected = true;
+    this.open = false;
+    this.scrollHeight = 100;
+    this.offsetWidth = 200;
   }
 
   addEventListener(type, listener) {
     const listeners = this.listeners.get(type) ?? [];
     listeners.push(listener);
     this.listeners.set(type, listeners);
+  }
+
+  removeEventListener(type, listener) {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter(item => item !== listener));
   }
 
   dispatchEvent(event) {
@@ -32,12 +48,21 @@ class TestElement {
   get childElementCount() { return this.children.length; }
   after(...elements) { this.afterElements = elements; }
   closest(selector) { return selector === '[role="option"]' && this.role === 'option' ? this : null; }
-  setAttribute(name, value) { this.attributes.set(name, String(value)); }
-  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+    if (name === 'id') this.id = String(value);
+  }
+  getAttribute(name) { return this.attributes.get(name) ?? (name === 'id' && this.id ? this.id : null); }
+  removeAttribute(name) {
+    this.attributes.delete(name);
+    if (name === 'id') this.id = '';
+  }
   focus() { globalThis.document.activeElement = this; }
-  hidePopover() {}
-  showPopover() {}
-  matches() { return false; }
+  hidePopover() { this.open = false; }
+  showPopover() { this.open = true; }
+  matches(selector) { return selector === ':popover-open' && this.open; }
+  remove() { this.removed = true; }
+  getBoundingClientRect() { return {left: 20, right: 220, top: 200, bottom: 240, width: 200}; }
 
   set innerHTML(value) {
     this.parts = new Map();
@@ -97,13 +122,17 @@ class TestSelect extends TestElement {
 function installDom(t, elements) {
   const document = {
     activeElement: null,
+    observers: [],
     createElement(tag) { return tag === 'select' ? new TestSelect() : new TestElement(); },
     getElementById(id) { return elements.get(id); },
   };
   class TestMutationObserver {
-    constructor(callback) { this.callback = callback; }
+    constructor(callback) { this.callback = callback; this.disconnected = false; document.observers.push(this); }
     observe() {}
+    disconnect() { this.disconnected = true; }
   }
+
+  const globalListeners = new Map();
 
   const values = {
     document,
@@ -111,7 +140,14 @@ function installDom(t, elements) {
     HTMLSelectElement: TestSelect,
     MutationObserver: TestMutationObserver,
     Option: TestOption,
-    addEventListener() {},
+    addEventListener(type, listener) {
+      const listeners = globalListeners.get(type) ?? [];
+      if (!listeners.includes(listener)) listeners.push(listener);
+      globalListeners.set(type, listeners);
+    },
+    removeEventListener(type, listener) {
+      globalListeners.set(type, (globalListeners.get(type) ?? []).filter(item => item !== listener));
+    },
     innerHeight: 800,
     innerWidth: 1200,
   };
@@ -119,6 +155,7 @@ function installDom(t, elements) {
   for (const [name, value] of Object.entries(values)) {
     Object.defineProperty(globalThis, name, {configurable: true, writable: true, value});
   }
+  document.globalListeners = globalListeners;
   t.after(() => {
     for (const [name, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -169,4 +206,49 @@ test('drawn image setting select dispatches bubbling input and change to its rea
   assert.equal(saves, 1);
   controls.update('openai', 'openai', 'gpt-image-1.5', true);
   assert.equal(controls.capture().options.size, '1024x1536');
+  disposeSelect(select);
+});
+
+test('detached drawn controls disconnect observers, remove handlers and restore the native select', t => {
+  installDom(t, new Map());
+  const select = new TestSelect();
+  select.setAttribute('tabindex', '2');
+  select.setAttribute('aria-hidden', 'false');
+  enhanceSelect(select);
+  const observer = document.observers.at(-1);
+  select.isConnected = false;
+
+  disposeDetachedSelects();
+
+  assert.equal(observer.disconnected, true);
+  assert.equal(select.getAttribute('tabindex'), '2');
+  assert.equal(select.getAttribute('aria-hidden'), 'false');
+  assert.equal(select.classList.contains('fs-native'), false);
+  assert.equal(Object.hasOwn(select, 'value'), false);
+  assert.equal(select.listeners.get('change').length, 0);
+  assert.equal(select.afterElements[0].removed, true);
+  assert.equal(select.afterElements[1].removed, true);
+  assert.equal(disposeSelect(select), false);
+});
+
+test('open menus share one scroll and resize listener, then release both when closed', t => {
+  installDom(t, new Map());
+  const first = new TestSelect();
+  const second = new TestSelect();
+  enhanceSelect(first);
+  enhanceSelect(second);
+  const firstMenu = first.afterElements[1];
+  const secondMenu = second.afterElements[1];
+
+  firstMenu.dispatchEvent({type: 'toggle', newState: 'open'});
+  secondMenu.dispatchEvent({type: 'toggle', newState: 'open'});
+  assert.equal(document.globalListeners.get('resize').length, 1);
+  assert.equal(document.globalListeners.get('scroll').length, 1);
+
+  firstMenu.dispatchEvent({type: 'toggle', newState: 'closed'});
+  assert.equal(document.globalListeners.get('resize').length, 1);
+  disposeSelect(second);
+  assert.equal(document.globalListeners.get('resize').length, 0);
+  assert.equal(document.globalListeners.get('scroll').length, 0);
+  disposeSelect(first);
 });

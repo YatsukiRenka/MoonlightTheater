@@ -28,6 +28,16 @@
     box-shadow: none;
   }
 
+  #historyBackup #driveHistoryActions {
+    min-inline-size: 0;
+    margin: 1rem 0 0;
+    padding: 1rem 0 0;
+    border: 0;
+    border-block-start: 1px solid var(--line-2);
+    background: none;
+    box-shadow: none;
+  }
+
   #historyBackup #driveHistoryCard {
     padding-block-start: 1.25rem;
     border-block-start: 1px solid var(--line-2);

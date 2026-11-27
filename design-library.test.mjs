@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {importDesignLibrary} from './design-library.mjs';
+import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
 
 const sourceProfile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 const cloneProfile = profile => JSON.parse(JSON.stringify(profile));
@@ -48,16 +48,60 @@ test('library import preserves supported branch translations and optional color 
   assert.equal(profile.palettes[0].eyeColors[0].weight, undefined);
 });
 
-test('library import drops invalid or entirely zero-weight optional color weights', () => {
-  const invalidWeight = cloneProfile(sourceProfile);
-  invalidWeight.palettes[0].hairColors[0].weight = -1;
-  const invalidImport = importDesignLibrary(cloneProfile(sourceProfile), {}, invalidWeight, 'replace');
-  assert.equal(invalidImport.profile.palettes[0].hairColors[0].weight, undefined);
+test('library import rejects weights outside finite 0 to 1,000,000 boundary', () => {
+  for (const value of [-1, Infinity, Number.MAX_VALUE, 1_000_000.01]) {
+    const incoming = cloneProfile(sourceProfile);
+    incoming.palettes[0].hairColors[0].weight = value;
+    assert.throws(
+      () => importDesignLibrary(cloneProfile(sourceProfile), {}, incoming, 'replace'),
+      /素材权重必须是 0 到 1,000,000 之间的有限数值/u,
+    );
+  }
+
+  const branchWeight = cloneProfile(sourceProfile);
+  branchWeight.branches[0].weight = 1_000_001;
+  assert.throws(
+    () => importDesignLibrary(cloneProfile(sourceProfile), {}, branchWeight, 'replace'),
+    /素材权重必须是 0 到 1,000,000 之间的有限数值/u,
+  );
+
+  const poolWeight = cloneProfile(sourceProfile);
+  poolWeight.pools.hair[0].weight = -0.1;
+  assert.throws(
+    () => importDesignLibrary(cloneProfile(sourceProfile), {}, poolWeight, 'replace'),
+    /素材权重必须是 0 到 1,000,000 之间的有限数值/u,
+  );
+
+  assert.equal(validateLibraryWeights(sourceProfile), sourceProfile);
 
   const emptyPool = cloneProfile(sourceProfile);
   for (const color of emptyPool.palettes[0].eyeColors) color.weight = 0;
   const emptyImport = importDesignLibrary(cloneProfile(sourceProfile), {}, emptyPool, 'replace');
   assert.equal(emptyImport.profile.palettes[0].eyeColors.every(color => color.weight === undefined), true);
+});
+
+test('design library export includes effective exploration and merge preserves local settings', () => {
+  const exported = exportDesignLibrary(sourceProfile, {hair: [{zh: '手工条目', en: 'Manual item'}]}, 0.83);
+  assert.equal(exported.settings.exploration, 0.83);
+  assert.deepEqual(exported.manualMaterials, {hair: [{zh: '手工条目', en: 'Manual item'}]});
+
+  const replaced = importDesignLibrary(cloneProfile(sourceProfile), {}, exported, 'replace');
+  assert.equal(replaced.profile.settings.exploration, 0.83);
+
+  const local = cloneProfile(sourceProfile);
+  local.settings.exploration = 0.41;
+  local.settings.accessoryProbability = 0.27;
+  const merged = importDesignLibrary(local, {}, exported, 'merge');
+  assert.deepEqual(merged.profile.settings, local.settings);
+
+  const legacyProfile = cloneProfile(sourceProfile);
+  legacyProfile.branches[0].weight = Number.MAX_VALUE;
+  const legacyExport = exportDesignLibrary(legacyProfile, {}, 0.83);
+  assert.equal(legacyExport.branches[0].weight, Number.MAX_VALUE);
+  assert.deepEqual(Object.keys(legacyExport).sort(), [
+    'branches', 'manualMaterials', 'note', 'palettes', 'pools', 'presentations', 'profileVersion',
+    'rules', 'schemaVersion', 'settings', 'styles',
+  ]);
 });
 
 test('library imports preserve safe Japanese text and fill only missing matching entries on merge', () => {

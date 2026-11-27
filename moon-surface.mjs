@@ -1,13 +1,18 @@
 // The moon's fixed near side and the arithmetic of its phases, shared by the WebGL2 renderer
 // (moon-gl.mjs) and the Canvas2D fallback below. The surface never changes; a cast changes only
-// the phase, the ink (a tritone from the palette) and the print process (from the drawing style).
+// the phase, the highland ink (from the palette) and the print process (from the drawing style).
 // Coordinates are selenographic and seen from the Earth: x east (right), y north (up), z toward us.
 
 const TAU = Math.PI * 2;
 // Dark-theme fallback for the eyepiece field. Renderers use the live CSS moon-night tone.
 export const NIGHT = [11, 9, 18];
+const PAPER = [239, 234, 245];
+const VIOLET_INK = [36, 26, 56];
 // The moon's radius as a share of the eyepiece field (instrument.mjs G.moon / G.aperture).
 export const DISC = 152 / 170;
+export const HALFTONE_MIN = 240;
+export const NIGHT_HATCH = {period: 3.15, coverage: .22};
+export const TERMINATOR_HALF_WIDTH = 2.4;
 
 const toward = (lat, lon) => {
   const a = lat * Math.PI / 180;
@@ -68,16 +73,6 @@ const hex = color => {
 };
 const luminance = ([red, green, blue]) => .2126 * red + .7152 * green + .0722 * blue;
 
-// Keep the existing shade while reducing maria colour toward its luminance-matched neutral.
-export function softenMareChroma(color, midInk) {
-  const toneLuminance = luminance(color);
-  const midLuminance = luminance(midInk);
-  const toneChroma = Math.hypot(...color.map(value => value - toneLuminance));
-  const maxChroma = MARE_CHROMA * Math.hypot(...midInk.map(value => value - midLuminance));
-  const scale = toneChroma > 0 ? Math.min(1, maxChroma / toneChroma) : 1;
-  return color.map(value => toneLuminance + (value - toneLuminance) * scale);
-}
-
 // Silver ink for palettes without swatches (manual palettes).
 const silver = ['#ece7f4', '#8a8396', '#2a2238'];
 
@@ -96,17 +91,12 @@ export const printFor = style => ({clean_cel: 'cel', soft_pastel: 'wash', graphi
 // about one fifth of the way across the lit equator from the terminator.
 export const CEL_THRESHOLDS = [.065, .17];
 export const WASH_THRESHOLDS = [.045, .105, .17];
-export const MARE_INK = .40;
-export const SMALL_MARE_INK = .54;
-export const MARE_CHROMA = .50;
 export const EARTH_MARE_SHADE = .23;
 export const SHORE_RANGE = .08;
 export const WASH_BLEED = .034;
-export const SHORE_WARP = {
-  frequency: 6.4,
-  strength: .46,
-  offsets: [[3.1, 1.3, 5.7], [11.9, -7.4, 2.3], [-3.2, 2.5, 13.6]],
-};
+export const SHORE_WARP = [[2, .17, 0], [3, .12, 1.29], [5, .115, 4.65]];
+export const SHORE_WARP_LIMIT = SHORE_WARP.reduce((sum, [, amplitude]) => sum + amplitude, 0);
+export const SHORE_TURN = Math.PI * (3 - Math.sqrt(5));
 export const CRATER_PROFILE = {floor: .32, outer: 1.28, depth: .23, rim: .035};
 
 export function bandReflectance(incidence, emission) {
@@ -128,6 +118,75 @@ const stepSlope = (a, b, value) => {
   return 6 * t * (1 - t) / (b - a);
 };
 const lommel = (incidence, mu) => incidence > 0 ? Math.min(1, 2 * incidence / (incidence + mu)) : 0;
+
+const linearChannel = byte => {
+  const value = byte / 255;
+  return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+};
+
+function toOklab(rgb) {
+  const [red, green, blue] = rgb.map(linearChannel);
+  const l = Math.cbrt(.4122214708 * red + .5363325363 * green + .0514459929 * blue);
+  const m = Math.cbrt(.2119034982 * red + .6806995451 * green + .1073969566 * blue);
+  const s = Math.cbrt(.0883024619 * red + .2817188376 * green + .6299787005 * blue);
+  return [
+    .2104542553 * l + .7936177850 * m - .0040720468 * s,
+    1.9779984951 * l - 2.4285922050 * m + .4505937099 * s,
+    .0259040371 * l + .7827717662 * m - .8086757660 * s,
+  ];
+}
+
+function fromOklab(lightness, a, b) {
+  const l = (lightness + .3963377774 * a + .2158037573 * b) ** 3;
+  const m = (lightness - .1055613458 * a - .0638541728 * b) ** 3;
+  const s = (lightness - .0894841775 * a - 1.2914855480 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + .2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s,
+    -.0041960863 * l - .7034186147 * m + 1.7076147010 * s,
+  ];
+}
+
+const srgbByte = value => 255 * (value <= .0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - .055);
+
+function gamutInk(lightness, a, b) {
+  const inGamut = scale => fromOklab(lightness, a * scale, b * scale).every(value => value >= -1e-6 && value <= 1 + 1e-6);
+  if (inGamut(1)) return [lightness, a, b];
+  // Keep the chosen lightness and hue if a saturated ink reaches the edge of sRGB.
+  let low = 0;
+  let high = 1;
+  for (let sample = 0; sample < 12; sample++) {
+    const mid = (low + high) / 2;
+    if (inGamut(mid)) low = mid;
+    else high = mid;
+  }
+  return [lightness, a * low, b * low];
+}
+
+const lowerInk = ([lightness, a, b], amount) => gamutInk(lightness - amount, a, b);
+const violetInk = toOklab(VIOLET_INK);
+
+// The same OKLab inks feed both renderers. Exposure changes L before the mare overprint.
+export function moonInks(tones, night, paperNight, diameter) {
+  const palette = toOklab(tones.light);
+  const field = toOklab(night);
+  const highland = paperNight
+    ? gamutInk(.965, .12 * palette[1], .014 + .12 * palette[2])
+    : gamutInk(Math.max(.32, palette[0]), palette[1], palette[2]);
+  const highlandShade = lowerInk(highland, paperNight ? .034 : .185);
+  const mareDrop = diameter < HALFTONE_MIN ? .13 : .105;
+  const mare = lowerInk(highland, mareDrop);
+  const mareShade = lowerInk(highlandShade, mareDrop);
+  // A pale violet ground gives the sparse hatch enough contrast even when the eye averages the ink and paper.
+  const nightGround = paperNight
+    ? gamutInk(Math.max(0, field[0] - .14), mix(field[1], violetInk[1], .25), mix(field[2], violetInk[2], .25))
+    : field;
+  const nightInk = paperNight ? violetInk : gamutInk(
+    clamp(toOklab(tones.dark)[0], field[0], field[0] + .32), field[1], field[2],
+  );
+  const terminator = [mix(nightGround[0], highland[0], .5), 0, 0];
+  return {highland, highlandShade, mare, mareShade, nightGround, nightInk, terminator};
+}
 
 // A reflectance threshold defines a plane through the sphere. Measure its edge in lunar radii.
 export function washBandDistances(incidence, emission, lightX, lightZ) {
@@ -260,7 +319,7 @@ function valueNoise(seed) {
   return latticeNoise((x, y, z) => values[perm[perm[perm[x & 255] + (y & 255)] + (z & 255)]]);
 }
 
-// Match hash13 in gl-kit.mjs so both renderers use the same anchored coastlines.
+// Match the shader's paper grain.
 const fract = value => value - Math.floor(value);
 function surfaceHash(x, y, z) {
   x = fract(x * .1031);
@@ -270,20 +329,26 @@ function surfaceHash(x, y, z) {
   return fract((x + y + 2 * offset) * (z + offset));
 }
 
-const shoreNoise = latticeNoise(surfaceHash);
-function shoreWarp(x, y, z) {
-  const {frequency, strength, offsets} = SHORE_WARP;
-  return offsets.map(([dx, dy, dz]) => strength * shoreNoise(x * frequency + dx, y * frequency + dy, z * frequency + dz));
+export const MARE_TANGENTS = MARIA.map(([x, y, z]) => {
+  const horizontal = Math.hypot(x, z);
+  return [[z / horizontal, 0, -x / horizontal], [-x * y / horizontal, horizontal, -z * y / horizontal]];
+});
+
+// Warp the radius in each basin's tangent coordinates. The low harmonics have zero mean,
+// keeping the landmark at its original centre and preserving its nominal scale.
+export function mareBoundaryDistance(x, y, z, index) {
+  const [cx, cy, cz, reach] = MARIA[index];
+  const distance = Math.hypot(x - cx, y - cy, z - cz);
+  if (distance > reach * (1 + SHORE_WARP_LIMIT) + SHORE_RANGE) return SHORE_RANGE;
+  const [[ex, , ez], [nx, ny, nz]] = MARE_TANGENTS[index];
+  const angle = Math.atan2(x * nx + y * ny + z * nz, x * ex + z * ez) + index * SHORE_TURN;
+  let warp = 0;
+  for (const [frequency, amplitude, phase] of SHORE_WARP) warp += amplitude * Math.cos(frequency * angle + phase);
+  return distance - reach * (1 + warp);
 }
 
-export const MARE_WARPS = MARIA.map(([x, y, z]) => shoreWarp(x, y, z));
-
-// Subtracting the warp at the centre anchors each landmark. Scaling by its reach keeps small
-// maria from being displaced as much as the large basins.
-export function mareBoundaryDistance(x, y, z, index, [wx, wy, wz] = shoreWarp(x, y, z)) {
-  const [cx, cy, cz, reach] = MARIA[index];
-  const [mx, my, mz] = MARE_WARPS[index];
-  return Math.hypot(x - cx + reach * (wx - mx), y - cy + reach * (wy - my), z - cz + reach * (wz - mz)) - reach;
+function hatchIntegral(position) {
+  return Math.floor(position) * NIGHT_HATCH.coverage + Math.min(fract(position), NIGHT_HATCH.coverage);
 }
 
 // Canvas2D fallback uses a fixed terrain map and scales its print to the aperture. The canvas
@@ -309,7 +374,7 @@ export function createCanvasMoon(canvas) {
     size = Math.min(320, Math.max(1, Math.trunc(requestedSize) || 224));
     const count = size * size;
     albedo = new Float32Array(count);
-    shoreline = new Float32Array(count);
+    shoreline = new Float32Array(count).fill(SHORE_RANGE);
     irregularity = new Float32Array(count);
     craterIndex = new Uint8Array(count);
     normalX = new Float32Array(count);
@@ -335,19 +400,20 @@ export function createCanvasMoon(canvas) {
         const index = row * size + column;
         const px = column + .5 - half;
         const py = half - row - .5;
-        cover[index] = Math.min(1, Math.max(0, radius - Math.hypot(px, py) + .5));
-        if (cover[index] <= 0) continue;
-        const x = px / radius;
-        const y = py / radius;
+        const distance = Math.hypot(px, py);
+        cover[index] = clamp(radius - distance + .5);
+        if (distance > radius + 1.5) continue;
+        // Include a pad along the limb so interpolating the coastline never samples empty terrain.
+        const x = px / Math.max(radius, distance);
+        const y = py / Math.max(radius, distance);
         const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
         normalX[index] = x;
         normalY[index] = y;
         normalZ[index] = z;
-        const warp = shoreWarp(x, y, z);
         let shore = SHORE_RANGE;
         let mare = 0;
         for (let i = 0; i < MARIA.length; i++) {
-          const distance = mareBoundaryDistance(x, y, z, i, warp);
+          const distance = mareBoundaryDistance(x, y, z, i);
           shore = Math.min(shore, distance);
           mare = Math.max(mare, MARIA[i][4] * (1 - step(-.02, .02, distance)));
         }
@@ -357,8 +423,7 @@ export function createCanvasMoon(canvas) {
           if (distance < reach) rays = Math.max(rays, gain * (1 - distance / reach) ** 2.2);
         }
         const grain = fbm(x * 11 + 9, y * 11, z * 11, 3);
-        // A screened print reads through dot area, so reduce the maria's albedo modulation.
-        albedo[index] = Math.min(1.25, (1 - .42 * MARE_INK * mare) * (.9 + .12 * grain) + rays);
+        albedo[index] = Math.min(1.25, (1 - .17 * mare) * (.9 + .12 * grain) + rays);
         shoreline[index] = shore;
         irregularity[index] = noise(x * 2.6 + 6, y * 2.6 + 2, z * 2.6 + 9);
       }
@@ -383,7 +448,7 @@ export function createCanvasMoon(canvas) {
   }
 
   // phase: elongation in radians. tones: tritone(). print: wash | cel | halftone.
-  function render({phase, tones, print, dpr = 1, halftone = true, night = NIGHT, paperNight = false}) {
+  function render({phase, tones, print, dpr = 1, halftone = true, paperNight = false, night = paperNight ? PAPER : NIGHT}) {
     if (!albedo) build();
     const width = canvas.width;
     const height = canvas.height;
@@ -396,100 +461,105 @@ export function createCanvasMoon(canvas) {
     const lightX = Math.sin(phase);
     const lightZ = -Math.cos(phase);
     const full = lightZ === 1;
-    const fullPrint = full && (print !== 'halftone' || !halftone);
     const data = image.data;
     const diameter = Math.min(width, height) * DISC;
+    const cssDiameter = diameter / dpr;
+    const radius = diameter / 2;
     const edge = 2 / diameter;
     const cell = 4.2 * dpr;
-    const shadow = night.map((value, channel) => mix(value, tones.dark[channel], .55));
-    const celTones = [shadow.map((value, channel) => mix(value, tones.mid[channel], .56)), tones.mid, tones.light];
-    const mareTones = [shadow, tones.dark, tones.mid];
+    const hatchStep = Math.SQRT1_2 / (NIGHT_HATCH.period * dpr);
+    const rightward = lightX < 0 ? -1 : 1;
+    const inks = moonInks(tones, night, paperNight, cssDiameter);
+    const color = [0, 0, 0];
     for (let row = 0; row < height; row++) {
-      const terrainRow = Math.min(size - 1, Math.floor((row + .5) * size / height));
+      const terrainY = clamp((row + .5) * size / height - .5, 0, size - 1);
+      const top = Math.floor(terrainY) * size;
+      const bottom = Math.min(top + size, size * (size - 1));
+      const terrainRow = Math.round(terrainY) * size;
+      const verticalBlend = fract(terrainY);
       const py = height / 2 - row - .5;
+      const y = py / radius;
+      const span = Math.sqrt(Math.max(0, 1 - y * y));
+      const normal = span / Math.max(.001, Math.hypot(span, lightZ * y));
+      const bandWidth = Math.min(TERMINATOR_HALF_WIDTH * edge * dpr * span, .25 * (1 - Math.abs(lightZ)) * span * normal);
+      const bandFade = step(0, .45, span);
+      const pixelY = height - row - .5;
       for (let column = 0; column < width; column++) {
-        const terrainColumn = Math.min(size - 1, Math.floor((column + .5) * size / width));
-        const terrainIndex = terrainRow * size + terrainColumn;
         const offset = (row * width + column) * 4;
-        const px = column + .5 - width / 2;
-        const radius = Math.min(width, height) / 2 * DISC;
+        const pixelX = column + .5;
+        const px = pixelX - width / 2;
         const coverage = Math.min(1, Math.max(0, radius - Math.hypot(px, py) + .5));
         if (coverage <= 0) {
           data[offset + 3] = 0;
           continue;
         }
+        const terrainX = clamp(pixelX * size / width - .5, 0, size - 1);
+        const left = Math.floor(terrainX);
+        const right = Math.min(left + 1, size - 1);
+        const terrainIndex = terrainRow + Math.round(terrainX);
+        const horizontalBlend = terrainX - left;
         const x = px / radius;
-        const y = py / radius;
         const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
         const incidence = x * lightX + z * lightZ;
-        // At full phase the lit hemisphere also covers the antialiased limb pixels.
-        let day = fullPrint ? 1 : step(0, edge, incidence);
+        const distance = (rightward * x + lightZ * span) * normal;
+        const day = full ? 1 : lightZ === -1 ? 0 : step(-.5 * edge, .5 * edge, distance);
+        const band = bandWidth > 0 ? bandFade * (1 - step(0, bandWidth, Math.abs(distance))) : 0;
         const surface = albedo[terrainIndex];
-        const shore = shoreline[terrainIndex];
+        const shore = mix(
+          mix(shoreline[top + left], shoreline[top + right], horizontalBlend),
+          mix(shoreline[bottom + left], shoreline[bottom + right], horizontalBlend),
+          verticalBlend,
+        );
         const softMare = 1 - step(-.025, .025, shore);
         const earthshine = .1 + .16 * (surface - EARTH_MARE_SHADE * softMare);
-        const nightTint = earthshine * (paperNight ? .22 : 1);
-        const rayBreak = 1 - .7 * step(1, 1.18, surface);
-        const crater = craterIndex[terrainIndex];
-        const relief = crater ? craterRelief(x, y, z, lightX, lightZ, CRATERS[crater - 1], diameter / dpr) : 0;
-        let base;
-        let ink;
-        let amount;
-        let reliefInk = 0;
-        let reliefShade = shadow;
-        let paperTone = 1;
-        let mareCoverage = softMare * rayBreak;
-        if (print === 'wash') {
-          const paper = irregularity[terrainIndex];
-          const bleed = washHalfWidth(paper, .65 * edge);
-          const distances = washBandDistances(incidence, z, lightX, lightZ);
-          const wetMare = (1 - step(-bleed, bleed, shore)) * rayBreak;
-          mareCoverage = wetMare;
-          const pools = .025 * rayBreak * pigmentPool(-shore, bleed) + (full ? 0 : .022 * pigmentPool(incidence, 2 * bleed));
-          const lit = washValue(distances, paper, bleed) * (1 - .5 * MARE_INK * wetMare) - pools + .22 * relief;
-          day = full ? 1 : step(0, Math.max(edge, 2 * bleed), incidence);
-          base = lit < .5 ? shadow : tones.mid;
-          ink = lit < .5 ? tones.mid : tones.light;
-          amount = clamp(lit * 2 - Number(lit >= .5));
-          const paperX = Math.floor((column + .5) / dpr * 1.3);
-          const paperY = Math.floor((height - row - .5) / dpr * 1.3);
-          paperTone = washPaperTone(paper, surfaceHash(paperX, paperY, 37));
-        } else if (print === 'cel') {
-          const reflectance = full ? .5 : bandReflectance(incidence, z);
-          const band = celBandIndex(reflectance);
-          base = celTones[Math.max(0, band - 1)];
-          ink = mareTones[Math.max(0, band - 1)];
-          const shoreAA = Math.max(.002, .65 * edge);
-          mareCoverage = (1 - step(-shoreAA, shoreAA, shore)) * rayBreak;
-          amount = MARE_INK * (band === 3 ? 1 : .4) * mareCoverage;
-          reliefInk = .50 * relief;
-        } else if (!halftone) {
-          base = tones.mid;
-          ink = tones.light;
-          amount = 1 - SMALL_MARE_INK * softMare * rayBreak;
-          reliefInk = .58 * relief;
-          reliefShade = tones.mid;
-        } else {
-          const lit = clamp(lommel(incidence, Math.max(.02, z)) + .75 * relief) * surface;
-          const u = (column + row) * .7071 / cell;
-          const v = (column - row) * .7071 / cell;
-          const distance = Math.hypot(u - Math.floor(u) - .5, v - Math.floor(v) - .5);
-          base = tones.mid;
-          ink = tones.light;
-          amount = clamp((Math.sqrt(lit) * .62 - distance) * cell + .5);
-          reliefInk = .35 * Math.min(0, relief);
+        let nightCoverage = earthshine;
+        let nightLift = 0;
+        if (paperNight && day < 1) {
+          const screen = (pixelX - pixelY) * hatchStep;
+          nightCoverage = (hatchIntegral(screen + hatchStep) - hatchIntegral(screen - hatchStep)) / (2 * hatchStep);
+          nightLift = .035 * earthshine * (1 - nightCoverage);
+        }
+        let exposure = 1;
+        let mareCoverage = 0;
+        if (day > 0) {
+          const crater = craterIndex[terrainIndex];
+          const relief = crater ? craterRelief(x, y, z, lightX, lightZ, CRATERS[crater - 1], cssDiameter) : 0;
+          const rayBreak = 1 - .7 * step(1, 1.18, surface);
+          let shoreSoftness = .025;
+          if (print === 'wash') {
+            const paper = irregularity[terrainIndex];
+            const bleed = washHalfWidth(paper, .65 * edge);
+            const distances = washBandDistances(incidence, z, lightX, lightZ);
+            const grain = surfaceHash(Math.floor(pixelX / dpr * 1.3), Math.floor(pixelY / dpr * 1.3), 37);
+            const pools = .025 * rayBreak * pigmentPool(-shore, bleed);
+            exposure = washValue(distances, paper, bleed) - pools + .22 * relief + 1.8 * (washPaperTone(paper, grain) - 1);
+            shoreSoftness = bleed;
+          } else if (print === 'cel') {
+            const reflectance = full ? .5 : bandReflectance(incidence, z);
+            const cel = celBandIndex(reflectance);
+            exposure = (cel === 3 ? 1 : cel === 2 ? .53 : 0) + .55 * relief;
+            shoreSoftness = Math.max(.002, .65 * edge);
+          } else if (halftone) {
+            const lit = full ? 1 : clamp(lommel(incidence, Math.max(.02, z)) + .75 * relief);
+            const u = (pixelX + pixelY) * Math.SQRT1_2 / cell;
+            const v = (pixelY - pixelX) * Math.SQRT1_2 / cell;
+            const dotDistance = Math.hypot(fract(u) - .5, fract(v) - .5);
+            exposure = (Math.sqrt(lit) * .62 - dotDistance) * cell + .5 + .35 * Math.min(0, relief);
+          } else {
+            exposure = 1 + .58 * relief;
+          }
+          exposure = clamp(exposure);
+          mareCoverage = (1 - step(-shoreSoftness, shoreSoftness, shore)) * rayBreak;
         }
         // ImageData is not premultiplied: the colour stays whole and the edge fades through alpha.
-        const reliefTone = reliefInk > 0 ? tones.light : reliefShade;
-        const printedTone = [0, 1, 2].map(channel =>
-          Math.min(255, mix(mix(base[channel], ink[channel], amount), reliefTone[channel], Math.abs(reliefInk)) * paperTone),
-        );
-        const reducedMareTone = mareCoverage > 0 ? softenMareChroma(printedTone, tones.mid) : printedTone;
         for (let channel = 0; channel < 3; channel++) {
-          const earth = mix(night[channel], tones.dark[channel], nightTint);
-          const printed = mix(printedTone[channel], reducedMareTone[channel], mareCoverage);
-          data[offset + channel] = mix(earth, printed, day);
+          const earth = mix(inks.nightGround[channel], inks.nightInk[channel], nightCoverage) + (channel === 0 ? nightLift : 0);
+          const highland = mix(inks.highlandShade[channel], inks.highland[channel], exposure);
+          const mare = mix(inks.mareShade[channel], inks.mare[channel], exposure);
+          color[channel] = mix(mix(earth, mix(highland, mare, mareCoverage), day), inks.terminator[channel], band);
         }
+        const linear = fromOklab(...color);
+        for (let channel = 0; channel < 3; channel++) data[offset + channel] = srgbByte(linear[channel]);
         data[offset + 3] = 255 * coverage;
       }
     }

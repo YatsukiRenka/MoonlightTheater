@@ -62,7 +62,7 @@
     min-width: 0;
     margin-block-start: 1.5rem;
     padding-block: 1rem 1.25rem;
-    border-block: 1px solid var(--line-2);
+    border-block-end: 1px solid var(--line-2);
     color: var(--ink-2);
   }
 

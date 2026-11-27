@@ -641,12 +641,13 @@
   .nav {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    grid-column: 5 / 9;
+    grid-template-columns: repeat(4, max-content);
+    grid-column: 7 / 10;
     align-items: center;
     align-self: stretch;
     column-gap: clamp(.25rem, 1vw, 1rem);
     min-width: 0;
+    letter-spacing: var(--track-cjk);
   }
 
   .nav a {
@@ -661,9 +662,7 @@
     font-weight: 600;
     line-height: var(--lh-label);
     text-align: center;
-    text-wrap: balance;
-    overflow-wrap: anywhere;
-    white-space: normal;
+    white-space: nowrap;
     transition: color var(--t1) var(--ease), var(--press-transition);
   }
 
@@ -673,7 +672,7 @@
 
   .utils {
     display: flex;
-    grid-column: 9 / 13;
+    grid-column: 10 / 13;
     align-items: center;
     justify-content: flex-end;
     justify-self: end;
@@ -738,6 +737,10 @@
 
   .menu-btn { display: none; }
 
+  .masthead[data-nav-overflow] .nav { visibility: hidden; }
+
+  .masthead[data-nav-overflow] .menu-btn { display: inline-grid; }
+
   /* The two strokes cross into a close mark. */
   .menu-btn path {
     transform-box: view-box;
@@ -796,6 +799,7 @@
     font-size: var(--fs-4);
     font-weight: 600;
     line-height: var(--lh-label);
+    letter-spacing: var(--track-cjk);
     transition: color var(--t1) var(--ease), var(--press-transition);
   }
 
@@ -870,6 +874,11 @@
     letter-spacing: var(--track-caps);
   }
 
+  :root:lang(en) :is(.nav a, .sheet-nav a) {
+    font-variant-caps: all-small-caps;
+    letter-spacing: var(--track-caps);
+  }
+
   :root:lang(en) :is(.field-label, .settinglabel, .settinglabel > .fs-name) {
     font-size: var(--fs-2);
     font-variant-caps: all-small-caps;
@@ -881,13 +890,11 @@
     letter-spacing: normal;
   }
 
-  @media (min-width: 80em) {
-    .mark { grid-column: 1 / 7; }
+  :is(option, .fs-option) { letter-spacing: 0; }
 
-    .nav { grid-column: 7 / 11; }
+  :root:is(:lang(zh), :lang(ja)) .image-form .settinglabel:has(#imageProvider, #imageLayerFile) { letter-spacing: 0; }
 
-    .utils { grid-column: 11 / 13; }
-  }
+  .mark { grid-column: 1 / 7; }
 
   @media (max-width: 75em) {
     .mark-sub { display: none; }
@@ -1091,5 +1098,35 @@
     #historyImportDialog { padding: .875rem; }
 
     .import-modes > div { padding: .5rem 0; }
+  }
+
+  :is(dialog.drawer, #imageAdvanced) summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  :is(dialog.drawer, #imageAdvanced) summary::marker { content: ""; }
+  :is(dialog.drawer, #imageAdvanced) summary::-webkit-details-marker { display: none; }
+
+  :is(dialog.drawer, #imageAdvanced) summary > svg {
+    flex: none;
+    inline-size: 1rem;
+    block-size: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: rotate var(--t2) var(--ease);
+  }
+
+  :is(dialog.drawer, #imageAdvanced) details[open] > summary > svg { rotate: 180deg; }
+
+  @media (prefers-reduced-motion: reduce) {
+    :is(dialog.drawer, #imageAdvanced) summary > svg { transition: none; }
   }
 }

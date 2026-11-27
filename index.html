@@ -25,7 +25,7 @@
 <a class="skip" href="#main">跳到主要内容</a>
 <header class="masthead">
   <a class="mark" href="#studio"><span class="mark-name">月光剧场</span><span class="mark-sub">角色提示词生成器</span></a>
-  <nav class="nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">素材与规则</a><a href="#history" data-page="history">历史记录</a><a href="#settings" data-page="settings">设置</a><span class="indicator" aria-hidden="true"></span></nav>
+  <nav class="nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">设计库</a><a href="#history" data-page="history">历史记录</a><a href="#settings" data-page="settings">设置</a><span class="indicator" aria-hidden="true"></span></nav>
   <div class="utils">
     <div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-label="中文" aria-pressed="true">中</button><button type="button" data-ui-lang="en" lang="en" aria-label="English" aria-pressed="false">EN</button><button type="button" data-ui-lang="ja" lang="ja" aria-label="日本語" aria-pressed="false">日</button><span class="indicator" aria-hidden="true"></span></div>
     <button type="button" class="icon-btn theme-btn" id="themeToggle" aria-pressed="false" aria-label="浅色主题" title="浅色主题"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="sun"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></g><path class="moon" d="M13 9.7A5.5 5.5 0 1 1 6.3 3a4.4 4.4 0 0 0 6.7 6.7z"/></svg></button>
@@ -34,7 +34,7 @@
   <div class="ruler" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 </header>
 <div class="sheet" id="siteMenu" hidden>
-  <nav class="sheet-nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">素材与规则</a><a href="#history" data-page="history">历史记录</a><a href="#settings" data-page="settings">设置</a></nav>
+  <nav class="sheet-nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">设计库</a><a href="#history" data-page="history">历史记录</a><a href="#settings" data-page="settings">设置</a></nav>
   <div class="sheet-foot"><div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-pressed="true">中文</button><button type="button" data-ui-lang="en" lang="en" aria-pressed="false">English</button><button type="button" data-ui-lang="ja" lang="ja" aria-pressed="false">日本語</button><span class="indicator" aria-hidden="true"></span></div></div>
 </div>
 <main id="main" tabindex="-1"><section id="studio" aria-label="创作台">
@@ -46,6 +46,7 @@
             <div class="aperture"><canvas class="moon-canvas" aria-hidden="true"></canvas></div>
           </div>
           <p class="reading" id="reading" aria-hidden="true"></p>
+          <p class="vh" id="settledReading"></p>
         </div>
       </div>
       <div class="roll-pin" id="rollPin"><button type="button" class="pill primary roll" id="generate" aria-describedby="rollHint" aria-keyshortcuts="R">随机生成</button></div>
@@ -121,7 +122,7 @@
         <p class="note" id="imageAdjustments" role="status" hidden></p>
         <p id="imageStatus" class="image-status" role="status"></p>
         <details id="imageAdvanced" class="image-advanced" hidden>
-          <summary>高级图像设置</summary>
+          <summary>高级图像设置<i data-icon="down" aria-hidden="true"></i></summary>
           <fieldset id="imageAdvancedFields"></fieldset>
           <div>
             <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
@@ -184,13 +185,15 @@
   <header>
     <div class="history-frontispiece">
       <img id="historyBanner" src="assets/banner.webp" width="2100" height="700" loading="lazy" decoding="async" alt="月光剧场横幅插画中的角色">
-      <div class="history-copy"><h1 id="historyHeading">历史记录</h1></div>
-    </div>
-    <div class="history-actions">
-      <button class="pill" type="button" id="exportHistory"><i data-icon="download"></i>导出历史</button>
-      <button class="pill" type="button" id="importHistory"><i data-icon="upload"></i>导入历史</button>
-      <button class="pill" type="button" id="openHistoryBackup" aria-haspopup="dialog" aria-controls="historyBackup">保存与备份</button>
-      <input type="file" id="historyFile" accept=".mlhistory,.moonlight-history,.enc,application/octet-stream" hidden>
+      <div class="history-copy">
+        <h1 id="historyHeading">历史记录</h1>
+        <div class="history-actions">
+          <button class="pill" type="button" id="exportHistory"><i data-icon="download"></i>导出历史</button>
+          <button class="pill" type="button" id="importHistory"><i data-icon="upload"></i>导入历史</button>
+          <button class="pill" type="button" id="openHistoryBackup" aria-haspopup="dialog" aria-controls="historyBackup">保存与备份</button>
+          <input type="file" id="historyFile" accept=".mlhistory,.moonlight-history,.enc,application/octet-stream" hidden>
+        </div>
+      </div>
     </div>
     <p class="note history-file-feedback" id="historyFileStatus" role="status"></p>
   </header>
@@ -275,7 +278,7 @@
         <p id="driveLoginHelp" class="note">授权范围为此应用在 Drive 的数据目录。</p>
         <p id="driveLoginStatus" class="resource-message" role="status"></p>
         <details id="driveAdvanced" class="drive-advanced">
-          <summary>高级登录设置</summary>
+          <summary>高级登录设置<i data-icon="down" aria-hidden="true"></i></summary>
           <label class="drive-client-mode"><input type="checkbox" id="driveUseCustomClient">使用自己的 OAuth 客户端</label>
           <p class="note">自建站点或恢复旧备份时，可选用原来的 OAuth 客户端。</p>
           <div id="driveCustomClientFields" hidden>
@@ -284,7 +287,7 @@
             <p class="note">在 Google Cloud 启用 Drive API，并将此来源添加到 Web 应用的 OAuth 客户端。</p>
           </div>
         </details>
-        <fieldset id="driveHistoryActions" disabled>
+        <fieldset id="driveHistoryActions" aria-labelledby="driveHistoryHeading" disabled>
           <label class="settinglabel">备份口令<input id="drivePassphrase" type="password" maxlength="256" autocomplete="off"></label>
           <p class="note">在浏览器内加密后上传。恢复时输入该备份的口令。</p>
           <div class="resource-actions"><button class="copy" type="button" id="backupToDrive">加密备份到 Drive</button></div>
@@ -307,7 +310,7 @@
             <button class="secondary" type="button" id="restoreCloudGallery" disabled>合并云端生图</button>
             <button class="secondary" type="button" id="optimizeCloudGallery" disabled>用缩略图替换本地原图</button>
           </div>
-          <details class="note"><summary>管理 Drive 储存空间</summary><p>本地清理保留 Drive 副本。如需清空云端，请打开 Google Drive 设置中的「管理应用」，找到用于授权的应用并删除隐藏应用数据。这会同时清空云图库和整库备份。</p></details>
+          <details class="note"><summary>管理 Drive 储存空间<i data-icon="down" aria-hidden="true"></i></summary><p>本地清理保留 Drive 副本。如需清空云端，请打开 Google Drive 设置中的「管理应用」，找到用于授权的应用并删除隐藏应用数据。这会同时清空云图库和整库备份。</p></details>
         </div>
         <p class="resource-message" id="driveHistoryStatus" role="status"></p>
       </section>
@@ -325,6 +328,7 @@
       <label class="settinglabel">资源名称（选填）<input name="name" maxlength="80" autocomplete="off" placeholder="留空自动命名"></label>
       <label class="settinglabel">同时生成任务数<select name="concurrency"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
       <fieldset data-provider-fields="custom" hidden disabled>
+        <legend>自定义接口</legend>
         <label class="settinglabel">兼容协议
           <select name="format"><option value="openai">OpenAI Images</option><option value="gemini">Gemini</option></select>
         </label>
@@ -340,12 +344,12 @@
         </label>
       </fieldset>
       <fieldset data-provider-fields="key" hidden disabled>
-        <label class="settinglabel"><span id="apiResourceKeyLabel">API Key</span>
-          <input name="key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false">
-        </label>
+        <legend><span id="apiResourceKeyLabel">API 密钥</span></legend>
+        <input name="key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-labelledby="apiResourceKeyLabel">
         <label class="resource-check" data-clear-key hidden><input type="checkbox" name="clearKey">清除已保存的网关密钥</label>
       </fieldset>
       <fieldset data-provider-fields="oauth" hidden disabled>
+        <legend>Gemini（Google OAuth）</legend>
         <label class="settinglabel">Google Cloud 项目 ID 或编号
           <input name="project" maxlength="30" autocomplete="off" spellcheck="false" autocapitalize="none" required>
         </label>

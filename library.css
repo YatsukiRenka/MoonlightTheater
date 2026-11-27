@@ -18,16 +18,36 @@
     max-block-size: calc(100dvb - var(--masthead-height, var(--head)) - 2rem);
     overflow-y: auto;
     overscroll-behavior-block: contain;
-    padding: .375rem;
+    scroll-snap-type: block mandatory;
+    padding: .375rem .375rem 1.5rem;
     scroll-padding: .375rem;
+    scroll-padding-block-end: 1.5rem;
   }
 
   .library-index-link {
     justify-content: flex-start;
-    min-height: var(--h-m);
+    flex: 0 0 var(--h-s);
+    min-height: var(--h-s);
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
     padding-inline: .625rem;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
     text-align: start;
+    white-space: nowrap;
+  }
+
+  .library-index[data-scrollable="true"] {
+    mask-image: linear-gradient(to bottom, transparent, black 1rem, black calc(100% - 1.5rem), transparent);
+  }
+
+  .library-index > [data-library-category="rules"] {
+    position: sticky;
+    inset-block-end: 1.5rem;
+    margin-block-start: auto;
+    border-block-start: 1px solid var(--line-2);
+    background: var(--paper);
+    z-index: 1;
   }
 
   .library-index-link[aria-pressed="true"] { color: var(--ink); }
@@ -155,7 +175,7 @@
 
   .library-material-form {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
     align-items: end;
     gap: .75rem 1rem;
   }
@@ -244,8 +264,14 @@
       overscroll-behavior-inline: contain;
       padding: .375rem 0;
       scroll-padding-inline: 0;
+      scroll-padding-block-end: 0;
+      scroll-snap-type: inline mandatory;
       background: var(--paper);
       scrollbar-width: thin;
+    }
+
+    .library-index[data-scrollable="true"] {
+      mask-image: linear-gradient(to right, transparent, black 1rem, black calc(100% - 1rem), transparent);
     }
 
     .library-index-link {
@@ -254,6 +280,13 @@
       min-height: var(--h-m);
       padding-inline: .25rem;
       white-space: nowrap;
+    }
+
+    .library-index > [data-library-category="rules"] {
+      position: static;
+      margin: 0;
+      border-block-start: 0;
+      background: transparent;
     }
 
     .library-index-link:first-of-type { padding-inline-start: 0; }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {bootArcOffset, bootFlip} from './boot-controller.mjs';
+import {bootArcOffset, bootFlip, bootLiftTimeout} from './boot-controller.mjs';
 import {advanceBootState, bootMilestones, bootProgress, bootTimings, createBootState, nextBootDeadline} from './boot-state.mjs';
 import {dictionary} from './i18n-dict.mjs';
 
@@ -115,6 +115,12 @@ test('FLIP has no destination when either aperture has no painted area', () => {
   assert.equal(bootFlip({...square, width: 0}, square), null);
   assert.equal(bootFlip(square, {...square, height: 0}), null);
   assert.equal(bootFlip(square, null), null);
+});
+
+test('curtain timeout gives the copy time to leave before either exit motion', () => {
+  assert.equal(bootLiftTimeout(1400, 200), 1650);
+  assert.equal(bootLiftTimeout(280, 200), 530);
+  assert.equal(bootLiftTimeout(-1, -1), 50);
 });
 
 test('session skip bypasses the curtain without consuming the first visible load', () => {

@@ -3,11 +3,27 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {generate, optional, pool, renderPrompt, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
-import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, languagePromptDraft, phraseRange, releaseCastLocks,
-  seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, languagePromptDraft, matchesBuiltInText, phraseRange, releaseCastLocks,
+  seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {dictionary} from './i18n-dict.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
+
+test('a palette with edited copy cannot use the original palette label', () => {
+  const original = profile.palettes[0];
+  assert.equal(matchesBuiltInText({...original, weight: 7}, original), true);
+  for (const language of ['zh', 'en', 'ja']) {
+    assert.equal(matchesBuiltInText({...original, [language]: 'Midnight ink'}, original), false);
+  }
+});
+
+test('only an attempted roll exposes the seed-editor block message', () => {
+  const message = '随机生成前，请先应用或取消种子';
+  assert.deepEqual(seedRollState(true, true), {reason: message, description: '重抽所有未锁定的设定'});
+  assert.deepEqual(seedRollState(true, true, true), {reason: message, description: message});
+  assert.deepEqual(seedRollState(false, true, true), {reason: '', description: '重抽所有未锁定的设定'});
+  assert.equal(seedRollState(true, false).description, '所有设定均已锁定');
+});
 
 test('a locale change replaces generated text and preserves a hand-edited prompt', () => {
   const original = 'Original prompt';

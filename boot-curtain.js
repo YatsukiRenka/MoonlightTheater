@@ -51,8 +51,10 @@ if (curtain) {
       return;
     }
     root.dataset.bootState = 'lifting';
-    const duration = parseFloat(getComputedStyle(curtain).getPropertyValue('--boot-fade-duration')) || 0;
-    liftTimer = setTimeout(hide, duration);
+    const style = getComputedStyle(curtain);
+    const duration = parseFloat(style.getPropertyValue('--boot-fade-duration')) || 0;
+    const delay = parseFloat(style.getPropertyValue('--boot-flight-delay')) || 0;
+    liftTimer = setTimeout(hide, duration + delay);
   }
 
   function startWatchdog() {

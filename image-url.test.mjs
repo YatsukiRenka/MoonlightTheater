@@ -13,7 +13,7 @@ test('external links require a parsed HTTPS URL without credentials or private d
     'https://en.wikipedia.org/wiki/Sunflower');
 });
 
-test('returned remote image URLs require public HTTPS destinations', () => {
+test('returned image URLs require HTTPS and public destinations except configured provider origin', () => {
   for (const value of [
     'http://127.0.0.1/image.png', 'https://localhost/image.png', 'https://[::1]/image.png',
     'https://[::ffff:127.0.0.1]/image.png', 'https://192.168.1.1/image.png',
@@ -23,4 +23,31 @@ test('returned remote image URLs require public HTTPS destinations', () => {
     'https://images.example/image.png');
   assert.equal(safeReturnedImageURL('https://[2001:4860:4860::8888]/image.png').href,
     'https://[2001:4860:4860::8888]/image.png');
+});
+
+test('a private provider may return images only from its exact configured HTTPS origin', () => {
+  const origin = 'https://moonlight.example';
+  const providerOrigin = 'https://192.168.4.8:9443';
+  assert.equal(safeReturnedImageURL(`${providerOrigin}/result.png`, {origin, providerOrigin}).href,
+    `${providerOrigin}/result.png`);
+  for (const value of [
+    'https://192.168.4.9:9443/result.png',
+    'https://localhost/result.png',
+    'https://[::ffff:192.168.4.8]/result.png',
+    'http://192.168.4.8:9443/result.png',
+  ]) {
+    assert.equal(safeReturnedImageURL(value, {origin, providerOrigin}), null, value);
+  }
+  assert.equal(safeReturnedImageURL('https://images.example/result.png', {origin, providerOrigin}).href,
+    'https://images.example/result.png');
+});
+
+test('configured provider exceptions cannot target the application origin or use credentials', () => {
+  const origin = 'https://app.example';
+  assert.equal(safeReturnedImageURL('https://app.example/image.png', {
+    origin, providerOrigin: 'https://app.example',
+  }), null);
+  assert.equal(safeReturnedImageURL('https://user:secret@127.0.0.1/image.png', {
+    origin, providerOrigin: 'https://127.0.0.1',
+  }), null);
 });

@@ -2,17 +2,21 @@ import {t} from './i18n.mjs';
 const fields = (key, label, values) => ({key, label, values});
 const range = (key, label, min, max, step = 1) => ({key, label, min, max, step});
 const choice = (value, label) => [value, label];
-const auto = choice('', t('模型默认'));
-const levels = {low: t('低'), medium: t('中'), high: t('高'), xhigh: t('超高'), max: t('最高'), minimal: t('最少')};
-const levelOptions = ids => [auto, ...ids.map(id => choice(id, levels[id]))];
-const numbers = (min, max) => Array.from({length: max - min + 1}, (_, i) => choice(String(i + min), String(i + min)));
-const formats = [choice('', t('默认')), choice('png', 'PNG'), choice('jpeg', 'JPEG'), choice('webp', 'WebP')];
-const backgrounds = [auto, choice('opaque', t('不透明'))];
-const standardSizes = [auto, choice('1024x1024', t('方图') + ' · 1024 x 1024'), choice('1024x1536', t('竖图') + ' · 1024 x 1536'), choice('1536x1024', t('横图') + ' · 1536 x 1024')];
-const largerSizes = [choice('2048x2048', t('方图') + ' · 2048 x 2048'), choice('2048x1152', t('横图') + ' · 2048 x 1152'), choice('1152x2048', t('竖图') + ' · 1152 x 2048'), choice('3840x2160', t('横图') + ' · 3840 x 2160'), choice('2160x3840', t('竖图') + ' · 2160 x 3840')];
 const baseRatios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9'];
 const legacySizes = {portrait: '1024x1536', square: '1024x1024', landscape: '1536x1024'};
 const legacyRatios = {portrait: '2:3', square: '1:1', landscape: '3:2'};
+
+function commonOptions() {
+  const auto = choice('', t('模型默认'));
+  const levels = {low: t('低'), medium: t('中'), high: t('高'), xhigh: t('超高'), max: t('最高'), minimal: t('最少')};
+  const levelOptions = ids => [auto, ...ids.map(id => choice(id, levels[id]))];
+  const numbers = (min, max) => Array.from({length: max - min + 1}, (_, i) => choice(String(i + min), String(i + min)));
+  const formats = [choice('', t('默认')), choice('png', 'PNG'), choice('jpeg', 'JPEG'), choice('webp', 'WebP')];
+  const backgrounds = [auto, choice('opaque', t('不透明'))];
+  const standardSizes = [auto, choice('1024x1024', t('方图') + ' · 1024 x 1024'), choice('1024x1536', t('竖图') + ' · 1024 x 1536'), choice('1536x1024', t('横图') + ' · 1536 x 1024')];
+  const largerSizes = [choice('2048x2048', t('方图') + ' · 2048 x 2048'), choice('2048x1152', t('横图') + ' · 2048 x 1152'), choice('1152x2048', t('竖图') + ' · 1152 x 2048'), choice('3840x2160', t('横图') + ' · 3840 x 2160'), choice('2160x3840', t('竖图') + ' · 2160 x 3840')];
+  return {auto, levelOptions, numbers, formats, backgrounds, standardSizes, largerSizes};
+}
 
 export function legacyImageOptions(format, aspect) {
   if (!Object.hasOwn(legacySizes, aspect)) return {};
@@ -71,6 +75,7 @@ export function imageCapabilities(provider, format, model) {
 }
 
 export function imageOptionFields(caps, settings = {}, hasReferences = false) {
+  const {auto, levelOptions, numbers, formats, backgrounds, standardSizes, largerSizes} = commonOptions();
   const out = [];
   if (caps.format === 'openai') {
     const output = settings.output_format;

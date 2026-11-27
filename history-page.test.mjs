@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistorySearchText, promptHistorySearchText} from './history-page.mjs';
+import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistorySearchText, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {trimPromptHistory, withFeedbackForImageResult} from './prompt-history.mjs';
 
 function promptRecord(id, seed, metadata = {}) {
@@ -24,6 +24,53 @@ const records = [
   promptRecord('cast-b', 'B14', {feedback: {rating: '不喜欢', target: 'design'}}),
   promptRecord('cast-c', 'C9'),
 ];
+
+test('prompt ledger renders row header, cast, style, time, rating, and restore in shared desktop order', () => {
+  class TestElement {
+    constructor(tagName) {
+      this.tagName = tagName;
+      this.children = [];
+      this.attributes = {};
+      this.dataset = {};
+      this.textContent = '';
+    }
+
+    setAttribute(name, value) { this.attributes[name] = value; }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+  }
+
+  const previousDocument = globalThis.document;
+  const previousNode = globalThis.Node;
+  globalThis.Node = TestElement;
+  globalThis.document = {
+    documentElement: {lang: 'zh-CN'},
+    createElement: tagName => new TestElement(tagName),
+    createTextNode: text => ({nodeType: 3, textContent: text}),
+  };
+
+  try {
+    const body = new TestElement('tbody');
+    renderPromptHistory(body, [records[0]], {describe: () => ({
+      number: 'Nº A42·2', character: '银色发辫', style: '柔和彩绘',
+    }), locale: 'en'});
+
+    const [row] = body.children;
+    assert.equal(row.attributes.role, 'row');
+    assert.deepEqual(row.children.map(cell => cell.tagName), ['th', 'td', 'td', 'td', 'td', 'td']);
+    assert.deepEqual(row.children.slice(1).map(cell => cell.dataset.label), ['角色', '绘制画风', '时间', '评价', '恢复']);
+    assert.equal(row.children[0].attributes.role, 'rowheader');
+    assert.equal(row.children[0].attributes['aria-label'], 'Nº A42·2');
+    assert.equal(row.children[3].children[0].attributes['aria-label'] !== undefined, true);
+    assert.deepEqual(row.children[3].children[0].children.map(span => span.className), ['history-time-full', 'history-time-compact']);
+    assert.equal(row.children[5].children[0].dataset.restore, 'cast-a');
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+    if (previousNode === undefined) delete globalThis.Node;
+    else globalThis.Node = previousNode;
+  }
+});
 
 test('prompt history search matches Nº, selected values, prompt text, and edits case-insensitively', () => {
   const edited = promptRecord('cast-edit', 'E1', {edits: {en: 'Moonlit cape'}});

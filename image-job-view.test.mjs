@@ -90,3 +90,44 @@ test('keeps one job status visible through start and shows localized failure rea
   view.refreshLanguage();
   assert.equal(detail.textContent, reason);
 });
+
+test('changes retry into row-local confirmation after a recovered endpoint changes', t => {
+  installDom(t);
+  const list = new TestElement();
+  let retries = 0;
+  let confirmations = 0;
+  const view = mountImageJobView({
+    plate: new TestElement(), section: new TestElement(), list,
+    cancel() {}, retry() { retries++; }, confirmEndpointChange() { confirmations++; },
+    remove() {}, elapsed: () => 0, onWaiting() {},
+  });
+  const job = {
+    id: 'endpoint-job', snapshot: {context: {seed: 'ABCD'}, model: 'image-model'},
+    status: 'interrupted', frames: [{status: 'interrupted'}], progress: null,
+  };
+
+  view.update(job);
+  const row = list.children[0];
+  const actions = row.children[0].children.find(child => child.className === 'image-job-actions');
+  const retry = actions.children[1];
+  assert.equal(retry.textContent, '重试');
+  retry.onclick();
+  assert.equal(retries, 1);
+
+  assert.equal(view.requireEndpointConfirmation('endpoint-job'), true);
+  assert.equal(retry.textContent, '确认使用当前接口');
+  assert.equal(row.children[1].textContent, '目标接口已更改。确认使用当前接口重试？');
+  retry.onclick();
+  assert.equal(confirmations, 1);
+
+  view.clearEndpointConfirmation('endpoint-job');
+  assert.equal(retry.textContent, '重试');
+  assert.equal(row.children[1].hidden, true);
+
+  const warning = row.children[3];
+  view.warn('endpoint-job', 'This task resource was removed.');
+  assert.equal(warning.hidden, false);
+  assert.equal(warning.textContent, 'This task resource was removed.');
+  view.warn('endpoint-job', '');
+  assert.equal(warning.hidden, true);
+});

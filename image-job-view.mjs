@@ -27,7 +27,8 @@ export function isImagePlateOnScreen(plate) {
   return bottom > 0 && top < innerHeight && right > 0 && left < innerWidth;
 }
 
-export function mountImageJobView({plate, section, list, focusAnchor, cancel, retry, remove, elapsed, onWaiting}) {
+export function mountImageJobView({plate, section, list, focusAnchor, cancel, retry, confirmEndpointChange = () => {},
+  remove, elapsed, onWaiting}) {
   const rows = new Map();
   let timer;
 
@@ -50,6 +51,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     const time = document.createElement('time');
     const actions = document.createElement('div');
     actions.className = 'image-job-actions';
+    let endpointConfirmation = false;
     const buttons = [
       ['取消', cancel], ['重试', retry], ['移除', remove],
     ].map(([label, handler]) => {
@@ -61,6 +63,7 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       actions.append(button);
       return button;
     });
+    buttons[1].onclick = () => endpointConfirmation ? confirmEndpointChange(job.id) : retry(job.id);
     row.onkeydown = event => {
       if (event.key === 'Escape' && !buttons[0].hidden) {
         event.preventDefault();
@@ -89,6 +92,8 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
     row.append(header, detail, frames, warning, progress);
     list.append(row);
     const view = {row, status, time, buttons, frames, detail, warning, progress, waiting: false, job,
+      get endpointConfirmation() { return endpointConfirmation; },
+      set endpointConfirmation(value) { endpointConfirmation = value; },
       message: '', error: false, warningMessage: ''};
     rows.set(job.id, view);
     return view;
@@ -170,9 +175,9 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       frames.setAttribute('aria-label', t('各张图片状态'));
       progress.setAttribute('aria-label', t('生图进度'));
       buttons[0].textContent = t('取消');
-      buttons[1].textContent = t('重试');
       buttons[2].textContent = t('移除');
       if (changed) {
+        if (job.status !== 'interrupted') view.endpointConfirmation = false;
         status.dataset.state = job.status;
         const focused = buttons.find(button => button === document.activeElement);
         buttons[0].hidden = !active(job.status);
@@ -181,7 +186,9 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
         if (focused?.hidden) (buttons.find(button => !button.hidden && !button.disabled) ?? row).focus({preventScroll: true});
         row.classList.toggle('is-complete', job.status === 'completed');
       }
-      const detailMessage = job.status === 'failed' ? message || localizeAppError(job.error) : message;
+      buttons[1].textContent = t(view.endpointConfirmation ? '确认使用当前接口' : '重试');
+      const detailMessage = view.endpointConfirmation ? t('目标接口已更改。确认使用当前接口重试？')
+        : job.status === 'failed' ? message || localizeAppError(job.error) : message;
       const detailText = typeof detailMessage === 'function' ? detailMessage() : detailMessage;
       detail.textContent = detailText;
       detail.hidden = !detailText;
@@ -207,6 +214,19 @@ export function mountImageJobView({plate, section, list, focusAnchor, cancel, re
       view.warningMessage = message;
       warning.textContent = typeof message === 'function' ? message() : message;
       warning.hidden = !warning.textContent;
+    },
+    requireEndpointConfirmation(id) {
+      const view = rows.get(id);
+      if (!view || view.job.status !== 'interrupted') return false;
+      view.endpointConfirmation = true;
+      viewAPI.update(view.job, view.message, view.error);
+      return true;
+    },
+    clearEndpointConfirmation(id) {
+      const view = rows.get(id);
+      if (!view || !view.endpointConfirmation) return;
+      view.endpointConfirmation = false;
+      viewAPI.update(view.job, view.message, view.error);
     },
     refreshLanguage(messageForJob = (_job, view) => view.message) {
       for (const view of rows.values()) {

@@ -4,7 +4,7 @@ import {imageCapabilities, legacyImageOptions, prepareImageOptions, validateRefe
 import {combineAbortSignals, isResponseTimeout, readImageStream, readResponseChunk, throwIfAborted} from './image-stream.mjs';
 import {createTimeoutSignal} from './browser-compat.mjs';
 import {requestGoogleToken, validGoogleClientId} from './google-oauth.mjs';
-import {isPrivateImageDestination, safeExternalLink, safeReturnedImageURL} from './image-url.mjs';
+import {safeExternalLink, safeReturnedImageURL} from './image-url.mjs';
 import {t} from './i18n.mjs';
 
 const resourceKey = 'moonlight-image-resources-v1';
@@ -403,8 +403,8 @@ function inline(data, output) {
   return blob ? {mime: blob.type, blob} : null;
 }
 
-async function linkedImage(value, origin, send, localProvider, signal) {
-  const url = safeReturnedImageURL(value, {localProvider, origin});
+async function linkedImage(value, origin, send, providerOrigin, signal) {
+  const url = safeReturnedImageURL(value, {origin, providerOrigin});
   if (!url) throw new Error(t('接口返回了无效的外部图片地址。'));
   const data = await boundedBlob(await outbound(url.href, {}, send, downloadTimeout, signal));
   const mime = rasterMime(String.fromCharCode(...new Uint8Array(await data.slice(0, 12).arrayBuffer())));
@@ -412,7 +412,7 @@ async function linkedImage(value, origin, send, localProvider, signal) {
   return {mime, blob: data.slice(0, data.size, mime)};
 }
 
-async function extractImages(response, format, origin, send, output, localProvider, {
+async function extractImages(response, format, origin, send, output, providerOrigin, {
   signal, firstImageIndex = 0, onImage = () => {},
 } = {}) {
   const images = [];
@@ -424,7 +424,7 @@ async function extractImages(response, format, origin, send, output, localProvid
   if (format === 'openai') {
     for (const [index, item] of array(response.data).entries()) {
       let image = inline(item?.b64_json, output);
-      if (!image && item?.url) image = await linkedImage(item.url, origin, send, localProvider, signal);
+      if (!image && item?.url) image = await linkedImage(item.url, origin, send, providerOrigin, signal);
       if (image) add(image, index);
     }
     return images;
@@ -518,6 +518,7 @@ async function readStreamingImages(request, onPartial, receive, {
 
 export async function generateImage({provider, model: requestedModel, aspect, prompt, options = {}, references = [], editLayer}, resources, authorization, {
   origin = location.origin, send = globalThis.fetch, signal, onPartial = () => {}, onImage = () => {}, onProgress = () => {},
+  onRequestStart = () => {},
 } = {}) {
   const {providers} = describeImageResources(resources, authorization, origin);
   const entry = providers[provider];
@@ -596,6 +597,7 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
     try {
       onProgress(index + 1, requests, null);
       throwIfAborted(signal);
+      onRequestStart(index, requests);
       const initialCount = images.length;
       const timeout = streaming ? streamingTimeout : generationTimeout;
       request = await outbound(url, {method: 'POST', headers, body}, send, timeout, signal);
@@ -606,8 +608,8 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
       } else {
         const result = await readAPIJSON(request);
         responseResult = result;
-        const localProvider = isPrivateImageDestination(new URL(url).hostname);
-        await extractImages(result, format, origin, send, params.output_format, localProvider, {
+        const providerOrigin = new URL(url).origin;
+        await extractImages(result, format, origin, send, params.output_format, providerOrigin, {
           signal,
           firstImageIndex: nextImageIndex,
           onImage: (image, imageIndex) => {

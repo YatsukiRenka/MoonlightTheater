@@ -1,12 +1,18 @@
 import {icon} from './icons.mjs';
 
 const normalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
+const languages = ['zh', 'en', 'ja'];
 
 export function filterCastChoices(choices, query, displayText = choice => choice.zh, englishText = choice => choice.en) {
   const needle = normalize(query);
   if (!needle) return [...choices];
-  return choices.filter(choice => [choice.zh, choice.en, choice.ja, displayText(choice), englishText(choice)]
-    .some(text => normalize(text).includes(needle)));
+  return choices.filter(choice => [
+    choice.zh,
+    choice.en,
+    choice.ja,
+    ...languages.map(language => displayText(choice, language)),
+    englishText(choice),
+  ].some(text => normalize(text).includes(needle)));
 }
 
 export function moveCastEditorActive(index, count, key) {
@@ -34,30 +40,28 @@ export function castSheetTabWrap(controls, active, backwards) {
   if (!backwards && active === last) return first;
 }
 
-export function castSheetTabOrder(languageButtons, closeButton, search, manualControls, manualOpen) {
-  return [closeButton, ...languageButtons, ...(manualOpen ? manualControls : [search])];
-}
-
-export function castSheetLanguageOptions(activeLanguage) {
-  return [
-    {code: 'zh', endonym: '中文', lang: 'zh-CN'},
-    {code: 'en', endonym: 'English', lang: 'en'},
-    {code: 'ja', endonym: '日本語', lang: 'ja'},
-  ].map(option => ({...option, pressed: option.code === activeLanguage}));
+export function castSheetTabOrder(closeButton, search, manualControls, manualOpen) {
+  return [closeButton, ...(manualOpen ? manualControls : [search])];
 }
 
 export function castSheetBottomInset(layoutHeight, visualHeight, visualOffset) {
   return Math.max(0, layoutHeight - visualHeight - visualOffset);
 }
 
-export function prefillManualEditor(choice, language, englishText = item => item?.en || '') {
-  const english = String(englishText(choice) ?? '').trim();
-  const englishHasHan = /\p{Script=Han}/u.test(english);
-  const englishHasLatin = /\p{Script=Latin}/u.test(english);
-  return {
-    value: language === 'zh' ? choice?.zh ?? '' : englishHasHan && !englishHasLatin ? '' : english,
-    english: language === 'zh' && choice?.manual && choice.en !== choice.zh ? choice.en : ''
-  };
+export function prefillManualEditor(
+  choice,
+  language,
+  displayText = item => item?.[language] || item?.zh || '',
+  englishText = item => item?.en || ''
+) {
+  const languageValue = choice?.[language];
+  const value = typeof languageValue === 'string' && languageValue.trim()
+    ? languageValue
+    : String(displayText(choice) ?? '');
+  const english = language !== 'en' && choice?.manual
+    ? String(englishText(choice) ?? '').trim()
+    : '';
+  return {value, english: english && english !== value.trim() ? english : ''};
 }
 
 let editorSequence = 0;
@@ -90,7 +94,6 @@ export function mountCastEditor({
   language = 'zh',
   getLanguage = () => language,
   getLabel = () => label,
-  onLanguageChange = () => {},
   t = text => text,
   displayText = choice => choice.zh,
   englishText = choice => choice?.en || '',
@@ -112,7 +115,6 @@ export function mountCastEditor({
   const title = t('设置{label}', {label: getLabel()});
   panel.dataset.key = key;
   let closeButton;
-  let languageControls;
   if (coarse) {
     panel.dataset.sheet = 'true';
     panel.setAttribute('closedby', 'any');
@@ -126,19 +128,6 @@ export function mountCastEditor({
     closeButton.innerHTML = icon('x');
     header.append(heading, closeButton);
     panel.append(header);
-    languageControls = makeElement('div', 'langs cast-editor__languages');
-    languageControls.setAttribute('role', 'group');
-    languageControls.setAttribute('aria-label', t('页面语言'));
-    for (const {code, endonym, lang, pressed} of castSheetLanguageOptions(activeLanguage)) {
-      const button = makeElement('button', '', endonym);
-      button.type = 'button';
-      button.dataset.uiLang = code;
-      button.setAttribute('lang', lang);
-      button.setAttribute('aria-label', endonym);
-      button.setAttribute('aria-pressed', String(pressed));
-      languageControls.append(button);
-    }
-    panel.append(languageControls);
   } else {
     panel.setAttribute('aria-label', title);
   }
@@ -193,13 +182,6 @@ export function mountCastEditor({
   panel.append(searchLabel, listbox, emptyState, manualError, manualForm);
 
   const listeners = new AbortController();
-  if (languageControls) {
-    languageControls.addEventListener('click', event => {
-      if (!(event.target instanceof Element)) return;
-      const button = event.target.closest('button[data-ui-lang]');
-      if (button && languageControls.contains(button)) onLanguageChange(button.dataset.uiLang);
-    }, {signal: listeners.signal});
-  }
   let rowObserver;
   const anchor = coarse ? document.body : trigger.closest('.c-val') || trigger.parentElement || row;
   anchor.append(panel);
@@ -331,9 +313,10 @@ export function mountCastEditor({
   const openManual = choice => {
     manualChoice = choice;
     manualLanguage = activeLanguage;
-    const prefill = prefillManualEditor(choice, activeLanguage, englishText);
+    const prefill = prefillManualEditor(choice, activeLanguage, displayText, englishText);
     valueInput.value = prefill.value;
     englishInput.value = prefill.english;
+    englishLabel.hidden = manualLanguage === 'en';
     valueInput.removeAttribute('aria-invalid');
     englishInput.removeAttribute('aria-invalid');
     manualError.hidden = true;
@@ -363,7 +346,6 @@ export function mountCastEditor({
   }
 
   const onDocumentClick = event => {
-    if (event.target instanceof Element && event.target.closest('[data-ui-lang]')) return;
     if (!panel.contains(event.target) && !trigger.contains(event.target)) close();
   };
 
@@ -377,9 +359,8 @@ export function mountCastEditor({
     if (action === 'leave') {
       if (coarse) {
         const controls = manualForm.hidden
-          ? castSheetTabOrder([...languageControls.querySelectorAll('button')], closeButton, search, [], false)
-          : castSheetTabOrder([...languageControls.querySelectorAll('button')], closeButton, search,
-            [backButton, valueInput, englishInput, manualSubmit], true);
+          ? castSheetTabOrder(closeButton, search, [], false)
+          : castSheetTabOrder(closeButton, search, [backButton, valueInput, englishInput, manualSubmit], true);
         const next = castSheetTabWrap(controls, event.target, event.shiftKey);
         if (next) {
           event.preventDefault();
@@ -404,7 +385,6 @@ export function mountCastEditor({
   };
 
   const onPanelFocusout = event => {
-    if (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-ui-lang]')) return;
     if (!manualForm.hidden && event.relatedTarget && !panel.contains(event.relatedTarget)) close();
   };
 
@@ -421,10 +401,6 @@ export function mountCastEditor({
     if (coarse) {
       panel.querySelector('.cast-editor__sheet-title').textContent = nextTitle;
       closeButton.setAttribute('aria-label', t('关闭'));
-      languageControls.setAttribute('aria-label', t('页面语言'));
-      for (const {code, pressed} of castSheetLanguageOptions(activeLanguage)) {
-        languageControls.querySelector(`[data-ui-lang="${code}"]`)?.setAttribute('aria-pressed', String(pressed));
-      }
     } else {
       panel.setAttribute('aria-label', nextTitle);
     }

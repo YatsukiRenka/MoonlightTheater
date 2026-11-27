@@ -122,6 +122,25 @@ test('manual imports preserve optional Japanese text without replacing existing 
   assert.equal(updated.entry.ja, '既存の訳');
 });
 
+test('Japanese manual input remains Japanese in prompts even with an optional English translation', () => {
+  const initial = generate(profile, 'MOONLIT1').selection;
+  const {entry} = resolveManualMaterial([], '青い三つ編み', 'blue braid', 'ja');
+  const restored = importManualMaterials({}, JSON.parse(JSON.stringify({hair: [entry]})));
+  const selection = {...initial, hair: restored.hair[0].id};
+  assert.equal(promptValue(profile, selection, 'hair', 'ja', restored), '青い三つ編み');
+  assert.equal(promptValue(profile, selection, 'hair', 'en', restored), 'blue braid');
+  assert.match(renderPrompt(profile, selection, 'ja', restored), /青い三つ編み/);
+
+  const legacy = {id: 'manual-legacy', zh: '辫子', en: 'braid', manual: true};
+  assert.equal(resolveManualMaterial([legacy], 'braid', '', 'ja').entry, legacy);
+  const updated = resolveManualMaterial([legacy], 'braid', 'plait', 'ja').entry;
+  assert.deepEqual(updated, {...legacy, en: 'plait'});
+  const distinct = resolveManualMaterial([{...legacy, ja: 'おさげ'}], 'braid', '', 'ja');
+  assert.equal(distinct.created, true);
+  assert.equal(distinct.entry.ja, 'braid');
+  assert.equal(resolveManualMaterial([], 'Dutch braid', '', 'en').entry.en, 'Dutch braid');
+});
+
 test('Google image estimates honor modality and thinking charges and report missing usage', () => {
   const rate = modelPrice('gemini-oauth', 'gemini-3.1-flash-image-preview');
   const usage = {promptTokenCount: 100, candidatesTokenCount: 1000, thoughtsTokenCount: 100};

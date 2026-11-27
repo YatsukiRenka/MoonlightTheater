@@ -2,7 +2,7 @@ import {labels,optional,pool,materialChoices,availableSelection,generate,validat
 import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
-import {importDesignLibrary} from './design-library.mjs';
+import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
 import {mountLibraryPage} from './library-page.mjs';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
@@ -16,14 +16,15 @@ import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
 import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
-import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, languagePromptDraft, phraseRange, releaseCastLocks,
- seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, languagePromptDraft, matchesBuiltInText, phraseRange, releaseCastLocks,
+ seedRollBlock, seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {canRollCast,captureCast,createCastSession,restoreCapturedCast,setCastLock,undoShortcut} from './cast-session.mjs';
 import {mountCastEditor} from './cast-editor.mjs';
-import {t, lang, languages, materialText, onLanguageChange, setLanguage} from './i18n.mjs';
+import {t, lang, languages, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {setLiveRegionText} from './live-region.mjs';
+import {mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
 import './fancy-select.mjs';
 const bootCurtain=startBootCurtain();
@@ -33,7 +34,7 @@ const label=k=>t(labels[k]);
 const styleNames={clean_cel:'干净日系平涂',soft_pastel:'清透水色粉彩',graphic_cel:'平面赛璐璐'};
 const paletteNames={strawberry:'草莓奶白',soda:'奶蓝苏打',lilac:'薰衣草紫',mint:'薄荷奶绿',ink_rose:'墨黑玫瑰',porcelain:'黑白瓷釉',apricot:'奶油杏黄',navy:'海军灰蓝',black_red:'黑白朱红',pearl:'雾紫珍珠',pop_coral:'珊瑚浅蓝',forest:'松石米白'};
 const colors={strawberry:['#fff3e0','#f2a9c6','#9b3557'],soda:['#afd6ea','#fff3de','#283d64'],lilac:['#cbb4de','#fffaee','#684d78'],mint:['#bde2cd','#fff8e9','#ebd993'],ink_rose:['#2e2935','#c77e9b','#fff5de'],porcelain:['#faf5e4','#39363f','#c9af73'],apricot:['#f5e5a7','#f5c2a1','#afcbdf'],navy:['#343e5e','#dedee0','#b58567'],black_red:['#302d34','#f2efeb','#c64a47'],pearl:['#faf4ec','#cfc2df','#dbc89e'],pop_coral:['#f18e7c','#b6d8e7','#404050'],forest:['#7bb9af','#f5e6c9','#60493e']};
-let model;try{model=JSON.parse(localStorage.getItem(storage))}catch{}
+let model,storedModel;try{model=JSON.parse(localStorage.getItem(storage));if(model?.schemaVersion===1)storedModel=structuredClone(model)}catch{}
 if(!model||model.schemaVersion!==1)model={schemaVersion:1,profiles:{initial:base},active:'initial',prefs:{branch:'',style:base.settings.defaultStyle,exploration:base.settings.exploration},history:[],current:null,locks:[]};
 model.manualMaterials ??= {};
 model.imageRatingOwners ??= {};
@@ -41,6 +42,11 @@ model.library ??= model.active;
 model.active = model.current?.profileId ?? model.library;
 validate(model.profiles[model.library]);
 const pref=model.prefs;
+let committedModel=structuredClone(storedModel??{}),scheduledModel=structuredClone(storedModel??{});
+const modelWriterId=crypto.randomUUID(),modelLocks=globalThis.navigator?.locks;
+let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
+let modelChannel;
+try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
 let expanded=false,dialogOpener,dialogRender,dialogError,restoreMessage='',restoreTimer,currentPage='studio';
 const rowKeys=['palette','hair','expression','outfit','pose','silhouette','face','hairColor','eyeColor','headAccessory','nonhuman','legwear','footwear','prop','branch','style','presentation'];
 const leadKeys=rowKeys.slice(0,5);
@@ -67,7 +73,116 @@ function manualFor(selection, manual=model.manualMaterials) {
 }
 const notify=mountToasts($('toastStack'),{polite:$('toastPolite'),assertive:$('toastAssertive')});
 const notifyStorageFailure=()=>notify(()=>t('浏览器存储空间不足，当前修改仅在本页保留'),'error');
-function persist(){try{localStorage.setItem(storage,JSON.stringify(model));return true}catch{const dialog=$('dialog');if(dialog.open)dialog.addEventListener('close',notifyStorageFailure,{once:true});else notifyStorageFailure();return false}}
+function applyStoredModel(next){
+ for(const key of Object.keys(model))if(!Object.hasOwn(next,key))delete model[key];
+ Object.assign(model,next);
+ for(const key of Object.keys(pref))if(!Object.hasOwn(next.prefs??{},key))delete pref[key];
+ Object.assign(pref,next.prefs??{});model.prefs=pref;
+}
+function storageFailure(){const dialog=$('dialog');if(dialog.open)dialog.addEventListener('close',notifyStorageFailure,{once:true});else notifyStorageFailure()}
+function enqueueModelWrite(previous,next,version){
+ const write=modelWriteTail.then(async()=>{
+  const saved=await writeModelRevision({storage:localStorage,key:storage,base:previous,local:next,locks:modelLocks,writerId:modelWriterId,
+   afterMerge:state=>state.history?.length>readHistoryLimits().promptCount
+    ?trimPromptHistory(state,readHistoryLimits().promptCount):{}});
+  committedModel=saved;
+  applyStoredModel(mergeModelChanges(next,structuredClone(model),saved));
+  if(version===scheduledWriteVersion)scheduledModel=structuredClone(saved);
+  modelChannel?.postMessage(saved);
+  return saved;
+ });
+ const handled=write.catch(()=>{storageFailure();if(version===scheduledWriteVersion)scheduledModel=structuredClone(committedModel);return null});
+ modelWriteTail=handled.then(()=>undefined);
+ return handled;
+}
+function queueCurrentModel(){
+ const next=structuredClone(model),previous=scheduledModel,version=++writeVersion;
+ scheduledWriteVersion=version;scheduledModel=next;
+ return enqueueModelWrite(previous,next,version);
+}
+function persist(){
+ try{queueCurrentModel();return true}catch{storageFailure();return false}
+}
+async function transactStoredModel(mutate){
+ const beforeMutation=structuredClone(model);
+ const version=++writeVersion;scheduledWriteVersion=version;
+ const operation=modelWriteTail.then(async()=>{
+  const transaction=await mutateModelRevision({storage:localStorage,key:storage,locks:modelLocks,writerId:modelWriterId,
+   knownModel:committedModel,afterMerge:state=>state.history?.length>readHistoryLimits().promptCount
+    ?trimPromptHistory(state,readHistoryLimits().promptCount):{},mutate});
+  committedModel=transaction.model;
+  applyStoredModel(mergeModelChanges(beforeMutation,structuredClone(model),transaction.model));
+  if(version===scheduledWriteVersion)scheduledModel=structuredClone(transaction.model);
+  if(transaction.committed)modelChannel?.postMessage(transaction.model);
+  return transaction.result;
+ });
+ const handled=operation.then(result=>({result}),error=>({error}));
+ modelWriteTail=handled.then(()=>undefined);
+ const outcome=await handled;
+ if(outcome.error)throw outcome.error;
+ return outcome.result;
+}
+function receiveStoredModel(incoming,previousValue){
+ if(!incoming||incoming.schemaVersion!==1)return;
+ const operation=modelWriteTail.then(async()=>{
+  const local=structuredClone(model),persisted=committedModel;
+  const latest=readStoredModel(localStorage,storage);
+  if(latest.schemaVersion!==1)return;
+  let previousModel;
+  let previousMatches=false;
+  if(previousValue){try{previousModel=JSON.parse(previousValue);previousMatches=sameStoredModel(previousModel,persisted)}catch{}}
+  const eventCollision=previousModel?.schemaVersion===1
+   &&previousModel.storageRevision===incoming.storageRevision
+   &&previousModel.storageWriter&&incoming.storageWriter&&previousModel.storageWriter!==incoming.storageWriter;
+  const incomingCollision=incoming.storageRevision===persisted.storageRevision
+   &&incoming.storageWriter&&persisted.storageWriter&&incoming.storageWriter!==persisted.storageWriter;
+  const latestCollision=latest.storageRevision===persisted.storageRevision
+   &&latest.storageWriter&&persisted.storageWriter&&latest.storageWriter!==persisted.storageWriter;
+  const observedOverwrite=previousMatches&&incomingCollision;
+  const sameRevisionRace=latestCollision||incomingCollision&&latest.storageRevision===incoming.storageRevision;
+  const confirmedCollision=eventCollision||observedOverwrite||sameRevisionRace;
+  const union=eventCollision
+   ?mergeCommittedModels(latest,mergeCommittedModels(previousModel,incoming,{combineConcurrent:true}),{combineConcurrent:true})
+   :confirmedCollision&&incomingCollision
+   ?mergeCommittedModels(latest,mergeCommittedModels(persisted,incoming,{combineConcurrent:true}),{combineConcurrent:true})
+   :mergeCommittedModels(latest,persisted,{combineConcurrent:latestCollision});
+  const beforeCurrent=local.current;
+  const beforeLibrary=local.library,beforeProfile=local.profiles?.[local.library];
+  const merged=mergeModelChanges(persisted,local,union);
+  const rebased=confirmedCollision?{...merged,...trimPromptHistory(merged,readHistoryLimits().promptCount)}:merged;
+  applyStoredModel(rebased);
+  const externalCurrent=rebased.current;
+  const mergeVersion=writeVersion;
+  const saved=sameStoredModel(rebased,latest)?latest:await writeModelRevision({storage:localStorage,key:storage,base:latest,local:rebased,locks:modelLocks,writerId:modelWriterId,
+   afterMerge:state=>state.history?.length>readHistoryLimits().promptCount
+    ?trimPromptHistory(state,readHistoryLimits().promptCount):{}});
+  committedModel=saved;
+  applyStoredModel(mergeModelChanges(rebased,structuredClone(model),saved));
+  if(writeVersion===mergeVersion)scheduledModel=structuredClone(saved);
+  if(!sameStoredModel(saved,latest))modelChannel?.postMessage(saved);
+  const currentChanged=!sameStoredModel(beforeCurrent,externalCurrent);
+  const instrumentChanged=beforeCurrent?.seed!==externalCurrent?.seed
+   ||beforeCurrent?.selection?.palette!==externalCurrent?.selection?.palette
+   ||beforeCurrent?.selection?.style!==externalCurrent?.selection?.style;
+  const libraryChanged=beforeLibrary!==model.library||!sameStoredModel(beforeProfile,model.profiles?.[model.library])
+   ||!sameStoredModel(local.manualMaterials,model.manualMaterials)||!sameStoredModel(local.prefs,model.prefs);
+  const historyChanged=!sameStoredModel(local.history,model.history)||!sameStoredModel(local.imageRatingOwners,model.imageRatingOwners);
+  if(currentChanged&&model.current?.id===externalCurrent?.id){
+   const castChanged=beforeCurrent?.id!==externalCurrent?.id;
+   if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;languagePrompt=null;rateUndo=null;clearEditReceipt()}
+   draw(castChanged?'restore':'none');
+   if(!castChanged&&instrumentChanged)instrument.cast({seed:cur().seed,colors:named(colors,sel().palette)||[],style:sel().style,kind:'restore'});
+  }else if(libraryChanged){
+   updateRows();
+  }
+  if(currentPage==='library'&&libraryChanged)libraryPage.refresh();
+  if(currentPage==='history'&&historyChanged)refreshHistory();
+ });
+ const handled=operation.catch(()=>storageFailure());
+ modelWriteTail=handled.then(()=>undefined);
+}
+window.addEventListener('storage',event=>{if(event.key===storage&&event.newValue)try{receiveStoredModel(JSON.parse(event.newValue),event.oldValue)}catch{}});
+modelChannel?.addEventListener('message',event=>receiveStoredModel(event.data));
 function saveCurrent(){const i=model.history.findIndex(e=>e.id===cur().id);if(i>=0)model.history[i]=cur();return persist()}
 function profileId(){return 'profile-'+newSeed()}
 const localizedProfiles=new WeakMap();
@@ -190,7 +305,13 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message=''){
 function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s)){return materialChoices(profile,k,s,manual)}
 function labelFor(k,s,profile=characterProfile(),manual){return materialText(choicesFor(k,s,profile,manual).find(e=>e.id===s[k]))||t('无')}
 const named=(dict,id)=>Object.hasOwn(dict,id)?dict[id]:undefined;
-function short(k,s,profile=characterProfile(),manual){const name=k==='palette'?named(paletteNames,s[k]):k==='style'?named(styleNames,s[k]):k==='presentation'&&s[k]==='white_fullbody'?'白底单人全身立绘':'';return name?t(name):labelFor(k,s,profile,manual)}
+function short(k,s,profile=characterProfile(),manual){
+ const id=s[k];
+ const name=k==='palette'?named(paletteNames,id):k==='style'?named(styleNames,id):k==='presentation'&&id==='white_fullbody'?'白底单人全身立绘':'';
+ const entry=choicesFor(k,s,profile,manual).find(choice=>choice.id===id);
+ if(name&&matchesBuiltInText(entry,pool(base,k,s).find(choice=>choice.id===id)))return t(name);
+ return materialText(entry)||t('无');
+}
 const swatches=id=>'<span class="swatches">'+(named(colors,id)||[]).map(color=>'<span class="swatch" style="background:'+color+'"></span>').join('')+'</span>';
 
 // ---------- Studio: the instrument and the ephemeris ----------
@@ -216,18 +337,21 @@ function clearEditReceipt(){
   const feedback=row.querySelector('.edit-feedback');
   if(feedback.contains(document.activeElement))row.querySelector('.val').focus({preventScroll:true});
   feedback.hidden=true;
+  row.querySelector('.odds-value').hidden=false;
  }
  editReceipt=null;
 }
 function updateEditReceipt(row){
  const feedback=row.querySelector('.edit-feedback');
  feedback.hidden=editReceipt?.key!==row.dataset.key;
+ row.querySelector('.odds-value').hidden=!feedback.hidden;
  if(!feedback.hidden){
   feedback.firstElementChild.textContent=t(editReceipt.locked?'已锁定':'已解锁');
   feedback.lastElementChild.textContent=t('撤销');
  }
 }
 function showEditReceipt(key,locked,message){
+ clearTimeout(editReceiptTimer);
  editReceipt={key,locked};
  const row=$('slot-value-'+key)?.closest('tr');
  if(row)updateEditReceipt(row);
@@ -369,10 +493,10 @@ function rowFor(k){
  const row=document.createElement('tr');row.dataset.key=k;row.setAttribute('role','row');
  const editorPopup=matchMedia('(pointer: coarse)').matches?'dialog':'listbox';
  row.innerHTML='<th scope="row" role="rowheader" id="slot-label-'+k+'"><span class="row-head"><i class="glyph" aria-hidden="true"></i><span class="lbl"></span></span></th>'
-  +'<td class="c-val" role="cell" headers="castHeadValue"><button type="button" class="val" id="slot-value-'+k+'" data-edit="'+k+'" aria-haspopup="'+editorPopup+'" aria-expanded="false" aria-labelledby="slot-label-'+k+' slot-value-'+k+'"><span class="val-text"></span></button>'
-  +'<div class="edit-feedback" hidden><span></span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" data-undo-edit="'+k+'"></button></div></td>'
+  +'<td class="c-val" role="cell" headers="castHeadValue"><button type="button" class="val" id="slot-value-'+k+'" data-edit="'+k+'" aria-haspopup="'+editorPopup+'" aria-expanded="false" aria-labelledby="slot-label-'+k+' slot-value-'+k+'"><span class="val-text"></span></button></td>'
   +'<td class="c-tools" role="cell" headers="castHeadTools"><button type="button" class="icon-btn sm tool lock" data-lock="'+k+'" aria-pressed="false">'+glyph('lock')+'</button><button type="button" class="icon-btn sm tool reroll" data-roll="'+k+'">'+glyph('reroll')+'</button></td>'
-  +'<td class="c-odds" role="cell" headers="castHeadOdds"></td>';
+  +'<td class="c-odds" role="cell" headers="castHeadOdds"><span class="odds-value"></span>'
+  +'<div class="edit-feedback" hidden><span></span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" data-undo-edit="'+k+'"></button></div></td>';
  return row;
 }
 // The lead rows always exist; the other twelve join under a group rule when the table is expanded.
@@ -426,7 +550,7 @@ function updateRows(motion='none',changed=[]){
   if(reason)roll.setAttribute('aria-description',reason);
   else roll.removeAttribute('aria-description');
   roll.title=reason||roll.getAttribute('aria-label');
-  row.querySelector('.c-odds').textContent=formatShare(weightShare(library,k,s,manual))??t('固定');
+  row.querySelector('.odds-value').textContent=formatShare(weightShare(library,k,s,manual))??t('固定');
   updateEditReceipt(row);
   if(motion==='restore'&&changed.includes(k))replay(roll,'spin');
  }
@@ -441,6 +565,7 @@ function updateRows(motion='none',changed=[]){
  updateRollState();
 }
 // The prompt develops with the new cast and keeps the current row's phrase in view.
+const promptNeedsSizingFallback=!CSS.supports('field-sizing','content');
 function renderScript(motion){
  const output=$('output'),generated=generatedPrompt(cur(),lang);
  const value=languagePrompt?(languagePrompt.showGenerated?generated:languagePrompt.draft):cur().edits?.[lang]??generated;
@@ -448,6 +573,7 @@ function renderScript(motion){
  const animate=changed&&motion==='cast'&&!reduced();
  const from=animate?developmentStart(output):undefined;
  if(changed)output.value=value;
+ if(promptNeedsSizingFallback)$('scriptBody').dataset.promptMeasure=value;
  count();
  if(animate)develop(output,520,from);
  markPhrase(reading?.dataset.key);
@@ -554,9 +680,9 @@ function choose(key,opener) {
   ?? (selection[key]===null?{id:null}:undefined);
  const englishText=choice=>choice?.en||named(dictionary,choice?.zh)?.[0]||'';
  const editor=mountCastEditor({trigger:opener,row:opener.closest('tr'),key,label:label(key),choices,current,
-  language:lang,getLanguage:()=>lang,getLabel:()=>label(key),onLanguageChange:setLanguage,
+  language:lang,getLanguage:()=>lang,getLabel:()=>label(key),
   isAuto:key==='branch'&&!isLocked(key),t,englishText,manualTextLimit,
-  displayText:choice=>choice.id===null?t(choice.zh):materialText(choice),
+  displayText:(choice,language=lang)=>choice?.id===null?t(choice.zh,undefined,language):materialText(choice,language),
   weightLabel:choice=>choice.auto?'':formatShare(weightShare(profile,key,{...selection,[key]:choice.id},manual))??t('固定'),
   onChoose(choice){
    if(!choice.auto){setSlot(key,choice.id);return}
@@ -564,13 +690,8 @@ function choose(key,opener) {
    rememberCast('edit');
    setLock(key,false);persist();draw();showEditReceipt(key,false);
   },
-  onManual({value,english,language,choice}){
-   // Keep the existing source text when an en/ja user keeps the prefilled English value.
-   const prefill=englishText(choice).trim();
-   const samePrefill=language!=='zh'&&choice?.zh&&prefill&&value.trim()===prefill;
-   const source=samePrefill?choice.zh:value;
-   const translation=samePrefill?english.trim()||prefill:english;
-   const {entry,created,updated}=resolveManualMaterial(entries,source,translation);
+  onManual({value,english,language}){
+   const {entry,created,updated}=resolveManualMaterial(entries,value,english,language);
    let manual=model.manualMaterials;
    if(created||updated){
     const saved=manual[key]||[];
@@ -663,24 +784,31 @@ $('undoKey').textContent=t(undoShortcut(navigator.platform));
 instrument=mountInstrument($('dial'),{keys:rowKeys,text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
 document.addEventListener('moonlight:themechange',()=>instrument.themeChanged());
 const roll=()=>{
- const reason=rollBlockReason();
- if(reason)announce(t(reason));
+ const {reason}=currentRollState();
+ if(reason===seedRollBlock){
+  seedRollAttempted=true;
+  renderSeedHint();
+  updateRollState();
+ }else if(reason)announce(t(reason));
  else attempt(()=>make('new'));
 };
 $('generate').onclick=roll;
 // The Nº title opens the seed editor in place.
 const seedForm=$('seedForm'),seedHint=$('seedHint');
-let seedError;
+let seedError,seedRollAttempted=false;
 const seedReplayHint='已保存的种子重现原始角色。新种子使用当前生成设置。';
-const seedRollBlock='先应用或取消种子';
-function rollBlockReason(){
- if(!canRollCast(rowKeys,isLocked))return '所有设定均已锁定';
- return seedForm.hidden?'':seedRollBlock;
+function currentRollState(){
+ return seedRollState(!seedForm.hidden,canRollCast(rowKeys,isLocked),seedRollAttempted);
+}
+function renderSeedHint(){
+ seedHint.classList.toggle('is-error',Boolean(seedError));
+ const explanation=seedError?localizeAppError(seedError):t(seedReplayHint);
+ seedHint.textContent=seedRollAttempted?explanation+' '+t(seedRollBlock):explanation;
 }
 function updateRollState(){
  const button=$('generate');
- const reason=rollBlockReason();
- const hint=t(reason||'重抽所有未锁定的设定');
+ const {reason,description}=currentRollState();
+ const hint=t(description);
  button.setAttribute('aria-disabled',Boolean(reason));
  button.title=hint;
  $('rollHint').textContent=hint;
@@ -688,14 +816,15 @@ function updateRollState(){
 function openSeedEditor(){
  seedForm.hidden=false;$('seedButton').setAttribute('aria-expanded','true');
  $('seed').value=cur().seed;$('seed').removeAttribute('aria-invalid');
- seedError=undefined;
- seedHint.classList.remove('is-error');seedHint.textContent=t(seedReplayHint)+' '+t(seedRollBlock);
+ seedError=undefined;seedRollAttempted=false;
+ renderSeedHint();
  updateRollState();
  $('seed').focus();$('seed').select();
 }
 function closeSeedEditor(focus=true){
  if(seedForm.hidden)return;
  seedForm.hidden=true;$('seedButton').setAttribute('aria-expanded','false');
+ seedRollAttempted=false;
  updateRollState();
  if(focus)$('seedButton').focus({preventScroll:true});
 }
@@ -706,7 +835,7 @@ $('replay').onclick=()=>{
  catch(error){
   seedError=error;
   const message=localizeAppError(error);
-  $('seed').setAttribute('aria-invalid','true');seedHint.classList.add('is-error');seedHint.textContent=message;
+  $('seed').setAttribute('aria-invalid','true');renderSeedHint();
   if(seedForm.hidden)notify(()=>localizeAppError(error),'error');else $('seed').focus();
   if(!seedForm.hidden)setLiveRegionText($('castError'),message,{repeat:true});
  }
@@ -862,13 +991,11 @@ const dockMedia=matchMedia('(max-width: 56.249em), (pointer: coarse)');
 const dock=$('dock'),rollPin=$('rollPin'),dockRollSlot=$('dockRollSlot'),rollButton=$('generate');
 const masthead=document.querySelector('.masthead'),rootStyles=document.documentElement.style;
 const studioFooter=document.querySelector('#main > .site-footer');
-const legend=document.querySelector('#studio .legend-row');
 let pinInView=true;
 function measureStudioSpace(){
  const style=getComputedStyle(studioFooter);
  const margins=(parseFloat(style.marginBlockStart)||0)+(parseFloat(style.marginBlockEnd)||0);
  rootStyles.setProperty('--studio-footer-space',studioFooter.offsetHeight+margins+'px');
- rootStyles.setProperty('--studio-legend-space',legend.offsetHeight+'px');
 }
 function updateDock(){
  const studioVisible=!$('studio').hidden;
@@ -906,11 +1033,9 @@ new ResizeObserver(observePin).observe(masthead);
 new ResizeObserver(updateDock).observe(dock,{box:'border-box'});
 const studioSpaceObserver=new ResizeObserver(measureStudioSpace);
 studioSpaceObserver.observe(studioFooter);
-studioSpaceObserver.observe(legend);
 dockMedia.addEventListener('change',updateDock);
 $('exportConfig').onclick=()=>{
- const {schemaVersion,profileVersion,note,branches,palettes,styles,presentations,pools,settings,rules}=libraryProfile();
- dl('moonlight-theater-design-library.json',{schemaVersion,profileVersion,note,branches,palettes,styles,presentations,pools,settings,rules,manualMaterials:model.manualMaterials});
+ dl('moonlight-theater-design-library.json',exportDesignLibrary(libraryProfile(),model.manualMaterials,pref.exploration));
 };
 $('import').onclick=()=>$('file').click();
 $('file').onchange=async()=>{
@@ -919,6 +1044,7 @@ $('file').onchange=async()=>{
  if(!file)return;
  try {
   const incoming=JSON.parse(await file.text());
+  validateLibraryWeights(incoming);
   validate(incoming);
   showDialog(()=>{
    $('dtitle').textContent=t('选择导入方式');
@@ -1111,23 +1237,22 @@ backupDialog.addEventListener('close',()=>{
  if(location.hash==='#historyBackup')history.replaceState(history.state,'','#history');
 });
 
-function persistPromptPatch(patch) {
- try{localStorage.setItem(storage,JSON.stringify({...model,...patch}));}
- catch(error){throw new Error(t('当前浏览器没有足够空间写入提示词历史。'),{cause:error});}
- Object.assign(model,patch);
-}
 const backupView=initializeHistoryBackup({
  cloud:cloudHistory,
  readPrompts:()=>makePromptBackup(model),
- mergePrompts(backup){
-  const result=mergePromptBackup(model,backup,readHistoryLimits().promptCount);
-  persistPromptPatch(result.patch);
-  return result;
+ async mergePrompts(backup){
+  return transactStoredModel(latest=>{
+   const result=mergePromptBackup(latest,backup,readHistoryLimits().promptCount);
+   const next={...latest,...result.patch};
+   return {model:next,result,commit:!sameStoredModel(next,latest)};
+  });
  },
- applyPromptLimit(limit){
-  const before=model.history.length;
-  if(before>limit)persistPromptPatch(trimPromptHistory(model,limit));
-  return before-model.history.length;
+ async applyPromptLimit(limit){
+  return transactStoredModel(latest=>{
+   const before=latest.history.length;
+   const patch=before>limit?trimPromptHistory(latest,limit):{};
+   return {model:{...latest,...patch},result:before-(patch.history?.length??before),commit:before>limit};
+  });
  },
  refreshHistory,
 });
@@ -1153,7 +1278,7 @@ onLanguageChange((next,previous)=>{
  languagePrompt=draft===null?null:{language:next,draft,showGenerated:false};
  updateTitle();
  draw();
- if(!seedForm.hidden)seedHint.textContent=seedError?localizeAppError(seedError):t(seedReplayHint)+' '+t(seedRollBlock);
+ if(!seedForm.hidden)renderSeedHint();
  $('undoKey').textContent=t(undoShortcut(navigator.platform));
  castEditor?.refreshLanguage();
  instrument.refreshLanguage();

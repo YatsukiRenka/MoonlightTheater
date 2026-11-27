@@ -5,7 +5,7 @@ export const assets = [
   'tokens.css', 'base.css', 'style.css', 'components.css', 'pages.css', 'studio.css', 'cast-editor.css',
   'library.css', 'history.css', 'settings.css', 'backup.css',
   'app.mjs', 'app-errors.mjs', 'browser-compat.mjs', 'live-region.mjs', 'image-url.mjs', 'instrument.mjs', 'ephemeris.mjs', 'engine.mjs', 'icons.mjs', 'images.mjs',
-  'cast-editor.mjs', 'cast-session.mjs',
+  'cast-editor.mjs', 'cast-session.mjs', 'model-persistence.mjs',
   'image-settings.mjs', 'image-client.mjs', 'api-resources.mjs', 'image-history.mjs', 'image-usage.mjs', 'manual-materials.mjs',
   'image-options.mjs', 'image-controls.mjs', 'image-stream.mjs', 'image-deck.mjs', 'design-library.mjs',
   'image-preferences.mjs', 'image-jobs.mjs', 'image-job-view.mjs',

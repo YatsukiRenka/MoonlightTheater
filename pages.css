@@ -80,6 +80,29 @@
   .drawer-head h2 { margin: 0; font-family: var(--f-serif); font-size: var(--fs-4); line-height: 1.15; }
   .drawer-body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding: 1.25rem var(--gutter) 2rem; }
 
+  dialog.drawer fieldset {
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  dialog.drawer [data-provider-fields] {
+    padding-block-start: .75rem;
+    border-block-start: 1px solid var(--line);
+  }
+
+  dialog.drawer [data-provider-fields] > legend {
+    display: block;
+    width: 100%;
+    margin: 0 0 .25rem;
+    padding: 0;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    line-height: var(--lh-label);
+  }
+
   @starting-style {
     dialog.drawer[open] { translate: var(--drawer-x) var(--drawer-y); opacity: 0; }
     dialog.drawer[open]::backdrop { opacity: 0; }

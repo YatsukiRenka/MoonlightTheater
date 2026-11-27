@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {castEditorKeyAction, castSheetBottomInset, castSheetLanguageOptions, castSheetTabOrder,
+import {castEditorKeyAction, castSheetBottomInset, castSheetTabOrder,
   castSheetTabWrap, filterCastChoices, moveCastEditorActive, prefillManualEditor} from './cast-editor.mjs';
 
 const choices = [
@@ -19,6 +20,15 @@ test('editor search matches material text in every available language', () => {
   assert.deepEqual(filterCastChoices(choices, '白髪', displayText).map(choice => choice.id), ['white-bob']);
   assert.deepEqual(filterCastChoices(searchable, 'sweet', displayText, englishText).map(choice => choice.id), ['sweet-branch']);
   assert.deepEqual(filterCastChoices(choices, '  ', displayText), choices);
+});
+
+test('editor search resolves synthetic choice labels for every page language', () => {
+  const automatic = {id: null, zh: '自动'};
+  const displayText = (choice, language) => ({zh: '自动', en: 'Automatic', ja: '自動'})[language];
+
+  for (const query of ['自动', 'Automatic', '自動']) {
+    assert.deepEqual(filterCastChoices([automatic], query, displayText).map(choice => choice.id), [null]);
+  }
 });
 
 test('editor keyboard navigation wraps arrows and reaches Home and End', () => {
@@ -42,31 +52,25 @@ test('editor key actions preserve Tab, Escape and IME contracts', () => {
   assert.equal(castEditorKeyAction({key: 'Enter', ctrlKey: true}), 'ignore');
 });
 
-test('touch sheet wraps Tab at both ends in search and manual modes', () => {
-  const languageButtons = ['中文', 'English', '日本語'];
-  const searchMode = castSheetTabOrder(languageButtons, 'Close', 'Search', [], false);
-  const manualMode = castSheetTabOrder(languageButtons, 'Close', 'Search', ['Back', 'Value', 'English field', 'Use entry'], true);
+test('touch sheet wraps Tab through only editor controls', () => {
+  const searchMode = castSheetTabOrder('Close', 'Search', [], false);
+  const manualMode = castSheetTabOrder('Close', 'Search', ['Back', 'Value', 'English field', 'Use entry'], true);
 
-  assert.deepEqual(searchMode, ['Close', '中文', 'English', '日本語', 'Search']);
+  assert.deepEqual(searchMode, ['Close', 'Search']);
   assert.equal(castSheetTabWrap(searchMode, 'Search', false), 'Close');
   assert.equal(castSheetTabWrap(searchMode, 'Close', true), 'Search');
-  assert.equal(castSheetTabWrap(searchMode, '中文', true), undefined);
-  assert.equal(castSheetTabWrap(searchMode, '中文', false), undefined);
+  assert.equal(castSheetTabWrap(searchMode, 'Search', true), undefined);
+  assert.equal(castSheetTabWrap(searchMode, 'Close', false), undefined);
   assert.equal(castSheetTabWrap(manualMode, 'Use entry', false), 'Close');
-  assert.deepEqual(manualMode, ['Close', '中文', 'English', '日本語', 'Back', 'Value', 'English field', 'Use entry']);
+  assert.deepEqual(manualMode, ['Close', 'Back', 'Value', 'English field', 'Use entry']);
   assert.equal(castSheetTabWrap(manualMode, 'Close', true), 'Use entry');
-  assert.equal(castSheetTabWrap(manualMode, '中文', true), undefined);
-  assert.equal(castSheetTabWrap(manualMode, '中文', false), undefined);
   assert.equal(castSheetTabWrap(manualMode, 'Value', true), undefined);
   assert.equal(castSheetTabWrap(manualMode, 'Value', false), undefined);
 });
 
-test('touch sheet language controls use native endonyms and expose current selection', () => {
-  assert.deepEqual(castSheetLanguageOptions('ja'), [
-    {code: 'zh', endonym: '中文', lang: 'zh-CN', pressed: false},
-    {code: 'en', endonym: 'English', lang: 'en', pressed: false},
-    {code: 'ja', endonym: '日本語', lang: 'ja', pressed: true},
-  ]);
+test('cast editor has no site-language switch', () => {
+  const source = readFileSync(new URL('./cast-editor.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /data-ui-lang|onLanguageChange|castSheetLanguageOptions/);
 });
 
 test('touch sheet stays flush with the visual viewport above the keyboard', () => {
@@ -76,21 +80,27 @@ test('touch sheet stays flush with the visual viewport above the keyboard', () =
   assert.equal(castSheetBottomInset(844, 820, 30), 0);
 });
 
-test('manual editor prefill follows page language and avoids Chinese-only English fallback', () => {
-  const branch = {id: 'sweet', zh: '甜系分支'};
-  const manual = {id: 'manual-hair', zh: '自定义发型', en: 'Custom hairstyle', manual: true};
-  const cjkOnly = {id: 'manual-cjk', zh: '自定义发型', en: '自定义发型', manual: true};
-  const englishSame = {id: 'manual-latin', zh: 'Moonlight', en: 'Moonlight', manual: true};
-  const numeric = {id: 'manual-year', zh: '年份', en: '1985', manual: true};
-  const englishText = choice => choice?.id === 'sweet' ? 'Sweet style' : choice?.en && !/[\u3400-\u9fff]/u.test(choice.en) ? choice.en : '';
+test('manual editor prefill follows the active language and display fallback', () => {
+  const branch = {id: 'sweet', zh: '甜系分支', en: 'Sweet style', ja: '甘めのスタイル'};
+  const manual = {id: 'manual-hair', zh: '自定义发型', en: 'Custom hairstyle', ja: 'カスタムヘア', manual: true};
+  const englishSame = {id: 'manual-latin', zh: 'Moonlight', en: 'Moonlight', ja: 'Moonlight', manual: true};
+  const englishText = choice => choice?.en || '';
+  const displayText = language => choice => choice?.[language] || choice?.en || '';
 
-  assert.deepEqual(prefillManualEditor(branch, 'zh', englishText), {value: branch.zh, english: ''});
-  assert.deepEqual(prefillManualEditor(branch, 'en', englishText), {value: 'Sweet style', english: ''});
-  assert.deepEqual(prefillManualEditor(branch, 'ja', englishText), {value: 'Sweet style', english: ''});
-  assert.deepEqual(prefillManualEditor(manual, 'zh', englishText), {value: manual.zh, english: manual.en});
-  assert.deepEqual(prefillManualEditor(manual, 'en', englishText), {value: manual.en, english: ''});
-  assert.deepEqual(prefillManualEditor(cjkOnly, 'ja', englishText), {value: '', english: ''});
-  assert.deepEqual(prefillManualEditor(cjkOnly, 'en'), {value: '', english: ''});
-  assert.deepEqual(prefillManualEditor(englishSame, 'ja'), {value: englishSame.en, english: ''});
-  assert.deepEqual(prefillManualEditor(numeric, 'en'), {value: numeric.en, english: ''});
+  assert.deepEqual(prefillManualEditor(branch, 'zh', displayText('zh'), englishText), {value: branch.zh, english: ''});
+  assert.deepEqual(prefillManualEditor(branch, 'en', displayText('en'), englishText), {value: branch.en, english: ''});
+  assert.deepEqual(prefillManualEditor(branch, 'ja', displayText('ja'), englishText), {value: branch.ja, english: ''});
+  assert.deepEqual(prefillManualEditor(manual, 'zh', displayText('zh'), englishText), {value: manual.zh, english: manual.en});
+  assert.deepEqual(prefillManualEditor(manual, 'en', displayText('en'), englishText), {value: manual.en, english: ''});
+  assert.deepEqual(prefillManualEditor(manual, 'ja', displayText('ja'), englishText), {value: manual.ja, english: manual.en});
+  assert.deepEqual(prefillManualEditor(englishSame, 'ja', displayText('ja'), englishText), {value: englishSame.ja, english: ''});
+});
+
+test('manual editor falls back to displayed text when active-language field is absent', () => {
+  const manual = {id: 'manual-cjk', zh: '自定义发型', en: 'Custom hairstyle', manual: true};
+  const displayText = choice => choice.en;
+  const englishText = choice => choice.en;
+
+  assert.deepEqual(prefillManualEditor(manual, 'ja', displayText, englishText), {value: manual.en, english: ''});
+  assert.deepEqual(prefillManualEditor({id: 'numeric', zh: '年份', en: '1985'}, 'en', displayText), {value: '1985', english: ''});
 });

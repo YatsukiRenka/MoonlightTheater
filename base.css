@@ -14,12 +14,14 @@
     background-color: var(--paper);
     color: var(--ink);
     accent-color: var(--accent);
-    scrollbar-color: var(--edge) var(--paper);
+    scrollbar-color: var(--edge) transparent;
     scrollbar-gutter: stable;
     scroll-padding-block-end: var(--dock-reserve, 0px);
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
+
+  ::-webkit-scrollbar-track { background: transparent; }
 
   /* Lining figures are set once here and inherited. Later rules set the font longhands, never the
      font shorthand, which would reset them. */
@@ -105,11 +107,17 @@
 
   :where(h1, h2, h3, h4) { text-wrap: balance; }
 
-  :root:lang(zh) :where(h1, h2, h3, h4, label, th, dt),
-  :root:lang(ja) :where(h1, h2, h3, h4, label, th, dt) {
+  :root:lang(zh) :where(h1, h2, h3, h4, label, th, dt, .val, .legend dd, .history-ledger tbody th, .history-ledger td:first-of-type),
+  :root:lang(ja) :where(h1, h2, h3, h4, label, th, dt, .val, .legend dd, .history-ledger tbody th, .history-ledger td:first-of-type) {
     word-break: keep-all;
-    line-break: strict;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+
+  @supports (word-break: auto-phrase) {
+    :root:lang(ja) :where(h1, h2, h3, h4, label, th, dt, .val, .legend dd, .history-ledger tbody th, .history-ledger td:first-of-type) {
+      word-break: auto-phrase;
+    }
   }
 
   :where(label, th, dt) { text-wrap: pretty; }

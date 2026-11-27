@@ -1,12 +1,13 @@
-/* The studio. Columns 1–6 hold the instrument, sticky; columns 7–12 hold the ephemeris: the Nº,
-   the cast table, the prompt and the rating. Below 900px the instrument is cropped at its horizon. */
+/* The studio. Columns 1–6 hold the instrument, sticky; columns 7–12 hold the ephemeris. */
 @import "./cast-editor.css";
 
 @layer pages {
   #studio {
-    --instrument-space: max(0px, 100svh - var(--masthead-height, var(--head)) - var(--studio-footer-space, 10rem) - var(--studio-legend-space, 3rem));
+    --studio-legend-space: 3.25rem;
+    --instrument-space: max(0px, 100svh - var(--masthead-height, var(--head)) - var(--studio-footer-space, 10rem) - var(--studio-legend-space));
     --row-tool-size: var(--h-s);
     --row-tools-space: calc(2 * var(--row-tool-size));
+    display: block;
     padding: 0;
   }
 
@@ -27,6 +28,7 @@
     display: grid;
     place-items: center;
     width: 100%;
+    --dial: min(100%, 86vh, 60rem, var(--instrument-space));
   }
 
   .dial-viewport {
@@ -128,7 +130,7 @@
 
   .dial {
     position: relative;
-    width: min(100%, 86vh, 60rem, var(--instrument-space));
+    width: var(--dial);
     aspect-ratio: 1;
     color: var(--ink);
   }
@@ -341,12 +343,12 @@
   .roll-pin {
     position: absolute;
     z-index: 5;
-    inset-block-start: 50%;
+    inset-block-start: max(50%, calc(44% + 2rem));
     inset-inline-start: 50%;
     display: grid;
     place-items: center;
-    width: 8.5rem;
-    height: var(--h-l);
+    width: min(136px, calc(var(--dial) * .34));
+    height: clamp(40px, calc(var(--dial) * .11), 48px);
     transform: translate(-50%, -50%);
   }
 
@@ -354,6 +356,7 @@
     position: static;
     width: 100%;
     height: 100%;
+    min-block-size: 0;
     box-shadow: 0 0 0 .375rem var(--paper);
     transform: none;
   }
@@ -387,13 +390,17 @@
     align-items: center;
     justify-content: center;
     gap: .25rem 1.25rem;
+    block-size: 3.25rem;
+    flex: none;
   }
 
   .legend {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(3, max-content);
+    grid-template-rows: repeat(2, 1.25rem);
+    align-content: start;
     justify-content: center;
-    gap: .5rem 1.25rem;
+    gap: .25rem 1.25rem;
     margin: 0;
     color: var(--ink-3);
     font-size: var(--fs-1);
@@ -406,10 +413,28 @@
     gap: .5rem;
   }
 
+  .legend > div:nth-child(1) { grid-area: 1 / 1; }
+  .legend > div:nth-child(2) { grid-area: 1 / 2; }
+  .legend > div:nth-child(3) { grid-area: 2 / 1; }
+  .legend > div:nth-child(4) { grid-area: 2 / 2; }
+  .legend > div:nth-child(5) { grid-area: 2 / 3; }
+
+  .legend dd { white-space: nowrap; }
+
+  :root:is(:lang(zh), :lang(ja)) .legend dd { letter-spacing: var(--track-cjk); }
+
   .legend .undo-key { display: none; }
 
   @media (min-width: 120rem) and (min-height: 56.25rem) {
     .legend .undo-key { display: flex; }
+  }
+
+  @media (min-width: 56.25em) and (max-width: 68em) {
+    .legend { grid-template-columns: repeat(2, max-content); }
+
+    .legend > div:nth-child(2) { grid-area: 2 / 1; }
+    .legend > div:nth-child(3) { grid-area: 1 / 2; }
+    .legend > div:nth-child(4) { grid-area: 2 / 2; }
   }
 
   .legend :is(dt, dd) { margin: 0; }
@@ -660,6 +685,34 @@
     white-space: nowrap;
   }
 
+  .cast-table td.c-odds .edit-feedback {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    display: grid;
+    align-content: center;
+    justify-items: end;
+    min-width: 0;
+    padding-inline: .125rem;
+    background: var(--paper);
+    color: var(--accent);
+    line-height: 1;
+    text-align: end;
+  }
+
+  .cast-table td.c-odds .edit-feedback > :is(span, .link) {
+    grid-column: 1;
+    white-space: nowrap;
+  }
+
+  .cast-table td.c-odds .edit-feedback :is(.dot, [aria-hidden="true"]) { display: none; }
+
+  .cast-table td.c-odds .edit-feedback .link {
+    min-block-size: 1.5rem;
+    font-size: var(--fs-1);
+    line-height: 1;
+  }
+
   .cast-table tr.group th {
     padding: 1.75rem 0 .625rem;
     border-bottom: 1px solid var(--line-2);
@@ -851,7 +904,7 @@
     position: relative;
     display: flex;
     flex: 0 1 auto;
-    min-height: 5.25rem;
+    min-height: 8.625rem;
     max-inline-size: 100%;
   }
 
@@ -878,7 +931,7 @@
     width: 100%;
     height: auto;
     min-width: 0;
-    min-height: 5.25rem;
+    min-height: 8.625rem;
     border-radius: 0;
     background: transparent;
     box-shadow: none;
@@ -933,10 +986,56 @@
 
   .script-body.has-more::after { opacity: 1; }
 
-  /* Expanded, the page scrolls past the first screen anyway, so the prompt shows in full. */
-  #studio.is-expanded :is(.script-body, #output) { flex: none; }
+  /* Once the page scrolls, the prompt grows with its text and no longer fades at the edge. */
+  #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) :is(.script-body, #output) {
+    flex: none;
+    min-block-size: 0;
+  }
 
-  #studio.is-expanded #output { field-sizing: content; }
+  #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) #output {
+    field-sizing: content;
+    height: auto;
+    max-block-size: none;
+    overflow: hidden;
+  }
+
+  #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) .script-body::after { display: none; }
+
+  @supports not (field-sizing: content) {
+    #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) .script-body { display: grid; }
+
+    #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) #output {
+      grid-area: 1 / 1;
+      height: auto;
+    }
+
+    @media (max-width: 56.249em) {
+      #studio .script-body { display: grid; }
+      #studio #output { grid-area: 1 / 1; height: auto; }
+    }
+
+    @container ephemeris (max-width: 34rem) {
+      #studio .script-body { display: grid; }
+      #studio #output { grid-area: 1 / 1; height: auto; }
+    }
+
+    #studio .script-body::before {
+      content: attr(data-prompt-measure) "\200B";
+      display: block;
+      grid-area: 1 / 1;
+      padding-block: .75rem;
+      font-family: var(--f-serif);
+      font-size: var(--fs-2);
+      font-weight: 400;
+      line-height: var(--lh-prompt);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      visibility: hidden;
+    }
+  }
+
+  /* Prompt paragraphs are set solid (CJK breaks anywhere); only orphans are avoided. The mirror must wrap like the textarea. */
+  #studio .script-body::before, #output { text-wrap: pretty; }
 
   .script-foot {
     display: flex;
@@ -1029,6 +1128,7 @@
     --boot-copy-gap: clamp(1rem, 4vh, 1.75rem);
     --boot-wax-duration: var(--t3);
     --boot-flight-duration: var(--t4);
+    --boot-flight-delay: 200ms;
     --boot-fade-duration: var(--t2);
     position: fixed;
     z-index: 1000;
@@ -1141,6 +1241,11 @@
     letter-spacing: var(--track-cjk);
   }
 
+  :root:lang(en) .boot-title {
+    font-variant-caps: all-small-caps;
+    letter-spacing: var(--track-caps);
+  }
+
   .boot-subtitle {
     margin: .5rem 0 0;
     color: var(--ink-3);
@@ -1187,20 +1292,19 @@
   }
 
   html[data-boot-state="lifting"] .boot-curtain:not([data-boot-exit="eyepiece"]) {
-    animation: boot-fade var(--boot-fade-duration) var(--ease) both;
+    animation: boot-fade var(--boot-fade-duration) var(--ease) var(--boot-flight-delay) both;
+  }
+
+  html[data-boot-state="lifting"] .boot-curtain:not([data-boot-exit="eyepiece"]) .boot-aperture {
+    animation: boot-fade var(--boot-flight-delay) var(--ease) both;
+  }
+
+  html[data-boot-state="lifting"] .boot-curtain :is(.boot-copy, .boot-progress, .boot-portrait) {
+    animation: boot-fade var(--boot-flight-delay) var(--ease) both;
   }
 
   html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-aperture {
-    animation: boot-flight var(--boot-flight-duration) var(--ease-mech) both;
-  }
-
-  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] :is(.boot-ground, .boot-copy, .boot-progress),
-  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-aperture::after {
-    animation: boot-fade var(--boot-flight-duration) var(--ease) both;
-  }
-
-  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-portrait {
-    animation: boot-fade var(--boot-flight-duration) var(--ease) both;
+    animation: boot-flight var(--boot-flight-duration) var(--ease-mech) var(--boot-flight-delay) both;
   }
 
   @keyframes boot-flight {
@@ -1299,6 +1403,11 @@
     letter-spacing: var(--track-caps);
   }
 
+  :root:lang(en) :is(.legend dd, .cast-foot .link, .seed-form .field-label, .edit-feedback, .edit-feedback .link) {
+    font-variant-caps: all-small-caps;
+    letter-spacing: var(--track-caps);
+  }
+
   :root:lang(en) .cast-table .c-lbl { width: 10em; min-width: 10em; }
 
   :root:lang(en) .cast-table tbody th { white-space: normal; overflow-wrap:normal; }
@@ -1318,6 +1427,13 @@
 
   /* At narrow widths, controls share the first line and the value spans the row below. */
   @container ephemeris (max-width: 34rem) {
+    #studio .script-body,
+    #studio #output { flex: none; min-block-size: 0; max-block-size: none; field-sizing: content; overflow: hidden; }
+
+    #studio #output { height: auto; }
+
+    #studio .script-body.has-more::after { display: none; }
+
     .cast-table,
     .cast-table thead,
     .cast-table tbody { display: block; width: 100%; }
@@ -1326,8 +1442,14 @@
 
     .cast-table :is(thead tr, tbody tr[data-key]) {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) var(--row-tools-space) max-content;
+      grid-template-columns: minmax(0, 1fr) 5rem 3.5rem;
       column-gap: .375rem;
+    }
+
+    /* Below about 15rem the tool and share columns shrink so the row never overflows (160px viewports). */
+    @media (max-width: 15rem) {
+      .cast-table :is(thead tr, tbody tr[data-key]) { grid-template-columns: minmax(0, 1fr) 4rem 2.75rem; column-gap: .25rem; }
+      .cast-table td.c-tools { grid-template-columns: 2rem 2rem; }
     }
 
     .cast-table thead tr {
@@ -1386,8 +1508,9 @@
 
     .cast-table td.c-odds {
       grid-area: odds;
-      align-self: center;
-      justify-self: end;
+      place-self: stretch;
+      display: grid;
+      align-items: center;
       width: auto;
       padding: 0;
       white-space: nowrap;
@@ -1395,7 +1518,8 @@
 
     .cast-table td.c-tools {
       grid-area: tools;
-      display: flex;
+      display: grid;
+      grid-template-columns: 40px 40px;
       align-items: center;
       justify-content: flex-end;
       width: auto;
@@ -1419,30 +1543,27 @@
     .cast-table tr.group th { display: block; }
   }
 
-  /* ---------- 900px and wider: a centred instrument and ephemeris ---------- */
+  /* ---------- 900px and wider: six fixed columns for each half of the stage ---------- */
   @media (min-width: 56.25em) {
     #studio:not([hidden]) {
-      --ephemeris-width: min(100%, clamp(36rem, calc(30vw + 12rem), 46rem));
-      --instrument-width: max(0px, min(86vh, 60rem, var(--instrument-space), calc(100% - var(--ephemeris-width) - var(--gutter))));
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-start;
-      justify-content: center;
-      gap: var(--gutter);
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      column-gap: var(--gutter);
+      align-items: start;
     }
 
     .instrument {
       position: sticky;
       inset-block-start: var(--masthead-height, var(--head));
-      flex: 0 0 var(--instrument-width);
-      inline-size: var(--instrument-width);
+      grid-column: 1 / 7;
+      inline-size: 100%;
       min-height: 0;
       padding: 0;
     }
 
     .ephemeris {
-      flex: 0 0 var(--ephemeris-width);
-      inline-size: var(--ephemeris-width);
+      grid-column: 7 / 13;
+      inline-size: 100%;
       min-inline-size: 0;
     }
 
@@ -1456,12 +1577,12 @@
     .script-foot,
     .prompt-undo { flex: 0 0 auto; }
 
-    .script-body { flex: 1 1 0; min-block-size: 5.25rem; max-block-size: none; }
+    .script-body { flex: 1 1 0; min-block-size: 8.625rem; max-block-size: none; }
 
     #output {
       flex: 1 1 0;
       height: 100%;
-      min-block-size: 0;
+      min-block-size: 8.625rem;
       max-block-size: 100%;
       field-sizing: fixed;
       overflow: auto;
@@ -1469,13 +1590,11 @@
 
     .legend-row { padding-block: .5rem 0; }
 
-    .legend { flex-wrap: wrap; }
-
   }
 
   /* Short screens preserve the catalogue title and make room for the prompt. */
   @media (min-width: 56.25em) and (max-height: 50rem) {
-    :is(.script-body, #output) { min-height: 5rem; }
+    :is(.script-body, #output) { min-height: 8.625rem; }
 
     .ephem-main { padding-block-start: .75rem; }
 
@@ -1524,7 +1643,11 @@
       transform: translateX(-50%);
     }
 
-    .roll-pin { inset-block-start: calc(var(--dial-top) + var(--dial) * .5); }
+    .roll-pin {
+      inset-block-start: calc(var(--dial-top) + max(calc(var(--dial) * .5), calc(var(--dial) * .44 + 2rem)));
+      width: min(136px, calc(var(--dial) * .34));
+      height: clamp(40px, calc(var(--dial) * .11), 48px);
+    }
 
     .reading { display: none; }
 
@@ -1550,14 +1673,29 @@
 
     .legend-row { padding-block: .75rem 0; }
 
-    .legend { justify-content: center; }
+    .legend-row { block-size: auto; min-block-size: 3.25rem; }
+
+    .legend {
+      inline-size: 100%;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto;
+      gap: .5rem .75rem;
+    }
+
+    .legend > div { min-inline-size: 0; align-items: flex-start; }
+
+    .legend dd { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
+
+    .legend .keys { display: none; }
 
     .script-head { flex-wrap: wrap; }
 
     .ephem-main { block-size: auto; }
 
     .script-body,
-    #output { flex: none; min-height: 0; max-block-size: none; }
+    #output { flex: none; min-height: 0; max-block-size: none; field-sizing: content; overflow: hidden; }
+
+    .script-body.has-more::after { display: none; }
 
     .rate-status { flex-basis: 100%; padding: .25rem 0 0; }
 
@@ -1567,14 +1705,15 @@
   }
 
   @media (pointer: coarse) {
-    #studio { --row-tool-size: var(--h-l); }
+    #studio { --row-tool-size: 40px; }
 
     #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll, .dock-copy) {
       min-block-size: var(--h-l);
     }
 
-    .roll-pin .roll,
     .dock .roll { min-block-size: max(48px, var(--h-l)); }
+
+    #studio .cast-table td.c-odds .edit-feedback .link { min-block-size: 1.5rem; }
   }
 
   @media (hover: none) {

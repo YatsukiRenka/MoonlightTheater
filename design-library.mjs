@@ -2,6 +2,52 @@ import {validate} from './engine.mjs';
 import {importManualMaterials} from './manual-materials.mjs';
 import {t} from './i18n.mjs';
 
+const maximumLibraryWeight = 1_000_000;
+const weightedPoolNames = ['silhouette', 'face', 'hair', 'expression', 'outfit', 'headAccessory', 'nonhuman',
+  'legwear', 'footwear', 'prop', 'pose'];
+
+export function validateLibraryWeights(profile) {
+  const lists = [profile?.branches, profile?.palettes, ...weightedPoolNames.map(key => profile?.pools?.[key])];
+  for (const entries of lists) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (entry && Object.hasOwn(entry, 'weight')
+        && (!Number.isFinite(entry.weight) || entry.weight < 0 || entry.weight > maximumLibraryWeight)) {
+        throw new Error(t('素材权重必须是 0 到 1,000,000 之间的有限数值。'));
+      }
+    }
+  }
+  for (const palette of Array.isArray(profile?.palettes) ? profile.palettes : []) {
+    for (const colors of [palette?.hairColors, palette?.eyeColors]) {
+      if (!Array.isArray(colors)) continue;
+      for (const color of colors) {
+        if (color && Object.hasOwn(color, 'weight')
+          && (!Number.isFinite(color.weight) || color.weight < 0 || color.weight > maximumLibraryWeight)) {
+          throw new Error(t('素材权重必须是 0 到 1,000,000 之间的有限数值。'));
+        }
+      }
+    }
+  }
+  return profile;
+}
+
+export function exportDesignLibrary(profile, manualMaterials, exploration) {
+  const {schemaVersion, profileVersion, note, branches, palettes, styles, presentations, pools, settings, rules} = profile;
+  return {
+    schemaVersion,
+    profileVersion,
+    note,
+    branches,
+    palettes,
+    styles,
+    presentations,
+    pools,
+    settings: {...settings, exploration: exploration ?? settings.exploration},
+    rules,
+    manualMaterials: manualMaterials ?? {},
+  };
+}
+
 function addUnique(current, incoming, key, combine = entry => entry) {
   const entries = new Map(current.map(entry => [key(entry), entry]));
   for (const entry of incoming) {
@@ -48,7 +94,8 @@ function stripUnknownMaterialFields(profile) {
 }
 
 function stripColorWeights(colors) {
-  const valid = colors.every(color => !Object.hasOwn(color, 'weight') || (Number.isFinite(color.weight) && color.weight >= 0));
+  const valid = colors.every(color => !Object.hasOwn(color, 'weight')
+    || (Number.isFinite(color.weight) && color.weight >= 0 && color.weight <= maximumLibraryWeight));
   const hasPositive = colors.some(color => !Object.hasOwn(color, 'weight') || color.weight > 0);
   const preserveWeights = valid && hasPositive;
   return colors.map(color => {
@@ -60,6 +107,7 @@ function stripColorWeights(colors) {
 
 export function importDesignLibrary(current, manual, file, mode) {
   const {manualMaterials, ...incoming} = file;
+  validateLibraryWeights(incoming);
   validate(incoming);
   const safeIncoming = stripUnknownMaterialFields(incoming);
   if (mode === 'replace') {

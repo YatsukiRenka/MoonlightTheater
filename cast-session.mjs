@@ -1,3 +1,5 @@
+import {withFeedbackForTarget} from './prompt-history.mjs';
+
 const lockPreferences = ['branch', 'style', 'styleAuto'];
 const castChanges = new Set(['roll', 'reroll', 'edit', 'unlock-all']);
 export const castUndoLimit = 32;
@@ -43,14 +45,21 @@ export function captureCast(state) {
 }
 
 export function restoreCapturedCast(state, snapshot) {
-  const record = structuredClone(snapshot.record);
-  const rated = state.history.find(entry => entry.id === record.id)
-    ?? (state.current?.id === record.id ? state.current : null);
+  let record = structuredClone(snapshot.record);
+  const rated = state.current?.id === record.id ? state.current
+    : state.history.find(entry => entry.id === record.id);
+  const archivedOwner = Object.hasOwn(state.imageRatingOwners ?? {}, record.id)
+    ? state.imageRatingOwners[record.id] : null;
   if (rated) {
-    for (const key of ['feedback', 'feedbackByTarget']) {
-      if (Object.hasOwn(rated, key)) record[key] = rated[key];
+    for (const key of ['feedback', 'feedbackByTarget', 'imageFeedbackByResult']) {
+      if (Object.hasOwn(rated, key)) record[key] = structuredClone(rated[key]);
       else delete record[key];
     }
+  } else if (archivedOwner) {
+    record = withFeedbackForTarget(record, 'image', structuredClone(archivedOwner.legacyImageFeedback));
+    delete record.legacyImageFeedback;
+    if (archivedOwner.imageFeedbackByResult) record.imageFeedbackByResult = structuredClone(archivedOwner.imageFeedbackByResult);
+    else delete record.imageFeedbackByResult;
   }
   state.current = record;
   state.active = record.profileId;

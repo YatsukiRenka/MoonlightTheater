@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {
   G, LATITUDE, RETE_TICK_DEGREES, RETE_TICK_DURATION,
-  almucantar, catalogue, forwardTurn, nearestTurn, phaseLitPath, phaseOf, restOf,
+  almucantar, catalogue, forwardTurn, instrumentReadingText, nearestTurn, phaseLitPath, phaseOf, restOf,
   mountSiderealMotion, reteOf, seedUnit, starAngle, starRadius
 } from './instrument.mjs';
+import {t} from './i18n.mjs';
 
 const close = (actual, expected, tolerance = 1e-6) => assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`);
 const congruent = (first, second) => close(((first - second) % 360 + 360) % 360 % 360, 0, 1e-9);
@@ -73,6 +75,19 @@ test('the forced-colours moon path distinguishes dark, quarter and full phases',
   assert.notEqual(firstQuarter, lastQuarter);
   assert.match(firstQuarter, /A48 48 0 0 1 50 98A0 48 0 0 0 50 2Z$/);
   assert.match(lastQuarter, /A48 48 0 0 0 50 98A0 48 0 0 0 50 2Z$/);
+});
+
+test('settled instrument text exposes phase, illumination and sighting without a live region', () => {
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  const settled = html.match(/<p\b[^>]*\bid="settledReading"[^>]*>/)?.[0];
+  assert.ok(settled);
+  assert.doesNotMatch(settled, /aria-hidden|aria-live|role=/);
+  assert.match(html, /id="reading" aria-hidden="true"/);
+
+  const translate = (key, params) => t(key, params, 'en');
+  const sighting = translate('{label} · {deg}°', {label: translate('发型'), deg: '42.5'});
+  assert.equal(instrumentReadingText(Math.PI, translate), 'Full moon · 100% lit');
+  assert.equal(instrumentReadingText(Math.PI, translate, sighting), 'Full moon · 100% lit · Hairstyle · 42.5 deg');
 });
 
 test('the rete holds between mechanical ticks and pauses outside active conditions', t => {

@@ -85,9 +85,13 @@ export function safeExternalLink(value) {
   return url;
 }
 
-export function safeReturnedImageURL(value, {localProvider = false, origin} = {}) {
+export function safeReturnedImageURL(value, {origin, providerOrigin} = {}) {
   const url = parseAbsoluteURL(value);
-  if (!url || url.username || url.password || url.hash || url.origin === origin) return null;
-  if (url.protocol === 'https:' && (localProvider || !isPrivateImageDestination(url.hostname))) return url;
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash || url.origin === origin) return null;
+  const configuredProvider = parseAbsoluteURL(providerOrigin);
+  const isConfiguredPrivateOrigin = configuredProvider?.protocol === 'https:'
+    && configuredProvider.origin === url.origin
+    && isPrivateImageDestination(url.hostname);
+  if (!isPrivateImageDestination(url.hostname) || isConfiguredPrivateOrigin) return url;
   return null;
 }

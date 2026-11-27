@@ -1,0 +1,307 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
+
+const cast = (id, time = 1, extra = {}) => ({id, time, seed: id, prompt: {zh: id, en: id}, selection: {hair: id}, ...extra});
+const model = (history = [], extra = {}) => ({schemaVersion: 1, history, current: history.at(-1) ?? null,
+  profiles: {}, prefs: {exploration: .5}, locks: [], manualMaterials: {}, imageRatingOwners: {}, ...extra});
+
+test('stale tab mutations merge distinct history records and profile revisions per record', () => {
+  const shared = model([cast('shared')], {profiles: {library: {version: 1}}});
+  const tabA = structuredClone(shared);
+  tabA.history.push(cast('from-a', 2));
+  tabA.current = tabA.history.at(-1);
+  tabA.profiles['profile-a'] = {version: 'a'};
+  const tabB = structuredClone(shared);
+  tabB.history.push(cast('from-b', 3));
+  tabB.current = tabB.history.at(-1);
+  tabB.profiles['profile-b'] = {version: 'b'};
+
+  const afterA = mergeModelChanges(shared, tabA, shared);
+  const afterB = mergeModelChanges(shared, tabB, afterA);
+  assert.deepEqual(afterB.history.map(record => record.id), ['shared', 'from-a', 'from-b']);
+  assert.deepEqual(Object.keys(afterB.profiles).sort(), ['library', 'profile-a', 'profile-b']);
+  assert.equal(afterB.current.id, 'from-b');
+});
+
+test('same cast edits merge with later feedback on design and individual image results', () => {
+  const original = cast('same', 1, {selection: {hair: 'short'},
+    imageFeedbackByResult: {old: {'0': {rating: '喜欢', note: 'first', time: 10}}}});
+  const base = model([original]);
+  const local = structuredClone(base);
+  local.current.selection.hair = 'long';
+  local.history[0].selection.hair = 'long';
+  const latest = structuredClone(base);
+  latest.history[0].feedbackByTarget = {design: {rating: '喜欢', note: 'design note', time: 12}};
+  latest.history[0].imageFeedbackByResult.new = {'1': {rating: '一般', note: 'latest image', time: 14}};
+  const merged = mergeModelChanges(base, local, latest);
+
+  assert.equal(merged.history[0].selection.hair, 'long');
+  assert.deepEqual(merged.history[0].feedbackByTarget.design,
+    {rating: '喜欢', note: 'design note', time: 12});
+  assert.deepEqual(Object.keys(merged.history[0].imageFeedbackByResult).sort(), ['new', 'old']);
+  assert.equal(merged.history[0].imageFeedbackByResult.new['1'].note, 'latest image');
+});
+
+test('backup replacement deletes baseline history while retaining a concurrent tab addition', () => {
+  const base = model([cast('old-a'), cast('old-b', 2)]);
+  const imported = model([cast('replacement')]);
+  const latest = model([cast('old-a'), cast('old-b', 2), cast('other-tab', 3)]);
+  const merged = mergeModelChanges(base, imported, latest);
+  assert.deepEqual(merged.history.map(record => record.id), ['replacement', 'other-tab']);
+});
+
+test('a newer retention revision does not resurrect a baseline row omitted by pruning', () => {
+  const baseline = model([cast('keep'), cast('pruned', 2)], {storageRevision: 7});
+  const latest = model([cast('keep')], {storageRevision: 8});
+  const local = structuredClone(baseline);
+  local.prefs.exploration = .8;
+  const merged = mergeModelChanges(baseline, local, latest);
+  assert.deepEqual(merged.history.map(record => record.id), ['keep']);
+
+  const external = mergeCommittedModels(latest, baseline);
+  assert.deepEqual(external.history.map(record => record.id), ['keep']);
+});
+
+test('changing current cast ID replaces current atomically and same-ID state follows merged history', () => {
+  const original = cast('a', 1, {selection: {hair: 'same'}, prompt: {zh: 'A', en: 'A'}});
+  const base = model([original]);
+  const local = structuredClone(base);
+  local.current = cast('b', 2, {selection: {hair: 'same'}, prompt: {zh: 'B', en: 'B'}});
+  local.history.push(local.current);
+  const latest = structuredClone(base);
+  latest.current = cast('c', 3, {selection: {hair: 'same'}, prompt: {zh: 'C', en: 'C'}});
+  latest.history.push(latest.current);
+  const changedId = mergeModelChanges(base, local, latest);
+  assert.deepEqual(changedId.current.prompt, {zh: 'B', en: 'B'});
+  assert.equal(changedId.current.selection.hair, 'same');
+
+  const sameBase = model([original]);
+  const sameLocal = structuredClone(sameBase);
+  sameLocal.current.edits = {en: 'local edit'};
+  sameLocal.history[0].edits = {en: 'local edit'};
+  const sameLatest = structuredClone(sameBase);
+  sameLatest.current.imageFeedbackByResult = {image: {'0': {rating: '喜欢', note: 'Saved', time: 4}}};
+  sameLatest.history[0].imageFeedbackByResult = sameLatest.current.imageFeedbackByResult;
+  const sameId = mergeModelChanges(sameBase, sameLocal, sameLatest);
+  assert.strictEqual(sameId.current, sameId.history[0]);
+  assert.equal(sameId.current.edits.en, 'local edit');
+  assert.equal(sameId.current.imageFeedbackByResult.image['0'].note, 'Saved');
+});
+
+test('surviving records retain their referenced pruned profile and manual material archive', () => {
+  const record = cast('newer', 3, {profileId: 'profile-old', selection: {hair: 'manual-old'}});
+  const base = model([], {profiles: {'profile-old': {version: 'old'}},
+    archivedManualMaterials: {'manual-old': {id: 'manual-old', zh: '短发'}}});
+  const local = structuredClone(base);
+  delete local.profiles['profile-old'];
+  delete local.archivedManualMaterials['manual-old'];
+  const latest = model([record], {profiles: {'profile-old': {version: 'old'}},
+    archivedManualMaterials: {'manual-old': {id: 'manual-old', zh: '短发'}}});
+  delete latest.profiles['profile-old'];
+  delete latest.archivedManualMaterials['manual-old'];
+  const merged = mergeModelChanges(base, local, latest);
+  assert.deepEqual(merged.profiles['profile-old'], {version: 'old'});
+  assert.deepEqual(merged.archivedManualMaterials['manual-old'], {id: 'manual-old', zh: '短发'});
+});
+
+test('unrelated edits do not restore feedback removed in the latest revision', () => {
+  const original = cast('same', 1, {feedbackByTarget: {
+    design: {rating: '喜欢', note: 'cleared', time: 2},
+    image: {rating: '一般', note: 'kept', time: 3},
+  }});
+  const base = model([original]);
+  const local = structuredClone(base);
+  local.current.prompt.en = 'Unrelated prompt edit';
+  local.history[0].prompt.en = 'Unrelated prompt edit';
+  const latest = structuredClone(base);
+  delete latest.history[0].feedbackByTarget.design;
+  delete latest.current.feedbackByTarget.design;
+  const merged = mergeModelChanges(base, local, latest);
+  assert.equal(Object.hasOwn(merged.history[0].feedbackByTarget, 'design'), false);
+  assert.equal(merged.history[0].feedbackByTarget.image.note, 'kept');
+});
+
+test('stored revisions increment from latest value and lock covers latest read through write', async () => {
+  const latest = model([cast('initial', 0), cast('from-a')], {storageRevision: 4, storageWriter: 'a'});
+  let serialized = JSON.stringify(latest);
+  const storage = {
+    getItem(key) { assert.equal(key, 'history'); return serialized; },
+    setItem(key, value) { assert.equal(key, 'history'); serialized = value; },
+  };
+  let lockName, lockOptions, writeInsideLock = false;
+  const locks = {async request(name, options, callback) {
+    lockName = name;
+    lockOptions = options;
+    return callback();
+  }};
+  const base = model([cast('initial', 0)], {storageRevision: 2, storageWriter: 'stale'});
+  const local = structuredClone(base);
+  local.history.push(cast('from-b', 2));
+  const committed = await writeModelRevision({storage, key: 'history', base, local, locks, writerId: 'b'});
+  writeInsideLock = serialized === JSON.stringify(committed);
+
+  assert.equal(lockName, 'moonlight-model:history');
+  assert.deepEqual(lockOptions, {mode: 'exclusive'});
+  assert.equal(writeInsideLock, true);
+  assert.equal(committed.storageRevision, 5);
+  assert.deepEqual(committed.history.map(record => record.id), ['initial', 'from-a', 'from-b']);
+  assert.deepEqual(readStoredModel(storage, 'history'), committed);
+});
+
+test('next write repairs same-revision fallback collision before applying local preference edit', async () => {
+  const a = model([cast('from-a', 1)], {storageRevision: 9, storageWriter: 'tab-a'});
+  const b = model([cast('from-b', 2)], {storageRevision: 9, storageWriter: 'tab-b'});
+  const local = structuredClone(a);
+  local.prefs.exploration = .83;
+  let serialized = JSON.stringify(b);
+  const storage = {getItem: () => serialized, setItem: (key, value) => { serialized = value; }};
+  const committed = await writeModelRevision({storage, key: 'history', base: a, local, writerId: 'tab-a'});
+  assert.deepEqual(committed.history.map(record => record.id), ['from-a', 'from-b']);
+  assert.equal(committed.current.id, 'from-b');
+  assert.equal(committed.prefs.exploration, .83);
+  assert.equal(committed.storageRevision, 10);
+});
+
+test('fallback collision applies retention after joining committed history branches', async () => {
+  const a = model([cast('older', 1)], {storageRevision: 4, storageWriter: 'tab-a'});
+  const b = model([cast('newer', 2)], {storageRevision: 4, storageWriter: 'tab-b'});
+  const local = structuredClone(a);
+  local.prefs.exploration = .75;
+  let serialized = JSON.stringify(b);
+  const storage = {getItem: () => serialized, setItem: (key, value) => { serialized = value; }};
+  const committed = await writeModelRevision({storage, key: 'history', base: a, local, writerId: 'tab-a',
+    afterMerge: state => ({history: state.history.slice(-1)})});
+  assert.deepEqual(committed.history.map(record => record.id), ['newer']);
+  assert.equal(committed.prefs.exploration, .75);
+});
+
+test('latest higher-revision history is trimmed after stale tab adds another cast', async () => {
+  const base = model([cast('old', 1), cast('a', 2)], {storageRevision: 8, storageWriter: 'tab-a'});
+  const local = structuredClone(base);
+  local.history.push(cast('local', 4));
+  const latest = model([cast('old', 1), cast('b', 3)], {storageRevision: 9, storageWriter: 'tab-b'});
+  let serialized = JSON.stringify(latest);
+  const storage = {getItem: () => serialized, setItem: (key, value) => { serialized = value; }};
+  const committed = await writeModelRevision({storage, key: 'history', base, local, writerId: 'tab-a',
+    afterMerge: state => state.history.length > 2 ? ({history: state.history.slice(-2)}) : {}});
+  assert.deepEqual(committed.history.map(record => record.id), ['b', 'local']);
+});
+
+test('local changes made during an awaited transaction rebase onto its committed import', () => {
+  const initial = model([cast('original', 1)]);
+  const committedImport = structuredClone(initial);
+  committedImport.history.push(cast('imported', 2));
+  const live = structuredClone(initial);
+  live.current = cast('local-roll', 3);
+  live.history.push(live.current);
+  const rebased = mergeModelChanges(initial, live, committedImport);
+  assert.deepEqual(rebased.history.map(record => record.id), ['original', 'imported', 'local-roll']);
+  assert.equal(rebased.current.id, 'local-roll');
+});
+
+test('a delayed write uses known model when stored value is missing or malformed', async () => {
+  const base = model([cast('known')], {storageRevision: 5, storageWriter: 'tab-a'});
+  const local = structuredClone(base);
+  local.prefs.exploration = .9;
+  let serialized = 'corrupt';
+  const storage = {getItem: () => serialized, setItem: (key, value) => { serialized = value; }};
+  const committed = await writeModelRevision({storage, key: 'history', base, local, writerId: 'tab-a'});
+  assert.deepEqual(committed.history.map(record => record.id), ['known']);
+  assert.equal(committed.prefs.exploration, .9);
+});
+
+test('storage-revision fallback retries after a competing write and keeps both records', async () => {
+  const base = model([cast('shared', 0)], {storageRevision: 3, storageWriter: 'base'});
+  const local = structuredClone(base);
+  local.history.push(cast('local', 2));
+  let serialized = JSON.stringify(base);
+  let firstWrite = true;
+  const storage = {
+    getItem() { return serialized; },
+    setItem(key, value) {
+      if (firstWrite) {
+        firstWrite = false;
+        const competitor = structuredClone(base);
+        competitor.history.push(cast('competitor', 1));
+        competitor.storageRevision = 4;
+        competitor.storageWriter = 'other-tab';
+        serialized = JSON.stringify(competitor);
+      } else serialized = value;
+    },
+  };
+  const saved = await writeModelRevision({storage, key: 'history', base, local, writerId: 'local-tab'});
+  assert.deepEqual(saved.history.map(record => record.id), ['shared', 'competitor', 'local']);
+  assert.equal(saved.storageRevision, 5);
+  assert.equal(saved.storageWriter, 'local-tab');
+});
+
+test('transaction mutation reruns against a competing latest revision before counting duplicate IDs', async () => {
+  const base = model([], {storageRevision: 2, storageWriter: 'base'});
+  let serialized = JSON.stringify(base), firstWrite = true, mutationCalls = 0;
+  const storage = {
+    getItem() { return serialized; },
+    setItem(key, value) {
+      if (firstWrite) {
+        firstWrite = false;
+        const competitor = model([cast('same-id', 4)], {storageRevision: 3, storageWriter: 'other-tab'});
+        serialized = JSON.stringify(competitor);
+      } else serialized = value;
+    },
+  };
+  const committed = await mutateModelRevision({storage, key: 'history', writerId: 'import-tab', mutate: latest => {
+    mutationCalls++;
+    const duplicate = latest.history.some(record => record.id === 'same-id');
+    if (!duplicate) latest.history.push(cast('same-id', 1));
+    return {model: latest, result: {duplicates: Number(duplicate)}};
+  }});
+  assert.equal(mutationCalls, 2);
+  assert.deepEqual(committed.result, {duplicates: 1});
+  assert.deepEqual(committed.model.history.map(record => record.id), ['same-id']);
+  assert.equal(committed.model.history[0].time, 4);
+  assert.equal(committed.model.storageRevision, 4);
+});
+
+test('no-op transaction reads latest state without writing a revision', async () => {
+  const latest = model([cast('stored')], {storageRevision: 5, storageWriter: 'other-tab'});
+  let writes = 0;
+  const storage = {getItem: () => JSON.stringify(latest), setItem() { writes++; }};
+  const result = await mutateModelRevision({storage, key: 'history', writerId: 'local-tab',
+    mutate: current => ({model: current, result: 0, commit: false})});
+  assert.equal(result.committed, false);
+  assert.equal(result.model.storageRevision, 5);
+  assert.equal(writes, 0);
+});
+
+test('no-op transaction still persists repair for a same-revision fallback collision', async () => {
+  const a = model([cast('from-a')], {storageRevision: 6, storageWriter: 'tab-a'});
+  const b = model([cast('from-b')], {storageRevision: 6, storageWriter: 'tab-b'});
+  let serialized = JSON.stringify(b), writes = 0;
+  const storage = {getItem: () => serialized, setItem: (key, value) => { writes++; serialized = value; }};
+  const result = await mutateModelRevision({storage, key: 'history', writerId: 'tab-a', knownModel: a,
+    mutate: current => ({model: current, result: 0, commit: false})});
+  assert.equal(result.committed, true);
+  assert.deepEqual(result.model.history.map(record => record.id).sort(), ['from-a', 'from-b']);
+  assert.equal(result.model.storageRevision, 7);
+  assert.equal(writes, 1);
+});
+
+test('same-revision storage event pair repairs a collision after latest revision advanced', () => {
+  const oldValue = model([cast('from-b', 1)], {storageRevision: 9, storageWriter: 'tab-b'});
+  const newValue = model([cast('from-a', 2)], {storageRevision: 9, storageWriter: 'tab-a'});
+  const latest = model([cast('from-b', 1), cast('later-b', 3)], {storageRevision: 10, storageWriter: 'tab-b'});
+  const branches = mergeCommittedModels(oldValue, newValue, {combineConcurrent: true});
+  const repaired = mergeCommittedModels(latest, branches, {combineConcurrent: true});
+  assert.deepEqual(repaired.history.map(record => record.id), ['from-b', 'from-a', 'later-b']);
+  assert.equal(repaired.current.id, 'later-b');
+  assert.equal(repaired.storageRevision, 10);
+});
+
+test('tabs union already committed records after a fallback write race', () => {
+  const a = model([cast('from-a')], {storageRevision: 8, storageWriter: 'a'});
+  const b = model([cast('from-b')], {storageRevision: 8, storageWriter: 'b'});
+  const union = mergeCommittedModels(b, a);
+  assert.deepEqual(union.history.map(record => record.id).sort(), ['from-a', 'from-b']);
+  assert.equal(union.storageWriter, 'b');
+  assert.equal(sameStoredModel(union, b), false);
+});

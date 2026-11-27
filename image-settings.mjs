@@ -252,7 +252,8 @@ export function initializeImageSettings({verify, save, remove, google}) {
     byId('customURLHelp').textContent = format.value === 'gemini'
       ? t('例如 {url}', {url: 'https://gateway.example/v1beta/models/{model}:generateContent'})
       : t('例如 {url}', {url: 'https://gateway.example/v1/images/generations'});
-    byId('apiResourceKeyLabel').textContent = custom ? t('网关 API Key（选填）') : localizedAPIProviderName(provider) + ' API Key';
+    byId('apiResourceKeyLabel').textContent = custom
+      ? t('网关 API Key（选填）') : `${localizedAPIProviderName(provider)} ${t('API 密钥')}`;
     keyInput.placeholder = row?.hasSecret ? '******** · ' + t('留空保留') : '';
     keyInput.required = usesKey && !custom && !row?.hasSecret;
     clearKey.closest('label').hidden = clearKey.disabled = !custom || !row?.hasSecret;

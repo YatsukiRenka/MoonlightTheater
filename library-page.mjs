@@ -10,6 +10,7 @@ const profileRuleKeys = ruleKeys.filter(key => key !== 'exploration');
 const clone = value => JSON.parse(JSON.stringify(value));
 const materialKey = entry => entry.id ?? entry.zh;
 const normalizeText = value => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+const displayEnglish = entry => typeof entry?.en === 'string' ? entry.en : '';
 
 export const libraryCategories = [...Object.keys(labels), 'rules'];
 
@@ -44,7 +45,7 @@ export const libraryRuleDescriptors = [
 export function parseMaterialWeight(raw) {
   const text = String(raw);
   const value = text.trim() === '' ? NaN : Number(text);
-  return Number.isFinite(value) && value >= 0 ? {valid: true, value} : {valid: false};
+  return Number.isFinite(value) && value >= 0 && value <= 1_000_000 ? {valid: true, value} : {valid: false};
 }
 
 export function isWeightedCategory(category) {
@@ -116,9 +117,10 @@ function validateLibraryProfile(profile, category, selection) {
   return checked;
 }
 
-function assertText(zh, en) {
+function assertText(zh, en, ja = '') {
   if (typeof zh !== 'string' || !zh.trim() || typeof en !== 'string') throw new Error(t('请填写素材文字。'));
-  if (zh.trim().length > manualTextLimit || en.trim().length > manualTextLimit) {
+  if (typeof ja !== 'string' || zh.trim().length > manualTextLimit
+    || en.trim().length > manualTextLimit || ja.trim().length > manualTextLimit) {
     throw new Error(t('每种语言最多 240 个字符。'));
   }
 }
@@ -127,19 +129,22 @@ function listFor(manual, category) {
   return Array.isArray(manual?.[category]) ? manual[category] : [];
 }
 
-function hasDuplicateMaterial(profile, manual, category, id, selection, zh, en) {
-  const submitted = [normalizeText(zh), normalizeText(en)].filter(Boolean);
+function hasDuplicateMaterial(profile, manual, category, id, selection, zh, en, ja = '') {
+  const submitted = [zh, en, ja].map(normalizeText).filter(Boolean);
   return materialChoices(profile, category, selection, manual).some(entry =>
-    materialKey(entry) !== id && [entry.zh, entry.en].some(text => submitted.includes(normalizeText(text))));
+    materialKey(entry) !== id && [entry.zh, entry.en, entry.ja].some(text => submitted.includes(normalizeText(text))));
 }
 
-export function saveManualLibraryMaterial(manual, category, {zh, en, id}) {
-  assertText(zh, en);
+export function saveManualLibraryMaterial(manual, category, fields) {
+  const {zh, en, id} = fields;
+  const hasJapanese = Object.hasOwn(fields, 'ja');
+  const ja = hasJapanese ? fields.ja : '';
+  assertText(zh, en, ja);
   const next = clone(manual || {});
   const current = listFor(next, category);
   const otherEntries = current.filter(entry => entry.id !== id);
-  const submitted = [normalizeText(zh), normalizeText(en)].filter(Boolean);
-  const duplicate = otherEntries.find(entry => [entry.zh, entry.en].some(text => submitted.includes(normalizeText(text))));
+  const submitted = [zh, en, ja].map(normalizeText).filter(Boolean);
+  const duplicate = otherEntries.find(entry => [entry.zh, entry.en, entry.ja].some(text => submitted.includes(normalizeText(text))));
   if (duplicate) throw new Error(t('该分类中已存在相同素材。'));
 
   if (id) {
@@ -148,7 +153,12 @@ export function saveManualLibraryMaterial(manual, category, {zh, en, id}) {
     const oldEntry = current[index];
     const nextZh = zh.trim();
     const nextEn = en.trim() || nextZh;
-    if (oldEntry.zh === nextZh && oldEntry.en === nextEn) {
+    const primaryChanged = oldEntry.zh !== nextZh || oldEntry.en !== nextEn;
+    const submittedJa = ja.trim();
+    const nextJa = hasJapanese
+      ? (primaryChanged && submittedJa === oldEntry.ja ? '' : submittedJa)
+      : (primaryChanged ? '' : (oldEntry.ja || ''));
+    if (oldEntry.zh === nextZh && oldEntry.en === nextEn && (oldEntry.ja || '') === nextJa) {
       return {manual: next, entry: oldEntry, created: false, removedEntries: []};
     }
     const entry = {
@@ -157,6 +167,8 @@ export function saveManualLibraryMaterial(manual, category, {zh, en, id}) {
       zh: nextZh,
       en: nextEn,
     };
+    if (nextJa && !(primaryChanged && nextJa === oldEntry.ja)) entry.ja = nextJa;
+    else delete entry.ja;
     current[index] = entry;
     return {
       manual: next,
@@ -168,27 +180,43 @@ export function saveManualLibraryMaterial(manual, category, {zh, en, id}) {
 
   const candidate = resolveManualMaterial(current, zh, en);
   if (!candidate.created && !candidate.updated) return {manual: next, entry: candidate.entry, created: false, duplicate: true};
-  const entry = candidate.entry;
+  const originalEntry = candidate.created ? undefined : current.find(item => item.id === candidate.entry.id);
+  const primaryChanged = originalEntry
+    && (originalEntry.zh !== candidate.entry.zh || originalEntry.en !== candidate.entry.en);
+  const submittedJa = ja.trim();
+  const nextJa = hasJapanese
+    ? (primaryChanged && submittedJa === originalEntry?.ja ? '' : submittedJa)
+    : (primaryChanged ? '' : (candidate.entry.ja || ''));
+  const entry = nextJa ? {...candidate.entry, ja: nextJa} : candidate.entry;
+  if (!nextJa && candidate.updated && typeof candidate.entry.ja === 'string') delete entry.ja;
   next[category] = candidate.created
     ? [...current, entry]
     : current.map(item => item.id === entry.id ? entry : item);
   return {manual: next, entry, created: Boolean(candidate.created)};
 }
 
-export function editLibraryMaterial(profile, manual, category, id, selection, {zh, en}) {
-  assertText(zh, en);
+export function editLibraryMaterial(profile, manual, category, id, selection, fields) {
+  const {zh, en} = fields;
+  const hasJapanese = Object.hasOwn(fields, 'ja');
+  const ja = hasJapanese ? fields.ja : '';
+  assertText(zh, en, ja);
   const nextProfile = clone(profile);
   const nextManual = clone(manual || {});
   const manualEntries = listFor(nextManual, category);
   const manualIndex = manualEntries.findIndex(entry => entry.id === id);
-  if (hasDuplicateMaterial(profile, nextManual, category, id, selection, zh, en)) {
+  if (hasDuplicateMaterial(profile, nextManual, category, id, selection, zh, en, ja)) {
     throw new Error(t('该分类中已存在相同素材。'));
   }
   if (manualIndex >= 0) {
+    const entry = manualEntries[manualIndex];
+    const nextZh = zh.trim();
+    const nextEn = en.trim() || nextZh;
+    const primaryChanged = entry.zh !== nextZh || entry.en !== nextEn;
     const changed = saveManualLibraryMaterial(nextManual, category, {
       id,
       zh,
       en,
+      ja: hasJapanese ? ja : primaryChanged ? '' : (entry.ja || ''),
     });
     return {profile: nextProfile, manual: changed.manual, removedEntries: changed.removedEntries};
   }
@@ -196,52 +224,73 @@ export function editLibraryMaterial(profile, manual, category, id, selection, {z
   const {entries} = nativeMaterialArray(nextProfile, category, selection);
   const entry = entries.find(item => materialKey(item) === id);
   if (!entry) throw new Error(t('找不到要编辑的素材。'));
-  entry.zh = zh.trim();
-  entry.en = en.trim() || zh.trim();
+  const nextZh = zh.trim();
+  const nextEn = en.trim() || nextZh;
+  const nextJa = ja.trim();
+  const primaryChanged = entry.zh !== nextZh || entry.en !== nextEn;
+  entry.zh = nextZh;
+  entry.en = nextEn;
+  if (hasJapanese) {
+    if (nextJa && !(primaryChanged && nextJa === entry.ja)) entry.ja = nextJa;
+    else if (typeof entry.ja === 'string') entry.ja = '';
+    else delete entry.ja;
+  } else if (primaryChanged && typeof entry.ja === 'string') {
+    entry.ja = '';
+  }
   return {profile: validateLibraryProfile(nextProfile, category, selection), manual: nextManual, removedEntries: []};
 }
 
-export function addLibraryMaterial(profile, manual, category, selection, {zh, en, weight = 1}) {
-  assertText(zh, en);
+export function addLibraryMaterial(profile, manual, category, selection, options = {}) {
+  const {zh, en, ja = '', weight = 1} = options;
+  const hasExplicitWeight = Object.hasOwn(options, 'weight');
+  assertText(zh, en, ja);
+  const parsedWeight = parseMaterialWeight(weight);
+  if (isWeightedCategory(category) && !parsedWeight.valid) {
+    throw new Error(t('素材权重必须是 0 到 1,000,000 之间的有限数值。'));
+  }
   const nextProfile = clone(profile);
   const nextManual = clone(manual || {});
   const existing = materialChoices(profile, category, selection, manual);
-  const submitted = [normalizeText(zh), normalizeText(en)].filter(Boolean);
-  if (existing.some(entry => [entry.zh, entry.en].some(text => submitted.includes(normalizeText(text))))) {
+  const submitted = [zh, en, ja].map(normalizeText).filter(Boolean);
+  if (existing.some(entry => [entry.zh, entry.en, entry.ja].some(text => submitted.includes(normalizeText(text))))) {
     throw new Error(t('该分类中已存在相同素材。'));
   }
 
   const id = `${category}-${crypto.randomUUID()}`;
   const translated = en.trim() || zh.trim();
+  const weightValue = parsedWeight.valid ? parsedWeight.value : weight;
   const {entries, paletteId} = nativeMaterialArray(nextProfile, category, selection);
   let entry;
   if (category === 'branch') {
-    entry = {id, zh: zh.trim(), en: translated, weight, preferredTags: []};
+    entry = {id, zh: zh.trim(), en: translated, ja: ja.trim(), weight: weightValue, preferredTags: []};
   } else if (category === 'palette') {
     const basis = nextProfile.palettes.find(item => item.id === paletteId) || nextProfile.palettes[0];
     entry = {
       id,
       zh: zh.trim(),
       en: translated,
-      weight,
+      ja: ja.trim(),
+      weight: weightValue,
       tags: [],
       hairColors: clone(basis.hairColors),
       eyeColors: clone(basis.eyeColors),
     };
   } else if (category === 'style' || category === 'presentation') {
-    entry = {id, zh: zh.trim(), en: translated};
+    entry = {id, zh: zh.trim(), en: translated, ja: ja.trim()};
   } else if (category === 'hairColor' || category === 'eyeColor') {
-    entry = {zh: zh.trim(), en: translated};
+    entry = {zh: zh.trim(), en: translated, ja: ja.trim()};
+    if (hasExplicitWeight) entry.weight = weightValue;
   } else {
-    entry = {id, zh: zh.trim(), en: translated, weight, tags: []};
+    entry = {id, zh: zh.trim(), en: translated, ja: ja.trim(), weight: weightValue, tags: []};
   }
+  if (!entry.ja) delete entry.ja;
   entries.push(entry);
   return {profile: validateLibraryProfile(nextProfile, category, selection), manual: nextManual, entry, source: 'profile'};
 }
 
 export function setLibraryMaterialWeight(profile, manual, category, id, selection, raw) {
   const parsed = parseMaterialWeight(raw);
-  if (!parsed.valid) throw new Error(t('权重必须是大于或等于 0 的有限数值。'));
+  if (!parsed.valid) throw new Error(t('素材权重必须是 0 到 1,000,000 之间的有限数值。'));
   const nextProfile = clone(profile);
   const nextManual = clone(manual || {});
   const {entries} = nativeMaterialArray(nextProfile, category, selection);
@@ -345,6 +394,18 @@ function materialForm(doc, {entry, category, action}) {
   enInput.value = displayEnglish(entry || {});
   enLabel.append(enTitle, enInput);
 
+  const jaLabel = doc.createElement('label');
+  jaLabel.className = 'field library-edit-field';
+  const jaTitle = doc.createElement('span');
+  jaTitle.className = 'field-label';
+  jaTitle.textContent = t('日文素材（选填）');
+  const jaInput = doc.createElement('input');
+  jaInput.name = 'ja';
+  jaInput.type = 'text';
+  jaInput.maxLength = manualTextLimit;
+  jaInput.value = entry?.ja || '';
+  jaLabel.append(jaTitle, jaInput);
+
   const error = doc.createElement('span');
   error.className = 'library-inline-error';
   error.dataset.formError = '';
@@ -360,7 +421,7 @@ function materialForm(doc, {entry, category, action}) {
   save.textContent = t('保存');
   const cancel = makeButton('取消', 'link', 'cancel-edit', doc);
   actions.append(save, cancel);
-  form.append(zhLabel, enLabel, error, actions);
+  form.append(zhLabel, enLabel, jaLabel, error, actions);
   form.dataset.materialId = entry?.id || entry?.zh || '';
   form.dataset.category = category;
   return form;
@@ -420,6 +481,7 @@ export function mountLibraryPage({
   let adding = false;
   let deleteId = null;
   let pendingUndo = null;
+  let savedMaterialFeedback = null;
   let rulesHeading = null;
 
   index.classList.add('library-index');
@@ -440,6 +502,18 @@ export function mountLibraryPage({
   indicator.setAttribute('aria-hidden', 'true');
   index.append(indicator);
   watchIndicator(index);
+  const updateIndexScrollState = () => {
+    const horizontal = doc.defaultView.matchMedia('(max-width: 56.249em)').matches;
+    const overflows = horizontal
+      ? index.scrollWidth > index.clientWidth
+      : index.scrollHeight > index.clientHeight;
+    if (overflows) index.dataset.scrollable = 'true';
+    else delete index.dataset.scrollable;
+  };
+  const indexResizeObserver = new ResizeObserver(updateIndexScrollState);
+  indexResizeObserver.observe(index);
+  for (const button of index.querySelectorAll('[data-library-category]')) indexResizeObserver.observe(button);
+  updateIndexScrollState();
 
   function setActive(category) {
     activeCategory = libraryCategories.includes(category) ? category : 'branch';
@@ -571,7 +645,6 @@ export function mountLibraryPage({
 
   function renderMaterials(profile, manual, selection, category) {
     const language = getLanguage();
-    materials.replaceChildren();
     const section = doc.createElement('section');
     section.className = 'library-material-section';
     const heading = doc.createElement('h2');
@@ -655,18 +728,13 @@ export function mountLibraryPage({
         input.dataset.materialId = id;
         input.dataset.category = category;
         input.setAttribute('aria-label', t('{name}权重', {name: materialText(entry)}));
-        const feedback = doc.createElement('span');
-        feedback.className = 'library-field-feedback';
-        feedback.dataset.weightFeedback = '';
-        feedback.setAttribute('role', 'status');
-        feedback.hidden = true;
         const error = doc.createElement('span');
         error.className = 'library-inline-error';
         error.dataset.weightError = '';
         error.setAttribute('role', 'alert');
         error.setAttribute('aria-live', 'assertive');
         error.hidden = true;
-        weightCell.append(input, feedback, error);
+        weightCell.append(input, error);
       } else {
         weightCell.textContent = t('固定');
       }
@@ -675,7 +743,12 @@ export function mountLibraryPage({
       share.setAttribute('role', 'cell');
       share.dataset.label = t('占比');
       share.dataset.materialShare = '';
-      share.textContent = percentText(shares[indexInList], doc);
+      share.textContent = savedMaterialFeedback?.category === category && savedMaterialFeedback.id === id
+        ? t('已保存')
+        : percentText(shares[indexInList], doc);
+      if (savedMaterialFeedback?.category === category && savedMaterialFeedback.id === id) {
+        share.setAttribute('aria-live', 'polite');
+      }
 
       const actionsCell = doc.createElement('td');
       actionsCell.setAttribute('role', 'cell');
@@ -737,7 +810,7 @@ export function mountLibraryPage({
       status.hidden = false;
     }
     section.append(status);
-    materials.append(section);
+    materials.replaceChildren(section);
   }
 
   function renderRules(profile) {
@@ -802,11 +875,13 @@ export function mountLibraryPage({
     const row = input.closest('tr');
     const parsed = parseMaterialWeight(input.value);
     const error = row.querySelector('[data-weight-error]');
-    const saved = row.querySelector('[data-weight-feedback]');
+    const id = row.dataset.materialId;
+    const category = row.dataset.category;
     if (!parsed.valid) {
       input.setAttribute('aria-invalid', 'true');
-      showError(error, '权重必须是大于或等于 0 的有限数值。', getLanguage());
-      saved.hidden = true;
+      showError(error, '素材权重必须是 0 到 1,000,000 之间的有限数值。', getLanguage());
+      savedMaterialFeedback = null;
+      updateShares();
       return;
     }
 
@@ -821,13 +896,13 @@ export function mountLibraryPage({
       input.removeAttribute('aria-invalid');
       error.hidden = true;
       delete error.dataset.errorMessage;
-      saved.textContent = t('已保存');
-      saved.hidden = false;
+      savedMaterialFeedback = {category, id};
       updateShares();
     } catch (errorValue) {
       input.setAttribute('aria-invalid', 'true');
       showError(error, errorValue.message || '保存失败，请重试。', getLanguage());
-      saved.hidden = true;
+      savedMaterialFeedback = null;
+      updateShares();
     }
   }
 
@@ -838,7 +913,14 @@ export function mountLibraryPage({
     const rows = [...materials.querySelectorAll('tbody tr[data-material-id]')];
     rows.forEach((row, rowIndex) => {
       const cell = row.querySelector('[data-material-share]');
-      if (cell) cell.textContent = percentText(shares[rowIndex], doc);
+      if (!cell) return;
+      if (savedMaterialFeedback?.category === activeCategory && savedMaterialFeedback.id === row.dataset.materialId) {
+        cell.textContent = t('已保存');
+        cell.setAttribute('aria-live', 'polite');
+      } else {
+        cell.textContent = percentText(shares[rowIndex], doc);
+        cell.removeAttribute('aria-live');
+      }
     });
   }
 
@@ -852,9 +934,12 @@ export function mountLibraryPage({
     const formData = new FormData(form);
     const category = form.dataset.category;
     const id = form.dataset.materialId;
-    const fields = {zh: String(formData.get('zh') || ''), en: String(formData.get('en') || '')};
+    const fields = {
+      zh: String(formData.get('zh') || ''),
+      en: String(formData.get('en') || ''),
+      ja: String(formData.get('ja') || ''),
+    };
     const formError = form.querySelector('[data-form-error]');
-    let feedbackMessage = '';
     let focusId = id || fields.zh;
     try {
       if (form.dataset.libraryForm === 'add') {
@@ -862,7 +947,6 @@ export function mountLibraryPage({
         const saved = saveProfileResult(changed.profile);
         if (!saved) throw new Error(t('保存失败，请重试。'));
         focusId = materialKey(changed.entry);
-        feedbackMessage = t('已添加素材。');
         adding = false;
       } else {
         const {profile, manual, removedEntries} = editLibraryMaterial(getProfile(), getManual(), category, id, getSelection(), {
@@ -873,12 +957,11 @@ export function mountLibraryPage({
         if (!saved) throw new Error(t('保存失败，请重试。'));
         if (isManual) focusId = (manual[category] || []).find(entry => normalizeText(entry.zh) === normalizeText(fields.zh))?.id || id;
         editId = null;
-        feedbackMessage = t('已保存');
       }
       deleteId = null;
       pendingUndo = null;
+      savedMaterialFeedback = {category, id: focusId};
       buildIndexAndContents();
-      if (feedbackMessage) setFeedback(findFeedbackHost(), feedbackMessage);
       const focusTarget = materials.querySelector(`[data-material-id="${CSS.escape(focusId)}"] [data-library-action="edit"]`);
       focusTarget?.focus();
     } catch (error) {
@@ -927,6 +1010,7 @@ export function mountLibraryPage({
     editId = null;
     adding = false;
     deleteId = null;
+    savedMaterialFeedback = null;
     setActive(button.dataset.libraryCategory);
     buildIndexAndContents();
     scrollSelectedHeadingIntoView();
@@ -944,6 +1028,7 @@ export function mountLibraryPage({
         adding = true;
         editId = null;
         deleteId = null;
+        savedMaterialFeedback = null;
         buildIndexAndContents();
         materials.querySelector('[data-library-form="add"] [name="zh"]')?.focus();
         break;
@@ -951,6 +1036,7 @@ export function mountLibraryPage({
         editId = id;
         adding = false;
         deleteId = null;
+        savedMaterialFeedback = null;
         buildIndexAndContents();
         materials.querySelector(`[data-material-id="${CSS.escape(id)}"] [name="zh"]`)?.focus();
         break;

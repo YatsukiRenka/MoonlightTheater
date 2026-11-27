@@ -461,9 +461,11 @@ test('Vertex batches preserve completed images and the HTTP status from a later 
   const config = {project, clientId, model, models: [model]};
   const authorization = {project, clientId, token: 'fixture-token', expires: Date.now() + 60_000};
   let requests = 0;
+  const requestStarts = [];
   const result = await generateImage({provider: 'gemini-oauth', prompt: 'A character', options: {n: '3'}},
     {'gemini-oauth': config}, authorization, {
       origin,
+      onRequestStart: (index, total) => requestStarts.push([index, total]),
       send: async (url, request) => {
         assert.equal(request.headers.Authorization, 'Bearer fixture-token');
         if (++requests === 2) {
@@ -474,6 +476,7 @@ test('Vertex batches preserve completed images and the HTTP status from a later 
       },
     });
   assert.equal(requests, 2);
+  assert.deepEqual(requestStarts, [[0, 3], [1, 3]]);
   assert.equal(result.images.length, 1);
   assert.match(result.warning, /身份验证/);
   assert.equal(result.warningStatus, 401);

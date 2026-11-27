@@ -1,9 +1,132 @@
 import {t} from './i18n.mjs';
+import {sha256} from './vendor/noble-sha256.mjs';
 
 const databaseName = 'moonlight-image-jobs';
 const databaseVersion = 1;
 const storeName = 'running';
 const sessionOwnerKey = 'moonlight-image-job-owner';
+const ownerMarkerPrefix = 'moonlight-image-job-owner-live:';
+const ownerHeartbeatMs = 60_000;
+const ownerCloseGraceMs = 10_000;
+const cleanupIntervalMs = 15 * 60_000;
+export const IMAGE_JOB_RETENTION_MS = 24 * 60 * 60_000;
+const ownerTimers = new Map();
+
+function endpointDigest(value) {
+  if (typeof value !== 'string' || !value) return '';
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+    return Array.from(sha256(new TextEncoder().encode(url.href)), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '';
+  }
+}
+
+export function imageEndpointIdentity(resource) {
+  const provider = String(resource?.provider || resource?.config?.provider || '');
+  const config = resource?.config || resource || {};
+  return {
+    provider,
+    format: provider === 'custom' ? String(config.format || '') : '',
+    endpointDigest: provider === 'custom' ? endpointDigest(config.url)
+      : provider === 'gemini-oauth'
+        ? endpointDigest(`https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(config.project || '')}`
+          + '/locations/global/publishers/google/models/{model}:generateContent') : '',
+    modelsEndpointDigest: provider === 'custom' ? endpointDigest(config.modelsURL) : '',
+    editsEndpointDigest: provider === 'custom' ? endpointDigest(config.editsURL) : '',
+  };
+}
+
+export function sameImageEndpoint(identity, resource) {
+  if (!identity || typeof identity !== 'object') return false;
+  const current = imageEndpointIdentity(resource);
+  return ['provider', 'format', 'endpointDigest', 'modelsEndpointDigest', 'editsEndpointDigest']
+    .every(key => identity[key] === current[key]);
+}
+
+function copyEndpointIdentity(identity) {
+  if (!identity || typeof identity !== 'object') return null;
+  return {
+    provider: String(identity.provider || ''),
+    format: String(identity.format || ''),
+    endpointDigest: /^[a-f\d]{64}$/i.test(identity.endpointDigest || '') ? identity.endpointDigest.toLowerCase() : '',
+    modelsEndpointDigest: /^[a-f\d]{64}$/i.test(identity.modelsEndpointDigest || '') ? identity.modelsEndpointDigest.toLowerCase() : '',
+    editsEndpointDigest: /^[a-f\d]{64}$/i.test(identity.editsEndpointDigest || '') ? identity.editsEndpointDigest.toLowerCase() : '',
+  };
+}
+
+function ownerMarkerKey(ownerId) {
+  return ownerMarkerPrefix + encodeURIComponent(ownerId);
+}
+
+function touchOwner(ownerId, now = Date.now()) {
+  try { globalThis.localStorage?.setItem(ownerMarkerKey(ownerId), String(now)); } catch {}
+}
+
+function readOwnerMarkers(now) {
+  const markers = new Map();
+  let storage;
+  try { storage = globalThis.localStorage; } catch { return markers; }
+  if (!storage) return markers;
+  try {
+    for (let index = storage.length - 1; index >= 0; index--) {
+      const key = storage.key(index);
+      if (!key?.startsWith(ownerMarkerPrefix)) continue;
+      const ownerId = decodeURIComponent(key.slice(ownerMarkerPrefix.length));
+      const raw = storage.getItem(key);
+      const closing = /^closing:(\d+)$/.exec(raw || '');
+      const heartbeat = closing ? Number(closing[1]) : Number(raw);
+      const grace = closing ? ownerCloseGraceMs : IMAGE_JOB_RETENTION_MS;
+      const age = now - heartbeat;
+      if (!Number.isFinite(heartbeat) || age < 0 || age > grace) {
+        storage.removeItem(key);
+        continue;
+      }
+      markers.set(ownerId, {closing: Boolean(closing), heartbeat});
+    }
+  } catch {}
+  return markers;
+}
+
+function ownerIsAlive(ownerId, markers, now) {
+  const marker = markers.get(ownerId);
+  if (!marker) return false;
+  const age = now - marker.heartbeat;
+  return age >= 0 && age <= (marker.closing ? ownerCloseGraceMs : IMAGE_JOB_RETENTION_MS);
+}
+
+export function staleImageJobIds(records, {ownerId, now = Date.now(), ttlMs = IMAGE_JOB_RETENTION_MS,
+  isOwnerAlive = () => false} = {}) {
+  return records.filter(record => {
+    const updatedAt = Number(record?.updatedAt ?? record?.createdAt);
+    const expired = !Number.isFinite(updatedAt) || now - updatedAt >= ttlMs;
+    const owner = typeof record?.ownerId === 'string' ? record.ownerId : '';
+    return !record?.id || !owner || expired || (owner !== ownerId && !isOwnerAlive(owner));
+  }).map(record => record?.id).filter(Boolean);
+}
+
+function startOwnerLifecycle(ownerId, storage) {
+  if (typeof globalThis.window === 'undefined' || ownerTimers.has(ownerId)) return;
+  const refresh = () => touchOwner(ownerId);
+  refresh();
+  const heartbeat = globalThis.setInterval(refresh, ownerHeartbeatMs);
+  const cleanup = globalThis.setInterval(() => {
+    void storage.cleanup(ownerId, Date.now(), IMAGE_JOB_RETENTION_MS).catch(() => {});
+  }, cleanupIntervalMs);
+  const graceSweep = globalThis.setTimeout(() => {
+    void storage.cleanup(ownerId, Date.now(), IMAGE_JOB_RETENTION_MS).catch(() => {});
+  }, ownerCloseGraceMs + 100);
+  ownerTimers.set(ownerId, {heartbeat, cleanup, graceSweep});
+  globalThis.window.addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    try { globalThis.localStorage?.setItem(ownerMarkerKey(ownerId), `closing:${Date.now()}`); } catch {}
+    globalThis.clearInterval(heartbeat);
+    globalThis.clearInterval(cleanup);
+    globalThis.clearTimeout(graceSweep);
+    ownerTimers.delete(ownerId);
+  });
+}
 
 function newId() {
   return globalThis.crypto?.randomUUID?.() ?? `image-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -41,6 +164,8 @@ function copySnapshot(snapshot) {
     references: [...(snapshot.references || [])],
     editLayer: snapshot.editLayer ? {...snapshot.editLayer} : null,
     context: cloneValue(snapshot.context || {}),
+    endpointIdentity: copyEndpointIdentity(snapshot.endpointIdentity)
+      || (snapshot.resource ? imageEndpointIdentity(snapshot.resource) : null),
     ratio: snapshot.ratio ?? snapshot.aspect ?? snapshot.options?.aspectRatio ?? snapshot.options?.size ?? '',
   };
 }
@@ -59,8 +184,8 @@ function cloneFrame(frame) {
 }
 
 function elapsedTime(job, now) {
-  if (job.status === 'running') return Math.max(0, job.elapsedMs + now - job.elapsedAt);
-  if (job.status === 'queued') return Math.max(0, now - job.queuedAt);
+  if (job.status === 'running') return Math.max(0, job.elapsedMs) + Math.max(0, now - job.elapsedAt);
+  if (job.status === 'queued') return Math.max(0, job.elapsedMs) + Math.max(0, now - job.queuedAt);
   return job.elapsedMs;
 }
 
@@ -75,11 +200,12 @@ function cloneJob(job, now) {
       references: [...job.snapshot.references],
       editLayer: job.snapshot.editLayer ? cloneValue(job.snapshot.editLayer) : null,
       context: cloneValue(job.snapshot.context),
+      endpointIdentity: copyEndpointIdentity(job.snapshot.endpointIdentity),
     },
     progress: job.progress ? {...job.progress} : null,
     frames: job.frames.map(cloneFrame),
     result: job.result ? {...job.result, images: Array.isArray(job.result.images) ? [...job.result.images] : job.result.images} : null,
-    elapsedMs: elapsedTime(job, now),
+    elapsedMs: job.status === 'running' ? job.elapsedMs : elapsedTime(job, now),
   };
 }
 
@@ -102,6 +228,7 @@ function persistedSnapshot(snapshot) {
     provider: snapshot.provider,
     model: snapshot.model,
     ratio: snapshot.ratio,
+    endpointIdentity: copyEndpointIdentity(snapshot.endpointIdentity),
     options: safeObject(snapshot.options || {}),
     references: [...(snapshot.references || [])],
     editLayer: snapshot.editLayer ? {type: snapshot.editLayer.type, file: snapshot.editLayer.file} : null,
@@ -116,16 +243,22 @@ function persistedSnapshot(snapshot) {
   };
 }
 
-function persistedJob(job) {
+function persistedFrame(frame) {
+  return {index: frame.index, status: frame.status, partial: frame.partial, image: frame.image};
+}
+
+function persistedJob(job, now) {
   return {
     id: job.id,
     ownerId: job.ownerId,
-    status: 'running',
+    status: job.status,
     snapshot: persistedSnapshot(job.snapshot),
     createdAt: job.createdAt,
     startedAt: job.startedAt,
-    elapsedMs: job.elapsedMs,
-    frames: job.frames.map(cloneFrame),
+    updatedAt: now,
+    expiresAt: now + IMAGE_JOB_RETENTION_MS,
+    elapsedMs: elapsedTime(job, now),
+    frames: job.frames.map(persistedFrame),
     attempts: job.attempts,
   };
 }
@@ -152,8 +285,37 @@ async function readRunningJobs(ownerId) {
     return await new Promise((resolve, reject) => {
       const store = database.transaction(storeName).objectStore(storeName);
       const request = store.indexNames.contains('ownerId') ? store.index('ownerId').getAll(ownerId) : store.getAll();
-      request.onsuccess = () => resolve(request.result.filter(job => job?.status === 'running'));
+      request.onsuccess = () => resolve(request.result.filter(job => ['queued', 'running'].includes(job?.status)));
       request.onerror = () => reject(request.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function cleanupImageJobs(ownerId, now = Date.now(), ttlMs = IMAGE_JOB_RETENTION_MS) {
+  const markers = readOwnerMarkers(now);
+  const database = await openDatabase();
+  if (!database) return 0;
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(storeName, 'readwrite');
+      const store = transaction.objectStore(storeName);
+      const request = store.getAll();
+      let removed = 0;
+      request.onsuccess = () => {
+        const staleIds = staleImageJobIds(request.result, {
+          ownerId: String(ownerId), now, ttlMs, isOwnerAlive: id => ownerIsAlive(id, markers, now),
+        });
+        for (const id of staleIds) {
+          store.delete(id);
+          removed++;
+        }
+      };
+      request.onerror = () => reject(request.error || new Error('Unable to inspect image job storage.'));
+      transaction.oncomplete = () => resolve(removed);
+      transaction.onabort = () => reject(transaction.error || new Error('Unable to clean image job storage.'));
+      transaction.onerror = () => reject(transaction.error || new Error('Unable to clean image job storage.'));
     });
   } finally {
     database.close();
@@ -196,6 +358,7 @@ const imageJobStorage = Object.freeze({
   readRunning: readRunningJobs,
   writeRunning: writeJob,
   delete: deleteJob,
+  cleanup: cleanupImageJobs,
 });
 
 function restoredJob(record, now) {
@@ -207,6 +370,15 @@ function restoredJob(record, now) {
     ...frame,
     status: frame.image ? 'completed' : 'interrupted',
   }));
+  const savedElapsed = Math.max(0, Number(record.elapsedMs) || 0);
+  const updatedAt = record.updatedAt == null ? NaN : Number(record.updatedAt);
+  const hasCheckpoint = Number.isFinite(updatedAt);
+  const elapsedMs = record.status === 'running'
+    ? savedElapsed + Math.max(0, now - (hasCheckpoint ? updatedAt : startedAt ?? now))
+    : record.status === 'queued'
+      ? hasCheckpoint ? savedElapsed + Math.max(0, now - updatedAt)
+        : Math.max(savedElapsed, Math.max(0, now - createdAt))
+      : savedElapsed;
   return {
     id: String(record.id),
     ownerId: String(record.ownerId),
@@ -215,7 +387,7 @@ function restoredJob(record, now) {
     createdAt,
     startedAt,
     endedAt: now,
-    elapsedMs: Math.max(0, Number(record.elapsedMs) || 0) + (startedAt === null ? 0 : Math.max(0, now - startedAt)),
+    elapsedMs,
     elapsedAt: now,
     queuedAt: now,
     progress: null,
@@ -270,6 +442,7 @@ export class ImageJobQueue {
     this.#ownerId = String(ownerId);
     this.#storage = storage;
     this.#onChange = onChange;
+    if (storage === imageJobStorage) startOwnerLifecycle(this.#ownerId, storage);
   }
 
   get jobs() {
@@ -294,10 +467,16 @@ export class ImageJobQueue {
     if (this.#restoring) return this.#restoring;
     this.#restoreError = null;
     this.#restoring = (async () => {
+      try {
+        await this.#storage.cleanup?.(this.#ownerId, this.#now(), IMAGE_JOB_RETENTION_MS);
+      } catch (error) {
+        this.#restoreError = publicError(error);
+      }
       const records = await this.#storage.readRunning(this.#ownerId);
       const restored = [];
       for (const record of records) {
-        if (!record?.id || record.ownerId !== this.#ownerId || this.#jobs.has(String(record.id))) continue;
+        if (!record?.id || record.ownerId !== this.#ownerId
+          || !['queued', 'running'].includes(record.status) || this.#jobs.has(String(record.id))) continue;
         const job = restoredJob(record, this.#now());
         this.#jobs.set(job.id, job);
         restored.push(cloneJob(job, this.#now()));
@@ -328,6 +507,7 @@ export class ImageJobQueue {
       status: 'queued',
       snapshot: copied,
       createdAt: now,
+      updatedAt: now,
       startedAt: null,
       endedAt: null,
       elapsedMs: 0,
@@ -345,6 +525,7 @@ export class ImageJobQueue {
       ownerId: this.#ownerId,
     };
     this.#jobs.set(id, job);
+    this.#persist(job);
     this.#emit(job);
     this.#pump();
     return cloneJob(job, now);
@@ -357,7 +538,7 @@ export class ImageJobQueue {
     if (job.status === 'queued') {
       job.status = 'cancelled';
       job.endedAt = now;
-      job.elapsedMs = Math.max(0, now - job.queuedAt);
+      job.elapsedMs = elapsedTime(job, now);
       job.frames = job.frames.map(frame => frame.status === 'queued' ? {...frame, status: 'cancelled'} : frame);
       job.result = {...(job.result || {}), images: resultImages(job.frames), cancelled: true};
       job.settled = true;
@@ -377,15 +558,22 @@ export class ImageJobQueue {
     return true;
   }
 
-  retry(id) {
+  retry(id, replacement = null) {
     const job = this.#jobs.get(String(id));
     if (!job || !['failed', 'cancelled', 'interrupted'].includes(job.status)) return false;
+    if (job.status === 'interrupted' && !job.snapshot.resource && !replacement?.resource) return false;
     if (!job.settled) {
       job.retryRequested = true;
       this.#emit(job);
       return true;
     }
     const now = this.#now();
+    if (replacement?.resource) {
+      job.snapshot.resource = cloneValue(replacement.resource);
+      job.snapshot.authorization = replacement.authorization ? cloneValue(replacement.authorization) : null;
+      job.snapshot.endpointIdentity = copyEndpointIdentity(replacement.endpointIdentity)
+        || imageEndpointIdentity(replacement.resource);
+    }
     job.status = 'queued';
     job.result = null;
     job.startedAt = null;
@@ -398,6 +586,7 @@ export class ImageJobQueue {
     job.persistenceError = null;
     job.attempts++;
     job.frames = Array.from({length: frameCount(job.snapshot.options)}, (_, index) => makeFrame(index));
+    this.#persist(job);
     this.#emit(job);
     this.#pump();
     return true;
@@ -477,17 +666,19 @@ export class ImageJobQueue {
     job.error = null;
     job.settled = false;
     job.frames = job.frames.map(frame => frame.status === 'completed'
-      ? frame : {...frame, status: 'running', error: null});
+      ? frame : {...frame, status: 'queued', error: null});
     this.#controllers.set(job.id, controller);
     this.#activeByResource.set(resourceId, (this.#activeByResource.get(resourceId) || 0) + 1);
     this.#emit(job);
-    this.#persist(job);
-    this.#execute(job, controller).finally(() => {
+    this.#persist(job).then(() => {
+      if (job.status === 'running' && this.#jobs.get(job.id) === job) return this.#execute(job, controller);
+      return undefined;
+    }).finally(() => {
       this.#controllers.delete(job.id);
       this.#activeByResource.set(resourceId, Math.max(0, (this.#activeByResource.get(resourceId) || 1) - 1));
       if (!this.#activeByResource.get(resourceId)) this.#activeByResource.delete(resourceId);
       job.settled = true;
-      if (job.removeRequested || !this.#jobs.has(job.id)) this.#deletePersisted(job.id);
+      if (job.status !== 'running' || job.removeRequested || !this.#jobs.has(job.id)) this.#deletePersisted(job.id);
       if (job.retryRequested && this.#jobs.get(job.id) === job) {
         job.retryRequested = false;
         this.retry(job.id);
@@ -511,6 +702,21 @@ export class ImageJobQueue {
         fraction: fraction !== null && fraction !== undefined && Number.isFinite(numericFraction)
           && numericFraction >= 0 && numericFraction <= 1 ? numericFraction : null,
       };
+      report();
+    };
+    const onRequestStart = (index, total) => {
+      if (!active() || job.status !== 'running') return;
+      if (Number(total) <= 1) {
+        job.frames = job.frames.map(frame => frame.status === 'queued'
+          ? {...frame, status: 'running', error: null} : frame);
+      } else {
+        const frame = frameForIndex(job, index);
+        if (frame && frame.status !== 'completed') {
+          frame.status = 'running';
+          frame.error = null;
+        }
+      }
+      this.#persist(job);
       report();
     };
     const onPartial = (image, index) => {
@@ -540,6 +746,7 @@ export class ImageJobQueue {
       const result = await this.#run(cloneJob(job, this.#now()), {
         signal: controller.signal,
         onProgress,
+        onRequestStart,
         onPartial,
         onImage,
       });
@@ -572,9 +779,10 @@ export class ImageJobQueue {
       job.error = cancelled ? null : publicError(error);
       job.frames = job.frames.map(frame => frame.status === 'running' || frame.status === 'queued'
         ? {...frame, status: cancelled ? 'cancelled' : 'failed', error: cancelled ? null : publicError(error)} : frame);
+      const images = resultImages(job.frames);
       job.result = cancelled
-        ? {...(job.result || {}), images: resultImages(job.frames), cancelled: true}
-        : (job.result || null);
+        ? {...(job.result || {}), images, cancelled: true}
+        : images.length ? {images, provider: job.snapshot.provider, warning: job.error, partial: true} : null;
       report();
     } finally {
       if (job.status !== 'running') this.#deletePersisted(job.id);
@@ -582,9 +790,11 @@ export class ImageJobQueue {
   }
 
   #persist(job) {
-    if (!this.#storage?.writeRunning || job.status !== 'running') return;
-    const record = persistedJob(job);
-    this.#queueStorage(job.id, () => this.#storage.writeRunning(record));
+    if (!this.#storage?.writeRunning || !['queued', 'running'].includes(job.status)) return Promise.resolve();
+    const now = this.#now();
+    job.updatedAt = now;
+    const record = persistedJob(job, now);
+    return this.#queueStorage(job.id, () => this.#storage.writeRunning(record));
   }
 
   #deletePersisted(id) {
@@ -605,5 +815,6 @@ export class ImageJobQueue {
     current.finally(() => {
       if (this.#writes.get(id) === current) this.#writes.delete(id);
     });
+    return current;
   }
 }

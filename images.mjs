@@ -4,7 +4,7 @@ import {localizeAppError} from './app-errors.mjs';
 import {initializeImageControls} from './image-controls.mjs';
 import {mountImageDeck} from './image-deck.mjs';
 import {imageOptionRatio} from './image-options.mjs';
-import {ImageJobQueue} from './image-jobs.mjs';
+import {imageEndpointIdentity, ImageJobQueue, sameImageEndpoint} from './image-jobs.mjs';
 import {isImagePlateOnScreen, mountImageJobView} from './image-job-view.mjs';
 import {IMAGE_PREFERENCES_KEY, migrateImagePreferences} from './image-preferences.mjs';
 import {
@@ -127,6 +127,7 @@ export function initializeImages(getPrompt, cloud, {
   let authenticating = false;
   let resources = new Map();
   const authorizations = new Map();
+  const pendingEndpointIdentities = new Map();
   let expiryTimer;
   const entries = new Map();
   const jobStates = new Map();
@@ -154,7 +155,9 @@ export function initializeImages(getPrompt, cloud, {
     plate, section: byId('imageQueue'), list: byId('imageJobs'),
     focusAnchor: () => generate.disabled ? byId('openStudioResource') : generate,
     elapsed: id => jobQueue.elapsed(id),
-    cancel: id => jobQueue.cancel(id), retry: id => jobQueue.retry(id), remove: id => jobQueue.remove(id),
+    cancel: id => jobQueue.cancel(id), retry: id => retryJob(id),
+    confirmEndpointChange: id => retryJob(id, true),
+    remove: id => { pendingEndpointIdentities.delete(id); return jobQueue.remove(id); },
     onWaiting(id, waiting) { entries.get(id)?.stage?.classList.toggle('is-waiting', waiting); },
   });
 
@@ -568,12 +571,14 @@ export function initializeImages(getPrompt, cloud, {
 
   function receiveJobUpdate({type, job, id}) {
     if (type === 'remove') {
+      pendingEndpointIdentities.delete(id);
       jobStates.delete(id);
       jobsView.remove(id);
       removeResultSlot(id);
       updateQueueBusy();
       return;
     }
+    if (job.status !== 'interrupted') pendingEndpointIdentities.delete(job.id);
     const previous = jobStates.get(job.id);
     jobStates.set(job.id, job.status);
     if (job.status === 'running') develop(job);
@@ -618,6 +623,47 @@ export function initializeImages(getPrompt, cloud, {
       authorizations.delete(resourceId);
       refreshAvailability();
     }
+  }
+
+  function retryJob(id, confirmed = false) {
+    const job = jobQueue.get(id);
+    if (!job) return false;
+    if (job.status !== 'interrupted' || job.snapshot.resource) return jobQueue.retry(id);
+    const resource = resources.get(job.snapshot.resourceId);
+    if (!resource) {
+      jobsView.warn(id, () => t('此任务的接口已移除。'));
+      return false;
+    }
+    jobsView.warn(id, '');
+
+    const currentIdentity = imageEndpointIdentity(resource);
+    if (!sameImageEndpoint(job.snapshot.endpointIdentity, resource)) {
+      if (!confirmed) {
+        pendingEndpointIdentities.set(id, currentIdentity);
+        jobsView.requireEndpointConfirmation(id);
+        return false;
+      }
+      const presentedIdentity = pendingEndpointIdentities.get(id);
+      if (!sameImageEndpoint(presentedIdentity, resource)) {
+        pendingEndpointIdentities.set(id, currentIdentity);
+        jobsView.requireEndpointConfirmation(id);
+        return false;
+      }
+      pendingEndpointIdentities.delete(id);
+      jobsView.clearEndpointConfirmation(id);
+      return jobQueue.retry(id, {
+        resource,
+        authorization: authorizations.get(resource.id),
+        endpointIdentity: currentIdentity,
+      });
+    }
+    pendingEndpointIdentities.delete(id);
+    jobsView.clearEndpointConfirmation(id);
+    return jobQueue.retry(id, {
+      resource,
+      authorization: authorizations.get(resource.id),
+      endpointIdentity: currentIdentity,
+    });
   }
 
   function releaseHistory() {

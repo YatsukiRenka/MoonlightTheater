@@ -1,10 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {focusPageHeading, setupMenu, setupPageNavigation} from './masthead.mjs';
+import {focusPageHeading, navigationBreakpointEm, navigationNeedsMenu, setupMenu, setupPageNavigation} from './masthead.mjs';
 import {lang, setLanguage} from './i18n.mjs';
 import {placeIndicator} from './moving-indicator.mjs';
 
 const activeStates = {'aria-current': 'page', 'aria-pressed': 'true', 'aria-selected': 'true', 'aria-checked': 'true'};
+
+test('navigation menu breakpoint follows measured labels in the active language', () => {
+  const zhWidths = [36, 54, 48, 24];
+  const enWidths = [34, 38, 45, 34];
+  const jaWidths = [36, 80, 42, 24];
+  const options = {fontSize: 16, gap: 12};
+  assert.equal(navigationBreakpointEm(zhWidths, options), 12.375);
+  assert.equal(navigationNeedsMenu(216, zhWidths, options), false);
+  assert.equal(navigationNeedsMenu(216, jaWidths, options), true);
+  assert.equal(navigationNeedsMenu(216, enWidths, options), false);
+});
 
 // A minimal element: enough of the DOM for a row of items over one indicator. The class list
 // records each change with the geometry the element had at that moment.
@@ -133,6 +144,7 @@ function menuFixture(hash) {
   const footer = {inert: false};
   const toggle = listeners({attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }, focus() { focus(this); }});
   const skip = listeners();
+  const navLink = {attributes: {'aria-current': 'page'}, focus(options) { this.focusOptions = options; focus(this); }};
   const link = {href: hash, getAttribute: name => name === 'href' ? link.href : null,
     closest: selector => selector === 'a[href]' ? link : null};
   const sheet = listeners({hidden: true, contains: node => node === link});
@@ -140,11 +152,12 @@ function menuFixture(hash) {
     activeElement: toggle,
     getElementById: id => ({menuToggle: toggle, siteMenu: sheet, main})[id],
     querySelectorAll: () => [main, footer],
-    querySelector: selector => selector === '.skip[href="#main"]' ? skip : null,
+    querySelector: selector => selector === '.skip[href="#main"]' ? skip
+      : selector === '.masthead .nav [aria-current="page"]' ? navLink : null,
   });
   const win = listeners({location: {hash}, matchMedia: () => listeners()});
-  setupMenu(doc, win);
-  return {doc, win, main, toggle, skip, link, sheet};
+  const closeForNavigation = setupMenu(doc, win);
+  return {doc, win, main, toggle, skip, link, sheet, navLink, closeForNavigation};
 }
 
 test('skip focuses main without following its fragment on each routed page', () => {
@@ -168,6 +181,17 @@ test('activating the current menu link closes the sheet and restores focus to th
   assert.equal(sheet.hidden, true);
   assert.equal(main.inert, false);
   assert.equal(doc.activeElement, toggle);
+});
+
+test('when measured labels fit, closing the menu restores focus to the visible current nav link', () => {
+  const {doc, main, toggle, sheet, navLink, closeForNavigation} = menuFixture('#history');
+  toggle.fire('click');
+  assert.equal(main.inert, true);
+  closeForNavigation();
+  assert.equal(sheet.hidden, true);
+  assert.equal(main.inert, false);
+  assert.equal(doc.activeElement, navLink);
+  assert.deepEqual(navLink.focusOptions, {preventScroll: true});
 });
 
 test('language changes refresh an open menu name without closing it or moving focus', () => {

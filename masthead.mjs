@@ -20,6 +20,49 @@ function pageFragment(hash) {
   return {key: ['library', 'history', 'settings'].includes(key) ? key : 'studio'};
 }
 
+export function navigationBreakpointEm(labelWidths, {gap = 0, fontSize = 16} = {}) {
+  const textWidth = labelWidths.reduce((total, width) => total + width, 0);
+  const gapsWidth = Math.max(0, labelWidths.length - 1) * gap;
+  return (textWidth + gapsWidth) / fontSize;
+}
+
+export function navigationNeedsMenu(availableWidth, labelWidths, options = {}) {
+  const fontSize = options.fontSize || 16;
+  return availableWidth / fontSize < navigationBreakpointEm(labelWidths, {...options, fontSize});
+}
+
+export function setupResponsiveNavigation(doc = document, win = window, closeMenu = () => {}) {
+  const masthead = doc.querySelector('.masthead');
+  const nav = masthead?.querySelector('.nav');
+  if (!masthead || !nav) return;
+  const compact = win.matchMedia('(max-width: 56.249em)');
+
+  function update() {
+    if (compact.matches) {
+      masthead.removeAttribute('data-nav-overflow');
+      return;
+    }
+    const links = [...nav.querySelectorAll('a')];
+    const style = win.getComputedStyle(nav);
+    const fontSize = parseFloat(style.fontSize) || 16;
+    const gap = parseFloat(style.columnGap) || 0;
+    const widths = links.map(link => {
+      const range = doc.createRange();
+      range.selectNodeContents(link);
+      return range.getBoundingClientRect().width;
+    });
+    const overflows = navigationNeedsMenu(nav.clientWidth, widths, {gap, fontSize});
+    masthead.toggleAttribute('data-nav-overflow', overflows);
+    if (!overflows) closeMenu();
+  }
+
+  win.addEventListener('resize', update, {passive: true});
+  compact.addEventListener('change', update);
+  onLanguageChange(update);
+  doc.fonts?.ready.then(update);
+  update();
+}
+
 export function setupPageNavigation(render, doc = document, win = window, onFragment = () => false) {
   const initialHash = win.location.hash;
   let shownPage;
@@ -118,12 +161,15 @@ export function setupMenu(doc = document, win = window) {
     setOpen(false);
   });
   win.addEventListener('hashchange', () => setOpen(false, sheet.contains(doc.activeElement)));
-  win.matchMedia('(min-width: 56.25em)').addEventListener('change', event => {
-    if (event.matches) setOpen(false, false);
-  });
+  return () => {
+    if (sheet.hidden) return;
+    setOpen(false, false);
+    doc.querySelector('.masthead .nav [aria-current="page"]')?.focus({preventScroll: true});
+  };
 }
 
 if (typeof document !== 'undefined') {
   for (const container of document.querySelectorAll('.masthead .nav, .langs')) watchIndicator(container);
-  setupMenu();
+  const closeMenu = setupMenu();
+  setupResponsiveNavigation(document, window, closeMenu);
 }

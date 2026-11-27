@@ -58,6 +58,36 @@ test('manual edit auto-lock and undo restore the exact value, variant, prompt ed
   }
 });
 
+test('undo restores cast state while preserving current design and per-image feedback', () => {
+  const state = model();
+  const original = state.current;
+  original.feedback = {rating: '喜欢', target: 'design', note: 'Design note', time: 10};
+  original.feedbackByTarget = {design: original.feedback};
+  original.imageFeedbackByResult = {
+    'image-before-roll': {'0': {rating: '一般', target: 'image', note: 'First image', time: 11}},
+  };
+  const session = createCastSession();
+  session.remember('roll', captureCast(state));
+
+  state.current = cast(2);
+  state.history = [state.current, {...original, imageFeedbackByResult: {
+    ...original.imageFeedbackByResult,
+    'image-after-roll': {'1': {rating: '不喜欢', target: 'image', note: 'Second image', time: 12}},
+  }}];
+  state.current.feedback = {rating: '一般', target: 'design', note: 'Updated note', time: 13};
+  state.history[1].feedback = state.current.feedback;
+  state.current.feedbackByTarget = {design: state.current.feedback};
+  state.history[1].feedbackByTarget = state.current.feedbackByTarget;
+
+  const restored = restoreCapturedCast(state, session.restore());
+  assert.equal(restored.id, original.id);
+  assert.equal(restored.selection.hair, original.selection.hair);
+  assert.equal(restored.feedback.note, 'Updated note');
+  assert.deepEqual(Object.keys(restored.imageFeedbackByResult).sort(), ['image-after-roll', 'image-before-roll']);
+  assert.equal(restored.imageFeedbackByResult['image-after-roll']['1'].note, 'Second image');
+  assert.equal(state.history[1].imageFeedbackByResult['image-after-roll']['1'].note, 'Second image');
+});
+
 test('branch Auto and style use their existing lock preferences and restore with other locks', () => {
   const state = model();
   setCastLock(state, 'branch', true);
@@ -97,6 +127,23 @@ test('Roll is disabled only when every slot including style is locked', () => {
     assert.equal(canRollCast(keys, slot => locked.has(slot)), true);
     locked.add(key);
   }
+});
+
+test('Undo retains the latest image notes even when retention has archived that cast', () => {
+  const state = model();
+  const first = state.current;
+  const old = {rating: '一般', target: 'image', note: 'Cleared after the roll'};
+  first.imageFeedbackByResult = {'old-batch': {0: old}};
+  const snapshot = captureCast(state);
+  state.current = cast(2);
+  state.history = [state.current];
+  const latest = {rating: '喜欢', target: 'image', note: 'Rated after the cast was archived'};
+  state.imageRatingOwners = {[first.id]: {imageFeedbackByResult: {'new-batch': {0: latest}}}};
+
+  const restored = restoreCapturedCast(state, snapshot);
+
+  assert.equal(restored.id, first.id);
+  assert.deepEqual(restored.imageFeedbackByResult, {'new-batch': {0: latest}});
 });
 
 test('recent casts show at most seven distinct casts including current and restore to the selected point', () => {

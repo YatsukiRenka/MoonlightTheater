@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {materialChoices} from './engine.mjs';
+import {materialChoices, withBuiltInJapanese} from './engine.mjs';
 import {
   deleteLibraryMaterial,
   addLibraryMaterial,
   editLibraryMaterial,
   libraryCategories,
   materialShares,
+  mountLibraryPage,
   parseMaterialWeight,
   parseRulePercentage,
   ruleValues,
@@ -17,14 +18,233 @@ import {
   undoLibraryDeletion,
   updateLibraryRule,
 } from './library-page.mjs';
+import {setLanguage, t} from './i18n.mjs';
 
 const sourceProfile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 const cloneProfile = () => JSON.parse(JSON.stringify(sourceProfile));
 
+class TestElement {
+  constructor(tagName, ownerDocument) {
+    this.tagName = tagName.toLowerCase();
+    this.ownerDocument = ownerDocument;
+    this.children = [];
+    this.parentElement = null;
+    this.dataset = {};
+    this.attributes = new Map();
+    this.listeners = new Map();
+    this.style = {};
+    this.className = '';
+    this._text = '';
+    this.classList = {
+      add: (...names) => this.setClasses([...this.getClasses(), ...names]),
+      remove: (...names) => this.setClasses(this.getClasses().filter(name => !names.includes(name))),
+      contains: name => this.getClasses().includes(name),
+    };
+  }
+
+  getClasses() { return this.className.split(/\s+/u).filter(Boolean); }
+  setClasses(names) { this.className = [...new Set(names)].join(' '); }
+
+  set textContent(value) {
+    this.children.forEach(child => { child.parentElement = null; });
+    this.children = [];
+    this._text = String(value);
+  }
+
+  get textContent() { return this._text + this.children.map(child => child.textContent).join(''); }
+  get scrollHeight() { return this.children.reduce((height, child) => height + child.scrollHeight, 0); }
+  get scrollWidth() { return this.children.reduce((width, child) => width + child.scrollWidth, 0); }
+  get clientHeight() { return 0; }
+  get clientWidth() { return 0; }
+  get offsetHeight() { return 0; }
+  get offsetWidth() { return 0; }
+  get offsetTop() { return 0; }
+  get offsetLeft() { return 0; }
+
+  append(...elements) {
+    this._text = '';
+    for (const element of elements) {
+      if (element.parentElement) element.parentElement.children = element.parentElement.children.filter(child => child !== element);
+      element.parentElement = this;
+      this.children.push(element);
+    }
+  }
+
+  replaceChildren(...elements) {
+    this.children.forEach(child => { child.parentElement = null; });
+    this.children = [];
+    this._text = '';
+    this.append(...elements);
+  }
+
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name) { this.attributes.delete(name); }
+  addEventListener(type, listener) {
+    const listeners = this.listeners.get(type) || [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  dispatch(type, target = this) {
+    for (const listener of this.listeners.get(type) || []) {
+      listener({target, preventDefault() {}});
+    }
+  }
+
+  focus() { this.ownerDocument.activeElement = this; }
+  setSelectionRange() {}
+
+  matches(selector) {
+    const tag = selector.match(/^[a-z][\w-]*/iu)?.[0]?.toLowerCase();
+    if (tag && this.tagName !== tag) return false;
+    for (const [, className] of selector.matchAll(/\.([\w-]+)/gu)) {
+      if (!this.classList.contains(className)) return false;
+    }
+    for (const [, name, expected] of selector.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/gu)) {
+      let actual;
+      if (name.startsWith('data-')) {
+        const key = name.slice(5).replace(/-([a-z])/gu, (_match, letter) => letter.toUpperCase());
+        actual = this.dataset[key];
+      } else actual = name in this ? this[name] : this.getAttribute(name);
+      if (actual === undefined || actual === null || (expected !== undefined && actual !== expected)) return false;
+    }
+    return Boolean(tag || selector.startsWith('.') || selector.startsWith('[') || selector.includes('['));
+  }
+
+  closest(selector) {
+    for (let element = this; element; element = element.parentElement) {
+      if (element.matches(selector)) return element;
+    }
+    return null;
+  }
+
+  querySelectorAll(selector) {
+    const parts = selector.trim().split(/\s+/u);
+    const candidates = [];
+    const visit = element => {
+      for (const child of element.children) {
+        if (matchesChain(child, parts)) candidates.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return candidates;
+  }
+
+  querySelector(selector) {
+    if (selector === ':scope > .indicator') return this.children.find(child => child.classList.contains('indicator')) || null;
+    if (selector.startsWith(':scope > :is(')) {
+      return this.children.find(child => ['aria-current', 'aria-pressed', 'aria-selected', 'aria-checked']
+        .some(name => child.getAttribute(name) === (name === 'aria-current' ? 'page' : 'true'))) || null;
+    }
+    return this.querySelectorAll(selector)[0] || null;
+  }
+}
+
+function matchesChain(element, parts) {
+  if (!element.matches(parts.at(-1))) return false;
+  let ancestor = element.parentElement;
+  for (let index = parts.length - 2; index >= 0; index--) {
+    while (ancestor && !ancestor.matches(parts[index])) ancestor = ancestor.parentElement;
+    if (!ancestor) return false;
+    ancestor = ancestor.parentElement;
+  }
+  return true;
+}
+
+class TestDocument {
+  constructor() {
+    this.defaultView = {matchMedia: () => ({matches: true})};
+    this.documentElement = {lang: 'zh-CN'};
+    this.fonts = {ready: Promise.resolve()};
+    this.activeElement = null;
+  }
+
+  createElement(tagName) { return new TestElement(tagName, this); }
+}
+
+class TestObserver {
+  observe() {}
+}
+
+test('library add and edit forms open in zh, en, and ja without dropping material rows', () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    for (const language of ['zh', 'en', 'ja']) {
+      setLanguage(language);
+      const doc = new TestDocument();
+      const index = doc.createElement('nav');
+      const materials = doc.createElement('div');
+      const rules = doc.createElement('div');
+      const profile = cloneProfile();
+      profile.branches[0].ja = 'やわらかなスタイル';
+      const selection = {palette: profile.palettes[0].id};
+      mountLibraryPage({
+        index,
+        materials,
+        rules,
+        getProfile: () => profile,
+        getManual: () => ({}),
+        getSelection: () => selection,
+        getExploration: () => profile.settings.exploration,
+        getLanguage: () => language,
+        saveProfile: () => true,
+        saveManual: () => true,
+        saveExploration: () => true,
+      });
+
+      const originalRows = materials.querySelectorAll('tbody tr[data-material-id]')
+        .map(row => row.dataset.materialId);
+      assert.ok(originalRows.length > 1, language);
+
+      const firstWeight = materials.querySelector('tbody tr[data-material-id] [data-library-weight]');
+      firstWeight.value = '2.5';
+      materials.dispatch('change', firstWeight);
+      const firstShare = materials.querySelector('tbody tr[data-material-id] [data-material-share]');
+      assert.equal(firstShare.textContent, t('已保存'), language);
+
+      assert.doesNotThrow(() => materials.dispatch('click', materials.querySelector('[data-library-action="add"]')), language);
+      assert.ok(materials.querySelector('[data-library-form="add"] [name="ja"]'), language);
+      assert.deepEqual(
+        materials.querySelectorAll('tbody tr[data-material-id]').map(row => row.dataset.materialId),
+        originalRows,
+        `${language} add keeps existing rows`,
+      );
+
+      const firstRow = materials.querySelector('tbody tr[data-material-id]');
+      assert.doesNotThrow(() => materials.dispatch('click', firstRow.querySelector('[data-library-action="edit"]')), language);
+      const editForm = materials.querySelector('[data-library-form="edit"]');
+      assert.ok(editForm?.querySelector('[name="ja"]'), language);
+      assert.equal(editForm.querySelector('[name="ja"]').value, profile.branches[0].ja, language);
+      assert.deepEqual(
+        materials.querySelectorAll('tbody tr[data-material-id]').map(row => row.dataset.materialId),
+        originalRows,
+        `${language} edit keeps existing rows`,
+      );
+    }
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+    setLanguage('zh');
+  }
+});
+
 test('material weights accept finite nonnegative numbers and reject invalid text', () => {
   assert.deepEqual(parseMaterialWeight('0'), {valid: true, value: 0});
   assert.deepEqual(parseMaterialWeight('2.75'), {valid: true, value: 2.75});
-  for (const value of ['', ' ', '-0.1', 'NaN', 'Infinity', '1e999']) {
+  assert.deepEqual(parseMaterialWeight('1000000'), {valid: true, value: 1_000_000});
+  for (const value of ['', ' ', '-0.1', 'NaN', 'Infinity', '1e999', '1000000.01']) {
     assert.deepEqual(parseMaterialWeight(value), {valid: false});
   }
 });
@@ -41,6 +261,28 @@ test('color weights allow zero while keeping every color pool drawable', () => {
   assert.throws(
     () => setLibraryMaterialWeight(emptyPool, {}, 'eyeColor', emptyPool.palettes[0].eyeColors[0].zh, {palette: emptyPool.palettes[0].id}, '0'),
     /至少保留一项正权重素材/u,
+  );
+});
+
+test('adding optional color weight preserves a valid value and rejects values above the boundary', () => {
+  const profile = cloneProfile();
+  const palette = profile.palettes[0];
+  const added = addLibraryMaterial(profile, {}, 'hairColor', {palette: palette.id}, {
+    zh: '测试额外发色',
+    en: 'Test additional hair color',
+    ja: '追加の髪色テスト',
+    weight: 7,
+  });
+  assert.equal(added.entry.weight, 7);
+  assert.equal(added.entry.ja, '追加の髪色テスト');
+
+  assert.throws(
+    () => addLibraryMaterial(cloneProfile(), {}, 'hair', {}, {
+      zh: '超限发型',
+      en: 'Over-limit hairstyle',
+      weight: 1_000_001,
+    }),
+    /素材权重必须是 0 到 1,000,000 之间的有限数值/u,
   );
 });
 
@@ -90,7 +332,11 @@ test('manual material edits archive old identity so history selections remain re
   assert.equal(weighted.profile.pools.hair[0].weight, 2.5);
   assert.throws(
     () => setLibraryMaterialWeight(cloneProfile(), weighted.manual, 'hair', nativeId, {}, '-1'),
-    /权重必须是大于或等于 0 的有限数值/u,
+    /素材权重必须是 0 到 1,000,000 之间的有限数值/u,
+  );
+  assert.throws(
+    () => setLibraryMaterialWeight(cloneProfile(), weighted.manual, 'hair', nativeId, {}, '1000001'),
+    /素材权重必须是 0 到 1,000,000 之间的有限数值/u,
   );
 
   const editedId = edited.manual.hair[0].id;
@@ -112,6 +358,56 @@ test('Japanese material names remain primary and keep a distinct localized secon
 
   const sameName = {zh: 'Monochrome', en: 'Monochrome', ja: 'Monochrome'};
   assert.equal(secondaryMaterialText(sameName, 'ja'), '');
+});
+
+test('Japanese library edits can update Japanese text and clear unchanged stale translations', () => {
+  const profile = cloneProfile();
+  const entry = profile.pools.hair[0];
+  const changedJapanese = editLibraryMaterial(profile, {}, 'hair', entry.id, {}, {
+    zh: entry.zh,
+    en: entry.en,
+    ja: '新しい日本語の髪型',
+  });
+  assert.equal(changedJapanese.profile.pools.hair[0].ja, '新しい日本語の髪型');
+
+  const changedPrimary = editLibraryMaterial(profile, {}, 'hair', entry.id, {}, {
+    zh: '修改后的中文发型',
+    en: entry.en,
+    ja: entry.ja,
+  });
+  assert.equal(changedPrimary.profile.pools.hair[0].ja, '');
+
+  const clearedBuiltInJapanese = editLibraryMaterial(profile, {}, 'hair', entry.id, {}, {
+    zh: entry.zh,
+    en: entry.en,
+    ja: '',
+  });
+  assert.equal(clearedBuiltInJapanese.profile.pools.hair[0].ja, '');
+  assert.equal(withBuiltInJapanese(clearedBuiltInJapanese.profile, sourceProfile).pools.hair[0].ja, '');
+
+  const legacyCaller = editLibraryMaterial(profile, {}, 'hair', entry.id, {}, {
+    zh: entry.zh,
+    en: entry.en,
+  });
+  assert.equal(legacyCaller.profile.pools.hair[0].ja, entry.ja);
+
+  const legacyPrimaryEdit = editLibraryMaterial(profile, {}, 'hair', entry.id, {}, {
+    zh: '変更後の髪型',
+    en: entry.en,
+  });
+  assert.equal(legacyPrimaryEdit.profile.pools.hair[0].ja, '');
+
+  const manual = saveManualLibraryMaterial({}, 'hair', {
+    zh: '手工短发',
+    en: 'Handmade short hair',
+    ja: '手作りの短い髪',
+  });
+  const changedManual = editLibraryMaterial(cloneProfile(), manual.manual, 'hair', manual.entry.id, {}, {
+    zh: '手工长发',
+    en: 'Handmade long hair',
+    ja: '手作りの短い髪',
+  });
+  assert.equal(changedManual.manual.hair[0].ja, undefined);
 });
 
 test('adding native material creates valid selectable entries for each library category', () => {

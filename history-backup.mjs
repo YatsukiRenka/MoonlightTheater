@@ -267,7 +267,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     }
     const imageResult = await mergeImageHistory(images);
     try {
-      const promptResult = mergePrompts(validPrompts);
+      const promptResult = await mergePrompts(validPrompts);
       const skipped = imageResult.skipped + imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
       const removed = imageResult.removed + promptResult.removed;
       return () => t(t('已新增 {prompts} 条提示词、{images} 批生图。'), {prompts: promptResult.added, images: imageResult.added})
@@ -343,7 +343,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     void run(limitsStatus, async () => {
       const saved = saveHistoryLimits({...next, ...capacity});
       renderLimits(true);
-      const promptsRemoved = applyPromptLimit(saved.promptCount);
+      const promptsRemoved = await applyPromptLimit(saved.promptCount);
       try {
         const images = await pruneImageHistory(saved);
         return () => t('已保存保留设置。') + (promptsRemoved || images.removed

@@ -20,7 +20,7 @@
   <a class="skip" href="#main">跳到主要内容</a>
   <header class="masthead">
     <a class="mark" href="index.html#studio"><span class="mark-name">月光剧场</span><span class="mark-sub">角色提示词生成器</span></a>
-    <nav class="nav" aria-label="主导航"><a href="index.html#studio">创作台</a><a href="index.html#library">素材与规则</a><a href="index.html#history">历史记录</a><a href="index.html#settings">设置</a><span class="indicator" aria-hidden="true"></span></nav>
+    <nav class="nav" aria-label="主导航"><a href="index.html#studio">创作台</a><a href="index.html#library">设计库</a><a href="index.html#history">历史记录</a><a href="index.html#settings">设置</a><span class="indicator" aria-hidden="true"></span></nav>
     <div class="utils">
       <div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-label="中文" aria-pressed="true">中</button><button type="button" data-ui-lang="en" lang="en" aria-label="English" aria-pressed="false">EN</button><button type="button" data-ui-lang="ja" lang="ja" aria-label="日本語" aria-pressed="false">日</button><span class="indicator" aria-hidden="true"></span></div>
       <button type="button" class="icon-btn theme-btn" id="themeToggle" aria-pressed="false" aria-label="浅色主题" title="浅色主题"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="sun"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></g><path class="moon" d="M13 9.7A5.5 5.5 0 1 1 6.3 3a4.4 4.4 0 0 0 6.7 6.7z"/></svg></button>
@@ -29,7 +29,7 @@
     <div class="ruler" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
   </header>
   <div class="sheet" id="siteMenu" hidden>
-    <nav class="sheet-nav" aria-label="主导航"><a href="index.html#studio">创作台</a><a href="index.html#library">素材与规则</a><a href="index.html#history">历史记录</a><a href="index.html#settings">设置</a></nav>
+    <nav class="sheet-nav" aria-label="主导航"><a href="index.html#studio">创作台</a><a href="index.html#library">设计库</a><a href="index.html#history">历史记录</a><a href="index.html#settings">设置</a></nav>
     <div class="sheet-foot"><div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-pressed="true">中文</button><button type="button" data-ui-lang="en" lang="en" aria-pressed="false">English</button><button type="button" data-ui-lang="ja" lang="ja" aria-pressed="false">日本語</button><span class="indicator" aria-hidden="true"></span></div></div>
   </div>
   <main class="legal-page" id="main" tabindex="-1">
@@ -41,15 +41,18 @@
 
     <section class="panel legal-copy" id="zh" lang="zh-CN" aria-labelledby="title-zh">
       <h1 class="legal-title" id="title-zh">隐私政策</h1>
-      <p class="note">最后更新 <time datetime="2026-11-26">2026-11-26</time></p>
-      <p>月光剧场用于编写中英双语角色绘画提示词，也可通过你配置的接口生成图片。</p>
+      <p class="note">最后更新 <time datetime="2026-11-27">2026-11-27</time></p>
+      <p>月光剧场用于编写中文、英文和日文角色绘画提示词，也可通过你配置的接口生成图片。</p>
 
       <h2>网站托管与 Google 登录</h2>
       <p>本站由 GitHub Pages 提供静态文件，没有应用服务器或服务端数据库。GitHub 会收到常规网页请求中的信息，例如 IP 地址和浏览器发出的 User-Agent 请求头，并依照其<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">隐私声明</a>处理这些信息。</p>
       <p>本站代码不设置 Cookie，也不包含分析、广告或追踪代码。主应用页只在你主动点击 Google Drive 登录（用于备份和云图库）或 Gemini Google OAuth 授权操作后，才请求加载 <code>https://accounts.google.com/gsi/client</code>。页面载入、Drive 卡片进入视口、悬停或获得焦点都不会触发加载。隐私政策页和服务条款页只允许同源脚本。</p>
 
       <h2>浏览器中的数据</h2>
-      <p>应用在浏览器的 <code>localStorage</code> 中保存明文 API 密钥、API 资源设置、创作偏好、当前角色设计、设计库的自定义内容、提示词历史（含编辑和评价）、历史记录保留上限、云图库同步设置，是否显示生图面板，以及页面主题和界面语言偏好。应用也在 <code>localStorage</code> 中记住你为 Google Drive 选择的是站点提供的 OAuth 客户端还是自己的客户端。如果你用自己的客户端成功连接，应用还会保存该客户端的 ID。生图偏好保存在 <code>sessionStorage</code>。本地生图历史保存在 <code>IndexedDB</code>，其中包括缓存的云图库缩略图和对应的 Drive 文件引用。应用不会将备份口令、云图库口令或 Google OAuth 访问令牌写入浏览器存储。同源脚本可读取 <code>localStorage</code> 和 <code>IndexedDB</code> 中的数据。使用同一 GitHub Pages 域名的不同项目路径属于同一来源。<code>sessionStorage</code> 还按浏览器标签页隔离。</p>
+      <p>应用在浏览器的 <code>localStorage</code> 中保存明文 API 密钥、API 资源设置、创作偏好、当前角色设计、设计库自定义内容、提示词历史（含编辑和评价）、历史记录保留上限、云图库同步设置、生图面板的显示状态、主题、界面语言，以及生图设置和预设。这里还保存你选择的 Google Drive OAuth 客户端类型，以及成功连接时使用的自定义客户端 ID。设置和预设在修改或清除站点数据前持续保留。提示词历史和 <code>IndexedDB</code> 中的生图历史按保留上限轮换。生图历史也包括已缓存的云图库缩略图和对应的 Drive 文件引用。</p>
+      <p>为便于刷新后恢复任务，应用在 <code>sessionStorage</code> 中为每个标签页保存任务归属标识，并在 <code>localStorage</code> 中记录该标签页最近活动或关闭的时间。排队或生成中的任务快照暂存在 <code>IndexedDB</code>，包括提示词、生成参数、角色信息、资源 ID、不含认证信息的接收地址标识、附加的参考图和编辑文件，以及已收到的图片和预览。</p>
+      <p>任务完成、失败、取消或移除时，应用删除恢复用快照及其中的文件。未结束的任务自最后一次更新起满 24 小时后，在应用下次启动或定期检查时清理。应用运行期间每 15 分钟检查一次，也会在刷新宽限期过后清理属于已关闭标签页的任务及过期的标签页标记。</p>
+      <p>恢复用快照不含 API 密钥或 OAuth 访问令牌。应用不会将备份口令或云图库口令写入浏览器存储。同源脚本可读取 <code>localStorage</code> 和 <code>IndexedDB</code> 中的数据。使用同一 GitHub Pages 域名的不同项目路径属于同一来源。</p>
 
       <h2>生图请求</h2>
       <p>浏览器将提示词、生图参数、你提供的参考图和编辑素材，以及适用的 API 密钥或 Google OAuth 访问令牌，直接发送给你配置的服务（OpenAI、Google Gemini API、Google Vertex AI 或自定义网关）。如需了解相关服务如何处理请求，请查看该服务的条款和隐私政策。</p>
@@ -70,15 +73,18 @@
 
     <section class="panel legal-copy" id="en" lang="en" aria-labelledby="title-en">
       <h1 class="legal-title" id="title-en">Privacy Policy</h1>
-      <p class="note">Last updated <time datetime="2026-11-26">2026-11-26</time></p>
-      <p>Moonlight Theater helps you write character illustration prompts in Chinese and English. It can also generate images through a service you configure.</p>
+      <p class="note">Last updated <time datetime="2026-11-27">2026-11-27</time></p>
+      <p>Moonlight Theater helps you write character illustration prompts in Chinese, English, and Japanese. It can also generate images through a service you configure.</p>
 
       <h2>Hosting and Google sign-in</h2>
       <p>GitHub Pages serves the site's static files. The site has no application server or server-side database. GitHub receives ordinary web request information, such as IP addresses and any User-Agent headers browsers send, and handles it under its <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>.</p>
       <p>The site's code sets no cookies and includes no analytics, advertising, or tracking code. The app page requests <code>https://accounts.google.com/gsi/client</code> only after you activate Google Drive sign-in for backups or the cloud gallery, or Gemini Google OAuth authorization. Page load, Drive-card visibility, hover, and focus do not trigger the request. The privacy and terms pages allow same-origin scripts only.</p>
 
       <h2>Data in your browser</h2>
-      <p>In your browser's <code>localStorage</code>, the app saves plain-text API keys, API resource settings, studio preferences, your current character design, design library customizations, prompt history (including edits and feedback), history retention limits, cloud gallery sync settings, whether the image generation panel is shown, and your page theme and interface language. For Google Drive, it also saves your choice of the site's OAuth client or your own in <code>localStorage</code>. If you connect successfully with your own client, the app saves that client ID there too. Image-generation preferences are saved in <code>sessionStorage</code>. Local image-generation history, including cached cloud gallery thumbnails and their Drive file references, is saved in <code>IndexedDB</code>. The app does not write any backup passphrases, cloud gallery passphrases, or Google OAuth access tokens to browser storage. Scripts from the same origin can read data in <code>localStorage</code> and <code>IndexedDB</code>. Project paths on the same GitHub Pages domain share an origin. <code>sessionStorage</code> is also scoped to a browser tab.</p>
+      <p>The app saves plain-text API keys, API resource settings, studio preferences, your current character design, design library customizations, prompt history (including edits and feedback), history-retention limits, cloud-gallery sync settings, panel visibility, theme, interface language, and image-generation settings and presets in your browser's <code>localStorage</code>. It also saves your Google Drive OAuth client choice and the client ID if you connect with your own client. Settings and presets remain until you change them or clear site data. Prompt history and local image history rotate according to your retention limits. Local image history is stored in <code>IndexedDB</code> and includes cached cloud-gallery thumbnails and their Drive file references.</p>
+      <p>For recovery after reload, the app keeps an image-job owner ID in each tab's <code>sessionStorage</code> and a last-seen or closure timestamp in <code>localStorage</code>. It temporarily stores queued and running job snapshots in <code>IndexedDB</code>. A snapshot includes the prompt, generation settings, cast details, resource ID, a credential-free endpoint identifier, any reference and edit files, and images and previews received so far.</p>
+      <p>The app deletes the recovery snapshot and its files when a job completes, fails, is cancelled, or is removed. Unfinished snapshots become eligible for deletion 24 hours after their last update. Cleanup runs at the next startup or during a periodic check every 15 minutes while the app is open. It also clears files owned by closed tabs after a short grace period for reloads and removes expired tab markers.</p>
+      <p>Recovery snapshots contain no API keys or OAuth access tokens. The app does not write backup or cloud-gallery passphrases to browser storage. Scripts from the same origin can read data in <code>localStorage</code> and <code>IndexedDB</code>. Project paths on the same GitHub Pages domain share an origin.</p>
 
       <h2>Image generation requests</h2>
       <p>Your browser sends the prompt, generation settings, any reference images and editing materials you supply, and the applicable API key or Google OAuth access token directly to the service you configure (OpenAI, Google Gemini API, Google Vertex AI, or a custom gateway). See that service's terms and privacy policy for how it handles these requests.</p>
@@ -99,15 +105,18 @@
 
     <section class="panel legal-copy" id="ja" lang="ja" aria-labelledby="title-ja">
       <h1 class="legal-title" id="title-ja">プライバシーポリシー</h1>
-      <p class="note">最終更新日 <time datetime="2026-11-26">2026-11-26</time></p>
-      <p>Moonlight Theater は、キャラクターイラスト用のプロンプトを中国語と英語で作成するためのツールです。設定したサービスを使って画像を生成することもできます。</p>
+      <p class="note">最終更新日 <time datetime="2026-11-27">2026-11-27</time></p>
+      <p>Moonlight Theater は、キャラクターイラスト用のプロンプトを中国語、英語、日本語で作成するためのツールです。設定したサービスを使って画像を生成することもできます。</p>
 
       <h2>サイトのホスティングと Google ログイン</h2>
       <p>このサイトは GitHub Pages で静的ファイルを配信しており、アプリケーションサーバーやサーバー側のデータベースはありません。GitHub は、IP アドレスやブラウザーが送信する User-Agent ヘッダーなど、通常のウェブリクエストに伴う情報を受け取り、同社の<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">プライバシーに関する声明</a>に従って取り扱います。</p>
       <p>このサイトのコードは Cookie を設定せず、アクセス解析、広告、トラッキングのためのコードも含みません。アプリ画面は、バックアップやクラウドギャラリー用の Google Drive ログイン、または Gemini の Google OAuth 認可を利用者が操作した後に限り、<code>https://accounts.google.com/gsi/client</code> の読み込みを要求します。ページ読み込み、Drive 欄の表示、ホバー、フォーカスでは読み込みません。プライバシーポリシーと利用規約のページは同一オリジンのスクリプトのみ許可します。</p>
 
       <h2>ブラウザー内に保存されるデータ</h2>
-      <p>アプリは API キーを暗号化せずにブラウザーの <code>localStorage</code> に保存します。API リソースの設定、プロンプト作成時の設定、現在のキャラクターデザイン、デザインライブラリのカスタマイズ内容、プロンプトの履歴（編集内容や評価を含む）、履歴の保存上限、クラウドギャラリーの同期設定、画像生成パネルの表示状態、ページのテーマと表示言語もここに保存します。Google Drive への接続にサイトが用意した OAuth クライアントを使うか、利用者自身のクライアントを使うかの選択も <code>localStorage</code> に保存します。利用者自身のクライアントで接続に成功した場合は、そのクライアント ID も保存します。画像生成の設定は <code>sessionStorage</code> に保存します。端末上の画像生成履歴は <code>IndexedDB</code> に保存します。この履歴には、キャッシュしたクラウドギャラリーのサムネイルと、対応する Drive ファイルの参照情報も含まれます。バックアップやクラウドギャラリーのパスフレーズ、および Google OAuth アクセストークンは、ブラウザーのストレージに書き込みません。同じオリジンのスクリプトは <code>localStorage</code> と <code>IndexedDB</code> のデータを読み取れます。GitHub Pages では、同じドメイン上の異なるプロジェクトパスも同じオリジンに属します。<code>sessionStorage</code> はブラウザーのタブごとに分かれています。</p>
+      <p>アプリは暗号化していない API キー、API リソースの設定、制作設定、現在のキャラクターデザイン、デザインライブラリの変更内容、プロンプト履歴（編集内容や評価を含む）、履歴の保存上限、クラウドギャラリーの同期設定、画像生成パネルの表示状態、テーマ、表示言語、画像生成設定とプリセットをブラウザーの <code>localStorage</code> に保存します。Google Drive 用に選んだ OAuth クライアントの種類と、接続に成功したカスタムクライアントの ID も保存します。設定とプリセットは変更するか、サイトデータを消去するまで残ります。プロンプトと画像の履歴は保存上限に従って入れ替わります。端末の画像履歴は <code>IndexedDB</code> に保存され、キャッシュしたクラウドギャラリーのサムネイルと対応する Drive ファイルの参照情報も含まれます。</p>
+      <p>再読み込み後に作業を復元できるよう、タブごとの画像生成タスクの識別子を <code>sessionStorage</code> に保存し、タブが最後に動作していた時刻や閉じた時刻を <code>localStorage</code> に記録します。待機中または生成中のタスクのスナップショットを <code>IndexedDB</code> に一時保存します。スナップショットにはプロンプト、生成設定、キャラクター情報、リソース ID、認証情報を含まない接続先の識別子、添付した参照画像や編集ファイル、および受信済みの画像やプレビューが含まれます。</p>
+      <p>タスクが完了、失敗、キャンセル、または削除されると、復元用のスナップショットとそのファイルを削除します。終了していないタスクのスナップショットは、最終更新から 24 時間を過ぎると削除の対象になります。次回の起動時か、アプリを開いている間の 15 分ごとの確認時に削除します。再読み込みのための短い猶予期間が過ぎると、閉じたタブが所有していたファイルや期限切れのタブの記録も削除します。</p>
+      <p>復元用のスナップショットに API キーや OAuth アクセストークンは含まれません。バックアップやクラウドギャラリーのパスフレーズはブラウザーのストレージに保存されません。同一オリジンのスクリプトは <code>localStorage</code> と <code>IndexedDB</code> のデータを読み取れます。GitHub Pages では、同じドメイン上の異なるプロジェクトパスも同じオリジンです。</p>
 
       <h2>画像生成時に送信するデータ</h2>
       <p>ブラウザーは、プロンプト、生成設定、利用者が指定した参照画像や編集用の素材、必要に応じて API キーまたは Google OAuth アクセストークンを、設定先のサービス（OpenAI、Google Gemini API、Google Vertex AI、またはカスタムゲートウェイ）に直接送信します。リクエストの取り扱いについては、そのサービスの利用規約とプライバシーポリシーをご確認ください。</p>

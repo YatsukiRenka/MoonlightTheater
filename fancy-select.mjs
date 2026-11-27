@@ -5,7 +5,10 @@
 const chevron = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>';
 const check = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const enhanced = new Map();
+const openMenus = new Set();
+const scrollOptions = {passive: true, capture: true};
 let counter = 0;
+let repositionListening = false;
 
 function place(state) {
   const {trigger, menu} = state;
@@ -17,6 +20,18 @@ function place(state) {
   menu.style.left = `${Math.min(rect.left, innerWidth - menu.offsetWidth - 8)}px`;
   menu.style.top = openUp ? `${Math.max(8, rect.top - height - 6)}px` : `${rect.bottom + 6}px`;
   menu.dataset.side = openUp ? 'up' : 'down';
+}
+
+function syncRepositionListeners() {
+  if (openMenus.size && !repositionListening) {
+    addEventListener('resize', repositionOpenMenus);
+    addEventListener('scroll', repositionOpenMenus, scrollOptions);
+    repositionListening = true;
+  } else if (!openMenus.size && repositionListening) {
+    removeEventListener('resize', repositionOpenMenus);
+    removeEventListener('scroll', repositionOpenMenus, scrollOptions);
+    repositionListening = false;
+  }
 }
 
 function options(state) {
@@ -65,12 +80,73 @@ export function refresh(select) {
   }));
 }
 
+export function disposeSelect(select) {
+  const state = enhanced.get(select);
+  if (!state) return false;
+
+  state.observer.disconnect();
+  openMenus.delete(state);
+  syncRepositionListeners();
+  state.menu.removeEventListener('toggle', state.onToggle);
+  state.menu.removeEventListener('click', state.onMenuClick);
+  state.menu.removeEventListener('keydown', state.onMenuKeydown);
+  state.trigger.removeEventListener('click', state.onTriggerClick);
+  state.trigger.removeEventListener('keydown', state.onTriggerKeydown);
+  select.removeEventListener('invalid', state.onInvalid);
+  select.removeEventListener('change', state.onChange);
+  state.label?.removeEventListener('click', state.onLabelClick);
+  if (state.menu.matches(':popover-open')) state.menu.hidePopover();
+
+  state.trigger.setAttribute('aria-expanded', 'false');
+  state.trigger.classList.remove('is-open');
+  state.trigger.remove();
+  state.menu.remove();
+
+  if (state.original.tabIndex === null) select.removeAttribute('tabindex');
+  else select.setAttribute('tabindex', state.original.tabIndex);
+  if (state.original.ariaHidden === null) select.removeAttribute('aria-hidden');
+  else select.setAttribute('aria-hidden', state.original.ariaHidden);
+  if (!state.original.nativeClass) select.classList.remove('fs-native');
+  for (const [key, descriptor] of state.original.properties) {
+    if (descriptor) Object.defineProperty(select, key, descriptor);
+    else Reflect.deleteProperty(select, key);
+  }
+  if (state.name) {
+    if (state.original.nameId === null) state.name.removeAttribute('id');
+    else state.name.setAttribute('id', state.original.nameId);
+  }
+  if (state.generatedName) state.generatedName.replaceWith(state.generatedText);
+
+  enhanced.delete(select);
+  return true;
+}
+
+export function disposeDetachedSelects() {
+  for (const select of enhanced.keys()) {
+    if (select.isConnected === false) disposeSelect(select);
+  }
+}
+
+function repositionOpenMenus() {
+  for (const state of openMenus) {
+    if (state.select.isConnected === false) {
+      disposeSelect(state.select);
+    } else if (state.menu.matches(':popover-open')) {
+      place(state);
+    } else {
+      openMenus.delete(state);
+    }
+  }
+  syncRepositionListeners();
+}
+
 export function enhanceSelect(select) {
   if (!select || enhanced.has(select) || typeof HTMLElement.prototype.showPopover !== 'function') return;
   const id = `fs${++counter}`;
   const label = select.closest('label');
-  // Give the label text an id so the trigger can be named by it.
   let name = label?.querySelector('.fs-name');
+  let generatedName;
+  let generatedText;
   if (label && !name) {
     const text = Array.from(label.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.nodeValue.trim());
     if (text) {
@@ -78,8 +154,11 @@ export function enhanceSelect(select) {
       name.className = 'fs-name';
       text.replaceWith(name);
       name.append(text);
+      generatedName = name;
+      generatedText = text;
     }
   }
+  const originalNameId = name?.getAttribute('id') ?? null;
   if (name) name.id ||= `${id}-name`;
 
   const trigger = document.createElement('button');
@@ -97,40 +176,56 @@ export function enhanceSelect(select) {
   menu.popover = 'auto';
   if (name) menu.setAttribute('aria-labelledby', name.id);
 
+  const state = {
+    select, trigger, menu, label, name, generatedName, generatedText,
+    value: trigger.querySelector('.fs-value'),
+    original: {
+      tabIndex: select.getAttribute('tabindex'),
+      ariaHidden: select.getAttribute('aria-hidden'),
+      nativeClass: select.classList.contains('fs-native'),
+      nameId: originalNameId,
+      properties: ['value', 'selectedIndex'].map(key => [key, Object.getOwnPropertyDescriptor(select, key)]),
+    },
+  };
   select.classList.add('fs-native');
   select.tabIndex = -1;
   select.setAttribute('aria-hidden', 'true');
   select.after(trigger, menu);
-  const state = {select, trigger, menu, value: trigger.querySelector('.fs-value')};
   enhanced.set(select, state);
   refresh(select);
 
-  // Clicking the label text should open the drawn control, not the hidden select.
-  label?.addEventListener('click', event => {
+  state.onLabelClick = event => {
     if (event.target === select || trigger.contains(event.target) || menu.contains(event.target)) return;
     event.preventDefault();
     trigger.focus();
-  });
+  };
   const open = () => {
     if (trigger.disabled) return;
     menu.showPopover();
     focusOption(state, menu.querySelector('[aria-selected="true"]') ?? options(state)[0]);
   };
-  trigger.addEventListener('click', () => (menu.matches(':popover-open') ? menu.hidePopover() : open()));
-  trigger.addEventListener('keydown', event => {
+  state.onTriggerClick = () => (menu.matches(':popover-open') ? menu.hidePopover() : open());
+  state.onTriggerKeydown = event => {
     if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
       event.preventDefault();
       open();
     }
-  });
-  menu.addEventListener('toggle', event => {
+  };
+  state.onToggle = event => {
     const isOpen = event.newState === 'open';
     trigger.setAttribute('aria-expanded', String(isOpen));
     trigger.classList.toggle('is-open', isOpen);
-    if (isOpen) place(state);
-  });
-  menu.addEventListener('click', event => choose(state, event.target.closest('[role="option"]')));
-  menu.addEventListener('keydown', event => {
+    if (isOpen) {
+      openMenus.add(state);
+      syncRepositionListeners();
+      place(state);
+    } else {
+      openMenus.delete(state);
+      syncRepositionListeners();
+    }
+  };
+  state.onMenuClick = event => choose(state, event.target.closest('[role="option"]'));
+  state.onMenuKeydown = event => {
     const items = options(state).filter(item => item.getAttribute('aria-disabled') !== 'true');
     const index = items.indexOf(document.activeElement);
     const move = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1}[event.key];
@@ -145,24 +240,29 @@ export function enhanceSelect(select) {
     } else if (event.key === 'Escape') {
       trigger.focus();
     }
-  });
-  // Mirror programmatic changes: value setters on this instance, and option or disabled mutations.
+  };
+  state.onInvalid = () => trigger.focus();
+  state.onChange = () => refresh(select);
+
+  label?.addEventListener('click', state.onLabelClick);
+  trigger.addEventListener('click', state.onTriggerClick);
+  trigger.addEventListener('keydown', state.onTriggerKeydown);
+  menu.addEventListener('toggle', state.onToggle);
+  menu.addEventListener('click', state.onMenuClick);
+  menu.addEventListener('keydown', state.onMenuKeydown);
+  select.addEventListener('invalid', state.onInvalid);
+  select.addEventListener('change', state.onChange);
   for (const key of ['value', 'selectedIndex']) {
     const native = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, key);
     Object.defineProperty(select, key, {
       configurable: true,
       get() { return native.get.call(this); },
-      set(next) { native.set.call(this, next); refresh(this); }
+      set(next) { native.set.call(this, next); refresh(this); },
     });
   }
-  new MutationObserver(() => refresh(select)).observe(select, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'selected', 'label']});
-  // The hidden select cannot show a validation bubble; point the person at the drawn control instead.
-  select.addEventListener('invalid', () => trigger.focus());
+  state.observer = new MutationObserver(() => refresh(select));
+  state.observer.observe(select, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'selected', 'label']});
   if (select.autofocus || document.activeElement === select) trigger.focus();
-  const reposition = () => { if (menu.matches(':popover-open')) place(state); };
-  addEventListener('resize', reposition);
-  addEventListener('scroll', reposition, {passive: true, capture: true});
-  select.addEventListener('change', () => refresh(select));
 }
 
 const eligible = select => !select.multiple && !(select.size > 1) && !select.closest('[data-native-select]');
@@ -174,6 +274,7 @@ export function enhanceAll(root = document) {
 if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
   enhanceAll();
   new MutationObserver(records => {
+    if (records.some(record => record.removedNodes.length)) disposeDetachedSelects();
     for (const record of records) {
       for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;

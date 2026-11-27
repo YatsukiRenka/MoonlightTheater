@@ -224,16 +224,6 @@
     gap: .5rem;
   }
 
-  .langs.cast-editor__languages {
-    justify-content: flex-end;
-    margin-block-end: .25rem;
-  }
-
-  .cast-editor[data-sheet="true"] .cast-editor__languages button {
-    min-width: var(--h-m);
-    min-height: var(--h-m);
-  }
-
   .cast-editor__sheet-title {
     margin: 0;
     font-size: var(--fs-2);

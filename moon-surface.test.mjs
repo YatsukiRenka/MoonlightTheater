@@ -3,8 +3,8 @@ import test from 'node:test';
 import {mountMoon} from './moon-gl.mjs';
 import {
   CRATERS, DISC, MARIA, RAYS, bandReflectance, bezier, celBandIndex, craterRelief, createCanvasMoon,
-  illumination, lunation, mareBoundaryDistance, phaseIndex, phaseNames, printFor, tritone,
-  softenMareChroma, washBandDistances, washPaperTone, washValue,
+  illumination, lunation, mareBoundaryDistance, moonInks, phaseIndex, phaseNames, printFor, tritone,
+  washBandDistances, washPaperTone, washValue,
 } from './moon-surface.mjs';
 
 const TAU = Math.PI * 2;
@@ -26,16 +26,14 @@ test('the near side is fixed: maria and ray craters sit where they are on the Mo
   assert.ok(DISC > .85 && DISC < 1);
 });
 
-test('Mare Crisium has an irregular shoreline around its fixed centre', () => {
-  const index = 7;
-  const centre = MARIA[index].slice(0, 3);
+function shorelineRadius(index) {
   const [cx, cy, cz, reach] = MARIA[index];
+  const centre = [cx, cy, cz];
   const horizontal = Math.hypot(cx, cz);
   const east = [cz / horizontal, 0, -cx / horizontal];
   const north = [-cx * cy / horizontal, horizontal, -cz * cy / horizontal];
   // Find each edge along a great-circle ray so limb projection cannot fake an irregular outline.
-  const radii = Array.from({length: 16}, (_, sample) => {
-    const angle = sample * TAU / 16;
+  return angle => {
     const tangent = east.map((value, axis) => value * Math.cos(angle) + north[axis] * Math.sin(angle));
     const distanceAt = radius => mareBoundaryDistance(...centre.map((value, axis) =>
       value * Math.cos(radius) + tangent[axis] * Math.sin(radius)), index);
@@ -48,11 +46,44 @@ test('Mare Crisium has an irregular shoreline around its fixed centre', () => {
       else outside = midpoint;
     }
     return (inside + outside) / 2;
-  });
-  const mean = radii.reduce((sum, radius) => sum + radius, 0) / radii.length;
-  const variance = radii.reduce((sum, radius) => sum + (radius - mean) ** 2, 0) / radii.length;
-  assert.ok(Math.sqrt(variance) / mean > .06, 'shoreline radius varies by direction');
-  assert.ok(Math.abs(mean / reach - 1) < .1, 'average radius stays close to its nominal reach');
+  };
+}
+
+function arcDeviation([start, second, middle, fourth, end]) {
+  // Use three points to reconstruct a possible circle, then check the two held-out points.
+  const [x, y] = middle.map((value, axis) => value - start[axis]);
+  const [u, v] = end.map((value, axis) => value - start[axis]);
+  const determinant = 2 * (x * v - y * u);
+  if (Math.abs(determinant) < 1e-8) return Infinity;
+  const middleLength = x * x + y * y;
+  const endLength = u * u + v * v;
+  const centreX = start[0] + (middleLength * v - endLength * y) / determinant;
+  const centreY = start[1] + (endLength * x - middleLength * u) / determinant;
+  const radius = Math.hypot(start[0] - centreX, start[1] - centreY);
+  return Math.max(...[second, fourth].map(([px, py]) => Math.abs(Math.hypot(px - centreX, py - centreY) - radius)));
+}
+
+test('fixed maria have variable radii and no circular arc spanning more than 40 degrees', () => {
+  const samples = 32;
+  for (const [index, [,,, reach]] of MARIA.entries()) {
+    const radiusAt = shorelineRadius(index);
+    const radii = Array.from({length: samples}, (_, sample) => radiusAt(sample * TAU / samples));
+    const mean = radii.reduce((sum, radius) => sum + radius, 0) / samples;
+    const variance = radii.reduce((sum, radius) => sum + (radius - mean) ** 2, 0) / samples;
+    assert.ok(Math.sqrt(variance) / mean >= .12, `mare ${index}: shoreline radius varies by direction`);
+    assert.ok(Math.abs(mean / reach - 1) < .1, `mare ${index}: average radius stays near its nominal reach`);
+
+    for (let start = 0; start < 2 * samples; start++) {
+      // Sweep overlapping 40-degree windows. A circle predicts both held-out points
+      // to within 0.6% of the mare's mean radius when the edge is effectively circular.
+      const window = Array.from({length: 5}, (_, offset) => {
+        const angle = start * TAU / (2 * samples) + offset * TAU / 36;
+        const radius = radiusAt(angle);
+        return [radius * Math.cos(angle), radius * Math.sin(angle)];
+      });
+      assert.ok(arcDeviation(window) > .006 * mean, `mare ${index}: circular arc from sample ${start}`);
+    }
+  }
 });
 
 test('the palette becomes a tritone sorted by luminance', () => {
@@ -73,15 +104,37 @@ test('palettes without swatches print in silver ink', () => {
   assert.ok(lum(silver.dark) < lum(silver.mid) && lum(silver.mid) < lum(silver.light));
 });
 
-test('saturated maria ink keeps its luminance and caps chroma at half the mid ink', () => {
-  const tones = tritone(['#fff3e0', '#f2a9c6', '#9b3557']);
-  const maria = softenMareChroma(tones.mid, tones.mid);
-  const luminance = color => .2126 * color[0] + .7152 * color[1] + .0722 * color[2];
-  const chroma = color => Math.hypot(...color.map(value => value - luminance(color)));
+const saturatedPalettes = {
+  strawberry: ['#fff3e0', '#f2a9c6', '#9b3557'],
+  navy: ['#343e5e', '#dedee0', '#b58567'],
+  vermilion: ['#302d34', '#f2efeb', '#c64a47'],
+  coral: ['#f18e7c', '#b6d8e7', '#404050'],
+  forest: ['#7bb9af', '#f5e6c9', '#60493e'],
+};
+const themeFields = [
+  {night: [11, 9, 18], paperNight: false},
+  {night: [239, 234, 245], paperNight: true},
+];
+const chroma = ([, a, b]) => Math.hypot(a, b);
 
-  assert.ok(chroma(tones.mid) > 0, 'fixture palette has saturated mid ink');
-  assert.ok(chroma(maria) <= .55 * chroma(tones.mid), 'maria chroma stays below 55% of mid ink');
-  assert.ok(Math.abs(luminance(maria) - luminance(tones.mid)) < 1e-9, 'maria keeps its previous shade');
+test('five saturated palettes print maria as a lightness shift from the highlands in both themes', () => {
+  for (const [name, swatches] of Object.entries(saturatedPalettes)) {
+    const tones = tritone(swatches);
+    for (const {night, paperNight} of themeFields) {
+      for (const diameter of [200, 240, 420]) {
+        const ink = moonInks(tones, night, paperNight, diameter);
+        for (const [highland, mare] of [[ink.highland, ink.mare], [ink.highlandShade, ink.mareShade]]) {
+          const delta = highland[0] - mare[0];
+          assert.ok(delta >= .08 && delta <= (diameter < 240 ? .14 : .12), `${name}: ΔL ${delta}`);
+          assert.ok(chroma(mare) <= chroma(highland) + 1e-9, `${name}: mare chroma exceeds highland chroma`);
+          assert.ok(Math.abs(mare[1] * highland[2] - mare[2] * highland[1]) < 1e-9, `${name}: mare hue changed`);
+        }
+        const replaced = moonInks({...tones, mid: [255, 0, 255]}, night, paperNight, diameter);
+        assert.deepEqual(replaced, ink, `${name}: replacing the accent changes the moon inks`);
+        assert.ok(chroma(ink.terminator) <= .02, `${name}: terminator chroma exceeds .02`);
+      }
+    }
+  }
 });
 
 test('the drawing style picks the print process', () => {
@@ -163,22 +216,22 @@ test('at quarter moon the darker bands occupy 10–30% of the lit equator', () =
   assert.ok(wash >= .10 && wash <= .30, `wash darker band share: ${wash}`);
 });
 
-function paintedMoon() {
+function paintedMoon(width = 225) {
   let image;
-  const canvas = {width: 160, height: 160, getContext: () => ({
+  const canvas = {width, height: width, getContext: () => ({
     createImageData: (width, height) => ({data: new Uint8ClampedArray(width * height * 4)}),
     putImageData: frame => { image = frame; },
   })};
   const moon = createCanvasMoon(canvas);
-  const tones = tritone(['#fff3e0', '#f2a9c6', '#9b3557']);
-  moon.build(160);
+  const tones = tritone(saturatedPalettes.strawberry);
+  moon.build(width);
   const at = (x, y) => {
     const column = Math.floor(canvas.width * (1 + x * DISC) / 2);
     const row = Math.floor(canvas.height * (1 - y * DISC) / 2);
     const offset = (row * canvas.width + column) * 4;
     return [...image.data.slice(offset, offset + 4)];
   };
-  return {moon, tones, at, canvas};
+  return {moon, tones, at, canvas, pixels: () => image.data};
 }
 
 test('the Canvas2D renderer keeps a bounded terrain map while scaling its output', () => {
@@ -208,69 +261,93 @@ test('the Canvas2D renderer keeps a bounded terrain map while scaling its output
   assert.equal(moon.size, terrainSize, 'output resize reuses the cached terrain map');
 });
 
-test('light-theme earthshine stays close to paper on the unlit side', () => {
-  const {moon, tones, at} = paintedMoon();
-  const paper = [239, 234, 245];
-  moon.render({phase: 0, tones, print: 'cel', night: paper, paperNight: true});
-  const [red, green, blue, alpha] = at(0, 0);
-  assert.equal(alpha, 255);
-  assert.ok(red >= paper[0] * .94 && green >= paper[1] * .94 && blue >= paper[2] * .94,
-    `night side remains within 6% of paper: ${red}, ${green}, ${blue}`);
-  assert.ok(red > 220 && green > 220 && blue > 220, 'the unlit hemisphere keeps paper tone');
+const linearBytes = Array.from({length: 256}, (_, byte) => {
+  const value = byte / 255;
+  return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
 });
 
-test('full-moon prints keep the highland limb light and soften maria contrast', () => {
-  const {moon, tones, at} = paintedMoon();
-  const [mareX, mareY] = MARIA[4];
-  const luminance = color => .2126 * color[0] + .7152 * color[1] + .0722 * color[2];
-  for (const print of ['cel', 'wash', 'halftone']) {
-    moon.render({phase: Math.PI, tones, print, halftone: false});
-    const mareLuminance = luminance(at(mareX, mareY));
-    const highlandLuminance = luminance(at(.65, -.5));
-    const ink = (highlandLuminance - mareLuminance) / (highlandLuminance - luminance(tones.mid));
-    const range = print === 'halftone' ? [.50, .57] : [.35, .45];
-    assert.ok(ink >= range[0] && ink <= range[1], `${print}: mare uses ${ink} of the light-to-mid ink gap`);
-    assert.ok(Math.abs(highlandLuminance - luminance(tones.light)) <= 3, `${print}: highlands use light ink`);
-    const [, green, , alpha] = at(.97, -.25);
-    assert.ok(alpha > 0 && alpha < 255 && green >= tones.light[1] - 3, `${print}: antialiased limb stays lit`);
-  }
-});
-
-test('all Canvas2D prints mute maria chroma for both theme fields', () => {
-  const {moon, tones, at} = paintedMoon();
-  const [mareX, mareY] = MARIA[4];
-  const luminance = color => .2126 * color[0] + .7152 * color[1] + .0722 * color[2];
-  const chroma = color => Math.hypot(...color.map(value => value - luminance(color)));
-  const themeFields = [
-    {night: [11, 9, 18], paperNight: false},
-    {night: [239, 234, 245], paperNight: true},
+function oklabFromLinear([r, g, b]) {
+  const l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b);
+  const m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b);
+  const s = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+  return [
+    .2104542553 * l + .7936177850 * m - .0040720468 * s,
+    1.9779984951 * l - 2.4285922050 * m + .4505937099 * s,
+    .0259040371 * l + .7827717662 * m - .8086757660 * s,
   ];
+}
 
-  for (const theme of themeFields) {
-    for (const [print, halftone] of [['cel', true], ['wash', true], ['halftone', false], ['halftone', true]]) {
-      moon.render({phase: Math.PI, tones, print, halftone, ...theme});
-      const maria = at(mareX, mareY).slice(0, 3);
-      assert.ok(chroma(maria) <= .55 * chroma(tones.mid),
-        `${print} ${halftone ? 'screened' : 'small'} maria chroma stays below 55% in both theme fields`);
+const pixelLab = rgba => oklabFromLinear(rgba.slice(0, 3).map(byte => linearBytes[byte]));
+
+function hemisphereLightness(fixture, phase) {
+  const {canvas: {width}, pixels} = fixture;
+  const data = pixels();
+  const regions = [Array(4).fill(0), Array(4).fill(0)];
+  const cos = Math.cos(phase);
+  const side = Math.sin(phase) < 0 ? -1 : 1;
+  for (let row = 0; row < width; row++) {
+    const y = (1 - (2 * row + 1) / width) / DISC;
+    const boundary = cos * Math.sqrt(Math.max(0, 1 - y * y));
+    for (let column = 0; column < width; column++) {
+      const x = ((2 * column + 1) / width - 1) / DISC;
+      const distance = side * x - boundary;
+      // Leave out the limb and the transition. Average in linear light across several hatch cells.
+      if (x * x + y * y > .93 || Math.abs(distance) < .05) continue;
+      const offset = 4 * (row * width + column);
+      const region = regions[Number(distance > 0)];
+      for (let channel = 0; channel < 3; channel++) region[channel] += linearBytes[data[offset + channel]];
+      region[3]++;
+    }
+  }
+  return regions.map(([r, g, b, count]) => oklabFromLinear([r / count, g / count, b / count])[0]);
+}
+
+test('light-theme prints separate the two hemispheres by at least .15 L from 10% to 90%', () => {
+  for (const [size, increment] of [[225, 1], [469, 20]]) {
+    const fixture = paintedMoon(size);
+    for (const print of ['cel', 'wash', 'halftone']) {
+      for (let percent = 10; percent <= 90; percent += increment) {
+        const angle = Math.acos(1 - 2 * percent / 100);
+        for (const phase of [angle, TAU - angle]) {
+          fixture.moon.render({phase, tones: fixture.tones, print, halftone: size > 225, ...themeFields[1]});
+          const [night, lit] = hemisphereLightness(fixture, phase);
+          assert.ok(lit - night >= .15, `${size}px ${print}, ${percent}% lit at phase ${phase}: ΔL ${lit - night}`);
+        }
+      }
     }
   }
 });
 
-test('small graphic prints soften maria edges and keep the dark ink on the night side', () => {
+test('light-theme violet hatching covers 18–25% of paper on the unlit disc', () => {
+  const {moon, tones, at} = paintedMoon(449);
+  moon.render({phase: 0, tones, print: 'cel', dpr: 2, ...themeFields[1]});
+  const samples = Array.from({length: 500}, (_, index) => pixelLab(at(-.40 + (index % 50) * .006, -.2 + Math.floor(index / 50) * .016))[0]);
+  const paper = Math.max(...samples);
+  const ink = pixelLab([36, 26, 56])[0];
+  const average = samples.reduce((sum, lightness) => sum + lightness, 0) / samples.length;
+  const covered = (paper - average) / (paper - ink);
+  assert.ok(covered >= .18 && covered <= .25, `screen covers ${covered} of the shadow paper`);
+  assert.ok(paper > .75 && Math.min(...samples) < .4, 'the hatch prints distinct fine ink marks over visible paper');
+});
+
+test('each Canvas2D print uses neutral terminator ink and preserves the full-moon limb', () => {
   const {moon, tones, at} = paintedMoon();
   const [mareX, mareY] = MARIA[4];
-  const luminance = color => .2126 * color[0] + .7152 * color[1] + .0722 * color[2];
-  moon.render({phase: Math.acos(-.34), tones, print: 'halftone', halftone: false});
-  const mareLuminance = luminance(at(mareX, mareY));
-  assert.ok(mareLuminance > luminance(tones.mid) && mareLuminance < luminance(tones.light));
-  assert.deepEqual(at(.65, -.5).slice(0, 3), tones.light);
-  const [fecunditatisX, fecunditatisY] = MARIA[8];
-  const edgeLuminances = Array.from({length: 28}, (_, index) =>
-    luminance(at(fecunditatisX, fecunditatisY - index * .01)),
-  );
-  const transition = new Set(edgeLuminances.filter(value => value > mareLuminance && value < luminance(tones.light)));
-  assert.ok(transition.size >= 3);
-  assert.ok(at(-.63, -.5)[0] < tones.dark[0] / 2);
+  for (const theme of themeFields) {
+    for (const print of ['cel', 'wash', 'halftone']) {
+      moon.render({phase: Math.PI / 2, tones, print, halftone: false, ...theme});
+      assert.ok(chroma(pixelLab(at(0, 0))) <= .02, `${print}: quarter-moon terminator is neutral`);
+      if (!theme.paperNight) assert.ok(pixelLab(at(-.63, -.5))[0] < .3, `${print}: dark night remains dark`);
+
+      moon.render({phase: Math.PI, tones, print, halftone: false, ...theme});
+      const highland = pixelLab(at(.65, -.5));
+      const mare = pixelLab(at(mareX, mareY));
+      assert.ok(highland[0] - mare[0] >= .08 && highland[0] - mare[0] <= .14, `${print}: painted maria ΔL`);
+      assert.ok(chroma(mare) <= chroma(highland) + .002, `${print}: painted mare chroma`);
+      const limb = at(.999 * Math.cos(.66), -.999 * Math.sin(.66));
+      assert.ok(limb[3] > 0 && limb[3] < 255 && pixelLab(limb)[0] >= highland[0] - .01, `${print}: antialiased highland limb stays lit`);
+    }
+  }
 });
 
 test('crater slopes reverse with the sun and the low sun casts a shadow across the floor', () => {

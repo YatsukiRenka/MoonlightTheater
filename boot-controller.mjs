@@ -6,6 +6,10 @@ export function bootArcOffset(progress) {
   return 1 - progress;
 }
 
+export function bootLiftTimeout(duration, delay = 0) {
+  return Math.max(0, duration) + Math.max(0, delay) + 50;
+}
+
 export function bootFlip(source, target) {
   if (!source?.width || !source.height || !target?.width || !target.height) return null;
   return {
@@ -97,8 +101,10 @@ export function startBootCurtain() {
       curtain.addEventListener('animationend', finishLift);
       // The timeout releases input if CSS animations cannot finish.
       const token = flight ? '--boot-flight-duration' : '--boot-fade-duration';
-      const duration = parseFloat(getComputedStyle(curtain).getPropertyValue(token)) || 0;
-      liftTimer = setTimeout(hide, duration + 50);
+      const style = getComputedStyle(curtain);
+      const duration = parseFloat(style.getPropertyValue(token)) || 0;
+      const delay = parseFloat(style.getPropertyValue('--boot-flight-delay')) || 0;
+      liftTimer = setTimeout(hide, bootLiftTimeout(duration, delay));
       return;
     }
 
