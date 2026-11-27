@@ -1,4 +1,5 @@
 import {icon} from './icons.mjs';
+import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 import {imageCapabilities, imageOptionFields, legacyImageOptions, validateReferenceImages} from './image-options.mjs';
 
@@ -124,7 +125,7 @@ export function initializeImageControls(optionsByModel, save, legacyAspect) {
       showNotice(t('已添加 {n} 张参考图。', {n: items.length}));
       renderSettings();
       renderReferences();
-    } catch (error) { showNotice(error.message); }
+    } catch (error) { showNotice(localizeAppError(error)); }
   };
   layerType.onchange = () => {
     layerFile.value = '';

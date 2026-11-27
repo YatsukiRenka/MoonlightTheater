@@ -1,0 +1,577 @@
+/* Components shared by every page. Three control shapes: pills to act, underline fields to type
+   into, text with a growing underline to choose. Icon buttons are discs. No boxed cards. */
+@layer components {
+  .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .skip {
+    position: fixed;
+    z-index: 60;
+    inset-block-start: .75rem;
+    inset-inline-start: var(--margin);
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--h-m);
+    padding-inline: 1.25rem;
+    border-radius: var(--r-pill);
+    background: var(--ink);
+    color: var(--paper);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    translate: 0 calc(-100% - 1rem);
+    transition: translate var(--t2) var(--ease), var(--press-transition);
+  }
+
+  .skip:focus-visible { translate: 0 0; }
+
+  /* ---------- Controls ---------- */
+  :where(button, a[href], input, select, textarea, summary, [role="option"]):active:not(:disabled, [aria-disabled="true"]) {
+    scale: var(--press);
+  }
+
+  :where(button, a[href], input, select, textarea, summary, [role="option"]):is(:disabled, [aria-disabled="true"]) {
+    opacity: var(--disabled-opacity);
+  }
+
+  .pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: var(--h-m);
+    padding: 0 1.25rem;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-pill);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    letter-spacing: 0;
+    white-space: nowrap;
+    transition: translate var(--t2) var(--ease), var(--press-transition), background-color var(--t1) var(--ease),
+      border-color var(--t2) var(--ease), color var(--t1) var(--ease);
+  }
+
+  .pill.primary {
+    min-height: var(--h-l);
+    padding-inline: 1.5rem;
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .pill.ghost { border-color: var(--line); }
+
+  .pill.sm { min-height: var(--h-s); padding-inline: .875rem; gap: .375rem; }
+
+  .pill[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+
+  .pill:disabled,
+  .pill[aria-disabled="true"] { pointer-events: none; }
+
+  .pill[aria-busy="true"] { cursor: progress; }
+
+  .icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: var(--h-m);
+    height: var(--h-m);
+    min-height: var(--h-m);
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--r-disc);
+    background: transparent;
+    color: var(--ink-2);
+    transition: color var(--t1) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
+  }
+
+  .icon-btn:disabled { pointer-events: none; }
+
+  .icon-btn.sm { width: var(--h-s); height: var(--h-s); min-height: var(--h-s); }
+
+  /* 1.3px line icons on a 16px grid. */
+  :is(.pill, .icon-btn, .link) svg {
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .link {
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    min-height: var(--h-s);
+    padding: 0;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 calc(100% - .375rem) / 0 1px;
+    color: var(--ink-2);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    line-height: 1.2;
+    transition: background-size var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  .link:focus-visible { background-size: 100% 1px; color: var(--ink); }
+
+  /* Underline fields: a hairline that fills with the accent while typing. */
+  .field { display: grid; gap: .5rem; align-content: start; min-width: 0; }
+
+  .field-label {
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    letter-spacing: var(--track-cjk);
+  }
+
+  .field :is(input, textarea) {
+    width: 100%;
+    min-height: var(--h-m);
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--edge);
+    border-radius: var(--r-rule);
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
+    color: var(--ink);
+    font-family: var(--f-sans);
+    font-size: var(--fs-2);
+    transition: background-size var(--t2) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
+  }
+
+  .field :is(input, textarea):focus { background-size: 100% 2px; }
+
+  /* The sliding indicator shared by nav, language, tabs and segmented controls. masthead.mjs
+     places it; it only travels once it has been placed. */
+  .indicator {
+    position: absolute;
+    inset-inline-start: 0;
+    width: 0;
+    height: 1px;
+    background: var(--ink);
+    pointer-events: none;
+  }
+
+  .indicator.is-placed { transition: translate var(--t3) var(--ease-mech), width var(--t3) var(--ease-mech); }
+
+  .seg { position: relative; display: inline-flex; gap: 1.25rem; }
+
+  .seg button {
+    min-height: var(--h-s);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-3);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    transition: color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  .seg button:is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]) { color: var(--ink); }
+
+  .seg .indicator { inset-block-end: 0; }
+
+  /* ---------- Masthead ---------- */
+  .masthead {
+    position: sticky;
+    z-index: 30;
+    inset-block-start: 0;
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: var(--gutter);
+    align-items: center;
+    grid-auto-rows: min-content;
+    row-gap: .25rem;
+    min-height: var(--head);
+    padding-inline: var(--margin);
+    padding-block: .375rem;
+    background: var(--paper);
+    view-transition-name: masthead;
+  }
+
+  .mark {
+    display: inline-flex;
+    grid-column: 1 / 5;
+    align-items: baseline;
+    justify-self: start;
+    gap: 1rem;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 0;
+    color: var(--ink);
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .mark-name {
+    min-width: 0;
+    font-size: var(--fs-2);
+    font-weight: 700;
+    line-height: var(--lh-label);
+    letter-spacing: var(--track-cjk);
+    overflow-wrap: anywhere;
+  }
+
+  .mark-sub {
+    min-width: 0;
+    flex: 1 1 auto;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    letter-spacing: var(--track-cjk);
+    overflow-wrap: anywhere;
+  }
+
+  /* Equal cells keep one indicator baseline while long labels wrap at larger text sizes. */
+  .nav {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-column: 5 / 9;
+    align-items: center;
+    align-self: stretch;
+    column-gap: clamp(.25rem, 1vw, 1rem);
+    min-width: 0;
+  }
+
+  .nav a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--h-s);
+    min-width: 0;
+    padding: 0;
+    color: var(--ink-3);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    transition: color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  .nav a[aria-current="page"] { color: var(--ink); }
+
+  .nav .indicator { inset-block-start: auto; inset-block-end: 0; }
+
+  .utils {
+    display: flex;
+    grid-column: 9 / 13;
+    align-items: center;
+    justify-content: flex-end;
+    justify-self: end;
+    flex-wrap: wrap;
+    gap: .25rem clamp(.25rem, .75vw, .75rem);
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .langs {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .875rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .langs button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    height: var(--h-s);
+    min-height: var(--h-s);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    letter-spacing: var(--track-caps);
+    transition: color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  .langs button:is([lang="zh-CN"], [lang="ja"]) { letter-spacing: 0; }
+
+  .langs button[aria-pressed="true"] { color: var(--ink); }
+
+  .langs .indicator { inset-block-end: .25rem; }
+
+  .theme-btn svg,
+  .menu-btn svg { overflow: visible; }
+
+  .theme-btn { color: var(--accent); }
+
+  /* Dark shows the moon, light the sun; pressed means the light printing. */
+  .theme-btn :is(.sun, .moon) {
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: opacity var(--t2) var(--ease), scale var(--t3) var(--ease), rotate var(--t3) var(--ease);
+  }
+
+  .theme-btn .sun { opacity: 0; scale: .4; rotate: -90deg; }
+
+  .theme-btn[aria-pressed="true"] .sun { opacity: 1; scale: 1; rotate: 0deg; }
+
+  .theme-btn[aria-pressed="true"] .moon { opacity: 0; scale: .4; rotate: 90deg; }
+
+  .menu-btn { display: none; }
+
+  /* The two strokes cross into a close mark. */
+  .menu-btn path {
+    transform-box: view-box;
+    transform-origin: 8px 8px;
+    transition: transform var(--t2) var(--ease);
+  }
+
+  .menu-btn[aria-expanded="true"] .l1 { transform: rotate(45deg) translateY(2.5px); }
+
+  .menu-btn[aria-expanded="true"] .l2 { transform: rotate(-45deg) translateY(-2.5px); }
+
+  /* The type area made visible: a ruler with ticks at the column edges. */
+  .ruler {
+    position: absolute;
+    inset-inline: var(--margin);
+    inset-block-end: 0;
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: var(--gutter);
+    height: 7px;
+    border-bottom: 1px solid var(--line);
+    pointer-events: none;
+  }
+
+  .ruler i {
+    border-inline: 1px solid var(--line-2);
+    background: linear-gradient(var(--line-2), var(--line-2)) no-repeat 50% 100% / 1px 3px;
+  }
+
+  /* ---------- Sheet: the menu below 56.25em ---------- */
+  .sheet {
+    position: fixed;
+    z-index: 29;
+    inset-block: var(--masthead-height, var(--head)) 0;
+    inset-inline: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1rem var(--margin) max(2rem, env(safe-area-inset-bottom));
+    background: var(--paper);
+  }
+
+  :root:has(.sheet:not([hidden])) { overflow: hidden; }
+
+  .sheet-nav { display: grid; }
+
+  .sheet-nav a {
+    display: flex;
+    align-items: center;
+    min-height: 4.5rem;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-2);
+    font-size: var(--fs-4);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    transition: color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  .sheet-nav a[aria-current="page"] { color: var(--ink); }
+
+  .sheet-foot .langs { gap: 1.5rem; }
+
+  .sheet-foot .langs button {
+    height: var(--h-touch);
+    min-height: var(--h-touch);
+    font-size: var(--fs-2);
+    letter-spacing: 0;
+  }
+
+  .sheet-foot .langs .indicator { inset-block-end: .5rem; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .sheet:not([hidden]) { animation: sheet-in var(--t2) var(--ease) both; }
+
+    .sheet:not([hidden]) .sheet-nav a { animation: sheet-in var(--t3) var(--ease) both; }
+
+    .sheet-nav a:nth-child(2) { animation-delay: 45ms; }
+
+    .sheet-nav a:nth-child(3) { animation-delay: 90ms; }
+
+    .sheet-nav a:nth-child(4) { animation-delay: 135ms; }
+
+    @keyframes sheet-in { from { opacity: 0; translate: 0 .5rem; } }
+  }
+
+  /* Hover only where a pointer can hover; on touch a tapped control would keep the look. */
+  @media (hover: hover) {
+    summary:hover { color: var(--accent); }
+
+    input[type="checkbox"]:hover:not(:disabled) { border-color: var(--ink-hover); }
+
+    .pill:hover { border-color: var(--ink-2); translate: 0 -1px; }
+
+    .pill.primary:hover { border-color: var(--ink-hover); background: var(--ink-hover); }
+
+    .icon-btn:hover { border-color: var(--line-2); color: var(--ink); }
+
+    .link:hover { background-size: 100% 1px; color: var(--ink); }
+
+    .field :is(input, textarea):hover { border-bottom-color: var(--ink-2); }
+
+    .seg button:not([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]):hover,
+    .nav a:not([aria-current="page"]):hover,
+    .langs button:not([aria-pressed="true"]):hover,
+    .mark:hover .mark-sub { color: var(--ink-2); }
+
+    .sheet-nav a:hover { color: var(--ink); }
+  }
+
+  /* English labels are tracked small capitals, never tracked lowercase. */
+  :root:lang(en) .mark-name {
+    font-size: var(--fs-3);
+    font-variant-caps: all-small-caps;
+    letter-spacing: var(--track-caps);
+  }
+
+  :root:lang(en) .mark-sub {
+    font-size: var(--fs-2);
+    font-variant-caps: all-small-caps;
+    letter-spacing: var(--track-caps);
+  }
+
+  :root:lang(en) :is(.field-label) {
+    font-size: var(--fs-2);
+    font-variant-caps: all-small-caps;
+    letter-spacing: var(--track-caps);
+  }
+
+  @media (min-width: 80em) {
+    .mark { grid-column: 1 / 7; }
+
+    .nav { grid-column: 7 / 11; }
+
+    .utils { grid-column: 11 / 13; }
+  }
+
+  @media (max-width: 75em) {
+    .mark-sub { display: none; }
+  }
+
+  @media (max-width: 56.249em) {
+    .masthead {
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: clamp(.25rem, 2vw, .75rem);
+      row-gap: 0;
+      padding-block: .25rem;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .mark {
+      grid-column: 1;
+      align-items: center;
+      min-height: 44px;
+    }
+
+    .mark-name { line-height: 1; }
+
+    .nav,
+    .utils > .langs,
+    .ruler { display: none; }
+
+    .utils {
+      grid-column: 2;
+      align-self: center;
+      flex-wrap: nowrap;
+      gap: .25rem;
+      width: auto;
+    }
+
+    .menu-btn { display: inline-grid; }
+  }
+
+  @media (max-width: 23.4374em) {
+    .masthead {
+      padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right));
+    }
+
+    .mark {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-content: center;
+      gap: 0;
+    }
+
+    .mark-name {
+      font-size: clamp(.875rem, 4vw, 1.25rem);
+      letter-spacing: 0;
+    }
+
+    :root:lang(en) .mark-name {
+      font-size: clamp(.875rem, 4vw, 1.25rem);
+      letter-spacing: 0;
+    }
+  }
+
+  @media (min-width: 56.25em) {
+    .sheet { display: none; }
+  }
+
+  @media (pointer: coarse) {
+    .masthead .mark { min-height: 40px; }
+
+    .masthead .icon-btn {
+      width: 44px;
+      height: 44px;
+      min-height: 44px;
+    }
+
+    .masthead .langs button {
+      min-width: 40px;
+      min-height: 40px;
+    }
+
+    .masthead .nav a { min-height: 40px; }
+  }
+
+  @media (forced-colors: active) {
+    .pill,
+    .icon-btn { border-color: ButtonText; }
+
+    .pill.primary,
+    .pill[aria-pressed="true"] {
+      border-color: Highlight;
+      background: Highlight;
+      color: HighlightText;
+      forced-color-adjust: none;
+    }
+
+    .indicator { background: Highlight; forced-color-adjust: none; }
+
+    .masthead,
+    .sheet-nav a { border-color: CanvasText; }
+
+    .ruler,
+    .ruler i { border-color: CanvasText; }
+  }
+}

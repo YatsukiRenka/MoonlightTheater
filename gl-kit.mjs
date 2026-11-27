@@ -1,4 +1,4 @@
-// Small WebGL2 helpers shared by the moon and the sky.
+// Small WebGL2 helpers for the moon: shader compilation and procedural noise.
 function compile(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source);
@@ -21,13 +21,6 @@ export function program(gl, vertex, fragment) {
   }
   return {linked, uniforms};
 }
-
-export const ease = {
-  inCubic: t => t * t * t,
-  outExpo: t => (t >= 1 ? 1 : 1 - 2 ** (-10 * t)),
-  inOutCubic: t => (t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2),
-  inOutSine: t => -(Math.cos(Math.PI * t) - 1) / 2
-};
 
 // Value noise and fbm for procedural surfaces.
 export const noise = `

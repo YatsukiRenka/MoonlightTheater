@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {dictionary} from './i18n-dict.mjs';
+import {localizeAppError} from './app-errors.mjs';
+
+const translate = language => (source, params) => {
+  let text = language === 'zh' ? source : dictionary[source]?.[language === 'en' ? 0 : 1] ?? source;
+  for (const [key, value] of Object.entries(params ?? {})) text = text.replaceAll(`{${key}}`, String(value));
+  return text;
+};
+
+test('maps the engine single-candidate error and its attribute label in every language', () => {
+  const expected = {
+    zh: '展示形式只有一个候选。',
+    en: 'Presentation has only one candidate.',
+    ja: '構図の候補は1つだけです。',
+  };
+
+  for (const language of Object.keys(expected)) {
+    assert.equal(localizeAppError(new Error('展示形式仅有一个候选'), {language, translate: translate(language)}), expected[language]);
+  }
+});
+
+test('translates engine configuration and compatibility errors', () => {
+  const en = translate('en');
+  assert.equal(localizeAppError(new Error('词库配置有误：展示形式缺少候选项'), {language: 'en', translate: en}),
+    'Design library is invalid. Check the imported data.');
+  assert.equal(localizeAppError(new Error('当前服装与头饰冲突，请调整或解锁相关项。'), {language: 'en', translate: en}),
+    'The current library conflicts with this cast. Adjust its settings or check its materials.');
+});
+
+test('preserves app errors already translated for the active language', () => {
+  for (const language of ['zh', 'en', 'ja']) {
+    const message = translate(language)('请先输入随机种子');
+    assert.equal(localizeAppError(new Error(message), {language, translate: translate(language)}), message);
+
+    const label = translate(language)('发型');
+    const labelledMessage = translate(language)('请先解锁{label}', {label});
+    assert.equal(localizeAppError(new Error(labelledMessage), {language, translate: translate(language)}), labelledMessage);
+
+    const range = translate(language)('{label}需在 {min} 到 {max} 之间，步长为 {step}。', {label, min: 1, max: 500, step: .5});
+    assert.equal(localizeAppError(new Error(range), {language, translate: translate(language)}), range);
+  }
+});
+
+test('localizes nested error details before preserving their translated app wrapper', () => {
+  const en = translate('en');
+  const importError = en('导入失败：{message}', {message: '展示形式仅有一个候选'});
+  assert.equal(localizeAppError(new Error(importError), {language: 'en', translate: en}),
+    'Import failed: Presentation has only one candidate.');
+
+  const providerError = en('导入失败：{message}', {message: 'Failed to fetch'});
+  assert.equal(localizeAppError(new Error(providerError), {language: 'en', translate: en}),
+    'Import failed: The operation failed. Try again.');
+});
+
+test('uses a localized generic message for unknown, browser and provider errors', () => {
+  const expected = {
+    zh: '操作失败，请重试。',
+    en: 'The operation failed. Try again.',
+    ja: '操作に失敗しました。もう一度お試しください。',
+  };
+
+  for (const language of Object.keys(expected)) {
+    const localize = error => localizeAppError(error, {language, translate: translate(language)});
+    assert.equal(localize(new Error('Failed to fetch')), expected[language]);
+    assert.equal(localize(new Error('展示形式仅有一个候选。')), expected[language]);
+    assert.equal(localize({}), expected[language]);
+  }
+});
+
+test('localizes the complete local-network connection guidance as one message', () => {
+  const source = '无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。本机服务还需在浏览器网站设置中允许本站访问本地网络。';
+  const expected = {
+    zh: source,
+    en: 'The browser could not reach the API. Check the network and whether the API allows this site through CORS. For local services, also allow this site to access the local network in browser site settings.',
+    ja: 'ブラウザーから API に接続できませんでした。ネットワークと、API がこのサイトからのクロスオリジンアクセス（CORS）を許可しているか確認してください。ローカルサービスでは、ブラウザーのサイト設定でこのサイトのローカルネットワークへのアクセスも許可してください。',
+  };
+
+  for (const language of Object.keys(expected)) {
+    const localize = translate(language);
+    const message = localize(source);
+    assert.equal(message, expected[language]);
+    assert.equal(localizeAppError(new Error(message), {language, translate: localize}), expected[language]);
+  }
+});
+
+test('localizes IPv6 loopback guidance in all supported languages', () => {
+  const source = '不支持 IPv6 回环地址，请改用 127.0.0.1。';
+  const expected = {
+    zh: source,
+    en: 'IPv6 loopback addresses are not supported. Use 127.0.0.1 instead.',
+    ja: 'IPv6 ループバックアドレスには対応していません。代わりに 127.0.0.1 を使用してください。',
+  };
+
+  for (const language of Object.keys(expected)) {
+    const localize = translate(language);
+    const message = localize(source);
+    assert.equal(message, expected[language]);
+    assert.equal(localizeAppError(new Error(message), {language, translate: localize}), expected[language]);
+  }
+});

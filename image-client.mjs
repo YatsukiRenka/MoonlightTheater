@@ -3,6 +3,7 @@ import {catalogPrice, combineImageUsage, modelPrice, summarizeImageUsage} from '
 import {imageCapabilities, legacyImageOptions, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
 import {isResponseTimeout, readImageStream, readResponseChunk} from './image-stream.mjs';
 import {requestGoogleToken, validGoogleClientId} from './google-oauth.mjs';
+import {isPrivateImageDestination, safeExternalLink, safeReturnedImageURL} from './image-url.mjs';
 import {t} from './i18n.mjs';
 
 const resourceKey = 'moonlight-image-resources-v1';
@@ -17,7 +18,16 @@ function record(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-const loopbackHost = hostname => ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+const loopbackHost = hostname => ['localhost', '127.0.0.1'].includes(hostname);
+
+function isIPv6LoopbackAddress(value) {
+  if (typeof value !== 'string') return false;
+  const address = value.trim();
+  try {
+    if (new URL(address).hostname === '[::1]') return true;
+  } catch {}
+  return /^https?:\/\/\[::1\](?::[^/?#]*)?(?:[/?#]|$)/i.test(address);
+}
 
 export function readImageResources(storage = globalThis.localStorage) {
   const raw = storage.getItem(resourceKey);
@@ -32,7 +42,7 @@ export function clearLegacyImageResources(storage) {
 }
 
 function endpoint(value, origin) {
-  if (typeof value !== 'string' || !value || /[\\\s\x00-\x1f\x7f]/.test(value)) return null;
+  if (typeof value !== 'string' || !value || isIPv6LoopbackAddress(value) || /[\\\s\x00-\x1f\x7f]/.test(value)) return null;
   try {
     const url = new URL(value);
     const loopback = loopbackHost(url.hostname);
@@ -112,6 +122,10 @@ function validateResource(id, values, previous, origin) {
     const url = field('url');
     const format = field('format');
     const modelsURL = field('modelsURL');
+    if (isIPv6LoopbackAddress(url) || isIPv6LoopbackAddress(modelsURL)
+      || (format === 'openai' && isIPv6LoopbackAddress(field('editsURL')))) {
+      throw new Error(t('不支持 IPv6 回环地址，请改用 127.0.0.1。'));
+    }
     if (url.length > 2048 || !validCustom(url, format, origin)) {
       throw new Error(format === 'gemini'
         ? t('请填写包含 /models/{model}:generateContent 的外部 Gemini 接口地址。')
@@ -222,10 +236,10 @@ async function outbound(url, options, send, timeout) {
       redirect: 'error', signal,
     });
   } catch (error) {
-    throw new Error(isResponseTimeout(error, signal)
-      ? t('连接接口超时。')
-      : t('无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。')
-        + (loopbackHost(new URL(url).hostname) ? t('本机服务还需在浏览器网站设置中允许本站访问本机网络。') : ''), {cause: error});
+    const message = loopbackHost(new URL(url).hostname)
+      ? t('无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。本机服务还需在浏览器网站设置中允许本站访问本地网络。')
+      : t('无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。');
+    throw new Error(isResponseTimeout(error, signal) ? t('连接接口超时。') : message, {cause: error});
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -365,22 +379,22 @@ function inline(data, output) {
   return blob ? {mime: blob.type, blob} : null;
 }
 
-async function linkedImage(value, origin, send, allowLoopback) {
-  const url = endpoint(value, origin);
-  if (!url || (url.protocol === 'http:' && !allowLoopback)) throw new Error(t('接口返回了无效的外部图片地址。'));
+async function linkedImage(value, origin, send, localProvider) {
+  const url = safeReturnedImageURL(value, {localProvider, origin});
+  if (!url) throw new Error(t('接口返回了无效的外部图片地址。'));
   const data = await boundedBlob(await outbound(url.href, {}, send, downloadTimeout));
   const mime = rasterMime(String.fromCharCode(...new Uint8Array(await data.slice(0, 12).arrayBuffer())));
   if (!mime) throw new Error(t('外部图片地址没有返回受支持的图片。'));
   return {mime, blob: data.slice(0, data.size, mime)};
 }
 
-async function extractImages(response, format, origin, send, output, allowLoopback) {
+async function extractImages(response, format, origin, send, output, localProvider) {
   if (format === 'openai') {
     const images = [];
     for (const item of array(response.data)) {
       const image = inline(item?.b64_json, output);
       if (image) images.push(image);
-      else if (item?.url) images.push(await linkedImage(item.url, origin, send, allowLoopback));
+      else if (item?.url) images.push(await linkedImage(item.url, origin, send, localProvider));
     }
     return images;
   }
@@ -429,8 +443,8 @@ function geminiDetails(response) {
     for (const chunk of array(grounding?.groundingChunks || grounding?.grounding_chunks)) {
       const value = chunk?.image || chunk?.web;
       try {
-        const url = new URL(value.sourceUri ?? value.source_uri ?? value.uri);
-        if (url.protocol === 'https:' && !url.username && !url.password) {
+        const url = safeExternalLink(value.sourceUri ?? value.source_uri ?? value.uri);
+        if (url) {
           sources.push({url: url.href, title: String(value.title || url.hostname).slice(0, 160)});
         }
       } catch {}
@@ -527,7 +541,8 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
         await readStreamingImages(request, onPartial, receive);
       } else {
         const result = await readAPIJSON(request);
-        receive(await extractImages(result, format, origin, send, params.output_format, url.startsWith('http://')), result);
+        receive(await extractImages(result, format, origin, send, params.output_format,
+          isPrivateImageDestination(new URL(url).hostname)), result);
         if (format === 'gemini') {
           const details = geminiDetails(result);
           if (details.text) texts.push(details.text);

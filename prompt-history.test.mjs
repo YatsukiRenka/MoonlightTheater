@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {generate} from './engine.mjs';
-import {makePromptBackup, matchesRating, mergePromptBackup, trimPromptHistory, validatePromptBackup} from './prompt-history.mjs';
+import {feedbackForTarget, feedbackTargetsForRating, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, validatePromptBackup,
+  withFeedbackForTarget} from './prompt-history.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 const manualId = 'manual-history-fixture';
@@ -29,6 +30,8 @@ test('restoring deduplicates recorded prompts and remaps conflicting library and
   first.selection.hair = manualId;
   const remote = record('remote', 20, {selection: {...first.selection}, edits: {en: 'My edited prompt'}});
   remote.feedback = {rating: '喜欢', target: 'design', note: '', time: 21, selection: {...remote.selection}};
+  remote.feedbackByTarget = {design: remote.feedback, image: {rating: '一般', target: 'image', note: '成图', time: 22,
+    selection: {...remote.selection}}};
   const changed = structuredClone(profile);
   changed.profileVersion = 'new-test-profile';
   const local = state({current: first, history: [first], manualMaterials: {hair: [{id: manualId, zh: '本地发型', en: 'Local hair'}]}});
@@ -44,6 +47,7 @@ test('restoring deduplicates recorded prompts and remaps conflicting library and
   assert.notEqual(restoredRemote.selection.hair, manualId);
   assert.equal(restored.patch.archivedManualMaterials[restoredRemote.selection.hair].zh, '备份发型');
   assert.equal(restoredRemote.feedback.selection.hair, restoredRemote.selection.hair);
+  assert.equal(restoredRemote.feedbackByTarget.image.selection.hair, restoredRemote.selection.hair);
 });
 
 test('a zero retention count clears history while leaving the current design available', () => {
@@ -88,8 +92,204 @@ test('matchesRating with unknown filter includes every record', () => {
     ratedRecords.map(entry => entry.id));
 });
 
+test('rating filters inspect both documented feedback targets', () => {
+  const liked = ratedRecords[0].feedback.rating;
+  const disliked = ratedRecords[2].feedback.rating;
+  const entry = record('two-target-filter', 1, {feedback: {
+    design: {rating: liked, note: 'Good design'},
+    image: {rating: disliked, note: 'Image needs work'},
+  }});
+  assert(matchesRating(entry, liked));
+  assert(matchesRating(entry, disliked));
+  assert(!matchesRating(entry, 'none'));
+  assert.equal(feedbackForTarget(entry, 'design').rating, liked);
+  assert.equal(feedbackForTarget(entry, 'image').rating, disliked);
+});
+
+test('History rating labels include only target that matched active filter', () => {
+  const liked = ratedRecords[0].feedback.rating;
+  const disliked = ratedRecords[2].feedback.rating;
+  const entry = record('target-label-filter', 1, {feedback: {
+    design: {rating: liked},
+    image: {rating: disliked},
+  }});
+  assert.deepEqual(feedbackTargetsForRating(entry, liked), ['design']);
+  assert.deepEqual(feedbackTargetsForRating(entry, disliked), ['image']);
+  assert.deepEqual(feedbackTargetsForRating(entry, ''), ['design', 'image']);
+  assert.deepEqual(feedbackTargetsForRating(entry, 'none'), []);
+});
+
+test('image rating owner stays bound to its cast or becomes unavailable', () => {
+  const imageOwner = record('image-owner', 1);
+  const current = record('current-cast', 2);
+  assert.equal(ratingOwnerRecord(current, [imageOwner], 'image', imageOwner.id), imageOwner);
+  assert.equal(ratingOwnerRecord(current, [], 'image', imageOwner.id), null);
+  assert.equal(ratingOwnerRecord(current, [], 'design', imageOwner.id), current);
+});
+
 test('matchesRating treats feedback without rating as unrated', () => {
   const entry = ratedRecords.find(item => item.id === '评价缺少rating');
   assert(matchesRating(entry, 'none'));
   for (const rating of ['喜欢', '一般', '不喜欢']) assert(!matchesRating(entry, rating));
+});
+
+test('the History filter and its labels use the same rating when legacy and target ratings coexist', () => {
+  const record = {
+    feedback: {rating: '喜欢', target: 'image'},
+    feedbackByTarget: {image: {rating: '不喜欢', target: 'image'}},
+  };
+  assert.equal(matchesRating(record, '喜欢'), false);
+  assert.equal(matchesRating(record, '不喜欢'), true);
+  assert.deepEqual(feedbackTargetsForRating(record, '不喜欢'), ['image']);
+});
+
+test('legacy image feedback stays hidden from design and survives a design rating', () => {
+  const selection = generate(profile, 'legacy-image').selection;
+  const legacy = record('legacy-image', 1, {feedback: {
+    rating: '喜欢', target: 'image', note: '成图备注', time: 2, selection: {...selection},
+  }});
+  assert.equal(feedbackForTarget(legacy, 'design'), null);
+  assert.equal(feedbackForTarget(legacy, 'image').note, '成图备注');
+  assert.equal(feedbackForTarget(legacy, 'image', 'new-image-batch').note, '成图备注');
+
+  const designFeedback = {rating: '一般', target: 'design', note: '设定备注', time: 3, selection: {...selection}};
+  const rated = withFeedbackForTarget(legacy, 'design', designFeedback);
+  assert.equal(feedbackForTarget(rated, 'design').note, '设定备注');
+  assert.equal(feedbackForTarget(rated, 'image').note, '成图备注');
+  assert.equal(rated.feedback.target, 'design');
+});
+
+test('clearing a target preserves other rating and restoring undo restores its note exactly', () => {
+  const entry = record('two-targets', 1);
+  const designFeedback = {rating: '喜欢', target: 'design', note: '发型很合适', time: 5, selection: {...entry.selection}};
+  const imageFeedback = {rating: '不喜欢', target: 'image', note: '颜色偏暗', time: 6, imageResultId: 'image-batch-3',
+    selection: {...entry.selection}};
+  const both = withFeedbackForTarget(withFeedbackForTarget(entry, 'design', designFeedback), 'image', imageFeedback);
+  assert.equal(feedbackForTarget(both, 'image', 'image-batch-3').note, '颜色偏暗');
+  assert.equal(feedbackForTarget(both, 'image', 'image-batch-4'), null);
+
+  const cleared = withFeedbackForTarget(both, 'design', null);
+  assert.equal(feedbackForTarget(cleared, 'design'), null);
+  assert.deepEqual(feedbackForTarget(cleared, 'image'), imageFeedback);
+  const restored = withFeedbackForTarget(cleared, 'design', designFeedback);
+  assert.deepEqual(feedbackForTarget(restored, 'design'), designFeedback);
+  assert.deepEqual(feedbackForTarget(restored, 'image'), imageFeedback);
+  const clearedBoth = withFeedbackForTarget(cleared, 'image', null);
+  assert.equal(Object.hasOwn(clearedBoth, 'feedback'), false);
+  assert.equal(Object.hasOwn(clearedBoth, 'feedbackByTarget'), false);
+});
+
+test('prompt backup round trips design and image feedback separately', () => {
+  const entry = record('rated-cast', 1);
+  const designFeedback = {rating: '喜欢', target: 'design', note: '设定备注', time: 2, selection: {...entry.selection}};
+  const imageFeedback = {rating: '一般', target: 'image', note: '成图备注', time: 3, imageResultId: 'image-batch-9',
+    selection: {...entry.selection}};
+  const rated = withFeedbackForTarget(withFeedbackForTarget(entry, 'design', designFeedback), 'image', imageFeedback);
+  const restored = validatePromptBackup(makePromptBackup(state({history: [rated]}))).records[0];
+
+  assert.deepEqual(feedbackForTarget(restored, 'design'), designFeedback);
+  assert.deepEqual(feedbackForTarget(restored, 'image'), imageFeedback);
+  assert(matchesRating(restored, '喜欢'));
+  assert(matchesRating(restored, '一般'));
+  assert(!matchesRating(restored, 'none'));
+});
+
+test('imports documented, target-map, and flat legacy rating shapes', () => {
+  const base = record('rating-shapes', 1);
+  const liked = ratedRecords[0].feedback.rating;
+  const neutral = ratedRecords[1].feedback.rating;
+  const disliked = ratedRecords[2].feedback.rating;
+  const design = {rating: liked, note: 'Design note', time: 2, selection: {...base.selection}};
+  const image = {rating: disliked, note: 'Image note', time: 3, imageResultId: 'image-shape',
+    selection: {...base.selection}};
+  const targetMap = {design: {...design, target: 'design'}, image: {...image, target: 'image'}};
+  const backup = {
+    records: [
+      {...base, id: 'documented', feedback: {design, image}},
+      {...base, id: 'target-map', feedbackByTarget: targetMap},
+      {...base, id: 'flat-legacy', feedback: {...design, rating: neutral, target: 'image'}},
+    ],
+    profiles: {initial: profile},
+    manualMaterials: {},
+  };
+
+  const [documented, byTarget, legacy] = validatePromptBackup(backup).records;
+  assert.equal(feedbackForTarget(documented, 'design').note, 'Design note');
+  assert.equal(feedbackForTarget(documented, 'image').note, 'Image note');
+  assert.equal(feedbackForTarget(byTarget, 'design').rating, liked);
+  assert.equal(feedbackForTarget(byTarget, 'image').imageResultId, 'image-shape');
+  assert.equal(feedbackForTarget(legacy, 'image').rating, neutral);
+});
+
+test('prompt backup writes ratings in the documented target shape', () => {
+  const entry = record('documented-export', 1);
+  const liked = ratedRecords[0].feedback.rating;
+  const disliked = ratedRecords[2].feedback.rating;
+  const rated = withFeedbackForTarget(withFeedbackForTarget(entry, 'design', {
+    rating: liked, note: '', time: 2, selection: {...entry.selection},
+  }), 'image', {
+    rating: disliked, note: '', time: 3, selection: {...entry.selection}, imageResultId: 'image-export',
+  });
+  const backup = makePromptBackup(state({history: [rated]}));
+  assert.equal(backup.records[0].feedback.design.rating, liked);
+  assert.equal(backup.records[0].feedback.image.rating, disliked);
+  assert.equal(Object.hasOwn(backup.records[0], 'feedbackByTarget'), false);
+});
+
+test('parent snapshots accept the referenced profile version contract, including an empty version', () => {
+  const emptyVersion = structuredClone(profile);
+  emptyVersion.profileVersion = '';
+  const parent = record('parent-empty-version', 1);
+  const variant = record('variant-empty-version', 2, {
+    seed: parent.seed,
+    variant: 1,
+    parentCast: {id: parent.id, seed: parent.seed, profileId: 'initial', profileVersion: '',
+      selection: {...parent.selection}, prompt: {...parent.prompt}},
+  });
+  const backup = makePromptBackup(state({profiles: {initial: emptyVersion}, history: [variant]}));
+  assert.equal(backup.profiles.initial.profileVersion, '');
+  assert.equal(backup.records[0].parentCast.profileVersion, '');
+});
+
+test('parent snapshot must contain complete, profile-valid cast selection', () => {
+  const base = record('parent-validation', 1);
+  const variant = record('invalid-parent', 2, {
+    seed: base.seed,
+    variant: 1,
+    parentCast: {id: 'parent', seed: base.seed, profileId: 'initial', profileVersion: profile.profileVersion,
+      selection: {}, prompt: {...base.prompt}},
+  });
+  const backup = {records: [variant], profiles: {initial: profile}, manualMaterials: {}};
+  assert.throws(() => validatePromptBackup(backup));
+
+  variant.parentCast.selection = {...base.selection, hair: 'missing-material'};
+  assert.throws(() => validatePromptBackup(backup));
+});
+
+test('parent snapshot accepts manual values only when matching archived material is included', () => {
+  const base = record('parent-manual', 1);
+  const manualHair = 'manual-parent-hair';
+  const variant = record('variant-manual', 2, {
+    seed: base.seed,
+    variant: 1,
+    parentCast: {id: base.id, seed: base.seed, profileId: 'initial', profileVersion: profile.profileVersion,
+      selection: {...base.selection, hair: manualHair}, prompt: {...base.prompt}},
+  });
+  const backup = {records: [variant], profiles: {initial: profile}, manualMaterials: {
+    hair: [{id: manualHair, zh: 'Archived hair', en: 'Archived hair'}],
+  }};
+  assert.doesNotThrow(() => validatePromptBackup(backup));
+  backup.manualMaterials = {};
+  assert.throws(() => validatePromptBackup(backup));
+});
+
+test('parent snapshot rejects profile-valid values that violate cast compatibility rules', () => {
+  const base = record('parent-incompatible', 1);
+  const variant = record('variant-incompatible', 2, {
+    seed: base.seed,
+    variant: 1,
+    parentCast: {id: base.id, seed: base.seed, profileId: 'initial', profileVersion: profile.profileVersion,
+      selection: {...base.selection, outfit: 'hoodie', headAccessory: 'hood'}, prompt: {...base.prompt}},
+  });
+  assert.throws(() => validatePromptBackup({records: [variant], profiles: {initial: profile}, manualMaterials: {}}));
 });

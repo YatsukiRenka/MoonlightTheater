@@ -1,0 +1,123 @@
+/* Element defaults for every page. Lowest layer above the tokens: legacy rules may still refine
+   elements, and components and pages override them. */
+@layer base {
+  *,
+  *::before,
+  *::after { box-sizing: border-box; }
+
+  [hidden] { display: none !important; }
+
+  html {
+    min-width: 0;
+    background-color: var(--paper);
+    color: var(--ink);
+    accent-color: var(--accent);
+    scrollbar-color: var(--edge) var(--paper);
+    scrollbar-gutter: stable;
+    scroll-padding-top: calc(var(--masthead-height, var(--head)) + 1rem);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* Lining figures are set once here and inherited. Later rules set the font longhands, never the
+     font shorthand, which would reset them. */
+  body {
+    position: relative;
+    isolation: isolate;
+    min-width: 0;
+    min-height: 100vh;
+    min-height: 100svh;
+    margin: 0;
+    color: var(--ink);
+    background: var(--paper);
+    font-family: var(--f-serif);
+    font-size: var(--fs-2);
+    font-weight: 400;
+    line-height: var(--lh-body);
+    font-variant-numeric: lining-nums;
+    font-kerning: normal;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Paper grain over the whole sheet; it never takes the pointer. */
+  body::before {
+    position: fixed;
+    z-index: 100;
+    inset: 0;
+    inset-inline-end: auto;
+    inline-size: 100vw;
+    background: var(--grain);
+    content: "";
+    mix-blend-mode: var(--grain-blend);
+    opacity: var(--grain-opacity);
+    pointer-events: none;
+  }
+
+  /* Text in another language resolves its own face stack. */
+  :where(body [lang|="en"]) { font-family: var(--f-serif-latin); }
+
+  :where(body [lang|="zh"]) { font-family: var(--f-serif-cjk); }
+
+  :where(body [lang="ja"]) { font-family: var(--f-serif-ja); }
+
+  button,
+  input,
+  select,
+  textarea {
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+
+  :is(button, a, input, select, textarea, summary) { -webkit-tap-highlight-color: transparent; }
+
+  :where(button, a[href], input, select, textarea, summary, [role="option"]) {
+    transition: var(--press-transition);
+  }
+
+  :is(button, input, select):disabled { cursor: not-allowed; }
+
+  :where(h1, h2, h3, h4) { text-wrap: balance; }
+
+  p { text-wrap: pretty; }
+
+  ::selection {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--accent) 34%, transparent);
+  }
+
+  ::placeholder {
+    color: var(--ink-3);
+    opacity: 1;
+  }
+
+  @supports (text-autospace: normal) {
+    :root { text-autospace: normal; }
+  }
+
+  /* One focus ring on every control. */
+  :focus-visible {
+    outline: var(--focus-w) solid var(--accent);
+    outline-offset: var(--focus-gap);
+  }
+
+  /* Until prefs.mjs has translated the page, keep the Chinese source out of sight (with a fallback). */
+  :root.i18n-pending body {
+    visibility: hidden;
+    animation: i18n-reveal 0s 1.5s forwards;
+  }
+
+  @keyframes i18n-reveal { to { visibility: visible; } }
+
+  @media (forced-colors: active) {
+    body::before { display: none; }
+
+    :focus-visible { outline-color: Highlight; }
+  }
+}

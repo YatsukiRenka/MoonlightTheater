@@ -19,6 +19,16 @@ const record = {
 
 const bytes = async blob => new Uint8Array(await blob.arrayBuffer());
 
+async function rewriteManifest(archive, rewrite) {
+  const header = new Uint8Array(await archive.slice(0, 12).arrayBuffer());
+  const manifestLength = new DataView(header.buffer).getUint32(8);
+  const manifest = JSON.parse(await archive.slice(12, 12 + manifestLength).text());
+  rewrite(manifest);
+  const encoded = new TextEncoder().encode(JSON.stringify(manifest));
+  new DataView(header.buffer).setUint32(8, encoded.byteLength);
+  return new Blob([header, encoded, archive.slice(12 + manifestLength)], {type: 'application/octet-stream'});
+}
+
 test('the archive round-trips the history order, IDs, Unicode, MIME types and original image bytes', async () => {
   const archived = createHistoryArchive({prompts, images: [record, {...record, id: 'later-record', images: [svg, image]}]});
   const restored = await readHistoryArchive(archived);
@@ -48,6 +58,20 @@ test('backup projection excludes unrelated controls, credentials and extra image
   assert.deepEqual(restored.images[0].metrics, record.metrics);
   assert.deepEqual(restored.images[0].sources, record.sources);
   assert.equal(restored.images[0].size, undefined);
+});
+
+test('archive import drops unsafe image source URLs before storing history metadata', async () => {
+  const archive = createHistoryArchive({prompts, images: [{...record, sources: []}]});
+  const urls = [
+    'javascript:alert(document.domain)', 'data:text/html,unsafe', 'vbscript:alert(1)',
+    'https://accounts.google.com@evil.example/signin', 'https://user:pw@phish.example/',
+    'https://[::1', 'https://127.0.0.1/image.png', 'https://example.com/',
+  ];
+  const crafted = await rewriteManifest(archive, manifest => {
+    manifest.images[0].sources = urls.map((url, index) => ({url, title: `source-${index}`}));
+  });
+  const imported = await readHistoryArchive(crafted);
+  assert.deepEqual(imported.images[0].sources, [{url: 'https://example.com/', title: 'source-7'}]);
 });
 
 test('cloud-only image records export cached thumbnails and preserve Drive references', async () => {

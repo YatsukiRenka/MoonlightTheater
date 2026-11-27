@@ -1,10 +1,12 @@
 import {archiveIsEncrypted, createHistoryArchive, decryptHistoryArchive, encryptHistoryArchive, readHistoryArchive} from './history-archive.mjs';
 import {authorizeDrive, downloadDriveBackup, listDriveBackups, preloadDriveAuthorization, uploadDriveBackup} from './drive-history.mjs';
-import {formatImageCapacity, historyLimitRanges, parseImageCapacityInput, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
+import {formatImageCapacity, historyLimitRanges, minimumImageCapacity, parseImageCapacityInput, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
 import {mergeImageHistory, pruneImageHistory, readImageHistory} from './image-history.mjs';
 import {validatePromptBackup} from './prompt-history.mjs';
 import {isSafeHistoryImage} from './image-file.mjs';
 import {validGoogleClientId} from './google-oauth.mjs';
+import {localizeAppError} from './app-errors.mjs';
+import {setLiveRegionText} from './live-region.mjs';
 import {t} from './i18n.mjs';
 
 const driveClientKey = 'moonlight-history-drive-client';
@@ -58,6 +60,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const limitsStatus = byId('historyLimitStatus');
   const imageCapacityInput = limitsForm.elements.namedItem('imageCapacity');
   const imageUnitInput = limitsForm.elements.namedItem('imageUnit');
+  const limitsSubmit = limitsForm.querySelector('button[type="submit"]');
   const connect = byId('connectDrive');
   const disconnect = byId('disconnectDrive');
   const loginHelp = byId('driveLoginHelp');
@@ -92,6 +95,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let syncTimer;
   let googleLogin = 'idle';
   let displayedCapacity;
+  let importFocusRestorePending = false;
 
   const configuredClientId = document.querySelector('meta[name="moonlight-drive-client-id"]')?.content;
   const hostedClientId = validGoogleClientId(configuredClientId) ? configuredClientId : '';
@@ -108,9 +112,13 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     Object.assign(limitsForm.elements.namedItem(key), {min, max});
   }
 
-  function status(element, message, error = false) {
-    element.textContent = message;
+  function status(element, message, error = false, repeat = false) {
+    setLiveRegionText(element, message, {repeat: repeat || error});
     element.classList.toggle('history-backup-error', error);
+  }
+
+  function updateCapacityMinimum() {
+    imageCapacityInput.min = String(minimumImageCapacity(imageUnitInput.value));
   }
 
   function selectedClientId() {
@@ -154,7 +162,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     cloudUnlock.disabled = busy || !connected;
     cloudUnlock.textContent = cloud.ready ? t('锁定云图库') : t('解锁云图库');
     cloudRestore.disabled = cloudOptimize.disabled = busy || !cloud.ready;
-    for (const button of [exportButton, importButton, importSubmit, importClose, limitsForm.querySelector('button')]) button.disabled = busy;
+    for (const button of [exportButton, importButton, importSubmit, importClose, limitsSubmit]) button.disabled = busy;
   }
 
   function renderLimits(syncInputs = false) {
@@ -168,6 +176,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       imageUnitInput.value = capacity.imageUnit;
       displayedCapacity = limits;
     }
+    updateCapacityMinimum();
     byId('promptHistoryLimit').textContent = limits.promptCount ? t(t('本地最多保留最近 {n} 条提示词'), {n: limits.promptCount}) : t('已暂停保存提示词历史');
     byId('imageHistoryLimit').textContent = limits.imageCount
       ? t(capacity.approximate ? t('本地最多保留最近 {n} 批图片，总计约 {size}') : t('本地最多保留最近 {n} 批图片，总计 {size}'), {n: limits.imageCount, size: capacity.imageCapacity + ' ' + capacity.imageUnit})
@@ -181,13 +190,17 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     render();
     try {
       const message = await action();
-      status(element, message || '');
+      status(element, message || '', false, true);
     } catch (error) {
       if (element === driveStatus && (error.status === 401 || (auth && auth.expires <= Date.now()))) disconnectDrive();
-      status(element, error.name === 'AbortError' ? '' : error.message, error.name !== 'AbortError');
+      status(element, error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
     } finally {
       busy = false;
       render();
+      if (importFocusRestorePending) {
+        importFocusRestorePending = false;
+        importButton.focus();
+      }
     }
   }
 
@@ -213,7 +226,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
         + (skipped ? t(t('已略过 {n} 项重复或超限记录。'), {n: skipped}) : '')
         + (removed ? t(t('已依照本地上限清理 {n} 项较旧记录。'), {n: removed}) : '');
     } catch (error) {
-      if (imageResult.added || imageResult.removed) throw new Error(t('生图已处理，提示词导入失败。') + error.message, {cause: error});
+      if (imageResult.added || imageResult.removed) throw new Error(t('生图已处理，提示词导入失败。'), {cause: error});
       throw error;
     } finally {
       refreshHistory();
@@ -227,7 +240,10 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     await saveBackup(archive, filename, destination);
     return t(t('已导出历史备份（{size}）。'), {size: formatSize(archive.size)});
   });
-  importButton.onclick = () => historyFile.click();
+  importButton.onclick = () => {
+    importFocusRestorePending = false;
+    historyFile.click();
+  };
   historyFile.onchange = () => {
     const file = historyFile.files[0];
     historyFile.value = '';
@@ -246,7 +262,12 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   };
   importClose.onclick = () => importDialog.close();
   importDialog.oncancel = event => { if (busy) event.preventDefault(); };
-  importDialog.onclose = () => { pendingFile = undefined; importPassword.value = ''; };
+  importDialog.onclose = () => {
+    pendingFile = undefined;
+    importPassword.value = '';
+    if (busy) importFocusRestorePending = true;
+    else importButton.focus();
+  };
   importForm.onsubmit = event => {
     event.preventDefault();
     if (!pendingFile || !importPassword.value) return;
@@ -255,7 +276,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     void run(importStatus, async () => {
       const result = await mergeArchive(await decryptHistoryArchive(pendingFile, password));
       importDialog.close();
-      status(fileStatus, result);
+      status(fileStatus, result, false, true);
       return '';
     });
   };
@@ -280,12 +301,14 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
         return t('已保存保留设置。') + (promptsRemoved || images.removed
           ? t(t('清理了 {prompts} 条提示词、{images} 批生图。'), {prompts: promptsRemoved, images: images.removed}) : '');
       } catch (error) {
-        throw new Error(t('上限已保存，生图历史暂时无法整理。') + error.message, {cause: error});
+        throw new Error(t('上限已保存，生图历史暂时无法整理。'), {cause: error});
       } finally {
         refreshHistory();
       }
     });
   };
+
+  imageUnitInput.onchange = updateCapacityMinimum;
 
   function showBackups(backups) {
     const selected = backupList.value;
@@ -402,7 +425,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     } catch (error) {
       cloudEnabled.checked = cloud.enabled;
       cloudInterval.value = cloud.interval;
-      status(driveStatus, error.message, true);
+      status(driveStatus, localizeAppError(error), true);
     }
     render();
   };

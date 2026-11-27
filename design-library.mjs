@@ -15,34 +15,60 @@ const byId = entry => entry.id;
 const byColor = entry => entry.zh;
 const union = (a, b) => [...new Set([...a, ...b])];
 
+function onlyFields(entry, fields) {
+  return Object.fromEntries(fields.filter(field => Object.hasOwn(entry, field)).map(field => [field, entry[field]]));
+}
+
+function stripUnknownMaterialFields(profile) {
+  const copyEntries = (entries, fields) => entries.map(entry => onlyFields(entry, fields));
+  const weightedFields = ['id', 'zh', 'en', 'weight', 'tags'];
+  const poolNames = ['silhouette', 'face', 'hair', 'expression', 'outfit', 'headAccessory', 'nonhuman',
+    'legwear', 'footwear', 'prop', 'pose'];
+  const pools = {...profile.pools};
+  for (const key of poolNames) pools[key] = copyEntries(profile.pools[key], weightedFields);
+  return {
+    ...profile,
+    branches: copyEntries(profile.branches, ['id', 'zh', 'en', 'weight', 'preferredTags']),
+    palettes: profile.palettes.map(entry => ({
+      ...onlyFields(entry, weightedFields),
+      hairColors: copyEntries(entry.hairColors, ['zh', 'en']),
+      eyeColors: copyEntries(entry.eyeColors, ['zh', 'en']),
+    })),
+    styles: copyEntries(profile.styles, ['id', 'zh', 'en']),
+    presentations: copyEntries(profile.presentations, ['id', 'zh', 'en']),
+    pools,
+  };
+}
+
 export function importDesignLibrary(current, manual, file, mode) {
   const {manualMaterials, ...incoming} = file;
   validate(incoming);
+  const safeIncoming = stripUnknownMaterialFields(incoming);
   if (mode === 'replace') {
-    return {profile: incoming, manual: importManualMaterials({}, manualMaterials)};
+    return {profile: safeIncoming, manual: importManualMaterials({}, manualMaterials)};
   }
   if (mode !== 'merge') throw new Error(t('请选择导入方式。'));
   const rules = {...current.rules};
   const exclusions = new Map(Object.entries(rules.outfitHeadAccessoryExclusion));
-  for (const [outfit, ids] of Object.entries(incoming.rules.outfitHeadAccessoryExclusion)) {
+  for (const [outfit, ids] of Object.entries(safeIncoming.rules.outfitHeadAccessoryExclusion)) {
     exclusions.set(outfit, union(exclusions.get(outfit) || [], ids));
   }
   rules.outfitHeadAccessoryExclusion = Object.fromEntries(exclusions);
   for (const key of ['headAccessoryExcludeWhenNonhuman', 'forceLegwearNoneForOutfits']) {
-    rules[key] = union(rules[key], incoming.rules[key]);
+    rules[key] = union(rules[key], safeIncoming.rules[key]);
   }
   const profile = validate({
     ...current,
-    branches: addUnique(current.branches, incoming.branches, byId),
-    styles: addUnique(current.styles, incoming.styles, byId),
-    presentations: addUnique(current.presentations, incoming.presentations, byId),
-    palettes: addUnique(current.palettes, incoming.palettes, byId, (local, added) => ({
+    branches: addUnique(current.branches, safeIncoming.branches, byId),
+    styles: addUnique(current.styles, safeIncoming.styles, byId),
+    presentations: addUnique(current.presentations, safeIncoming.presentations, byId),
+    palettes: addUnique(current.palettes, safeIncoming.palettes, byId, (local, added) => ({
       ...local,
       hairColors: addUnique(local.hairColors, added.hairColors, byColor),
       eyeColors: addUnique(local.eyeColors, added.eyeColors, byColor),
     })),
     pools: Object.fromEntries(Object.keys(current.pools).map(key => [
-      key, Array.isArray(incoming.pools[key]) ? addUnique(current.pools[key], incoming.pools[key], byId) : current.pools[key],
+      key, Array.isArray(safeIncoming.pools[key]) ? addUnique(current.pools[key], safeIncoming.pools[key], byId) : current.pools[key],
     ])),
     rules,
   });

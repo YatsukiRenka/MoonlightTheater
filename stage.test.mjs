@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {constellation, dialAngle, leaderLine, romanNumeral, seedRandom, sigil, textRingContent} from './stage.mjs';
+import {constellation, seedRandom, sigil} from './stage.mjs';
 
 function angularSeparation(stars, cx, cy) {
   const angles = stars.map(star => {
@@ -31,17 +31,15 @@ function assertConnected(starCount, links) {
   assert.equal(visited.size, starCount);
 }
 
-test('same seed produces identical constellation and dial angle', () => {
+test('same seed produces an identical constellation', () => {
   assert.deepEqual(
     constellation('the same moonlit seed', {inner: 222, outer: 258, cx: 320, cy: 320}),
     constellation('the same moonlit seed', {inner: 222, outer: 258, cx: 320, cy: 320})
   );
-  assert.equal(dialAngle('the same moonlit seed'), dialAngle('the same moonlit seed'));
 });
 
-test('different seeds vary their constellation and dial angle', () => {
+test('different seeds vary their constellation', () => {
   const seeds = Array.from({length: 50}, (_, index) => `sample-${index}`);
-  assert.ok(new Set(seeds.map(dialAngle)).size > 1);
   assert.ok(new Set(seeds.map(seed => JSON.stringify(constellation(seed)))).size > 1);
 });
 
@@ -91,67 +89,7 @@ test('empty, maximum-length, Unicode, and emoji seeds remain deterministic and f
       assert.ok(Number.isFinite(star.y));
       assert.ok(Number.isFinite(star.r));
     }
-    assert.ok(Number.isInteger(dialAngle(seed)));
   }
-});
-
-test('Roman numerals cover standard subtractive forms and pass unsupported values through', () => {
-  const cases = [
-    [1, 'I'], [4, 'IV'], [9, 'IX'], [14, 'XIV'], [40, 'XL'], [90, 'XC'],
-    [400, 'CD'], [1994, 'MCMXCIV'], [3999, 'MMMCMXCIX'],
-    [0, '0'], [4000, '4000'], [-3, '-3'], [2.5, '2.5']
-  ];
-  for (const [value, expected] of cases) assert.equal(romanNumeral(value), expected);
-});
-
-test('dial text ring repeats complete units without slicing at the seam', () => {
-  const seed = 'sample-月-🌙';
-  const act = 4;
-  const unit = `MOONLIGHT THEATER · 月光剧场 · Nº ${seed} · ACT IV · `;
-  const repetitionCount = Math.max(1, Math.round(145 / Array.from(unit).length));
-  const emptySeedUnit = 'MOONLIGHT THEATER · 月光剧场 · Nº  · ACT I · ';
-  const emptySeedRepetitions = Math.max(1, Math.round(145 / Array.from(emptySeedUnit).length));
-  const longSeedUnit = `MOONLIGHT THEATER · 月光剧场 · Nº ${'x'.repeat(145)} · ACT I · `;
-
-  assert.equal(textRingContent(seed, act), unit.repeat(repetitionCount));
-  assert.equal(textRingContent('', 1), emptySeedUnit.repeat(emptySeedRepetitions));
-  assert.equal(textRingContent('x'.repeat(145), 1), longSeedUnit);
-});
-
-test('dial angle stays within integer degrees', () => {
-  for (let index = 0; index < 100; index += 1) {
-    const angle = dialAngle(`angle-${index}`);
-    assert.ok(Number.isInteger(angle));
-    assert.ok(angle >= 0 && angle <= 359);
-  }
-});
-
-test('leader lines aim at the moon centre and stop exactly on the ring', () => {
-  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, actual + ' != ' + expected);
-  // Level with the centre on the left: a horizontal line that ends at the near side of the ring.
-  const level = leaderLine({sx: 100, sy: 300, cx: 400, cy: 300, r: 120});
-  close(level.length, 400 - 120 - 100);
-  close(level.angle, 0);
-
-  // Level on the right: same length, pointing left.
-  const mirrored = leaderLine({sx: 700, sy: 300, cx: 400, cy: 300, r: 120});
-  close(mirrored.length, level.length);
-  close(Math.abs(mirrored.angle), 180);
-
-  // Far above the ring: the line tilts downward and its end lands on the ring.
-  const above = leaderLine({sx: 100, sy: 0, cx: 400, cy: 300, r: 120});
-  assert.ok(above.angle > 0 && above.angle < 90);
-  const rad = above.angle * Math.PI / 180;
-  const endX = 100 + Math.cos(rad) * above.length;
-  const endY = 0 + Math.sin(rad) * above.length;
-  close(Math.hypot(endX - 400, endY - 300), 120);
-
-  // A start point on or inside the ring draws nothing.
-  assert.deepEqual(leaderLine({sx: 280, sy: 300, cx: 400, cy: 300, r: 120}), {length: 0, angle: 0});
-  assert.deepEqual(leaderLine({sx: 400, sy: 300, cx: 400, cy: 300, r: 120}), {length: 0, angle: 0});
-
-  // Degenerate radius: the line runs to the centre and is never negative.
-  assert.ok(leaderLine({sx: 0, sy: 0, cx: 3, cy: 4, r: -5}).length === 5);
 });
 
 test('seed PRNG is repeatable and returns values in the half-open unit interval', () => {
@@ -169,4 +107,12 @@ test('sigil markup excludes hostile seed text and keeps decorative SVG attribute
   assert.doesNotMatch(markup, /<img|alert/i);
   assert.match(markup, /viewBox="0 0 64 64"/);
   assert.match(markup, /aria-hidden="true"/);
+});
+
+test('a record keeps the same sigil, and different seeds draw different ones', () => {
+  assert.equal(sigil('3F2A9C21'), sigil('3F2A9C21'));
+  assert.notEqual(sigil('3F2A9C21'), sigil('3F2A9C22'));
+  const {stars, links} = constellation('3F2A9C21', {inner: 7, outer: 25, cx: 32, cy: 32});
+  assert.equal((sigil('3F2A9C21').match(/class="sigil-star"/g) || []).length, stars.length);
+  assert.equal((sigil('3F2A9C21').match(/class="sigil-link"/g) || []).length, links.length);
 });

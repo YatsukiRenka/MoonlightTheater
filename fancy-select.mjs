@@ -1,5 +1,5 @@
 // A drawn menu in front of a native <select>. The select stays the source of truth:
-// choosing an option sets its value and dispatches the same change event app code listens for.
+// choosing an option sets its value and dispatches the bubbling input and change events app code expects.
 // Every single-choice select on the page is enhanced, including ones added later (dialogs, editors);
 // code that sets .value, .selectedIndex, the options or disabled is mirrored without extra calls.
 const chevron = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>';
@@ -37,7 +37,10 @@ function choose(state, option) {
   refresh(select);
   menu.hidePopover();
   trigger.focus();
-  if (changed) select.dispatchEvent(new Event('change', {bubbles: true}));
+  if (changed) {
+    select.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
+    select.dispatchEvent(new Event('change', {bubbles: true}));
+  }
 }
 
 export function refresh(select) {

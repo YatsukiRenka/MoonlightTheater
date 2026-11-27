@@ -10,6 +10,11 @@ export const historyLimitRanges = Object.freeze({
   imageCount: Object.freeze({min: 0, max: 500}),
 });
 
+export function minimumImageCapacity(imageUnit) {
+  const unitBytes = imageCapacityUnits[imageUnit] ?? imageCapacityUnits[defaultHistoryLimits.imageUnit];
+  return 1 / unitBytes;
+}
+
 const labels = {promptCount: '提示词历史条数', imageCount: '生图历史批次数'};
 
 function parseImageCapacity(values) {

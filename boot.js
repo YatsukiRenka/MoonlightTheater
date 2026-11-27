@@ -19,5 +19,6 @@
     const preferred = String(navigator.language || 'zh').toLowerCase();
     lang = preferred.startsWith('zh') ? 'zh' : preferred.startsWith('ja') ? 'ja' : 'en';
   }
+  root.lang = lang === 'zh' ? 'zh-CN' : lang;
   if (lang !== 'zh') root.classList.add('i18n-pending');
 })();

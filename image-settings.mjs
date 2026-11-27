@@ -1,4 +1,5 @@
 import {apiProviderNames} from './api-resources.mjs';
+import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 import {modelPrice, priceLabel} from './image-usage.mjs';
 
@@ -164,7 +165,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
       const message = await work();
       if (message) feedback(element, message);
     } catch (error) {
-      feedback(element, error.message, true);
+      feedback(element, localizeAppError(error), true);
     } finally {
       busy = false;
       render();

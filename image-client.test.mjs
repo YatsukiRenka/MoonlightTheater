@@ -141,24 +141,69 @@ test('request failures include local network permission hint only for loopback e
   const failure = url => generateImage(request, resources(url), null, {
     origin, send: async () => { throw new Error('network failure'); },
   });
-  const hint = /允许本站访问本机网络/;
+  const hint = '无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。本机服务还需在浏览器网站设置中允许本站访问本地网络。';
+  const localNetworkGuidance = /访问本地网络/;
   for (const url of [
     'http://127.0.0.1:8765/v1/images/generations', 'https://localhost:8765/v1/images/generations',
   ]) {
-    await assert.rejects(failure(url), hint);
+    await assert.rejects(failure(url), {message: hint});
   }
   await assert.rejects(failure('https://gateway.example/v1/images/generations'), error => {
     assert.match(error.message, /CORS/);
-    assert.doesNotMatch(error.message, hint);
+    assert.doesNotMatch(error.message, localNetworkGuidance);
     return true;
   });
 });
 
-test('linked image URLs follow the configured endpoint protocol', async t => {
+test('IPv6 loopback endpoints explain how to use the supported IPv4 loopback address', () => {
+  const config = (url, extra = {}) => resolveImageResourceConfig('custom', {
+    format: 'openai', url, modelsURL: '', editsURL: '', ...extra,
+  }, {origin});
+  const expected = '不支持 IPv6 回环地址，请改用 127.0.0.1。';
+
+  for (const [url, extra] of [
+    ['http://[::1]:8765/v1/images/generations'],
+    ['http://[::1]:*/v1/images/generations'],
+    ['http://127.0.0.1:8765/v1/images/generations', {modelsURL: 'http://[::1]:8765/v1/models'}],
+    ['http://127.0.0.1:8765/v1/images/generations', {editsURL: 'http://[::1]:8765/v1/images/edits'}],
+  ]) {
+    assert.throws(() => config(url, extra), {message: expected});
+  }
+  assert.throws(() => config('http://127.0.0.1:8765/v1/images/generations'), {
+    message: '请先验证当前接口配置并获取模型。',
+  });
+});
+
+test('linked image URLs are parsed and cannot make a remote provider fetch local destinations', async t => {
   const model = 'fixture-model';
   const resources = url => ({custom: {url, format: 'openai', models: [model], model}});
   const request = {provider: 'custom', model, aspect: 'auto', prompt: 'A character'};
   const png = Uint8Array.from(atob(fixturePNG), char => char.charCodeAt(0));
+
+  await t.test('rejects loopback, private, and local-name HTTPS results before fetching them', async () => {
+    const generationURL = 'https://gateway.example/v1/images/generations';
+    const rejectedURLs = [
+      'https://127.0.0.1/image.png', 'https://localhost/image.png', 'https://[::1]/image.png',
+      'https://127.0.0.2/image.png', 'https://foo.localhost/image.png',
+      'https://[::ffff:127.0.0.1]/image.png', 'https://0.0.0.0/image.png',
+      'https://192.168.1.1/image.png', 'https://10.0.0.1/image.png', 'https://172.16.0.1/image.png',
+      'https://100.64.0.1/image.png', 'https://[fc00::1]/image.png', 'https://[fe80::1]/image.png',
+      'https://images.local/image.png',
+      'https://169.254.169.254/latest/meta-data', 'https://192.168.0.1/image.png',
+      'https://2130706433/image.png', 'https://0x7f000001/image.png',
+      'https://moonlight.example/image.png',
+    ];
+    for (const imageURL of rejectedURLs) {
+      const sent = [];
+      await assert.rejects(generateImage(request, resources(generationURL), null, {
+        origin, send: async url => {
+          sent.push(url);
+          return Response.json({data: [{url: imageURL}]});
+        },
+      }));
+      assert.deepEqual(sent, [generationURL], imageURL);
+    }
+  });
 
   await t.test('remote HTTPS endpoint rejects loopback image URLs without requesting them', async () => {
     const sent = [];
@@ -214,25 +259,16 @@ test('linked image URLs follow the configured endpoint protocol', async t => {
     assert.equal(result.images[0].mime, 'image/png');
   });
 
-  await t.test('loopback HTTP endpoint accepts loopback image URLs', async () => {
+  await t.test('loopback HTTP endpoint cannot return HTTP image URLs', async () => {
     const sent = [];
-    const result = await generateImage(request, resources('http://127.0.0.1:8765/v1/images/generations'), null, {
-      origin, send: async (url, options) => {
+    const generationURL = 'http://127.0.0.1:8765/v1/images/generations';
+    await assert.rejects(generateImage(request, resources(generationURL), null, {
+      origin, send: async url => {
         sent.push(url);
-        if (sent.length === 2) {
-          assert.equal(options.credentials, 'omit');
-          assert.equal(options.referrerPolicy, 'no-referrer');
-        }
-        return sent.length === 1
-          ? Response.json({data: [{url: 'http://127.0.0.1:8766/image.png'}]})
-          : new Response(png, {headers: {'Content-Type': 'image/png'}});
+        return Response.json({data: [{url: 'http://127.0.0.1:8766/image.png'}]});
       },
-    });
-    assert.deepEqual(sent, [
-      'http://127.0.0.1:8765/v1/images/generations', 'http://127.0.0.1:8766/image.png',
-    ]);
-    assert.equal(result.images.length, 1);
-    assert.equal(result.images[0].mime, 'image/png');
+    }));
+    assert.deepEqual(sent, [generationURL]);
   });
 });
 

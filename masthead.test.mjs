@@ -1,0 +1,265 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {focusPageHeading, placeIndicator, setupMenu, setupPageNavigation} from './masthead.mjs';
+
+const activeStates = {'aria-current': 'page', 'aria-pressed': 'true', 'aria-selected': 'true', 'aria-checked': 'true'};
+
+// A minimal element: enough of the DOM for a row of items over one indicator. The class list
+// records each change with the geometry the element had at that moment.
+function element({attributes = {}, classes = [], width = 0, left = 0} = {}) {
+  const classSet = new Set(classes);
+  const self = {
+    attributes,
+    style: {},
+    offsetWidth: width,
+    offsetLeft: left,
+    changes: [],
+    classList: {
+      contains: name => classSet.has(name),
+      add: name => { classSet.add(name); self.changes.push(['add', name, {...self.style}]); },
+      remove: name => { classSet.delete(name); self.changes.push(['remove', name, {...self.style}]); },
+    },
+  };
+  return self;
+}
+
+function row(items, {withIndicator = true} = {}) {
+  const indicator = element({classes: ['indicator']});
+  const children = withIndicator ? [...items, indicator] : items;
+  return {
+    indicator,
+    querySelector(selector) {
+      if (selector === ':scope > .indicator') return children.find(child => child.classList.contains('indicator')) ?? null;
+      const states = [...selector.matchAll(/\[([\w-]+)="([^"]+)"\]/g)];
+      return children.find(child => states.some(([, name, value]) => child.attributes[name] === value)) ?? null;
+    },
+  };
+}
+
+test('the indicator spans the current page link', () => {
+  const nav = row([
+    element({width: 48, left: 0}),
+    element({attributes: {'aria-current': 'page'}, width: 64, left: 76}),
+    element({width: 60, left: 168}),
+  ]);
+  placeIndicator(nav);
+  assert.equal(nav.indicator.style.width, '64px');
+  assert.equal(nav.indicator.style.translate, '76px 0');
+});
+
+test('the indicator follows pressed, selected and checked items too', () => {
+  for (const [name, value] of Object.entries(activeStates)) {
+    const group = row([element({width: 20, left: 0}), element({attributes: {[name]: value}, width: 24, left: 34})]);
+    placeIndicator(group);
+    assert.equal(group.indicator.style.width, '24px', name);
+    assert.equal(group.indicator.style.translate, '34px 0', name);
+  }
+});
+
+test('the indicator collapses when nothing is current', () => {
+  const nav = row([element({width: 48}), element({width: 64, left: 76})]);
+  nav.indicator.style.width = '64px';
+  placeIndicator(nav);
+  assert.equal(nav.indicator.style.width, '0px');
+});
+
+test('the indicator collapses while the active item is not rendered', () => {
+  // Below 900px the masthead nav is display: none, so its links measure zero.
+  const nav = row([element({attributes: {'aria-current': 'page'}, width: 0, left: 0})]);
+  placeIndicator(nav);
+  assert.equal(nav.indicator.style.width, '0px');
+  assert.equal(nav.indicator.style.translate, undefined);
+});
+
+test('the first placement lands in place: geometry first, then the transition', () => {
+  const group = row([element({attributes: {'aria-pressed': 'true'}, width: 20, left: 0})]);
+  placeIndicator(group);
+  const added = group.indicator.changes.find(([kind]) => kind === 'add');
+  assert.deepEqual(added, ['add', 'is-placed', {width: '20px', translate: '0px 0'}]);
+  assert.equal(group.indicator.classList.contains('is-placed'), true);
+});
+
+test('a new selection travels from the placed position', () => {
+  const items = [element({attributes: {'aria-pressed': 'true'}, width: 20, left: 0}), element({width: 22, left: 34})];
+  const group = row(items);
+  placeIndicator(group);
+  group.indicator.changes.length = 0;
+  items[0].attributes = {};
+  items[1].attributes = {'aria-pressed': 'true'};
+  placeIndicator(group);
+  assert.equal(group.indicator.style.translate, '34px 0');
+  assert.equal(group.indicator.style.width, '22px');
+  assert.deepEqual(group.indicator.changes, [], 'the transition stays on, so the move animates');
+});
+
+test('a layout change lands in place instead of travelling', () => {
+  const items = [element({attributes: {'aria-current': 'page'}, width: 60, left: 100})];
+  const nav = row(items);
+  placeIndicator(nav);
+  nav.indicator.changes.length = 0;
+  items[0].offsetLeft = 140;
+  placeIndicator(nav, {instant: true});
+  assert.deepEqual(nav.indicator.changes.map(([kind]) => kind), ['remove', 'add']);
+  assert.deepEqual(nav.indicator.changes[1][2], {width: '60px', translate: '140px 0'});
+});
+
+test('a row without an indicator, or no row at all, is left alone', () => {
+  assert.doesNotThrow(() => placeIndicator(row([element({attributes: {'aria-current': 'page'}, width: 10})], {withIndicator: false})));
+  assert.doesNotThrow(() => placeIndicator(null));
+});
+
+function menuFixture(hash) {
+  const listeners = node => ({
+    ...node,
+    events: new Map(),
+    addEventListener(name, callback) { this.events.set(name, callback); },
+    fire(name, event) { this.events.get(name)(event); },
+  });
+  const focus = node => { doc.activeElement = node; };
+  const main = {focus() { assert.equal(this.inert, false); focus(this); }, inert: false};
+  const footer = {inert: false};
+  const toggle = listeners({setAttribute() {}, focus() { focus(this); }});
+  const skip = listeners();
+  const link = {href: hash, getAttribute: name => name === 'href' ? link.href : null,
+    closest: selector => selector === 'a[href]' ? link : null};
+  const sheet = listeners({hidden: true, contains: node => node === link});
+  const doc = listeners({
+    activeElement: toggle,
+    getElementById: id => ({menuToggle: toggle, siteMenu: sheet, main})[id],
+    querySelectorAll: () => [main, footer],
+    querySelector: selector => selector === '.skip[href="#main"]' ? skip : null,
+  });
+  const win = listeners({location: {hash}, matchMedia: () => listeners()});
+  setupMenu(doc, win);
+  return {doc, win, main, toggle, skip, link, sheet};
+}
+
+test('skip focuses main without following its fragment on each routed page', () => {
+  for (const hash of ['#studio', '#library', '#history', '#settings']) {
+    const {doc, win, main, toggle, skip, sheet} = menuFixture(hash);
+    toggle.fire('click');
+    const event = {preventDefault() { this.defaultPrevented = true; }};
+    skip.fire('click', event);
+    if (!event.defaultPrevented) win.location.hash = '#main';
+    assert.equal(win.location.hash, hash);
+    assert.equal(doc.activeElement, main);
+    assert.equal(sheet.hidden, true);
+  }
+});
+
+test('activating the current menu link closes the sheet and restores focus to the toggle', () => {
+  const {doc, main, toggle, link, sheet} = menuFixture('#history');
+  toggle.fire('click');
+  doc.activeElement = link;
+  sheet.fire('click', {target: link});
+  assert.equal(sheet.hidden, true);
+  assert.equal(main.inert, false);
+  assert.equal(doc.activeElement, toggle);
+});
+
+function navigationFixture(hash, {imageHidden = true} = {}) {
+  const rendered = [];
+  const frames = [];
+  const positions = [];
+  const focused = [];
+  const events = () => ({
+    handlers: {},
+    addEventListener(name, callback) { this.handlers[name] = callback; },
+    fire(name, event) { this.handlers[name](event); },
+  });
+  const target = id => ({
+    scrollIntoView(options) { positions.push({id, ...options}); },
+    focus(options) { focused.push({id, ...options}); },
+  });
+  const elementIds = ['studio', 'library', 'history', 'settings', 'historyBackup', 'imageStudio', 'toggleImageStudio'];
+  const elements = Object.fromEntries(elementIds.map(id => [id, target(id)]));
+  for (const id of ['studio', 'library', 'history', 'settings']) {
+    elements[id].querySelector = () => target(`${id} heading`);
+  }
+  elements.imageStudio.hidden = imageHidden;
+  const doc = {...events(), getElementById: id => elements[id]};
+  const win = {
+    ...events(), location: {hash}, history: {scrollRestoration: 'auto'},
+    scrollTo(options) { positions.push(options); },
+    requestAnimationFrame(callback) { frames.push(callback); },
+  };
+  setupPageNavigation(key => rendered.push(key), doc, win);
+  function visit(next) {
+    win.location.hash = next;
+    win.fire('hashchange');
+  }
+  function click(href, modifiers = {}) {
+    const link = {getAttribute: () => href};
+    const event = {
+      button: 0, target: {closest: () => link}, ...modifiers,
+      preventDefault() { this.defaultPrevented = true; },
+    };
+    doc.fire('click', event);
+    return event.defaultPrevented;
+  }
+  return {win, frames, rendered, positions, focused, elements, visit, click};
+}
+
+const atTop = {top: 0, left: 0, behavior: 'instant'};
+const atAnchor = id => ({id, block: 'start', behavior: 'instant'});
+
+test('loading a route resets scroll before and after the browser applies its initial fragment', () => {
+  for (const key of ['studio', 'library', 'history', 'settings']) {
+    const {win, frames, rendered, positions, focused} = navigationFixture(`#${key}`);
+    assert.equal(win.history.scrollRestoration, 'manual');
+    assert.deepEqual(rendered, [key]);
+    assert.deepEqual(positions, [atTop]);
+    win.fire('pageshow', {persisted: false});
+    frames.shift()();
+    assert.deepEqual(positions, [atTop, atTop]);
+    assert.deepEqual(focused, []);
+  }
+});
+
+test('same-page fragment visits and repeated current-link clicks use the right scroll destination', () => {
+  const nav = navigationFixture('#historyBackup');
+  assert.deepEqual(nav.rendered, ['settings']);
+  nav.win.fire('pageshow', {persisted: false});
+  nav.visit('#settings');
+  nav.frames.shift()();
+  assert.deepEqual(nav.positions, [atAnchor('historyBackup'), atTop], 'late initial scroll must not interrupt newer navigation');
+  assert.equal(nav.click('#settings', {ctrlKey: true}), undefined);
+  assert.equal(nav.click('#settings'), true);
+  assert.equal(nav.click('#historyBackup'), undefined, 'a different link uses normal hash navigation');
+  nav.visit('#historyBackup');
+  assert.equal(nav.click('#historyBackup'), true);
+  assert.deepEqual(nav.positions, [atAnchor('historyBackup'), atTop, atTop, atAnchor('historyBackup'), atAnchor('historyBackup')]);
+  assert.deepEqual(nav.rendered, ['settings']);
+  nav.visit('#library');
+  assert.deepEqual(nav.focused, [{id: 'library heading', preventScroll: true}]);
+  assert.deepEqual(nav.positions.at(-1), atTop);
+});
+
+test('the image fragment sends visitors to the toggle until they show the studio', () => {
+  const nav = navigationFixture('#imageStudio');
+  assert.equal(nav.elements.imageStudio.hidden, true);
+  assert.deepEqual(nav.positions, [atAnchor('toggleImageStudio')]);
+  nav.visit('#settings');
+  nav.visit('#imageStudio');
+  assert.equal(nav.elements.imageStudio.hidden, true);
+  assert.deepEqual(nav.positions.at(-1), atAnchor('toggleImageStudio'));
+  assert.deepEqual(nav.focused.at(-1), {id: 'toggleImageStudio', preventScroll: true});
+
+  const open = navigationFixture('#imageStudio', {imageHidden: false});
+  assert.deepEqual(open.positions, [atAnchor('imageStudio')]);
+});
+
+test('a menu link to another page can navigate and the destination heading can receive focus', () => {
+  const {doc, toggle, link, sheet} = menuFixture('#history');
+  toggle.fire('click');
+  doc.activeElement = link;
+  link.href = '#settings';
+  sheet.fire('click', {target: link, preventDefault() { assert.fail('navigation was prevented'); }});
+  const heading = {focus(options) {
+    assert.deepEqual(options, {preventScroll: true});
+    doc.activeElement = this;
+  }};
+  focusPageHeading({querySelector: selector => selector === 'h1' ? heading : null});
+  assert.equal(heading.tabIndex, -1);
+  assert.equal(doc.activeElement, heading);
+});

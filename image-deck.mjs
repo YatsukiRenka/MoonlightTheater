@@ -1,4 +1,5 @@
 import {icon} from './icons.mjs';
+import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 
 const extensions = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg'};
@@ -124,7 +125,7 @@ export function mountImageDeck(container, record, {
       displayTier(index, await fetchTier(index, 'preview'), 2);
       if (current === index && cards[index].tier === 2) progress.textContent = t('预览图');
     } catch (error) {
-      if (current === index && cards[index].tier < 2) progress.textContent = t('已显示本地缩略图。') + error.message;
+      if (current === index && cards[index].tier < 2) progress.textContent = t('已显示本地缩略图。') + ' ' + localizeAppError(error);
     }
   }
 
@@ -151,7 +152,7 @@ export function mountImageDeck(container, record, {
       }
       if (index === current) progress.textContent = t(download ? '已准备原图下载。' : '原图');
     } catch (error) {
-      if (index === current) progress.textContent = error.message;
+      if (index === current) progress.textContent = localizeAppError(error);
     } finally {
       link.disabled = false;
       if (originalButton) originalButton.disabled = false;

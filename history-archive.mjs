@@ -1,4 +1,5 @@
 import {t} from './i18n.mjs';
+import {safeExternalLink} from './image-url.mjs';
 const encoder = new TextEncoder();
 const archiveMagic = 'MLHIST01';
 const encryptedMagic = 'MLHENC01';
@@ -103,8 +104,9 @@ function imageGroup(value, mapImage) {
     if (!Array.isArray(value.sources)) throw invalidArchive();
     result.sources = value.sources.map(source => {
       if (!isObject(source) || typeof source.url !== 'string' || typeof source.title !== 'string') throw invalidArchive();
-      return fields(source, ['url', 'title']);
-    });
+      const url = safeExternalLink(source.url);
+      return url ? {url: url.href, title: source.title} : null;
+    }).filter(Boolean);
   }
   return {...result, images: value.images.map(mapImage)};
 }

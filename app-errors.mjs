@@ -1,0 +1,119 @@
+import {dictionary} from './i18n-dict.mjs';
+import {lang, t} from './i18n.mjs';
+import {labels} from './engine.mjs';
+
+const messageCache = new Map();
+const atomCache = new Map();
+
+function translatedTemplates(language) {
+  if (messageCache.has(language)) return messageCache.get(language);
+  const index = language === 'en' ? 0 : 1;
+  const templates = Object.entries(dictionary).flatMap(([source, translations]) => {
+    const message = language === 'zh' ? source : translations?.[index];
+    return typeof message === 'string' && message.length > 0 ? [{source, message}] : [];
+  });
+  messageCache.set(language, templates);
+  return templates;
+}
+
+function translatedAtoms(language) {
+  if (atomCache.has(language)) return atomCache.get(language);
+  const atoms = new Set(translatedTemplates(language)
+    .filter(entry => !entry.message.includes('{'))
+    .map(entry => entry.message));
+  atomCache.set(language, atoms);
+  return atoms;
+}
+
+function matchTemplate(template, message) {
+  const parts = template.split(/(\{\w+\})/g);
+  const names = [];
+  const pattern = parts.map(part => {
+    const placeholder = /^\{(\w+)\}$/.exec(part);
+    if (placeholder) {
+      names.push(placeholder[1]);
+      return '([\\s\\S]*?)';
+    }
+    return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }).join('');
+  const result = new RegExp(`^${pattern}$`, 'u').exec(message);
+  return result ? {names, values: result.slice(1)} : null;
+}
+
+function numberLike(value) {
+  return /^[+-]?\d[\d,.]*(?:\s?(?:%|px|rem|ms|s|B|KB|MB|GB|字|条|项|次|个))?$/iu.test(value);
+}
+
+function localizedValue(value, language) {
+  return translatedAtoms(language).has(value);
+}
+
+function safeParameter(name, value, context, depth) {
+  if (['message', 'error', 'detail'].includes(name)) return localizedMessage(value, context, depth + 1);
+  if (localizedValue(value, context.language)) return value;
+  if (name === 'labels' && value.split(/[,，、/]+/u).every(label => localizedValue(label.trim(), context.language))) return value;
+  if (['n', 'count', 'size', 'status', 'limit', 'length', 'index', 'percent', 'min', 'max', 'step'].includes(name)
+      && numberLike(value)) return value;
+  if (name === 'seed' && /^[\da-z]{1,128}$/iu.test(value)) return value;
+  return null;
+}
+
+function dictionaryMessage(message, context, depth) {
+  for (const {source, message: template} of translatedTemplates(context.language)) {
+    const match = matchTemplate(template, message);
+    if (!match) continue;
+    const parameters = {};
+    let safe = true;
+    for (let index = 0; index < match.names.length; index++) {
+      const name = match.names[index], value = match.values[index];
+      if (Object.hasOwn(parameters, name) && parameters[name] !== value) {
+        safe = false;
+        break;
+      }
+      const localized = safeParameter(name, value, context, depth);
+      if (localized === null) {
+        safe = false;
+        break;
+      }
+      parameters[name] = localized;
+    }
+    if (safe) return context.translate(source, parameters);
+  }
+  return null;
+}
+
+function engineMessage(message, context) {
+  const {translate} = context;
+  if (message.startsWith('词库配置有误：')) return translate('设计库配置无效，请检查导入内容。');
+
+  if (message === '没有可选风格') return translate('设计库没有可用的风格分支。');
+
+  const label = Object.values(labels).find(value => message === `${value}仅有一个候选`);
+  if (label) return translate('{label}只有一个候选。', {label: translate(label)});
+
+  if (message.includes('没有兼容的其他候选')
+      || message.includes('暂无兼容候选')
+      || message.includes('请调整或解锁相关项。')) {
+    return translate('当前设计库与角色设定不兼容，请调整设定或检查素材。');
+  }
+
+  return null;
+}
+
+function localizedMessage(message, context, depth) {
+  const fallback = context.translate('操作失败，请重试。');
+  if (depth > 4 || typeof message !== 'string' || !message.trim()) return fallback;
+
+  const engine = engineMessage(message, context);
+  if (engine) return engine;
+  return dictionaryMessage(message, context, depth) ?? fallback;
+}
+
+/** Convert caught errors to localized text before placing them in the UI. */
+export function localizeAppError(error, options = {}) {
+  const context = {
+    translate: options.translate ?? t,
+    language: options.language ?? lang,
+  };
+  return localizedMessage(typeof error === 'string' ? error : error?.message, context, 0);
+}

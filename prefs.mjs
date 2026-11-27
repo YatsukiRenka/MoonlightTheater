@@ -20,21 +20,15 @@ function savedTheme() {
 function applyTheme(theme) {
   root.dataset.theme = theme;
   toggle?.setAttribute('aria-pressed', String(theme === 'light'));
-  themeColor?.setAttribute('content', theme === 'light' ? '#efe8f7' : '#0b0a10');
+  themeColor?.setAttribute('content', getComputedStyle(root).getPropertyValue('--paper').trim());
 }
 
-function switchTheme(theme, origin) {
+function switchTheme(theme) {
   if (typeof document.startViewTransition !== 'function' || reduceMotion.matches) {
     applyTheme(theme);
     return;
   }
-  // The new theme spreads out from the toggle like light through a lens.
-  const rect = origin?.getBoundingClientRect();
-  const x = rect ? rect.left + rect.width / 2 : innerWidth / 2;
-  const y = rect ? rect.top + rect.height / 2 : 0;
-  root.style.setProperty('--reveal-x', `${x}px`);
-  root.style.setProperty('--reveal-y', `${y}px`);
-  root.style.setProperty('--reveal-r', `${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px`);
+  // The new printing sweeps in like a terminator (pages.css).
   root.classList.add('theme-switching');
   const transition = document.startViewTransition(() => applyTheme(theme));
   transition.finished.finally(() => root.classList.remove('theme-switching'));
@@ -56,7 +50,7 @@ toggle?.addEventListener('click', () => {
   try {
     localStorage.setItem(themeKey, next);
   } catch {}
-  switchTheme(next, toggle);
+  switchTheme(next);
 });
 
 prefersLight.addEventListener('change', event => {

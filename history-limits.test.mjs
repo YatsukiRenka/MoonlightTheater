@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
-  defaultHistoryLimits, formatImageCapacity, historyLimitRanges, imageHistoryByteLimit, parseImageCapacityInput,
+  defaultHistoryLimits, formatImageCapacity, historyLimitRanges, imageHistoryByteLimit, minimumImageCapacity, parseImageCapacityInput,
   readHistoryLimits, saveHistoryLimits,
 } from './history-limits.mjs';
 
@@ -85,6 +85,7 @@ test('capacity bounds keep a compact, positive display and preserve the exact by
     {imageUnit: 'MiB', unitBytes: 1_048_576, oneByteDisplay: '9.54e-7'},
   ];
   for (const {imageUnit, unitBytes, oneByteDisplay} of ranges) {
+    assert.equal(minimumImageCapacity(imageUnit), 1 / unitBytes);
     const input = {...defaultHistoryLimits, imageUnit, imageCapacity: 1 / unitBytes};
     const limits = saveHistoryLimits(input, storage);
     assert.equal(limits.imageBytes, 1);

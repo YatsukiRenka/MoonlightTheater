@@ -1,5 +1,6 @@
 import {initializeImageSettings, setModelOptions} from './image-settings.mjs';
 import {t} from './i18n.mjs';
+import {localizeAppError} from './app-errors.mjs';
 import {initializeImageControls} from './image-controls.mjs';
 import {mountImageDeck} from './image-deck.mjs';
 import {
@@ -12,6 +13,7 @@ import {
   apiProviderNames, readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
 } from './api-resources.mjs';
 import {authorizeGoogle, currentGoogleToken, describeImageResources, generateImage} from './image-client.mjs';
+import {safeExternalLink} from './image-url.mjs';
 
 const preferenceKey = 'moonlight-image-preferences';
 
@@ -78,7 +80,7 @@ function renderMetrics(container, metrics) {
   container.hidden = false;
 }
 
-export function initializeImages(getPrompt, cloud) {
+export function initializeImages(getPrompt, cloud, {onResult = () => {}} = {}) {
   const byId = id => document.getElementById(id);
   const form = byId('imageForm');
   const resourceSelect = byId('imageProvider');
@@ -166,7 +168,7 @@ export function initializeImages(getPrompt, cloud) {
         const replaced = staged?.saved && await replaceImageHistoryWithCloud(record, thin);
         if (!replaced) await mergeCloudImageHistory([thin]);
       } catch (error) {
-        message = uploaded ? message + t('暂时无法更新本机历史。') : t('云图库同步失败。') + error.message;
+        message = uploaded ? message + t('暂时无法更新本机历史。') : t('云图库同步失败。') + localizeAppError(error);
         warning = true;
       } finally {
         if (staged?.saved) await releaseStagedCloudImageHistory(record.id);
@@ -318,23 +320,26 @@ export function initializeImages(getPrompt, cloud) {
     if (record.sources?.length) {
       const sources = document.createElement('p');
       sources.className = 'image-sources';
-      sources.append(t('Google 搜索来源'));
       for (const {url, title} of record.sources) {
-        if (!url.startsWith('https://')) continue;
+        const safeURL = safeExternalLink(url);
+        if (!safeURL) continue;
         const link = document.createElement('a');
-        link.href = url;
+        link.href = safeURL.href;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.textContent = title;
         sources.append(link);
       }
-      children.push(sources);
+      if (sources.children.length) {
+        sources.prepend(t('Google 搜索来源'));
+        children.push(sources);
+      }
     }
     container.replaceChildren(...children);
     container.hidden = !children.length;
   }
 
-  async function renderImages(record) {
+  async function renderImages(record, castId) {
     const renderToken = ++galleryRenderToken;
     const firstImage = record.images[0];
     const initialRatio = await decodeImageRatio(firstImage);
@@ -348,6 +353,7 @@ export function initializeImages(getPrompt, cloud) {
     gallery.hidden = false;
     renderMetrics(metricsBox, record.metrics);
     renderDetails(resultDetails, record);
+    onResult(record, {castId});
   }
 
   function showPartial(image) {
@@ -439,7 +445,7 @@ export function initializeImages(getPrompt, cloud) {
     try {
       showStatus(await changeGoogle(resourceSelect.value));
     } catch (error) {
-      showStatus(error.message, true);
+      showStatus(localizeAppError(error), true);
     }
   };
 
@@ -447,7 +453,7 @@ export function initializeImages(getPrompt, cloud) {
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy || generate.disabled) return;
-    const context = getPrompt();
+    const {castId, ...context} = getPrompt();
     if (!context.prompt.trim()) {
       showStatus(t('请先填写完整提示词。'), true);
       return;
@@ -457,7 +463,7 @@ export function initializeImages(getPrompt, cloud) {
     const {id, provider: selectedProvider, config, name} = selected;
     const authorization = authorizations.get(id);
     let inputs;
-    try { inputs = controls.capture(); } catch (error) { showStatus(error.message, true); return; }
+    try { inputs = controls.capture(); } catch (error) { showStatus(localizeAppError(error), true); return; }
     busy = true;
     refreshControls();
     form.classList.add('image-pending');
@@ -476,7 +482,7 @@ export function initializeImages(getPrompt, cloud) {
         images: result.images.map(imageBlob), text: result.text, sources: result.sources,
       };
       if (result.warningStatus === 401 && authorizations.get(id) === authorization) authorizations.delete(id);
-      const rendering = renderImages(record);
+      const rendering = renderImages(record, castId);
       const completed = t('已生成 {n} 张图片。', {n: record.images.length})
         + (result.warning ? t(' 后续请求未完成。') + result.warning : '');
       const autoSync = cloud.enabled;
@@ -498,7 +504,7 @@ export function initializeImages(getPrompt, cloud) {
       else if (autoSync) showCloudStatus(t('请在历史设置中解锁 Google Drive。'), true);
       else if (!uploadsPending) showCloudStatus('');
     } catch (error) {
-      showStatus(error.message, true);
+      showStatus(localizeAppError(error), true);
       if (error.status === 401 && authorizations.get(id) === authorization) authorizations.delete(id);
     } finally {
       clearPartial();

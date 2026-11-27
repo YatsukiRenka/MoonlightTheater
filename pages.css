@@ -1,0 +1,123 @@
+/* Page layouts on the twelve-column grid, and the motion between pages and printings. */
+@layer pages {
+  main {
+    min-width: 0;
+    padding-inline: var(--margin);
+  }
+
+  main:focus { outline: none; }
+
+  /* ---------- Legal pages ---------- */
+  .legal-page { padding-block: 2.5rem 0; }
+
+  .legal-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem 1.5rem;
+    margin-block-end: 1.5rem;
+  }
+
+  .legal-nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--h-s);
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 calc(100% - .25rem) / 0 1px;
+    color: var(--ink-2);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    transition: background-size var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+  }
+
+  .legal-nav a:hover,
+  .legal-nav a:focus-visible { background-size: 100% 1px; color: var(--ink); }
+
+  /* Each language is a hairline-ruled region of the same sheet, not a boxed card. */
+  .legal-copy {
+    max-width: none;
+    margin: 0;
+    padding: 2.5rem 0 3rem;
+    border: 0;
+    border-block-start: 1px solid var(--line-2);
+    border-radius: 0;
+    background: none;
+    color: var(--ink-2);
+    font-size: var(--fs-2);
+    line-height: var(--lh-prompt);
+  }
+
+  .legal-copy::before { content: none; }
+
+  .legal-copy .legal-title {
+    margin: 0 0 .75rem;
+    color: var(--ink);
+    font-size: var(--fs-4);
+    font-weight: 600;
+    line-height: 1.15;
+  }
+
+  .legal-copy :is(h2, h3):not(.legal-title) {
+    margin: 2.25rem 0 .5rem;
+    color: var(--ink);
+    font-family: inherit;
+    font-size: var(--fs-3);
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .legal-copy .note { margin: 0 0 1.5rem; }
+
+  @media (min-width: 900px) {
+    .legal-page:not([hidden]) {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      column-gap: var(--gutter);
+      align-content: start;
+    }
+
+    .legal-page > :is(.legal-nav, .legal-copy) { grid-column: 4 / 10; }
+
+    .legal-page > .site-footer { grid-column: 1 / -1; }
+
+    .legal-copy .legal-title { font-size: var(--fs-5); }
+  }
+
+  /* ---------- Motion between pages and printings ---------- */
+  @media (prefers-reduced-motion: no-preference) {
+    ::view-transition { background: var(--paper); pointer-events: none; }
+
+    /* The masthead persists; the page rises 8px and fades in. */
+    ::view-transition-group(masthead),
+    ::view-transition-new(masthead) { animation: none; }
+
+    ::view-transition-old(masthead) { display: none; }
+
+    ::view-transition-old(root) { animation: page-out var(--t1) var(--ease) both; }
+
+    ::view-transition-new(root) { animation: page-in var(--t3) var(--ease) both; }
+
+    @keyframes page-out { to { opacity: 0; } }
+
+    @keyframes page-in { from { opacity: 0; translate: 0 .5rem; } }
+
+    /* A theme change is a terminator sweeping in from the right edge, masthead included. */
+    :root.theme-switching .masthead { view-transition-name: none; }
+
+    :root.theme-switching::view-transition { background: none; }
+
+    :root.theme-switching::view-transition-old(root) { animation: none; }
+
+    :root.theme-switching::view-transition-new(root) { animation: terminator 900ms var(--ease-mech) both; }
+
+    @keyframes terminator {
+      from { clip-path: ellipse(0% 120% at 100% 50%); }
+      to { clip-path: ellipse(180% 160% at 100% 50%); }
+    }
+  }
+
+  @media (forced-colors: active) {
+    .legal-copy { border-color: CanvasText; }
+  }
+}
