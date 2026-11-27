@@ -80,6 +80,24 @@ test('library import rejects weights outside finite 0 to 1,000,000 boundary', ()
   assert.equal(emptyImport.profile.palettes[0].eyeColors.every(color => color.weight === undefined), true);
 });
 
+test('an exported known legacy library accepts its unchanged high weights on merge and replace', () => {
+  const legacy = cloneProfile(sourceProfile);
+  legacy.branches[0].weight = 1_000_001;
+  legacy.pools.face[0].weight = 2_200_000.75;
+  legacy.palettes[0].eyeColors[0].weight = 1_800_000;
+  const file = JSON.parse(JSON.stringify(exportDesignLibrary(legacy, {})));
+  for (const mode of ['merge', 'replace']) {
+    const roundTrip = importDesignLibrary(legacy, {}, file, mode).profile;
+    assert.equal(roundTrip.branches[0].weight, 1_000_001);
+    assert.equal(roundTrip.pools.face[0].weight, 2_200_000.75);
+    assert.equal(roundTrip.palettes[0].eyeColors[0].weight, 1_800_000);
+  }
+  const restored = importDesignLibrary(sourceProfile, {}, file, 'replace', [sourceProfile, legacy]);
+  assert.equal(restored.profile.branches[0].weight, 1_000_001);
+  file.branches[0].weight += 1;
+  assert.throws(() => importDesignLibrary(legacy, {}, file, 'replace'), /素材权重必须/u);
+});
+
 test('design library export includes effective exploration and merge preserves local settings', () => {
   const exported = exportDesignLibrary(sourceProfile, {hair: [{zh: '手工条目', en: 'Manual item'}]}, 0.83);
   assert.equal(exported.settings.exploration, 0.83);

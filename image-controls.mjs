@@ -12,7 +12,7 @@ const presetErrors = {
   'preset-not-found': '找不到此预设。',
 };
 
-export function initializeImageControls(initialPreferences, save) {
+export function initializeImageControls(initialPreferences, mutate) {
   const byId = id => document.getElementById(id);
   const advanced = byId('imageAdvanced');
   const size = byId('imageShapeField');
@@ -44,6 +44,8 @@ export function initializeImageControls(initialPreferences, save) {
   let presetStatusMessage = '';
   let presetStatusError = false;
   let noticeMessage = '';
+  let latestChange = 0;
+  let pendingChanges = 0;
 
   function control(field, disabled = false) {
     const label = document.createElement('label');
@@ -60,9 +62,15 @@ export function initializeImageControls(initialPreferences, save) {
     }
     input.oninput = () => {
       if (disabled) return;
-      preferences = updateImagePreference(preferences, key, field.key, input.value, caps);
-      if (!save(preferences)) showPresetStatus(() => t('浏览器存储空间不足，当前修改仅在本页保留'), true);
+      const modelKey = key, capabilities = caps, option = input.value;
+      const change = latest => updateImagePreference(latest, modelKey, field.key, option, capabilities);
+      preferences = change(preferences);
       refreshValues();
+      void commitChange(change).then(result => {
+        if (!result) return;
+        if (result.optionsChanged) renderCurrentSettings({keepFocusedValue: true});
+        refreshPresetChoices();
+      }).catch(showPresetError);
     };
     if (['size', 'output_format', 'mimeType'].includes(field.key)) {
       input.onchange = () => {
@@ -156,38 +164,87 @@ export function initializeImageControls(initialPreferences, save) {
     updatePresetActions();
   }
 
-  function changePreset(change, message, selected) {
+  function refreshPresetChoices() {
+    const names = preferences.presets.map(({name}) => name);
+    if (Array.from(preset.options).slice(1).map(option => option.value).join('\u0000') === names.join('\u0000')) return;
+    const draft = presetName.value;
+    renderPresets(preset.value);
+    presetName.value = draft;
+    updatePresetActions();
+  }
+
+  function showPresetError(error) {
+    showPresetStatus(() => presetErrors[error.code] ? t(presetErrors[error.code]) : localizeAppError(error), true);
+  }
+
+  async function commitChange(change) {
+    const sequence = ++latestChange;
+    pendingChanges++;
     try {
-      preferences = change();
-      const saved = save(preferences);
-      renderPresets(selected);
-      showPresetStatus(() => t(saved ? message : '浏览器存储空间不足，当前修改仅在本页保留'), !saved);
-    } catch (error) {
-      showPresetStatus(() => presetErrors[error.code] ? t(presetErrors[error.code]) : localizeAppError(error), true);
+      const result = await mutate(change);
+      if (sequence !== latestChange) return null;
+      const optionsChanged = JSON.stringify(result.preferences.base) !== JSON.stringify(preferences.base)
+        || JSON.stringify(result.preferences.overrides) !== JSON.stringify(preferences.overrides);
+      preferences = result.preferences;
+      if (!result.saved) showPresetStatus(() => t('浏览器存储空间不足，当前修改仅在本页保留'), true);
+      return {...result, optionsChanged};
+    } finally {
+      pendingChanges--;
     }
+  }
+
+  async function changePreset(change, message, selected) {
+    try {
+      const result = await commitChange(change);
+      if (!result) return false;
+      renderPresets(selected);
+      if (result.saved) showPresetStatus(() => t(message));
+      return true;
+    } catch (error) {
+      showPresetError(error);
+      return false;
+    }
+  }
+
+  function renderCurrentSettings({keepFocusedValue = false} = {}) {
+    const active = document.activeElement;
+    const fields = [size, count, advancedFields].flatMap(container => [...container.querySelectorAll('input, select')]);
+    const field = fields.find(input => input === active || input.nextElementSibling === active);
+    const draft = field?.value;
+    renderSettings();
+    if (!field) return;
+    const replacement = [size, count, advancedFields].flatMap(container => [...container.querySelectorAll('input, select')])
+      .find(input => input.name === field.name);
+    if (!replacement) return;
+    if (keepFocusedValue && replacement.type === 'number') replacement.value = draft;
+    queueMicrotask(() => (replacement.nextElementSibling?.matches('.fs-trigger')
+      ? replacement.nextElementSibling : replacement).focus({preventScroll: true}));
   }
 
   preset.onchange = () => { presetName.value = preset.value; updatePresetActions(); showPresetStatus(); };
   presetName.oninput = updatePresetActions;
   presetName.onkeydown = event => { if (event.key === 'Enter') event.preventDefault(); };
-  selectPreset.onclick = () => {
-    changePreset(() => applyImagePreset(preferences, preset.value), '已应用预设', preset.value);
-    renderSettings();
-    if (current.size === 'custom') advanced.open = true;
+  selectPreset.onclick = async () => {
+    const name = preset.value;
+    if (await changePreset(latest => applyImagePreset(latest, name), '已应用预设', name)) {
+      renderCurrentSettings();
+      if (current.size === 'custom') advanced.open = true;
+    }
   };
-  savePreset.onclick = () => {
+  savePreset.onclick = async () => {
     const name = presetName.value.trim();
-    changePreset(() => saveImagePreset(preferences, name), '已保存预设', name);
-    selectPreset.focus();
+    if (await changePreset(latest => saveImagePreset(latest, name), '已保存预设', name)
+      && document.activeElement === savePreset) selectPreset.focus();
   };
-  renamePreset.onclick = () => {
-    const name = presetName.value.trim();
-    changePreset(() => renameImagePreset(preferences, preset.value, name), '已重命名预设', name);
-    selectPreset.focus();
+  renamePreset.onclick = async () => {
+    const name = presetName.value.trim(), previous = preset.value;
+    if (await changePreset(latest => renameImagePreset(latest, previous, name), '已重命名预设', name)
+      && document.activeElement === renamePreset) selectPreset.focus();
   };
-  deletePreset.onclick = () => {
-    changePreset(() => deleteImagePreset(preferences, preset.value), '已删除预设', '');
-    presetName.focus();
+  deletePreset.onclick = async () => {
+    const name = preset.value;
+    if (await changePreset(latest => deleteImagePreset(latest, name), '已删除预设', '')
+      && document.activeElement === deletePreset) presetName.focus();
   };
   renderPresets();
 
@@ -251,6 +308,12 @@ export function initializeImageControls(initialPreferences, save) {
   };
 
   return {
+    refreshPreferences(latest) {
+      if (pendingChanges) return;
+      preferences = latest;
+      renderCurrentSettings({keepFocusedValue: true});
+      refreshPresetChoices();
+    },
     refreshLanguage() {
       const active = document.activeElement;
       const fields = [size, count, advancedFields].flatMap(container =>

@@ -253,8 +253,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   }
 
   async function makeArchive() {
-    const prompts = readPrompts();
     const images = await readImageHistory();
+    const prompts = readPrompts(images);
     return createHistoryArchive({prompts, images});
   }
 
@@ -267,7 +267,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     }
     const imageResult = await mergeImageHistory(images);
     try {
-      const promptResult = await mergePrompts(validPrompts);
+      const promptResult = await mergePrompts(validPrompts, await readImageHistory());
       const skipped = imageResult.skipped + imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
       const removed = imageResult.removed + promptResult.removed;
       return () => t(t('已新增 {prompts} 条提示词、{images} 批生图。'), {prompts: promptResult.added, images: imageResult.added})
@@ -343,16 +343,21 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     void run(limitsStatus, async () => {
       const saved = saveHistoryLimits({...next, ...capacity});
       renderLimits(true);
-      const promptsRemoved = await applyPromptLimit(saved.promptCount);
+      let images;
+      let promptsRemoved;
       try {
-        const images = await pruneImageHistory(saved);
-        return () => t('已保存保留设置。') + (promptsRemoved || images.removed
-          ? t(t('清理了 {prompts} 条提示词、{images} 批生图。'), {prompts: promptsRemoved, images: images.removed}) : '');
-      } catch (error) {
-        throw new Error(t('上限已保存，生图历史暂时无法整理。'), {cause: error});
+        try {
+          images = await pruneImageHistory(saved);
+        } catch (error) {
+          await applyPromptLimit(saved.promptCount);
+          throw new Error(t('上限已保存，生图历史暂时无法整理。'), {cause: error});
+        }
+        promptsRemoved = await applyPromptLimit(saved.promptCount, await readImageHistory());
       } finally {
         refreshHistory();
       }
+      return () => t('已保存保留设置。') + (promptsRemoved || images.removed
+        ? t('清理了 {prompts} 条提示词、{images} 批生图。', {prompts: promptsRemoved, images: images.removed}) : '');
     });
   };
 
@@ -475,32 +480,43 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       status(driveStatus, () => t(t('正在同步缩略图 · {done} / {total}'), {done: completed, total}));
     });
     if (result.added || result.removed) refreshHistory();
-    return () => t(t('已同步 {n} 批缩略图。'), {n: result.added})
-      + (result.limited ? t('已按本机上限保留原图，剩余缩略图可待有空间时同步。') : '')
-      + (result.removed ? t(t('移除了 {n} 批较旧的本地缩略图缓存。'), {n: result.removed}) : '')
-      + (result.unavailable ? t(t('有 {n} 批暂不可恢复。'), {n: result.unavailable}) : '');
+    return () => [
+      t('已同步 {n} 批缩略图。', {n: result.added}).trim(),
+      result.limited && t('已按本机上限保留原图，剩余缩略图可待有空间时同步。').trim(),
+      result.removed && t('移除了 {n} 批已有云端备份的本地缓存。', {n: result.removed}),
+      result.unavailable && t('有 {n} 批暂不可恢复。', {n: result.unavailable}).trim(),
+    ].filter(Boolean).join(' ');
   }
 
   function restartSync() {
     clearInterval(syncTimer);
     if (cloud.enabled && cloud.ready) {
-      syncTimer = setInterval(() => void run(driveStatus, syncCloud), cloud.interval * 60_000);
+      syncTimer = setInterval(() => {
+        if (cloud.enabled) void run(driveStatus, syncCloud);
+      }, cloud.interval * 60_000);
     }
   }
 
   cloudEnabled.checked = cloud.enabled;
   cloudInterval.value = cloud.interval;
-  cloudEnabled.onchange = cloudInterval.onchange = () => {
+  cloud.onSettingsChange(() => {
+    cloudEnabled.checked = cloud.enabled;
+    cloudInterval.value = cloud.interval;
+    restartSync();
+    render();
+  });
+  async function configureCloud(change) {
     try {
-      cloud.configure({enabled: cloudEnabled.checked, interval: cloudInterval.valueAsNumber});
-      restartSync();
+      await cloud.configure(change);
     } catch (error) {
       cloudEnabled.checked = cloud.enabled;
       cloudInterval.value = cloud.interval;
       status(driveStatus, () => localizeAppError(error), true);
     }
     render();
-  };
+  }
+  cloudEnabled.onchange = () => void configureCloud({enabled: cloudEnabled.checked});
+  cloudInterval.onchange = () => void configureCloud({interval: cloudInterval.valueAsNumber});
   cloudUnlock.onclick = () => run(driveStatus, async () => {
     if (cloud.ready) {
       cloud.lock();

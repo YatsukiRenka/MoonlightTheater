@@ -1,5 +1,6 @@
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {t} from './i18n.mjs';
+import {heldStorageLocks, tryHoldStorageLock, withWriteLock} from './storage-locks.mjs';
 
 const databaseName = 'moonlight-image-history';
 const storeName = 'generations';
@@ -7,49 +8,17 @@ const equalityChunkBytes = 1024 * 1024;
 const retentionLock = 'moonlight-image-history:retention';
 const stagedLockPrefix = 'moonlight-image-history:upload:';
 const stagedUploads = new Map();
+let onEviction;
 
-function retainInOrder(action) {
-  const locks = globalThis.navigator?.locks;
-  return locks ? locks.request(retentionLock, action) : action();
-}
-
-async function activeStagedUploads() {
-  const locks = globalThis.navigator?.locks;
-  if (!locks) return new Set(stagedUploads.keys());
-  const {held} = await locks.query();
-  return new Set(held.filter(lock => lock.name.startsWith(stagedLockPrefix))
-    .map(lock => lock.name.slice(stagedLockPrefix.length)));
-}
-
-function holdStagedCloudImage(id) {
-  if (stagedUploads.has(id)) return Promise.resolve(false);
-  const locks = globalThis.navigator?.locks;
-  if (!locks) {
-    stagedUploads.set(id, {release() {}});
-    return Promise.resolve(true);
-  }
-  return new Promise((resolve, reject) => {
-    const done = locks.request(stagedLockPrefix + id, {ifAvailable: true}, lock => {
-      if (!lock) {
-        resolve(false);
-        return;
-      }
-      return new Promise(release => {
-        stagedUploads.set(id, {release, done});
-        resolve(true);
-      });
-    });
-    done.catch(reject);
-  });
+export function onImageHistoryEviction(callback) {
+  onEviction = callback;
 }
 
 export async function releaseStagedCloudImageHistory(id) {
   const key = String(id);
-  const hold = stagedUploads.get(key);
-  if (!hold) return;
+  const release = stagedUploads.get(key);
   stagedUploads.delete(key);
-  hold.release();
-  await hold.done?.catch(() => {});
+  await release?.();
 }
 
 function openHistory() {
@@ -122,8 +91,9 @@ function cloudBacked(record) {
 }
 
 export function retainImageHistory(existing, incoming, limits, {activeUploads, cloudOnly, stageOriginal} = {}) {
-  // Keep originals only while their upload lock is held.
-  const protectedRows = existing.filter(entry => entry.stagedOriginal && activeUploads?.has(entry.record.id));
+  // Cloud sync may replace cache entries only. Other retention writes protect originals in flight.
+  const protectedRows = existing.filter(entry => (cloudOnly && !cloudBacked(entry.record))
+    || (entry.stagedOriginal && activeUploads?.has(entry.record.id)));
   const kept = new Set(protectedRows);
   const byId = new Map(protectedRows.map(entry => [entry.record.id, entry]));
   // When a backup contains an existing generation, preserve the local version.
@@ -145,15 +115,6 @@ export function retainImageHistory(existing, incoming, limits, {activeUploads, c
   const maxBytes = imageHistoryByteLimit(limits);
   const ordered = [...byId.values()].sort((a, b) => newestFirst(a.record, b.record));
   let bytes = [...kept].reduce((total, entry) => total + entry.record.size, 0);
-  if (cloudOnly && limits.imageCount > 0) {
-    // Keep the latest locally generated thumbnail visible when the originals alone leave no room for it.
-    const latestLocalCloud = ordered.find(entry => entry.localCloud);
-    if (latestLocalCloud && !kept.has(latestLocalCloud)
-      && (kept.size >= limits.imageCount || latestLocalCloud.record.size > maxBytes - bytes)) {
-      kept.add(latestLocalCloud);
-      bytes += latestLocalCloud.record.size;
-    }
-  }
   for (const entry of ordered) {
     if (kept.size >= limits.imageCount) break;
     if (kept.has(entry)) continue;
@@ -177,12 +138,14 @@ export function retainImageHistory(existing, incoming, limits, {activeUploads, c
   return {removed, added, migrated, summary};
 }
 
-function writeImageHistory(incoming, limits, policy) {
+async function writeImageHistory(incoming, limits, policy) {
   // Serialize the lock snapshot with staging writes so it includes any staged rows in the transaction.
-  return retainInOrder(async () => {
-    const activeUploads = await activeStagedUploads();
+  const {summary, eviction} = await withWriteLock(retentionLock, async () => {
+    const activeUploads = await heldStorageLocks(stagedLockPrefix);
     return writeRetainedImageHistory(incoming, limits, {...policy, activeUploads});
   });
+  if (eviction) onEviction?.(eviction.retained, eviction.removed);
+  return summary;
 }
 
 async function writeRetainedImageHistory(incoming, limits, policy) {
@@ -199,19 +162,26 @@ async function writeRetainedImageHistory(incoming, limits, policy) {
         try {
           const cursor = scan.result;
           if (cursor) {
-            const {id, storageVersion, stagedOriginal, localCloud} = cursor.value;
+            const {id, storageVersion, stagedOriginal} = cursor.value;
             existing.push({key: cursor.primaryKey, record: historyRecord(cursor.value), legacy: !id, storageVersion,
-              stagedOriginal: stagedOriginal === true, localCloud: localCloud === true});
+              stagedOriginal: stagedOriginal === true});
             cursor.continue();
             return;
           }
           const {removed, added, migrated, summary} = retainImageHistory(existing, incoming, limits, policy);
           for (const entry of removed) store.delete(entry.key);
           for (const entry of migrated) store.put({...entry.record, storageVersion: entry.storageVersion,
-            ...(entry.stagedOriginal && {stagedOriginal: true}), ...(entry.localCloud && {localCloud: true})}, entry.key);
+            ...(entry.stagedOriginal && {stagedOriginal: true})}, entry.key);
           for (const entry of added) store.add({...entry.record, storageVersion: crypto.randomUUID(),
             ...(entry.stagedOriginal && {stagedOriginal: true})});
-          result = summary;
+          let eviction;
+          if (onEviction && policy.notifyEviction !== false && removed.length) {
+            const removedRows = new Set(removed);
+            const metadata = ({record: {id, castId, seed, prompt, language, time}}) => ({id, castId, seed, prompt, language, time});
+            eviction = {retained: [...existing.filter(entry => !removedRows.has(entry)), ...added].map(metadata),
+              removed: removed.map(metadata)};
+          }
+          result = {summary, eviction};
         } catch (error) {
           failure = error;
           transaction.abort();
@@ -239,7 +209,9 @@ export async function stageCloudImageHistory(record, limits = readHistoryLimits(
   const id = record.id === null || record.id === undefined || record.id === '' ? crypto.randomUUID() : record.id;
   const entry = historyRecord({...record, id, cloud: undefined});
   if (!entry.images.length) throw new Error(t('生图记录中的图片格式无效。'));
-  if (!await holdStagedCloudImage(entry.id)) return {saved: false, disabled: false, overLimit: false, removed: 0};
+  const release = await tryHoldStorageLock(stagedLockPrefix + entry.id);
+  if (!release) return {saved: false, disabled: false, overLimit: false, removed: 0};
+  stagedUploads.set(entry.id, release);
   let saved = false;
   try {
     const result = await writeImageHistory([entry], limits, {stageOriginal: true});
@@ -251,7 +223,7 @@ export async function stageCloudImageHistory(record, limits = readHistoryLimits(
 }
 
 export function mergeImageHistory(records, limits = readHistoryLimits()) {
-  return writeImageHistory(records.map(historyRecord), limits);
+  return writeImageHistory(records.map(historyRecord), limits, {notifyEviction: false});
 }
 
 export function mergeCloudImageHistory(records, limits = readHistoryLimits()) {
@@ -259,7 +231,7 @@ export function mergeCloudImageHistory(records, limits = readHistoryLimits()) {
 }
 
 export function pruneImageHistory(limits = readHistoryLimits()) {
-  return writeImageHistory([], limits);
+  return writeImageHistory([], limits, {notifyEviction: false});
 }
 
 function findImageRecord(db, id) {
@@ -325,8 +297,7 @@ export async function replaceImageHistoryWithCloud(originalRecord, thinRecord, l
           // A tiny original can be smaller than its thumbnail. Once backed up, it can serve as the cache.
           const cache = keepOriginal ? candidate.record : thin;
           const replacement = {...candidate.record, images: cache.images, cloud: thin.cloud, size: cache.size};
-          store.put({...replacement, storageVersion: crypto.randomUUID(),
-            ...(candidate.stagedOriginal && {localCloud: true})}, candidate.key);
+          store.put({...replacement, storageVersion: crypto.randomUUID()}, candidate.key);
           replaced = true;
         } catch (error) {
           failure = error;

@@ -12,6 +12,16 @@ export function canRollCast(keys, isLocked) {
   return keys.some(key => !isLocked(key));
 }
 
+export function isCastSlotLocked(state, key) {
+  if (key === 'branch') return Boolean(state.prefs.branch);
+  if (key === 'style') return !state.prefs.styleAuto;
+  return state.locks.includes(key);
+}
+
+export function castLocksChanged(keys, previous, next) {
+  return keys.some(key => isCastSlotLocked(previous, key) !== isCastSlotLocked(next, key));
+}
+
 export function setCastLock(state, key, locked) {
   if (key === 'branch') {
     state.prefs.branch = locked ? state.current.selection.branch : '';
@@ -71,9 +81,6 @@ export function restoreCapturedCast(state, snapshot) {
   state.profiles = {...snapshot.profiles, ...state.profiles};
   for (const [key, entries] of Object.entries(snapshot.materials)) {
     const library = state.manualMaterials[key] ?? [];
-    if (library.some(entry => entries.has(entry.id))) {
-      state.manualMaterials[key] = library.map(entry => entries.get(entry.id) ?? entry);
-    }
     for (const [id, entry] of entries) {
       if (!library.some(item => item.id === id)) {
         (state.archivedManualMaterials ??= Object.create(null))[id] = entry;

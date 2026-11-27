@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {generate} from './engine.mjs';
-import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, validatePromptBackup,
+import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, retainImageRatingOwners, trimPromptHistory, validatePromptBackup,
   withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
@@ -124,11 +124,21 @@ test('prompt backup preserves validated hair and eye color weights', () => {
   assert.equal(Object.hasOwn(restored.palettes[0].hairColors[1], 'weight'), false);
 });
 
-test('prompt backup rejects a color weight above the library import limit', () => {
-  const backup = makePromptBackup(state({history: [record('invalid-weight', 1)]}));
-  backup.profiles.initial.palettes[0].hairColors[0].weight = 1_000_001;
-
-  assert.throws(() => validatePromptBackup(backup), /素材权重必须是 0 到 1,000,000 之间的有限数值。/);
+test('archived casts export and re-import legacy weights without rounding or clamping', () => {
+  const legacy = structuredClone(profile);
+  legacy.branches[0].weight = 1_000_001;
+  legacy.palettes[0].hairColors[0].weight = 1_200_000.25;
+  legacy.pools.hair[0].weight = 3_000_000;
+  const backup = makePromptBackup(state({profiles: {initial: legacy}, history: [record('legacy-weight', 1)]}));
+  const reimported = validatePromptBackup(JSON.parse(JSON.stringify(backup)));
+  const restored = mergePromptBackup(state({}), reimported, 10);
+  const {profileId} = restored.patch.history[0];
+  const saved = restored.patch.profiles[profileId];
+  assert.deepEqual(saved.branches, legacy.branches);
+  assert.deepEqual(saved.palettes, legacy.palettes);
+  assert.deepEqual(saved.pools, legacy.pools);
+  backup.profiles.initial.palettes[0].hairColors[0].weight = Infinity;
+  assert.throws(() => validatePromptBackup(backup), /非负有限数值/u);
 });
 
 test('manual material merge keeps a conflicting Japanese translation under a remapped ID', () => {
@@ -356,6 +366,27 @@ test('pruning moves rated image owners into compact backup metadata', () => {
   assert.equal(feedbackForImageResult(restored.imageRatingOwners[cast.id], 'image-kept-after-prune', 1).note, 'Still reachable');
 });
 
+test('retention removes expired image notes only when the owning cast is also outside retention', () => {
+  const ratedImage = (cast, imageId, note) => withFeedbackForImageResult(cast, imageId, 0, {
+    rating: '喜欢', target: 'image', note, time: 7,
+  });
+  const expired = ratedImage(record('expired-cast', 1), 'removed-image', 'Private expired note');
+  const kept = ratedImage(ratedImage(record('image-only-cast', 2), 'kept-image', 'Keep with image'),
+    'removed-sibling', 'Private sibling note');
+  const current = ratedImage(record('current-cast', 3), 'removed-current-image', 'Keep with current cast');
+  const input = state({history: [expired, kept, current], current});
+  const trimmed = {...input, ...trimPromptHistory(input, 0)};
+  const images = [{id: 'kept-image', castId: kept.id}];
+  const owners = retainImageRatingOwners(trimmed, images);
+  assert.deepEqual(Object.keys(owners).sort(), [kept.id, current.id].sort());
+  assert.deepEqual(Object.keys(owners[kept.id].imageFeedbackByResult), ['kept-image']);
+  assert.deepEqual(Object.keys(owners[current.id].imageFeedbackByResult), ['removed-current-image']);
+  const backup = makePromptBackup(trimmed, images);
+  assert.equal(backup.records.length, 0);
+  assert.doesNotMatch(JSON.stringify(backup), /Private (expired|sibling) note/);
+  assert.match(JSON.stringify(backup), /Keep with image/);
+});
+
 test('import retention preserves ratings for images whose cast leaves the prompt limit', () => {
   const oldCast = record('older-rated-cast', 1);
   const ratedOldCast = withFeedbackForImageResult(oldCast, 'image-outlives-cast', 0, {
@@ -457,6 +488,21 @@ test('parent snapshot must contain complete, profile-valid cast selection', () =
 
   variant.parentCast.selection = {...base.selection, hair: 'missing-material'};
   assert.throws(() => validatePromptBackup(backup));
+});
+
+test('root casts require complete compatible selections and resolve archived manual material by slot', () => {
+  const root = record('root', 1);
+  const selection = root.selection;
+  const backup = {records: [root], profiles: {initial: profile}, manualMaterials: {}};
+  for (const invalid of [{}, {...selection, hair: 'missing-material'},
+    {...selection, outfit: 'hoodie', headAccessory: 'hood'}]) {
+    root.selection = invalid;
+    assert.throws(() => validatePromptBackup(backup), /提示词历史格式无效/u);
+  }
+  root.selection = {...selection, hair: 'manual-archived-hair'};
+  assert.throws(() => validatePromptBackup(backup), /提示词历史格式无效/u);
+  backup.manualMaterials.hair = [{id: 'manual-archived-hair', zh: '旧发型', en: 'Archived hairstyle'}];
+  assert.equal(validatePromptBackup(backup).records[0].selection.hair, 'manual-archived-hair');
 });
 
 test('parent snapshot accepts manual values only when matching archived material is included', () => {

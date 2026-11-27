@@ -44,13 +44,35 @@ function focusOption(state, option) {
   option.focus({preventScroll: false});
 }
 
+function handleTypeAhead(state, event, items, current, focus) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing
+    || event.key === ' ' || [...event.key].length !== 1) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  const key = event.key.normalize('NFKC').toLocaleLowerCase();
+  const recent = event.timeStamp - (state.typedAt ?? -Infinity) <= 700;
+  const previous = recent ? state.typed ?? '' : '';
+  const repeated = previous && [...previous].every(letter => letter === key);
+  const prefix = !previous || repeated ? key : previous + key;
+  state.typed = repeated ? previous : prefix;
+  state.typedAt = event.timeStamp;
+  const start = Math.max(0, items.indexOf(current) + (!previous || repeated ? 1 : 0));
+  const ordered = [...items.slice(start), ...items.slice(0, start)];
+  const match = ordered.find(option => option.querySelector('.fs-label').textContent.trim()
+    .normalize('NFKC').toLocaleLowerCase().startsWith(prefix));
+  if (match) focus(state, match);
+  return true;
+}
+
+const enabledOptions = state => options(state).filter(item => item.getAttribute('aria-disabled') !== 'true');
+
 function choose(state, option) {
   const {select, trigger, menu} = state;
   if (!option || option.getAttribute('aria-disabled') === 'true') return;
   const changed = select.value !== option.dataset.value;
   select.value = option.dataset.value;
   refresh(select);
-  menu.hidePopover();
+  if (menu.matches(':popover-open')) menu.hidePopover();
   trigger.focus();
   if (changed) {
     select.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
@@ -148,6 +170,9 @@ export function enhanceSelect(select) {
   let generatedName;
   let generatedText;
   if (label && !name) {
+    name = label.querySelector('.mixed-label');
+  }
+  if (label && !name) {
     const text = Array.from(label.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.nodeValue.trim());
     if (text) {
       name = document.createElement('span');
@@ -202,10 +227,13 @@ export function enhanceSelect(select) {
   const open = () => {
     if (trigger.disabled) return;
     menu.showPopover();
-    focusOption(state, menu.querySelector('[aria-selected="true"]') ?? options(state)[0]);
+    const items = enabledOptions(state);
+    focusOption(state, items.find(item => item.getAttribute('aria-selected') === 'true') ?? items[0]);
   };
   state.onTriggerClick = () => (menu.matches(':popover-open') ? menu.hidePopover() : open());
   state.onTriggerKeydown = event => {
+    const items = enabledOptions(state);
+    if (handleTypeAhead(state, event, items, items.find(item => item.getAttribute('aria-selected') === 'true'), choose)) return;
     if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
       event.preventDefault();
       open();
@@ -226,7 +254,8 @@ export function enhanceSelect(select) {
   };
   state.onMenuClick = event => choose(state, event.target.closest('[role="option"]'));
   state.onMenuKeydown = event => {
-    const items = options(state).filter(item => item.getAttribute('aria-disabled') !== 'true');
+    const items = enabledOptions(state);
+    if (handleTypeAhead(state, event, items, document.activeElement, focusOption)) return;
     const index = items.indexOf(document.activeElement);
     const move = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1}[event.key];
     if (move !== undefined) {

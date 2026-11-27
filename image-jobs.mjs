@@ -1,16 +1,17 @@
 import {t} from './i18n.mjs';
 import {sha256} from './vendor/noble-sha256.mjs';
+import {heldStorageLocks, tryHoldStorageLock} from './storage-locks.mjs';
 
 const databaseName = 'moonlight-image-jobs';
 const databaseVersion = 1;
 const storeName = 'running';
 const sessionOwnerKey = 'moonlight-image-job-owner';
 const ownerMarkerPrefix = 'moonlight-image-job-owner-live:';
+const ownerLockPrefix = 'moonlight-image-job-owner:';
 const ownerHeartbeatMs = 60_000;
 const ownerCloseGraceMs = 10_000;
 const cleanupIntervalMs = 15 * 60_000;
 export const IMAGE_JOB_RETENTION_MS = 24 * 60 * 60_000;
-const ownerTimers = new Map();
 
 function endpointDigest(value) {
   if (typeof value !== 'string' || !value) return '';
@@ -106,42 +107,21 @@ export function staleImageJobIds(records, {ownerId, now = Date.now(), ttlMs = IM
   }).map(record => record?.id).filter(Boolean);
 }
 
-function startOwnerLifecycle(ownerId, storage) {
-  if (typeof globalThis.window === 'undefined' || ownerTimers.has(ownerId)) return;
-  const refresh = () => touchOwner(ownerId);
-  refresh();
-  const heartbeat = globalThis.setInterval(refresh, ownerHeartbeatMs);
-  const cleanup = globalThis.setInterval(() => {
-    void storage.cleanup(ownerId, Date.now(), IMAGE_JOB_RETENTION_MS).catch(() => {});
-  }, cleanupIntervalMs);
-  const graceSweep = globalThis.setTimeout(() => {
-    void storage.cleanup(ownerId, Date.now(), IMAGE_JOB_RETENTION_MS).catch(() => {});
-  }, ownerCloseGraceMs + 100);
-  ownerTimers.set(ownerId, {heartbeat, cleanup, graceSweep});
-  globalThis.window.addEventListener('pagehide', event => {
-    if (event.persisted) return;
-    try { globalThis.localStorage?.setItem(ownerMarkerKey(ownerId), `closing:${Date.now()}`); } catch {}
-    globalThis.clearInterval(heartbeat);
-    globalThis.clearInterval(cleanup);
-    globalThis.clearTimeout(graceSweep);
-    ownerTimers.delete(ownerId);
-  });
-}
-
 function newId() {
   return globalThis.crypto?.randomUUID?.() ?? `image-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function currentOwnerId() {
+export async function claimImageJobOwner(session) {
+  let owner;
   try {
-    const current = globalThis.sessionStorage?.getItem(sessionOwnerKey);
-    if (current) return current;
-    const id = newId();
-    globalThis.sessionStorage?.setItem(sessionOwnerKey, id);
-    return id;
-  } catch {
-    return newId();
-  }
+    session ??= globalThis.sessionStorage;
+    owner = session?.getItem(sessionOwnerKey);
+  } catch {}
+  owner ||= newId();
+  // Keep the claim for this document's lifetime. A duplicated tab can copy the ID but not the lock.
+  while (!await tryHoldStorageLock(ownerLockPrefix + owner)) owner = newId();
+  try { session?.setItem(sessionOwnerKey, owner); } catch {}
+  return owner;
 }
 
 function cloneValue(value) {
@@ -294,7 +274,7 @@ async function readRunningJobs(ownerId) {
 }
 
 async function cleanupImageJobs(ownerId, now = Date.now(), ttlMs = IMAGE_JOB_RETENTION_MS) {
-  const markers = readOwnerMarkers(now);
+  const owners = await heldStorageLocks(ownerLockPrefix);
   const database = await openDatabase();
   if (!database) return 0;
   try {
@@ -304,8 +284,9 @@ async function cleanupImageJobs(ownerId, now = Date.now(), ttlMs = IMAGE_JOB_RET
       const request = store.getAll();
       let removed = 0;
       request.onsuccess = () => {
+        const markers = readOwnerMarkers(now);
         const staleIds = staleImageJobIds(request.result, {
-          ownerId: String(ownerId), now, ttlMs, isOwnerAlive: id => ownerIsAlive(id, markers, now),
+          ownerId: String(ownerId), now, ttlMs, isOwnerAlive: id => owners.has(id) || ownerIsAlive(id, markers, now),
         });
         for (const id of staleIds) {
           store.delete(id);
@@ -422,6 +403,12 @@ export class ImageJobQueue {
   #id;
   #storage;
   #ownerId;
+  #ownership;
+  #ownerError;
+  #startupCleanup = false;
+  #clock;
+  #ownerTimers;
+  #pageSuspended = false;
   #restoreError = null;
   #jobs = new Map();
   #onChange;
@@ -433,16 +420,33 @@ export class ImageJobQueue {
   #restoring = null;
 
   constructor({run, concurrencyForResource = () => 1, onChange = () => {}, now = () => Date.now(),
-    id = newId, ownerId = currentOwnerId(), storage = imageJobStorage} = {}) {
+    id = newId, ownerId, storage = imageJobStorage, clock = globalThis.window,
+    claimOwner = storage === imageJobStorage ? claimImageJobOwner : newId} = {}) {
     if (typeof run !== 'function') throw new TypeError('ImageJobQueue requires a run function.');
     this.#run = run;
     this.#concurrencyForResource = concurrencyForResource;
     this.#now = now;
     this.#id = id;
-    this.#ownerId = String(ownerId);
     this.#storage = storage;
     this.#onChange = onChange;
-    if (storage === imageJobStorage) startOwnerLifecycle(this.#ownerId, storage);
+    this.#clock = clock;
+    this.#ownership = Promise.resolve().then(() => ownerId === undefined ? claimOwner() : String(ownerId))
+      .then(id => {
+        this.#ownerId = id;
+        this.#syncOwnerMaintenance();
+        return id;
+      }, error => { this.#ownerError = error; });
+    clock?.addEventListener?.('pagehide', event => {
+      this.#pageSuspended = true;
+      if (!event.persisted && this.#ownerTimers) {
+        try { globalThis.localStorage?.setItem(ownerMarkerKey(this.#ownerId), `closing:${this.#now()}`); } catch {}
+      }
+      this.#syncOwnerMaintenance();
+    });
+    clock?.addEventListener?.('pageshow', () => {
+      this.#pageSuspended = false;
+      this.#syncOwnerMaintenance();
+    });
   }
 
   get jobs() {
@@ -467,12 +471,17 @@ export class ImageJobQueue {
     if (this.#restoring) return this.#restoring;
     this.#restoreError = null;
     this.#restoring = (async () => {
-      try {
-        await this.#storage.cleanup?.(this.#ownerId, this.#now(), IMAGE_JOB_RETENTION_MS);
-      } catch (error) {
-        this.#restoreError = publicError(error);
+      const ownerId = await this.#ownership;
+      if (!ownerId) throw this.#ownerError;
+      if (!this.#startupCleanup) {
+        this.#startupCleanup = true;
+        try {
+          await this.#storage.cleanup?.(ownerId, this.#now(), IMAGE_JOB_RETENTION_MS);
+        } catch (error) {
+          this.#restoreError = publicError(error);
+        }
       }
-      const records = await this.#storage.readRunning(this.#ownerId);
+      const records = await this.#storage.readRunning(ownerId);
       const restored = [];
       for (const record of records) {
         if (!record?.id || record.ownerId !== this.#ownerId
@@ -481,6 +490,7 @@ export class ImageJobQueue {
         this.#jobs.set(job.id, job);
         restored.push(cloneJob(job, this.#now()));
       }
+      this.#syncOwnerMaintenance();
       for (const job of restored) this.#emit(this.#jobs.get(job.id));
       return restored;
     })().catch(error => {
@@ -548,7 +558,7 @@ export class ImageJobQueue {
       job.endedAt = now;
       job.elapsedMs = Math.max(0, now - job.startedAt);
       job.elapsedAt = now;
-      job.frames = job.frames.map(frame => frame.status === 'running' ? {...frame, status: 'cancelled'} : frame);
+      job.frames = job.frames.map(frame => ['running', 'queued'].includes(frame.status) ? {...frame, status: 'cancelled'} : frame);
       job.result = {...(job.result || {}), images: resultImages(job.frames), cancelled: true};
       job.settled = false;
       this.#controllers.get(job.id)?.abort();
@@ -611,6 +621,27 @@ export class ImageJobQueue {
 
   #emit(job) {
     this.#notify({type: 'change', job: cloneJob(job, this.#now())});
+  }
+
+  #syncOwnerMaintenance() {
+    if (!this.#clock || !this.#ownerId) return;
+    const active = !this.#pageSuspended && (this.#writes.size > 0 || [...this.#jobs.values()]
+      .some(job => ['queued', 'running', 'interrupted'].includes(job.status)));
+    if (active && !this.#ownerTimers) {
+      const refresh = () => touchOwner(this.#ownerId, this.#now());
+      refresh();
+      const heartbeat = this.#clock.setInterval(refresh, ownerHeartbeatMs);
+      const cleanup = this.#clock.setInterval(() => {
+        void this.#storage.cleanup?.(this.#ownerId, this.#now(), IMAGE_JOB_RETENTION_MS)?.catch(() => {});
+      }, cleanupIntervalMs);
+      this.#ownerTimers = [heartbeat, cleanup];
+    } else if (!active && this.#ownerTimers) {
+      for (const timer of this.#ownerTimers) this.#clock.clearInterval(timer);
+      this.#ownerTimers = undefined;
+      if (!this.#pageSuspended) {
+        try { globalThis.localStorage?.removeItem(ownerMarkerKey(this.#ownerId)); } catch {}
+      }
+    }
   }
 
   #notify(event) {
@@ -794,7 +825,12 @@ export class ImageJobQueue {
     const now = this.#now();
     job.updatedAt = now;
     const record = persistedJob(job, now);
-    return this.#queueStorage(job.id, () => this.#storage.writeRunning(record));
+    return this.#queueStorage(job.id, async () => {
+      const ownerId = await this.#ownership;
+      if (!ownerId) throw this.#ownerError;
+      job.ownerId = ownerId;
+      return this.#storage.writeRunning({...record, ownerId});
+    });
   }
 
   #deletePersisted(id) {
@@ -812,8 +848,10 @@ export class ImageJobQueue {
       }
     });
     this.#writes.set(id, current);
+    this.#syncOwnerMaintenance();
     current.finally(() => {
       if (this.#writes.get(id) === current) this.#writes.delete(id);
+      this.#syncOwnerMaintenance();
     });
     return current;
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {canRollCast, captureCast, castUndoLimit, createCastSession, restoreCapturedCast, setCastLock, undoShortcut} from './cast-session.mjs';
+import {canRollCast, captureCast, castLocksChanged, castUndoLimit, createCastSession, restoreCapturedCast, setCastLock, undoShortcut} from './cast-session.mjs';
+import {resolveManualMaterial} from './manual-materials.mjs';
 
 test('the legend shows just the current platform’s undo shortcut', () => {
   assert.equal(undoShortcut('MacIntel'), 'Command+Z');
@@ -47,15 +48,32 @@ test('manual edit auto-lock and undo restore the exact value, variant, prompt ed
     const session = createCastSession();
     session.remember('edit', captureCast(state));
 
-    state.manualMaterials.hair[0] = {...state.manualMaterials.hair[0], en: 'Long hair'};
-    state.current = {...cast(2), selection: {...state.current.selection}};
+    const {entry, replaced} = resolveManualMaterial(state.manualMaterials.hair, '短发', 'Short cropped hair');
+    state.manualMaterials.hair = [entry];
+    state.archivedManualMaterials = {[replaced.id]: replaced};
+    state.current = {...cast(2), selection: {...state.current.selection, hair: entry.id}};
     setCastLock(state, 'hair', true);
     assert.ok(state.locks.includes('hair'));
     const restored = restoreCapturedCast(state, session.restore());
     assert.deepEqual(restored, {...cast(1), selection: {...cast(1).selection, hair: 'manual-hair'}});
     assert.equal(state.locks.includes('hair'), beforeLocked);
-    assert.equal(state.manualMaterials.hair[0].en, 'Short hair');
+    assert.notEqual(entry.id, replaced.id);
+    assert.equal(state.archivedManualMaterials[restored.selection.hair].en, 'Short hair');
+    assert.deepEqual(state.manualMaterials.hair, [entry]);
   }
+});
+
+test('external locks invalidate the controls even when current cast and library are unchanged', () => {
+  const previous = model();
+  const next = structuredClone(previous);
+  const slots = ['hair', 'prop', 'branch', 'style'];
+  next.locks.push('hair');
+  assert.equal(castLocksChanged(slots, previous, next), true);
+  next.locks = previous.locks.slice();
+  next.prefs.exploration = .9;
+  assert.equal(castLocksChanged(slots, previous, next), false);
+  setCastLock(next, 'style', true);
+  assert.equal(castLocksChanged(slots, previous, next), true);
 });
 
 test('undo restores cast state while preserving current design and per-image feedback', () => {

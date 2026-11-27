@@ -3,8 +3,8 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {generate, optional, pool, renderPrompt, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
-import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, languagePromptDraft, matchesBuiltInText, phraseRange, releaseCastLocks,
-  seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
+  seedRollState, seededPresentation, seededStyle, studioDockState, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {dictionary} from './i18n-dict.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
@@ -25,14 +25,25 @@ test('only an attempted roll exposes the seed-editor block message', () => {
   assert.equal(seedRollState(true, false).description, '所有设定均已锁定');
 });
 
-test('a locale change replaces generated text and preserves a hand-edited prompt', () => {
-  const original = 'Original prompt';
-  const japanese = '新しいプロンプト';
-  assert.equal(languagePromptDraft(original, original, undefined, japanese), null);
-  assert.equal(languagePromptDraft('Half-written edit', original, undefined, japanese), 'Half-written edit');
-  assert.equal(languagePromptDraft('', original, undefined, japanese), '');
-  assert.equal(languagePromptDraft('English edit', original, '日本語での編集', japanese), '日本語での編集');
-  assert.equal(languagePromptDraft(japanese, original, undefined, japanese), null);
+test('Studio keeps roll on the pin while visible and docks copy by breakpoint', () => {
+  assert.deepEqual(studioDockState({width: 899, pinVisible: true, promptVisible: true}),
+    {dockVisible: false, rollInDock: false});
+  assert.deepEqual(studioDockState({width: 899, pinVisible: true, promptVisible: false}),
+    {dockVisible: false, rollInDock: false});
+  assert.deepEqual(studioDockState({width: 899, pinVisible: false, promptVisible: true}),
+    {dockVisible: true, rollInDock: true});
+  assert.deepEqual(studioDockState({width: 899, pinVisible: false, promptVisible: false}),
+    {dockVisible: true, rollInDock: true});
+  assert.deepEqual(studioDockState({width: 900, pinVisible: true, promptVisible: true}),
+    {dockVisible: false, rollInDock: false});
+  assert.deepEqual(studioDockState({width: 900, pinVisible: true, promptVisible: false}),
+    {dockVisible: true, rollInDock: false});
+  assert.deepEqual(studioDockState({width: 900, pinVisible: false, promptVisible: true}),
+    {dockVisible: true, rollInDock: true});
+  assert.deepEqual(studioDockState({width: 900, pinVisible: false, promptVisible: false}),
+    {dockVisible: true, rollInDock: true});
+  const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  assert.equal([...page.matchAll(/\bid="generate"/gu)].length, 1);
 });
 
 test('a seed displays exactly as the engine receives it', () => {

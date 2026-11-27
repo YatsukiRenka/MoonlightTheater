@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {dictionary} from './i18n-dict.mjs';
-import {createDocumentTranslator, initialLanguage, materialText, t} from './i18n.mjs';
+import {createDocumentTranslator, initialLanguage, materialText, t, translateMixedLabel} from './i18n.mjs';
 import {readingOffset, readingPosition} from './prefs.mjs';
 
 test('material names use all three locales, with English fallback for old entries', () => {
@@ -13,6 +13,19 @@ test('material names use all three locales, with English fallback for old entrie
   assert.equal(materialText({zh: '旧条目'}, 'ja'), '旧条目');
   assert.equal(materialText(branch, 'ja'), '甘くてふんわり');
   assert.equal(t('{name}权重', {name: materialText(material, 'ja')}, 'ja'), '甘くてふんわりの重み');
+});
+
+test('mixed Chinese labels isolate Latin words for tracking without separating the translations', () => {
+  const element = {
+    ownerDocument: {createElement: () => ({})},
+    replaceChildren(...parts) { this.parts = parts; },
+  };
+  translateMixedLabel(element, '已获授权的 JavaScript 来源', 'zh');
+  assert.deepEqual(element.parts, ['已获授权的 ', {className: 'latin-fragment', textContent: 'JavaScript'}, ' 来源']);
+  translateMixedLabel(element, '已获授权的 JavaScript 来源', 'en');
+  assert.equal(element.textContent, 'Authorized JavaScript origin');
+  translateMixedLabel(element, '已获授权的 JavaScript 来源', 'ja');
+  assert.equal(element.textContent, '承認済みの JavaScript 生成元');
 });
 
 test('explicit page preference and legal fragments take precedence over legacy prompt preference', () => {

@@ -137,6 +137,18 @@ test('five saturated palettes print maria as a lightness shift from the highland
   }
 });
 
+test('light highlands retain 30–40% of their palette chroma with distinct palette hues', () => {
+  const {paperNight, night} = themeFields[1];
+  const highlands = Object.values(saturatedPalettes).map(swatches => {
+    const tones = tritone(swatches);
+    const {highland} = moonInks(tones, night, paperNight, 280);
+    const ratio = chroma(highland) / chroma(pixelLab(tones.light));
+    assert.ok(ratio >= .30 && ratio <= .40, `highland chroma ratio ${ratio}`);
+    return highland.slice(1);
+  });
+  assert.equal(new Set(highlands.map(([a, b]) => `${a.toFixed(4)},${b.toFixed(4)}`)).size, highlands.length);
+});
+
 test('the drawing style picks the print process', () => {
   assert.equal(printFor('clean_cel'), 'cel');
   assert.equal(printFor('soft_pastel'), 'wash');
@@ -350,6 +362,19 @@ test('each Canvas2D print uses neutral terminator ink and preserves the full-moo
   }
 });
 
+test('wash visibly bleeds beyond the hard cel terminator at a 280 px disc', () => {
+  const {moon, tones, at} = paintedMoon(Math.ceil(280 / DISC));
+  const samples = [-.028, -.021, .025, .035];
+  const read = print => {
+    moon.render({phase: Math.PI / 2, tones, print, ...themeFields[0]});
+    return samples.map(x => pixelLab(at(x, .15))[0]);
+  };
+  const wash = read('wash'), cel = read('cel');
+  assert.ok(wash[0] > cel[0] + .025);
+  assert.ok(wash[1] > cel[1] + .045);
+  assert.ok(wash[2] - wash[1] > .2 && wash[3] >= wash[2], 'wash crosses the edge gradually');
+});
+
 test('crater slopes reverse with the sun and the low sun casts a shadow across the floor', () => {
   const crater = [0, 0, 1, .10];
   const reliefAt = (x, lightX, lightZ, diameter = 160) => craterRelief(x, 0, Math.sqrt(1 - x * x), lightX, lightZ, crater, diameter);
@@ -370,8 +395,8 @@ test('watercolour bands bleed, pool inside the edges and show quiet paper textur
   const plateaus = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [1, 1, 1]];
   assert.deepEqual(plateaus.map(distances => washValue(distances, .5)), [.25, .5, .75, 1]);
   const blend = distance => washValue([1, distance, -1], .5);
-  assert.equal(blend(-.02), .5);
-  assert.equal(blend(.03), .75);
+  assert.equal(blend(-.03), .5);
+  assert.equal(blend(.04), .75);
   assert.ok(blend(-.01) > .5 && blend(.01) < .75, 'edge blends across a few percent of the radius');
   const pooling = 2 * blend(0) - blend(-.007) - blend(.007);
   assert.ok(pooling > 0 && pooling < .05, 'pooling subtly darkens the inside of the edge');

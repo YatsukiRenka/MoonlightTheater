@@ -3,27 +3,48 @@ import {makeImageRenditions} from './image-renditions.mjs';
 import {mergeCloudImageHistory, readImageHistory, replaceImageHistoryWithCloud} from './image-history.mjs';
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {t} from './i18n.mjs';
+import {withWriteLock} from './storage-locks.mjs';
 
 const modeKey = 'moonlight-history-cloud-gallery';
 const validInterval = value => Number.isInteger(value) && value >= 1 && value <= 1440;
 
-export function createCloudHistory() {
+export function createCloudHistory({storage, events = globalThis.window,
+  makeStore = createCloudImageStore, makeRenditions = makeImageRenditions} = {}) {
+  if (!storage) {
+    try { storage = globalThis.localStorage; } catch {}
+  }
   let store;
-  let settings = {enabled: false, interval: 15};
-  try {
-    const saved = JSON.parse(localStorage.getItem(modeKey));
-    if (saved && validInterval(saved.interval)) settings = {enabled: saved.enabled === true, interval: saved.interval};
-  } catch {}
+  const listeners = new Set();
+
+  function readSettings() {
+    try {
+      const saved = JSON.parse(storage.getItem(modeKey));
+      if (saved && validInterval(saved.interval)) {
+        return {enabled: saved.enabled === true, interval: saved.interval, consentId: saved.consentId ?? ''};
+      }
+    } catch {}
+    return {enabled: false, interval: 15, consentId: ''};
+  }
+
+  function settingsChanged() {
+    for (const listener of listeners) listener();
+  }
+
+  events?.addEventListener('storage', event => {
+    if ((event.key === modeKey || event.key === null) && (!event.storageArea || event.storageArea === storage)) settingsChanged();
+  });
 
   function connected() {
     if (!store) throw new Error(t('请先在保存与备份中连接并解锁 Google Drive。'));
     return store;
   }
 
-  async function transfer(record, session = connected()) {
+  async function transfer(record, session = connected(), checkConsent = () => {}) {
+    checkConsent();
     if (store !== session) throw new Error(t('云图库连接已变更。'));
     const renditions = [];
-    for (const image of record.images) renditions.push(await makeImageRenditions(image));
+    for (const image of record.images) renditions.push(await makeRenditions(image));
+    checkConsent();
     if (store !== session) throw new Error(t('云图库连接已变更。'));
     const cloud = await session.putBatch(record, renditions);
     if (store !== session) throw new Error(t('云图库连接已变更。'));
@@ -32,16 +53,21 @@ export function createCloudHistory() {
 
   return {
     get ready() { return Boolean(store); },
-    get enabled() { return settings.enabled; },
-    get interval() { return settings.interval; },
-    configure({enabled, interval}) {
-      if (!validInterval(interval)) throw new Error(t('同步间隔需填写 1 到 1440 分钟。'));
-      const next = {enabled, interval};
-      localStorage.setItem(modeKey, JSON.stringify(next));
-      settings = next;
+    get enabled() { return readSettings().enabled; },
+    get interval() { return readSettings().interval; },
+    onSettingsChange(listener) { listeners.add(listener); },
+    async configure(change) {
+      await withWriteLock(modeKey, () => {
+        const previous = readSettings();
+        const {enabled, interval} = {...previous, ...change};
+        if (!validInterval(interval)) throw new Error(t('同步间隔需填写 1 到 1440 分钟。'));
+        const consentId = enabled ? (previous.enabled ? previous.consentId : crypto.randomUUID()) : '';
+        storage.setItem(modeKey, JSON.stringify({enabled, interval, consentId}));
+      });
+      settingsChanged();
     },
     async unlock(auth, passphrase, confirmation) {
-      const candidate = createCloudImageStore(auth, passphrase);
+      const candidate = makeStore(auth, passphrase);
       const result = await candidate.probePassword();
       if (result === 'invalid') throw new Error(t('此口令无法解锁现有云图库。'));
       if (result === 'empty' && passphrase !== confirmation) throw new Error(t('首次使用云图库，请再输入一次相同的口令。'));
@@ -50,12 +76,14 @@ export function createCloudHistory() {
     lock() { store = undefined; },
     prepareUpload() {
       const session = connected();
-      return async record => {
-        if (!settings.enabled) throw new Error(t('自动同步已关闭。'));
-        const saved = await transfer(record, session);
-        if (!settings.enabled) throw new Error(t('自动同步已关闭。'));
-        return saved;
+      const consent = readSettings();
+      const checkConsent = () => {
+        const latest = readSettings();
+        if (!consent.enabled || !latest.enabled || latest.consentId !== consent.consentId) {
+          throw Object.assign(new Error(t('自动同步已关闭。')), {code: 'cloud-sync-disabled'});
+        }
       };
+      return record => transfer(record, session, checkConsent);
     },
     image(record, index, tier) {
       return record.cloud ? connected().getImage(record.cloud, index, tier) : Promise.resolve(record.images[index]);
@@ -84,7 +112,7 @@ export function createCloudHistory() {
       let slots = limits.imageCount - originals.length;
       let bytes = imageHistoryByteLimit(limits) - originals.reduce((total, record) => total + record.size, 0);
       if (slots <= 0 || bytes <= 0) {
-        return {added: 0, removed: 0, unavailable: 0, limited: true};
+        return {...await mergeCloudImageHistory([]), unavailable: 0, limited: true};
       }
       const {records, skipped} = await session.listBatches({limit: limits.imageCount});
       const cached = new Set(local.map(record => record.id));

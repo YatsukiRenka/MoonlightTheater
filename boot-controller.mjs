@@ -1,4 +1,4 @@
-import {advanceBootState, bootMilestones, bootProgress, createBootState, nextBootDeadline} from './boot-state.mjs';
+import {advanceBootState, bootMilestones, bootProgress, bootTimings, createBootState, nextBootDeadline} from './boot-state.mjs';
 
 const otherPages = new Set(['library', 'history', 'settings', 'libraryRules', 'historyBackup']);
 
@@ -6,8 +6,8 @@ export function bootArcOffset(progress) {
   return 1 - progress;
 }
 
-export function bootLiftTimeout(duration, delay = 0) {
-  return Math.max(0, duration) + Math.max(0, delay) + 50;
+export function bootLiftTimeout(duration, remaining = Infinity) {
+  return Math.min(Math.max(0, duration) + 50, Math.max(0, remaining));
 }
 
 export function bootFlip(source, target) {
@@ -28,9 +28,9 @@ export function startBootCurtain() {
     return {milestone() {}};
   }
 
-  const startedAt = Number(root.dataset.bootStartedAt) || performance.now();
+  const startedAt = Number(root.dataset.bootStartedAt ?? performance.now());
   const firstLoad = root.dataset.bootMode === 'first' || root.dataset.bootState === 'visible';
-  const visibleAt = Number(root.dataset.bootVisibleAt) || performance.now();
+  const visibleAt = Number(root.dataset.bootVisibleAt ?? performance.now());
   let state = createBootState({firstLoad, startedAt, visibleAt});
   let timer;
   let liftTimer;
@@ -40,13 +40,16 @@ export function startBootCurtain() {
   const aperture = curtain.querySelector('.boot-aperture');
 
   function hide() {
+    clearTimeout(timer);
     clearTimeout(liftTimer);
+    curtain.removeEventListener('bootwaxend', onWaxEnd);
     curtain.removeEventListener('animationend', finishLift);
     reducedMotion.removeEventListener('change', stopLiftForReducedMotion);
     completed = true;
     if (window.moonlightBootCurtain) window.moonlightBootCurtain.hide();
     else try { curtain.hidePopover?.(); } catch {}
     root.dataset.bootState = 'done';
+    delete root.dataset.bootExit;
   }
 
   function finishLift(event) {
@@ -56,6 +59,10 @@ export function startBootCurtain() {
 
   function stopLiftForReducedMotion(event) {
     if (event.matches && state.phase === 'lifting') hide();
+  }
+
+  function onWaxEnd() {
+    dispatch('deadline');
   }
 
   function show() {
@@ -77,13 +84,35 @@ export function startBootCurtain() {
     aperture.style.setProperty('--boot-eye-scale-x', String(flip.scaleX));
     aperture.style.setProperty('--boot-eye-scale-y', String(flip.scaleY));
     curtain.dataset.bootExit = 'eyepiece';
+    root.dataset.bootExit = 'eyepiece';
     return true;
+  }
+
+  function lift() {
+    clearTimeout(timer);
+    const deadline = state.visibleAt + bootTimings.maximumVisible;
+    if (reducedMotion.matches || performance.now() >= deadline) {
+      hide();
+      return;
+    }
+
+    const style = getComputedStyle(curtain);
+    const flightDuration = parseFloat(style.getPropertyValue('--boot-flight-duration')) || 0;
+    const flight = bootLiftTimeout(flightDuration) <= deadline - performance.now() && aimAtEyepiece();
+    const duration = flight ? flightDuration : parseFloat(style.getPropertyValue('--boot-fade-duration')) || 0;
+    root.dataset.bootState = 'lifting';
+    curtain.addEventListener('animationend', finishLift);
+    // Release input if the exit animation stalls or would run past the curtain deadline.
+    liftTimer = setTimeout(hide, bootLiftTimeout(duration, deadline - performance.now()));
   }
 
   function render() {
     if (completed) return;
     progressArc?.style.setProperty('stroke-dashoffset', String(bootArcOffset(bootProgress(state))));
-    const flight = state.phase === 'lifting' && aimAtEyepiece();
+    if (state.phase === 'lifting') {
+      lift();
+      return;
+    }
     root.dataset.bootState = state.phase;
 
     if (state.phase === 'visible') show();
@@ -91,23 +120,6 @@ export function startBootCurtain() {
       hide();
       return;
     }
-    if (state.phase === 'lifting') {
-      clearTimeout(timer);
-      clearTimeout(liftTimer);
-      if (reducedMotion.matches) {
-        hide();
-        return;
-      }
-      curtain.addEventListener('animationend', finishLift);
-      // The timeout releases input if CSS animations cannot finish.
-      const token = flight ? '--boot-flight-duration' : '--boot-fade-duration';
-      const style = getComputedStyle(curtain);
-      const duration = parseFloat(style.getPropertyValue(token)) || 0;
-      const delay = parseFloat(style.getPropertyValue('--boot-flight-delay')) || 0;
-      liftTimer = setTimeout(hide, bootLiftTimeout(duration, delay));
-      return;
-    }
-
     clearTimeout(timer);
     const deadline = nextBootDeadline(state);
     if (deadline !== null) {
@@ -117,8 +129,12 @@ export function startBootCurtain() {
   }
 
   function dispatch(event, milestone) {
-    const paintedAt = Number(root.dataset.bootVisibleAt);
-    if (state.phase === 'visible' && paintedAt > state.visibleAt) state = {...state, visibleAt: paintedAt};
+    if (state.phase === 'lifting' || state.phase === 'done') return;
+    if (state.phase === 'visible') {
+      const visibleAt = Math.max(state.visibleAt, Number(root.dataset.bootVisibleAt) || 0);
+      const waxPending = curtain.dataset.bootWax === 'pending' || curtain.dataset.bootWax === 'active';
+      if (visibleAt !== state.visibleAt || waxPending !== state.waxPending) state = {...state, visibleAt, waxPending};
+    }
     const next = advanceBootState(state, event, performance.now(), milestone);
     if (next === state) {
       if (event === 'deadline') render();
@@ -131,6 +147,8 @@ export function startBootCurtain() {
     render();
   }
 
+  curtain.addEventListener('bootwaxend', onWaxEnd);
+  reducedMotion.addEventListener('change', stopLiftForReducedMotion);
   for (const milestone of bootMilestones) {
     if (milestone === 'dom') {
       if (document.readyState === 'loading') {
@@ -145,7 +163,6 @@ export function startBootCurtain() {
     }
   }
 
-  reducedMotion.addEventListener('change', stopLiftForReducedMotion);
   render();
   window.moonlightBootCurtain?.activate();
 

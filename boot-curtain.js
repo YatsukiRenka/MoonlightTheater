@@ -2,22 +2,66 @@ const curtain = document.getElementById('bootCurtain');
 const root = document.documentElement;
 const blockedEvents = ['pointerdown', 'mousedown', 'click', 'keydown', 'keyup', 'submit'];
 
-if (curtain) {
-  const startedAt = Number(root.dataset.bootStartedAt) || performance.now();
+if (curtain && ['first', 'repeat'].includes(root.dataset.bootMode)) {
+  const maximumVisible = 6000;
+  const startedAt = Number(root.dataset.bootStartedAt ?? performance.now());
   const image = curtain.querySelector('img');
-  const hideFailedImage = () => curtain.classList.add('boot-image-failed');
-  image?.addEventListener('error', hideFailedImage, {once: true});
-  if (image?.complete && !image.naturalWidth) hideFailedImage();
+  const waxMotion = matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)');
+  curtain.dataset.bootWax = image && waxMotion.matches ? 'pending' : 'done';
 
   let controllerStarted = false;
+  let imageReady = false;
   let delayedShow;
   let watchdog;
-  let liftTimer;
   const block = event => {
     event.preventDefault();
     event.stopImmediatePropagation();
   };
   let blocking = false;
+
+  function finishWax() {
+    if (curtain.dataset.bootWax === 'done') return;
+    curtain.dataset.bootWax = 'done';
+    waxMotion.removeEventListener('change', finishWax);
+    curtain.removeEventListener('animationend', finishWaxAnimation);
+    curtain.dispatchEvent(new Event('bootwaxend'));
+  }
+
+  function finishWaxAnimation(event) {
+    if (event.animationName === 'boot-portrait-settle') finishWax();
+  }
+
+  function startWax() {
+    if (!imageReady || curtain.dataset.bootWax !== 'pending' || root.dataset.bootState !== 'visible') return;
+    const duration = parseFloat(getComputedStyle(curtain).getPropertyValue('--boot-wax-duration')) || 0;
+    const remaining = Number(root.dataset.bootVisibleAt) + maximumVisible - performance.now();
+    // Leave time for the browser to start the animation on the next paint.
+    if (duration > 0 && duration + 50 <= remaining) curtain.dataset.bootWax = 'active';
+    else finishWax();
+  }
+
+  function portraitReady() {
+    imageReady = true;
+    startWax();
+  }
+
+  function hideFailedImage() {
+    curtain.classList.add('boot-image-failed');
+    finishWax();
+  }
+
+  if (curtain.dataset.bootWax === 'pending') {
+    waxMotion.addEventListener('change', finishWax);
+    curtain.addEventListener('animationend', finishWaxAnimation);
+  }
+  if (image?.decode) image.decode().then(portraitReady, hideFailedImage);
+  else if (image?.complete) {
+    if (image.naturalWidth) portraitReady();
+    else hideFailedImage();
+  } else {
+    image?.addEventListener('load', portraitReady, {once: true});
+    image?.addEventListener('error', hideFailedImage, {once: true});
+  }
 
   function show() {
     if (!blocking) {
@@ -27,40 +71,33 @@ if (curtain) {
     root.dataset.bootState = 'visible';
     if (!root.dataset.bootVisibleAt) {
       root.dataset.bootVisibleAt = String(performance.now());
+      startWatchdog();
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (root.dataset.bootState === 'visible') root.dataset.bootVisibleAt = String(performance.now());
+        if (root.dataset.bootState !== 'visible') return;
+        root.dataset.bootVisibleAt = String(performance.now());
+        startWatchdog();
       }));
     }
     try { curtain.showPopover?.(); } catch {}
+    startWax();
   }
 
   function hide() {
-    clearTimeout(liftTimer);
+    clearTimeout(watchdog);
     if (blocking) {
       for (const type of blockedEvents) document.removeEventListener(type, block, true);
       blocking = false;
     }
     try { curtain.hidePopover?.(); } catch {}
     root.dataset.bootState = 'done';
-  }
-
-  function fallbackLift() {
-    if (controllerStarted || root.dataset.bootState === 'done') return;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      hide();
-      return;
-    }
-    root.dataset.bootState = 'lifting';
-    const style = getComputedStyle(curtain);
-    const duration = parseFloat(style.getPropertyValue('--boot-fade-duration')) || 0;
-    const delay = parseFloat(style.getPropertyValue('--boot-flight-delay')) || 0;
-    liftTimer = setTimeout(hide, duration + delay);
+    finishWax();
   }
 
   function startWatchdog() {
+    if (controllerStarted || root.dataset.bootState !== 'visible') return;
     clearTimeout(watchdog);
-    const visibleAt = Number(root.dataset.bootVisibleAt) || performance.now();
-    watchdog = setTimeout(fallbackLift, Math.max(0, visibleAt + 6000 - performance.now()));
+    const deadline = Number(root.dataset.bootVisibleAt) + maximumVisible;
+    watchdog = setTimeout(hide, Math.max(0, deadline - performance.now()));
   }
 
   window.moonlightBootCurtain = {
@@ -68,7 +105,6 @@ if (curtain) {
       controllerStarted = true;
       clearTimeout(delayedShow);
       clearTimeout(watchdog);
-      clearTimeout(liftTimer);
     },
     raise() {
       // Initial deep links can open a dialog above the curtain in the top layer.
@@ -85,12 +121,10 @@ if (curtain) {
 
   if (root.dataset.bootMode === 'first') {
     show();
-    requestAnimationFrame(() => requestAnimationFrame(startWatchdog));
   } else if (root.dataset.bootMode === 'repeat') {
     delayedShow = setTimeout(() => {
       if (controllerStarted || root.dataset.bootState !== 'pending') return;
       show();
-      startWatchdog();
     }, Math.max(0, startedAt + 300 - performance.now()));
   }
 }

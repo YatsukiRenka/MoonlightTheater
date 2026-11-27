@@ -2,30 +2,28 @@ import {validate} from './engine.mjs';
 import {importManualMaterials} from './manual-materials.mjs';
 import {t} from './i18n.mjs';
 
-const maximumLibraryWeight = 1_000_000;
+export const maximumLibraryWeight = 1_000_000;
 const weightedPoolNames = ['silhouette', 'face', 'hair', 'expression', 'outfit', 'headAccessory', 'nonhuman',
   'legwear', 'footwear', 'prop', 'pose'];
 
-export function validateLibraryWeights(profile) {
-  const lists = [profile?.branches, profile?.palettes, ...weightedPoolNames.map(key => profile?.pools?.[key])];
-  for (const entries of lists) {
-    if (!Array.isArray(entries)) continue;
+export function validateLibraryWeights(profile, {knownProfiles = [], archived = false} = {}) {
+  function check(entries, findEntries, key) {
+    if (!Array.isArray(entries)) return;
     for (const entry of entries) {
-      if (entry && Object.hasOwn(entry, 'weight')
-        && (!Number.isFinite(entry.weight) || entry.weight < 0 || entry.weight > maximumLibraryWeight)) {
-        throw new Error(t('素材权重必须是 0 到 1,000,000 之间的有限数值。'));
+      if (!entry || !Object.hasOwn(entry, 'weight')) continue;
+      const {weight} = entry;
+      if (!Number.isFinite(weight) || weight < 0
+        || (!archived && weight > maximumLibraryWeight && !knownProfiles.some(known =>
+          findEntries(known)?.some(previous => key(previous) === key(entry) && previous.weight === weight)))) {
+        throw new Error(t(archived ? '素材权重必须是非负有限数值。' : '素材权重必须是 0 到 1,000,000 之间的有限数值。'));
       }
     }
   }
+  for (const key of ['branches', 'palettes']) check(profile?.[key], known => known?.[key], byId);
+  for (const key of weightedPoolNames) check(profile?.pools?.[key], known => known?.pools?.[key], byId);
   for (const palette of Array.isArray(profile?.palettes) ? profile.palettes : []) {
-    for (const colors of [palette?.hairColors, palette?.eyeColors]) {
-      if (!Array.isArray(colors)) continue;
-      for (const color of colors) {
-        if (color && Object.hasOwn(color, 'weight')
-          && (!Number.isFinite(color.weight) || color.weight < 0 || color.weight > maximumLibraryWeight)) {
-          throw new Error(t('素材权重必须是 0 到 1,000,000 之间的有限数值。'));
-        }
-      }
+    for (const key of ['hairColors', 'eyeColors']) {
+      check(palette?.[key], known => known?.palettes?.find(previous => previous.id === palette.id)?.[key], byColor);
     }
   }
   return profile;
@@ -94,20 +92,17 @@ function stripUnknownMaterialFields(profile) {
 }
 
 function stripColorWeights(colors) {
-  const valid = colors.every(color => !Object.hasOwn(color, 'weight')
-    || (Number.isFinite(color.weight) && color.weight >= 0 && color.weight <= maximumLibraryWeight));
   const hasPositive = colors.some(color => !Object.hasOwn(color, 'weight') || color.weight > 0);
-  const preserveWeights = valid && hasPositive;
   return colors.map(color => {
     const safe = onlyFields(color, ['zh', 'en', 'ja']);
-    if (preserveWeights && Number.isFinite(color.weight) && color.weight >= 0) safe.weight = color.weight;
+    if (hasPositive && Object.hasOwn(color, 'weight')) safe.weight = color.weight;
     return safe;
   });
 }
 
-export function importDesignLibrary(current, manual, file, mode) {
+export function importDesignLibrary(current, manual, file, mode, knownProfiles = [current]) {
   const {manualMaterials, ...incoming} = file;
-  validateLibraryWeights(incoming);
+  validateLibraryWeights(incoming, {knownProfiles});
   validate(incoming);
   const safeIncoming = stripUnknownMaterialFields(incoming);
   if (mode === 'replace') {

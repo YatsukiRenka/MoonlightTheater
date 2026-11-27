@@ -7,6 +7,7 @@ import {program, noise} from './gl-kit.mjs';
 import {
   CEL_THRESHOLDS, CRATER_PROFILE, CRATERS, DISC, EARTH_MARE_SHADE, HALFTONE_MIN, MARE_TANGENTS, MARIA, NIGHT, NIGHT_HATCH,
   RAYS, SHORE_RANGE, SHORE_TURN, SHORE_WARP, SHORE_WARP_LIMIT, TERMINATOR_HALF_WIDTH, WASH_BLEED, WASH_THRESHOLDS,
+  WASH_GRAIN_FREQUENCY, WASH_SHORE_BLEED, WASH_TERMINATOR_BLEED,
   bezier, createCanvasMoon, lunation, moonInks, printFor, tritone,
 } from './moon-surface.mjs';
 
@@ -182,9 +183,8 @@ float washValue(float incidence, float emission, float irregularity, float edge,
   float pools = max(pigmentPool(inside.x, edge), max(pigmentPool(inside.y, edge), pigmentPool(inside.z, edge)));
   return .25 + .25 * (bands.x + bands.y + bands.z) - .022 * pools;
 }
-// Fine paper grain is tied to the print in CSS pixels. Broad pigment variation is on the sphere.
-float paperGrain(vec2 pixel) {
-  vec3 p = fract(vec3(pixel, 37.) * .1031);
+float paperGrain(vec3 surfaceCell) {
+  vec3 p = fract(surfaceCell * .1031);
   p += dot(p, p.zyx + 31.32);
   return fract((p.x + p.y) * p.z);
 }
@@ -213,7 +213,11 @@ void main() {
   float span = sqrt(max(0., 1. - p.y * p.y));
   float normal = span / max(.001, length(vec2(span, uLight.z * p.y)));
   float distance = ((uLight.x < 0. ? -1. : 1.) * p.x + uLight.z * span) * normal;
-  float day = full ? 1. : uLight.z == -1. ? 0. : smoothstep(-.5 * pixel, .5 * pixel, distance);
+  float hardDay = smoothstep(-.5 * pixel, .5 * pixel, distance);
+  float wetEdge = min(${WASH_TERMINATOR_BLEED}, .17 * (1. - abs(uLight.z))) * span * normal;
+  float wetDay = wetEdge > .5 * pixel
+    ? smoothstep(-wetEdge, wetEdge, distance + (texel.b - .5) * wetEdge * .7) : hardDay;
+  float day = full ? 1. : uLight.z == -1. ? 0. : mix(hardDay, wetDay, uStyle.x);
   float bandWidth = min(${TERMINATOR_HALF_WIDTH} * pixel * uDpr * span, .25 * (1. - abs(uLight.z)) * span * normal);
   float band = bandWidth > 0. ? smoothstep(0., .45, span) * (1. - smoothstep(0., bandWidth, abs(distance))) : 0.;
   float albedo = texel.r * 1.25;
@@ -234,11 +238,12 @@ void main() {
     float baseLight = lommel(incidence, max(.02, sphere.z));
     float relief = craterRelief(surface, incidence, sphere.z, baseLight);
     float bleed = max(.5 * ${WASH_BLEED} * mix(.8, 1.2, texel.b), .65 * pixel);
-    float wetMare = 1. - smoothstep(-bleed, bleed, shore);
-    float pools = .025 * rayBreak * pigmentPool(-shore, bleed);
-    float grain = paperGrain(floor(gl_FragCoord.xy / uDpr * 1.3));
+    float wetShore = max(.65 * pixel, ${WASH_SHORE_BLEED} * mix(.75, 1.25, texel.b));
+    float wetMare = 1. - smoothstep(-wetShore, wetShore, shore);
+    float pools = .035 * rayBreak * pigmentPool(-shore, wetShore);
+    float grain = paperGrain(floor(surface * ${WASH_GRAIN_FREQUENCY}.));
     float paper = .03 * (smoothstep(.15, .85, texel.b) - .5) + .012 * (grain - .5);
-    float wash = washValue(incidence, sphere.z, texel.b, bleed, full) - pools + .22 * relief + 1.8 * paper;
+    float wash = (washValue(incidence, sphere.z, texel.b, bleed, full) - .25) / .75 - pools + .22 * relief;
 
     vec2 bands = smoothstep(CEL_THRESHOLDS - bandEdge, CEL_THRESHOLDS + bandEdge, vec2(reflectance));
     float cel = mix(.53 * bands.x, 1., bands.y) + .55 * relief;
@@ -253,6 +258,7 @@ void main() {
     float exposure = dot(uStyle, clamp(vec3(wash, cel, halftone), 0., 1.));
     float mareCoverage = dot(uStyle, vec3(wetMare, celMare, softMare)) * rayBreak;
     daylight = mix(mix(uHighlandShade, uHighland, exposure), mix(uMareShade, uMare, exposure), mareCoverage);
+    daylight.x += uStyle.x * .65 * paper * (1. - smoothstep(.9, 1., r));
   }
   vec3 color = srgbFromOklab(mix(mix(earth, daylight, day), uTerminator, band));
   outColor = vec4(color * cover, cover);

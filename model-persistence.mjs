@@ -274,6 +274,34 @@ export function readStoredModel(storage, key) {
   catch { return {}; }
 }
 
+export function createModelRevisionWriter(initial, save) {
+  let committed = initial;
+  let pending = null;
+  function acknowledge(saved) {
+    committed = saved;
+    pending = null;
+  }
+  return {
+    get committed() { return committed; },
+    rebase(latest) {
+      return pending ? mergeModelChanges(committed, pending, latest) : latest;
+    },
+    acknowledge,
+    async write(previous, next) {
+      const base = pending ?? committed;
+      const desired = previous === base ? next : mergeModelChanges(previous, next, base);
+      try {
+        const saved = await save(committed, desired);
+        acknowledge(saved);
+        return saved;
+      } catch (error) {
+        pending = desired;
+        throw error;
+      }
+    },
+  };
+}
+
 export async function writeModelRevision({storage, key, base, local, locks, writerId, afterMerge, retries = 5}) {
   const write = async () => {
     for (let attempt = 0; attempt < retries; attempt++) {

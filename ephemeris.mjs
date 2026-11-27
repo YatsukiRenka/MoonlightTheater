@@ -83,9 +83,10 @@ export function supersededPromptEdit(previous, nextPrompt, language, pending = n
   return undo === nextPrompt[language] ? null : undo;
 }
 
-export function languagePromptDraft(previousText, previousGenerated, nextEdit, nextGenerated) {
-  if (typeof nextEdit === 'string' && nextEdit !== nextGenerated) return nextEdit;
-  return previousText !== previousGenerated && previousText !== nextGenerated ? previousText : null;
+export function studioDockState({width, pinVisible, promptVisible}) {
+  const rollInDock = !pinVisible;
+  const dockVisible = width < 900 ? rollInDock : rollInDock || !promptVisible;
+  return {dockVisible, rollInDock};
 }
 
 // The base weight share of the current value: its weight over the pool's total, scaled by the

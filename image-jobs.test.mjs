@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  imageEndpointIdentity, ImageJobQueue, IMAGE_JOB_RETENTION_MS, sameImageEndpoint, staleImageJobIds,
+  claimImageJobOwner, imageEndpointIdentity, ImageJobQueue, IMAGE_JOB_RETENTION_MS, sameImageEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
 
 const image = name => ({mime: 'image/png', blob: new Blob([name]), name});
@@ -51,6 +51,84 @@ async function waitFor(predicate) {
   }
   assert.fail('Expected queue state did not settle.');
 }
+
+test('duplicated session storage gives a new owner before an active tab’s job can be restored', async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const held = new Set();
+  const locks = {
+    async request(name, {ifAvailable}, action) {
+      assert.equal(ifAvailable, true);
+      if (held.has(name)) return action(null);
+      held.add(name);
+      try { return await action({name}); } finally { held.delete(name); }
+    },
+  };
+  Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {locks}});
+  t.after(() => Object.defineProperty(globalThis, 'navigator', original));
+  const session = initial => {
+    let value = initial;
+    return {getItem: () => value, setItem: (_, next) => { value = next; }};
+  };
+  const originalSession = session('copied-owner');
+  const duplicateSession = session(originalSession.getItem());
+  const storage = memoryStorage();
+  const gate = deferred();
+  const source = new ImageJobQueue({storage, claimOwner: () => claimImageJobOwner(originalSession),
+    id: () => 'active-job', run: () => gate.promise});
+  await source.restore();
+  source.enqueue(snapshot());
+  await waitFor(() => storage.saved.get('active-job')?.status === 'running');
+
+  const duplicate = new ImageJobQueue({storage, claimOwner: () => claimImageJobOwner(duplicateSession),
+    run: () => assert.fail('Restored jobs must not run')});
+  assert.deepEqual(await duplicate.restore(), []);
+  assert.notEqual(duplicateSession.getItem(), originalSession.getItem());
+  assert.equal(duplicate.remove('active-job'), false);
+  assert.equal(storage.saved.get('active-job').ownerId, originalSession.getItem());
+  gate.resolve({images: [image('finished')]});
+  await waitFor(() => source.get('active-job').settled);
+});
+
+test('owner maintenance runs startup cleanup once and uses no timers before or after recoverable work', async () => {
+  const timers = new Map();
+  let timerId = 0;
+  const clock = {
+    setInterval(callback, delay) { timers.set(++timerId, {callback, delay}); return timerId; },
+    clearInterval(id) { timers.delete(id); },
+  };
+  const storage = memoryStorage();
+  let cleanups = 0;
+  storage.cleanup = async () => { cleanups++; };
+  const running = deferred();
+  const queue = new ImageJobQueue({storage, clock, ownerId: 'owner', id: () => 'job', run: () => running.promise});
+  assert.equal(timers.size, 0);
+  await queue.restore();
+  await queue.restore();
+  assert.equal(cleanups, 1);
+  assert.equal(timers.size, 0);
+  queue.enqueue(snapshot());
+  await waitFor(() => storage.saved.get('job')?.status === 'running');
+  assert.deepEqual([...timers.values()].map(timer => timer.delay), [60_000, 900_000]);
+  [...timers.values()][1].callback();
+  assert.equal(cleanups, 2);
+  running.resolve({images: [image('finished')]});
+  await waitFor(() => queue.get('job').settled && timers.size === 0);
+  assert.equal(queue.get('job').status, 'completed');
+});
+
+test('cancelling while the initial snapshot write is pending cancels every unfinished frame', async () => {
+  const storage = memoryStorage();
+  const gate = deferred();
+  const write = storage.writeRunning;
+  storage.writeRunning = async record => { await gate.promise; await write(record); };
+  const queue = new ImageJobQueue({storage, id: () => 'cancel-early', run: () => assert.fail('provider started')});
+  queue.enqueue(snapshot('resource-a', {n: 3}));
+  await waitFor(() => queue.get('cancel-early').status === 'running');
+  assert.equal(queue.cancel('cancel-early'), true);
+  assert.deepEqual(queue.get('cancel-early').frames.map(frame => frame.status), ['cancelled', 'cancelled', 'cancelled']);
+  gate.resolve();
+  await waitFor(() => queue.get('cancel-early').settled && !storage.saved.has('cancel-early'));
+});
 
 test('persists queued snapshots while scheduling up to each resource concurrency', async () => {
   const starts = [];

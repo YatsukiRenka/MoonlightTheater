@@ -1,21 +1,26 @@
 /* Design library layout, material ledger and generation rules. */
 @layer pages {
+  #library { display: flow-root; }
+
   #library .library-content {
+    --library-index-gap: 1rem;
+    --library-bottom-space: 4rem;
     display: grid;
     grid-template-columns: minmax(9rem, 2.8fr) minmax(0, 9.2fr);
     align-items: start;
     gap: var(--gutter);
-    margin-block: 2rem 4rem;
+    margin-block: 2rem var(--library-bottom-space);
   }
 
   .library-index {
     position: sticky;
-    inset-block-start: calc(var(--masthead-height, var(--head)) + 1rem);
+    inset-block-start: calc(var(--masthead-height, var(--head)) + var(--library-index-gap));
     display: flex;
     flex-direction: column;
     align-self: start;
     min-width: 0;
-    max-block-size: calc(100dvb - var(--masthead-height, var(--head)) - 2rem);
+    max-block-size: max(8rem, calc(100dvb - var(--masthead-height, var(--head)) - var(--library-index-gap)
+      - var(--library-bottom-space) - var(--site-footer-space, 10rem)));
     overflow-y: auto;
     overscroll-behavior-block: contain;
     scroll-snap-type: block mandatory;
@@ -42,13 +47,11 @@
   }
 
   .library-index > [data-library-category="rules"] {
-    position: sticky;
-    inset-block-end: 1.5rem;
-    margin-block-start: auto;
+    margin-block-start: .375rem;
     border-block-start: 1px solid var(--line-2);
-    background: var(--paper);
-    z-index: 1;
   }
+
+  .library-palette { max-inline-size: 24rem; }
 
   .library-index-link[aria-pressed="true"] { color: var(--ink); }
 

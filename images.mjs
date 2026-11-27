@@ -6,51 +6,21 @@ import {mountImageDeck} from './image-deck.mjs';
 import {imageOptionRatio} from './image-options.mjs';
 import {imageEndpointIdentity, ImageJobQueue, sameImageEndpoint} from './image-jobs.mjs';
 import {isImagePlateOnScreen, mountImageJobView} from './image-job-view.mjs';
-import {IMAGE_PREFERENCES_KEY, migrateImagePreferences} from './image-preferences.mjs';
+import {IMAGE_PREFERENCES_KEY, mutateImagePreferences, readImagePreferences, readImageSelection, saveImageSelection,
+  selectedImageModel, selectedImageResource} from './image-preferences.mjs';
 import {
   mergeCloudImageHistory, readImageHistory, releaseStagedCloudImageHistory, replaceImageHistoryWithCloud,
   saveImageHistory, stageCloudImageHistory,
 } from './image-history.mjs';
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {money} from './image-usage.mjs';
-import {filterImageHistory, imageHistorySearchText} from './history-page.mjs';
+import {filterImageHistory} from './history-page.mjs';
 import {
-  apiProviderNames, localizedAPIProviderName, localizedAPIResourceName,
+  API_RESOURCES_KEY, localizedAPIProviderName, localizedAPIResourceName,
   readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
 } from './api-resources.mjs';
 import {authorizeGoogle, currentGoogleToken, describeImageResources, generateImage} from './image-client.mjs';
 import {safeExternalLink} from './image-url.mjs';
-
-const legacyPreferenceKey = 'moonlight-image-preferences';
-
-function readLegacyPreferences() {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(legacyPreferenceKey));
-    if (saved && typeof saved === 'object') {
-      const resourceId = typeof saved.resourceId === 'string' ? saved.resourceId
-        : Object.hasOwn(apiProviderNames, saved.provider) ? saved.provider : '';
-      const settings = saved.settings && typeof saved.settings === 'object' ? saved.settings : {};
-      const models = saved.models && typeof saved.models === 'object' ? {...saved.models} : {};
-      return {resourceId, models, settings, aspect: saved.aspect};
-    }
-  } catch {}
-  return {resourceId: '', models: {}, settings: {}};
-}
-
-function saveImagePreferences(preferences) {
-  try {
-    localStorage.setItem(IMAGE_PREFERENCES_KEY, JSON.stringify(preferences));
-    return true;
-  } catch { return false; }
-}
-
-function readImagePreferences(legacy) {
-  let saved;
-  try { saved = JSON.parse(localStorage.getItem(IMAGE_PREFERENCES_KEY)); } catch {}
-  const preferences = migrateImagePreferences(saved, legacy.settings, legacy.aspect);
-  if (!saved && (legacy.aspect || Object.keys(legacy.settings).length)) saveImagePreferences(preferences);
-  return preferences;
-}
 
 function imageBlob(image) {
   return image.blob || new Blob([
@@ -120,9 +90,13 @@ export function initializeImages(getPrompt, cloud, {
   const history = byId('imageRecords');
   const historyStatus = byId('imageHistoryStatus');
 
-  const selection = readLegacyPreferences();
-  const controls = initializeImageControls(readImagePreferences(selection), saveImagePreferences);
-  const ratingOptions = {ratingForImage, onRateImage, canRate};
+  const selection = readImageSelection();
+  const controls = initializeImageControls(readImagePreferences(selection), change => mutateImagePreferences(change, selection));
+  const ratingOptions = {ratingForImage, canRate, onRateImage: onRateImage && ((record, index, feedback) => {
+    const changed = onRateImage(record, index, feedback);
+    if (changed !== false) queueMicrotask(() => refreshHistoryRating(record.id));
+    return changed;
+  })};
   let availability;
   let authenticating = false;
   let resources = new Map();
@@ -131,7 +105,6 @@ export function initializeImages(getPrompt, cloud, {
   let expiryTimer;
   const entries = new Map();
   const jobStates = new Map();
-  let historyDecks = [];
   const historyEntries = new Map();
   let historyRecords = [];
   let activePreview;
@@ -139,6 +112,7 @@ export function initializeImages(getPrompt, cloud, {
   let historyRead = 0;
   let historyCriteria = {rating: '', query: ''};
   let uploadQueue = Promise.resolve();
+  const queuedCloudUploads = new Set();
   let uploadsPending = 0;
   let statusMessage = '';
   let statusError = false;
@@ -176,6 +150,7 @@ export function initializeImages(getPrompt, cloud, {
       authorizations.delete(id);
       delete selection.models[id];
       if (selection.resourceId === id) selection.resourceId = '';
+      saveImageSelection(selection);
       refreshAvailability();
     },
     google: changeGoogle,
@@ -191,6 +166,7 @@ export function initializeImages(getPrompt, cloud, {
       onSaved({id, model: savedModel}) {
         selection.resourceId = id;
         selection.models[id] = savedModel;
+        saveImageSelection(selection);
         resourceSelect.value = id;
         refreshControls();
         if (onlyWhenEmpty) plate.scrollIntoView({block: 'nearest'});
@@ -243,9 +219,17 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   function queueCloudUpload(record, staged, upload) {
+    if (!cloud.enabled) {
+      if (staged?.saved) void releaseStagedCloudImageHistory(record.id).catch(() => {});
+      showCloudStatus(() => [t('自动同步已关闭。'), staged?.saved && t('本机已保留原图。')].filter(Boolean).join(' '));
+      return;
+    }
+    const queued = {record, staged};
+    queuedCloudUploads.add(queued);
     uploadsPending++;
     showCloudStatus(staged?.overLimit ? () => t('本机历史已超过设置上限，新生成的原图已保留。') : '');
     uploadQueue = uploadQueue.then(async () => {
+      if (!queuedCloudUploads.delete(queued)) return;
       let messages = [];
       let warning = false;
       let uploaded = false;
@@ -253,15 +237,20 @@ export function initializeImages(getPrompt, cloud, {
         const thin = await upload(record);
         uploaded = true;
         const replaced = staged?.saved && await replaceImageHistoryWithCloud(record, thin);
-        if (!replaced) await mergeCloudImageHistory([thin]);
+        const merged = !replaced && await mergeCloudImageHistory([thin]);
         messages.push(() => t('图片已保存到云图库。'));
+        if (merged?.removed) messages.push(() => t('移除了 {n} 批已有云端备份的本地缓存。', {n: merged.removed}));
       } catch (error) {
-        messages = uploaded
-          ? [() => `${t('图片已保存到云图库。')} ${t('暂时无法更新本机历史。')}`]
-          : [() => `${t('云图库同步失败。')} ${localizeAppError(error)}`];
-        warning = true;
+        if (error.code === 'cloud-sync-disabled') {
+          messages = [() => t('自动同步已关闭。')];
+        } else {
+          messages = uploaded
+            ? [() => `${t('图片已保存到云图库。')} ${t('暂时无法更新本机历史。')}`]
+            : [() => `${t('云图库同步失败。')} ${localizeAppError(error)}`];
+          warning = true;
+        }
       } finally {
-        if (staged?.saved) await releaseStagedCloudImageHistory(record.id);
+        if (staged?.saved) await releaseStagedCloudImageHistory(record.id).catch(() => {});
       }
       try {
         const local = await readImageHistory();
@@ -292,6 +281,16 @@ export function initializeImages(getPrompt, cloud, {
     });
   }
 
+  cloud.onSettingsChange(() => {
+    if (cloud.enabled || !queuedCloudUploads.size) return;
+    for (const {record, staged} of queuedCloudUploads) {
+      if (staged?.saved) void releaseStagedCloudImageHistory(record.id).catch(() => {});
+    }
+    uploadsPending -= queuedCloudUploads.size;
+    queuedCloudUploads.clear();
+    showCloudStatus(() => t('自动同步已关闭。'));
+  });
+
   function refreshControls() {
     const id = resourceSelect.value;
     const resource = availability?.get(id);
@@ -299,7 +298,7 @@ export function initializeImages(getPrompt, cloud, {
     const ready = google ? resource.connected : resource?.ready;
     const models = resource?.ready ? resource.models : [];
     const preferred = selection.models[id];
-    const selected = models.includes(preferred) ? preferred : resource?.model || '';
+    const selected = selectedImageModel(resource, preferred);
     setModelOptions(model, models, selected, t('请先验证接口'));
     byId('imageAuth').hidden = !google || !resource.ready;
     connect.textContent = t(resource?.connected ? '断开 Google 授权' : '使用 Google 登录');
@@ -345,8 +344,7 @@ export function initializeImages(getPrompt, cloud, {
       placeholder.disabled = Boolean(labels.length);
       resourceSelect.replaceChildren(placeholder, ...labels.map(([id, label]) => new Option(label, id)));
     }
-    const selected = rows.some(({id}) => id === preferred) ? preferred
-      : (rows.find(row => row.ready) ?? rows[0])?.id ?? '';
+    const selected = selectedImageResource(rows, preferred)?.id ?? '';
     if (resourceSelect.value !== selected) resourceSelect.value = selected;
   }
 
@@ -667,8 +665,7 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   function releaseHistory() {
-    historyDecks.forEach(deck => deck.dispose());
-    historyDecks = [];
+    for (const {deck} of historyEntries.values()) deck.dispose();
     historyEntries.clear();
     historyRecords = [];
     history.replaceChildren();
@@ -694,53 +691,80 @@ export function initializeImages(getPrompt, cloud, {
     }
     if (read !== historyRead) return;
     releaseHistory();
-    const filtered = filterImageHistory(records, {
-      ...historyCriteria,
-      searchText: record => imageHistorySearchText(record),
-      ratingForRecord: imageRatings,
-    });
-    historyRecords = filtered;
-    showHistoryStatus(records.length
-      ? filtered.length ? '' : () => t('没有符合筛选条件的生图记录。')
-      : () => t('此浏览器还没有生图记录。'));
-    for (const record of filtered) {
-      const card = document.createElement('article');
-      card.className = 'image-history-plate';
-      card.dataset.imageId = record.id;
-      const title = document.createElement('h2');
-      title.textContent = `Nº ${record.seed} · `
-        + localizedAPIProviderName(record.provider) + ' · ' + record.model;
-      const date = document.createElement('time');
-      if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
-        const created = new Date(record.time);
-        date.dateTime = created.toISOString();
-        date.textContent = created.toLocaleString(document.documentElement.lang);
-      } else date.hidden = true;
-      const feedback = imageRating(record);
-      const rating = document.createElement('span');
-      rating.className = 'image-history-rating';
-      rating.textContent = feedback ? t(feedback.rating) : '';
-      rating.hidden = !feedback;
-      const thumbnails = document.createElement('div');
-      const deck = mountImageDeck(thumbnails, record, {compact: true, openPreview, cloud, ...ratingOptions});
-      historyDecks.push(deck);
-      const metrics = document.createElement('div');
-      metrics.className = 'image-metrics';
-      metrics.hidden = true;
-      renderMetrics(metrics, record.metrics);
-      const details = document.createElement('details');
-      const summary = document.createElement('summary');
-      summary.textContent = t('查看生成时的提示词 · {language}', {language: imageLanguageLabel(record.language)});
-      const prompt = document.createElement('pre');
-      prompt.lang = imageLanguageCode(record.language);
-      prompt.textContent = record.prompt;
-      details.append(summary, prompt);
-      const additional = document.createElement('div');
-      renderDetails(additional, record);
-      card.append(title, date, rating, thumbnails, metrics, details, additional);
-      history.append(card);
-      historyEntries.set(record.id, {record, title, date, rating, deck, metrics, summary, prompt, additional});
+    historyRecords = records;
+    for (const record of filterImageHistory(records, {...historyCriteria, ratingForRecord: imageRatings})) {
+      history.append(mountHistoryCard(record).card);
     }
+    updateHistoryEmpty();
+  }
+
+  function updateHistoryEmpty() {
+    showHistoryStatus(historyRecords.length
+      ? history.childElementCount ? '' : () => t('没有符合筛选条件的生图记录。')
+      : () => t('此浏览器还没有生图记录。'));
+  }
+
+  function refreshHistoryRating(id) {
+    if (!historyOpen) return;
+    const index = historyRecords.findIndex(record => record.id === id);
+    if (index < 0) return;
+    const record = historyRecords[index];
+    const existing = historyEntries.get(id);
+    const matches = filterImageHistory([record], {...historyCriteria, ratingForRecord: imageRatings}).length > 0;
+    if (existing) updateHistoryRating(existing);
+    if (matches && !existing?.card.isConnected) {
+      const next = historyRecords.slice(index + 1).map(record => historyEntries.get(record.id)?.card)
+        .find(card => card?.isConnected);
+      history.insertBefore((existing ?? mountHistoryCard(record)).card, next ?? null);
+    } else if (!matches && existing?.card.isConnected) {
+      const hadFocus = existing.card.contains(document.activeElement);
+      existing.card.remove();
+      if (hadFocus) byId('ratingFilter').querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
+    }
+    updateHistoryEmpty();
+  }
+
+  function updateHistoryRating({record, rating}) {
+    const feedback = imageRating(record);
+    rating.textContent = feedback ? t(feedback.rating) : '';
+    rating.hidden = !feedback;
+  }
+
+  function mountHistoryCard(record) {
+    const card = document.createElement('article');
+    card.className = 'image-history-plate';
+    card.dataset.imageId = record.id;
+    const title = document.createElement('h2');
+    title.textContent = `Nº ${record.seed} · `
+      + localizedAPIProviderName(record.provider) + ' · ' + record.model;
+    const date = document.createElement('time');
+    if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
+      const created = new Date(record.time);
+      date.dateTime = created.toISOString();
+      date.textContent = created.toLocaleString(document.documentElement.lang);
+    } else date.hidden = true;
+    const rating = document.createElement('span');
+    rating.className = 'image-history-rating';
+    updateHistoryRating({record, rating});
+    const thumbnails = document.createElement('div');
+    const deck = mountImageDeck(thumbnails, record, {compact: true, openPreview, cloud, ...ratingOptions});
+    const metrics = document.createElement('div');
+    metrics.className = 'image-metrics';
+    metrics.hidden = true;
+    renderMetrics(metrics, record.metrics);
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = t('查看生成时的提示词 · {language}', {language: imageLanguageLabel(record.language)});
+    const prompt = document.createElement('pre');
+    prompt.lang = imageLanguageCode(record.language);
+    prompt.textContent = record.prompt;
+    details.append(summary, prompt);
+    const additional = document.createElement('div');
+    renderDetails(additional, record);
+    card.append(title, date, rating, thumbnails, metrics, details, additional);
+    const entry = {record, card, title, date, rating, deck, metrics, summary, prompt, additional};
+    historyEntries.set(record.id, entry);
+    return entry;
   }
 
   function refreshLanguage() {
@@ -768,9 +792,7 @@ export function initializeImages(getPrompt, cloud, {
         date.removeAttribute('datetime');
         date.hidden = true;
       }
-      const feedback = imageRating(record);
-      rating.textContent = feedback ? t(feedback.rating) : '';
-      rating.hidden = !feedback;
+      updateHistoryRating({record, rating});
       deck.refreshLanguage();
       if (metrics) renderMetrics(metrics, record.metrics);
       summary.textContent = t('查看生成时的提示词 · {language}', {language: imageLanguageLabel(record.language)});
@@ -784,10 +806,12 @@ export function initializeImages(getPrompt, cloud, {
 
   resourceSelect.onchange = () => {
     selection.resourceId = resourceSelect.value;
+    saveImageSelection(selection);
     refreshControls();
   };
   model.onchange = () => {
     selection.models[resourceSelect.value] = model.value;
+    saveImageSelection(selection);
     updateModelControls();
   };
   byId('closeImagePreview').onclick = () => preview.close();
@@ -830,7 +854,10 @@ export function initializeImages(getPrompt, cloud, {
   void jobQueue.restore().then(() => {
     if (jobQueue.restoreError) showStatus(() => t('无法恢复中断的生图任务。'), true);
   });
-  window.addEventListener('storage', refreshAvailability);
+  window.addEventListener('storage', event => {
+    if (event.key === IMAGE_PREFERENCES_KEY) controls.refreshPreferences(readImagePreferences(selection));
+    else if (event.key === null || event.key === API_RESOURCES_KEY) refreshAvailability();
+  });
   window.addEventListener('hashchange', () => {
     if (location.hash === '#settings') refreshAvailability();
   });

@@ -43,15 +43,6 @@
     filter: grayscale(.55) contrast(1.04);
   }
 
-  :root[data-theme="light"] .history-frontispiece::after {
-    position: absolute;
-    z-index: 1;
-    inset: .5rem;
-    border: 1px solid color-mix(in srgb, var(--ink) 42%, transparent);
-    content: "";
-    pointer-events: none;
-  }
-
   .history-copy {
     position: relative;
     z-index: 2;
@@ -159,10 +150,13 @@
     text-align: start;
   }
 
-  .history-ledger tbody tr { min-block-size: var(--h-m); }
+  .history-ledger tbody tr {
+    min-block-size: var(--h-m);
+    align-items: first baseline;
+    border-block-end: 1px solid var(--line);
+  }
 
   .history-ledger td {
-    border-block-end: 1px solid var(--line);
     color: var(--ink-2);
     font-size: var(--fs-2);
     line-height: 1.35;
@@ -171,7 +165,7 @@
   }
 
   .history-ledger tbody th {
-    border-block-end: 1px solid var(--line);
+    border: 0;
     color: var(--ink);
     font-family: var(--f-latin);
     font-size: var(--fs-2);
@@ -328,7 +322,6 @@
         "number time restore"
         "character character character"
         "style rating rating";
-      align-items: center;
       column-gap: .375rem;
       row-gap: .125rem;
       padding-block: .375rem;
@@ -356,6 +349,7 @@
       font-family: var(--f-serif-cjk);
       font-size: var(--fs-1);
       content: attr(data-label);
+      white-space: nowrap;
     }
 
     .history-ledger td:nth-of-type(1)::before,
@@ -395,6 +389,5 @@
     .image-history-plate { border-color: CanvasText; background: Canvas; color: CanvasText; }
     .history-frontispiece img { filter: none; mix-blend-mode: normal; }
     .history-frontispiece::before { background: Canvas; }
-    :root[data-theme="light"] .history-frontispiece::after { border-color: CanvasText; }
   }
 }

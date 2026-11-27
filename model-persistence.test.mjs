@@ -1,11 +1,54 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
+import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
 
 const cast = (id, time = 1, extra = {}) => ({id, time, seed: id, prompt: {zh: id, en: id}, selection: {hair: id}, ...extra});
 const model = (history = [], extra = {}) => ({schemaVersion: 1, history, current: history.at(-1) ?? null,
   profiles: {}, prefs: {exploration: .5}, locks: [], manualMaterials: {}, imageRatingOwners: {}, ...extra});
 
+test('failed cast save preserves the live roll and retries it with the next queued lock', async () => {
+  const first = cast('original');
+  const next = cast('rolled', 2);
+  const initial = model([first]);
+  const rolled = model([first, next]);
+  const locked = {...rolled, locks: ['hair']};
+  let stored = initial;
+  let rejectRoll;
+  const acknowledgeRoll = new Promise((_, reject) => { rejectRoll = reject; });
+  const writer = createModelRevisionWriter(initial, async (base, proposed) => {
+    if (proposed.locks.length === 0) return acknowledgeRoll;
+    stored = mergeModelChanges(base, proposed, {...stored, prefs: {...stored.prefs, exploration: .8}});
+    return stored;
+  });
+  const roll = writer.write(initial, rolled);
+  const failed = assert.rejects(roll, /quota/);
+  const saveLock = roll.catch(() => {}).then(() => writer.write(rolled, locked));
+  assert.equal(writer.committed.current.id, first.id);
+  rejectRoll(new Error('quota'));
+  await failed;
+  const saved = await saveLock;
+  assert.equal(saved.current.id, next.id);
+  assert.deepEqual(saved.history.map(record => record.id), [first.id, next.id]);
+  assert.deepEqual(saved.locks, ['hair']);
+  assert.equal(saved.prefs.exploration, .8);
+  assert.strictEqual(writer.committed, saved);
+});
+
+test('successive queued writes preserve fields learned from another tab on the first acknowledgement', async () => {
+  const initial = model([cast('shared')]);
+  const first = {...initial, locks: ['hair']};
+  const second = {...initial, locks: ['hair', 'face']};
+  const concurrent = {...initial, locks: ['pose'], prefs: {exploration: .75}};
+  let latest = concurrent;
+  const writer = createModelRevisionWriter(initial, async (base, desired) => {
+    latest = mergeModelChanges(base, desired, latest);
+    return latest;
+  });
+  await writer.write(initial, first);
+  const saved = await writer.write(first, second);
+  assert.deepEqual(saved.locks, ['pose', 'hair', 'face']);
+  assert.equal(saved.prefs.exploration, .75);
+});
 test('stale tab mutations merge distinct history records and profile revisions per record', () => {
   const shared = model([cast('shared')], {profiles: {library: {version: 1}}});
   const tabA = structuredClone(shared);

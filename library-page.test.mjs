@@ -7,6 +7,8 @@ import {
   addLibraryMaterial,
   editLibraryMaterial,
   libraryCategories,
+  libraryEditFields,
+  libraryMaterialSelection,
   materialShares,
   mountLibraryPage,
   parseMaterialWeight,
@@ -18,7 +20,7 @@ import {
   undoLibraryDeletion,
   updateLibraryRule,
 } from './library-page.mjs';
-import {setLanguage, t} from './i18n.mjs';
+import {materialText, setLanguage, t} from './i18n.mjs';
 
 const sourceProfile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 const cloneProfile = () => JSON.parse(JSON.stringify(sourceProfile));
@@ -168,7 +170,7 @@ class TestObserver {
   observe() {}
 }
 
-test('library add and edit forms open in zh, en, and ja without dropping material rows', () => {
+test('library opens localized forms and waits for storage before reporting a saved weight', async () => {
   const savedGlobals = {
     CSS: globalThis.CSS,
     MutationObserver: globalThis.MutationObserver,
@@ -188,6 +190,8 @@ test('library add and edit forms open in zh, en, and ja without dropping materia
       const profile = cloneProfile();
       profile.branches[0].ja = 'やわらかなスタイル';
       const selection = {palette: profile.palettes[0].id};
+      let acknowledge;
+      const saved = new Promise(resolve => { acknowledge = resolve; });
       mountLibraryPage({
         index,
         materials,
@@ -197,7 +201,7 @@ test('library add and edit forms open in zh, en, and ja without dropping materia
         getSelection: () => selection,
         getExploration: () => profile.settings.exploration,
         getLanguage: () => language,
-        saveProfile: () => true,
+        saveProfile: () => saved,
         saveManual: () => true,
         saveExploration: () => true,
       });
@@ -210,6 +214,9 @@ test('library add and edit forms open in zh, en, and ja without dropping materia
       firstWeight.value = '2.5';
       materials.dispatch('change', firstWeight);
       const firstShare = materials.querySelector('tbody tr[data-material-id] [data-material-share]');
+      assert.notEqual(firstShare.textContent, t('已保存'), language);
+      acknowledge(true);
+      await saved;
       assert.equal(firstShare.textContent, t('已保存'), language);
 
       assert.doesNotThrow(() => materials.dispatch('click', materials.querySelector('[data-library-action="add"]')), language);
@@ -224,6 +231,7 @@ test('library add and edit forms open in zh, en, and ja without dropping materia
       assert.doesNotThrow(() => materials.dispatch('click', firstRow.querySelector('[data-library-action="edit"]')), language);
       const editForm = materials.querySelector('[data-library-form="edit"]');
       assert.ok(editForm?.querySelector('[name="ja"]'), language);
+      assert.equal(editForm.querySelector('[name="en"]').value, t(profile.branches[0].zh, undefined, 'en'), language);
       assert.equal(editForm.querySelector('[name="ja"]').value, profile.branches[0].ja, language);
       assert.deepEqual(
         materials.querySelectorAll('tbody tr[data-material-id]').map(row => row.dataset.materialId),
@@ -238,6 +246,40 @@ test('library add and edit forms open in zh, en, and ja without dropping materia
     }
     setLanguage('zh');
   }
+});
+
+test('saving a built-in branch unchanged is a no-op and clearing translations restores dictionary names', () => {
+  const profile = cloneProfile();
+  const branch = profile.branches[0];
+  const prefill = libraryEditFields(branch, 'branch');
+  const expected = {en: t(branch.zh, undefined, 'en'), ja: t(branch.zh, undefined, 'ja')};
+  assert.deepEqual(prefill, {zh: branch.zh, ...expected});
+  const unchanged = editLibraryMaterial(profile, {}, 'branch', branch.id, {}, prefill);
+  assert.strictEqual(unchanged.profile, profile);
+  assert.equal(unchanged.unchanged, true);
+  assert.equal(materialText(unchanged.profile.branches[0], 'en'), expected.en);
+  assert.equal(materialText(unchanged.profile.branches[0], 'ja'), expected.ja);
+
+  branch.en = 'Custom English';
+  branch.ja = '別の日本語名';
+  const reset = editLibraryMaterial(profile, {}, 'branch', branch.id, {}, {zh: branch.zh, en: '', ja: ''});
+  assert.equal(materialText(reset.profile.branches[0], 'en'), expected.en);
+  assert.equal(materialText(reset.profile.branches[0], 'ja'), expected.ja);
+  const earlierRegression = {...branch, en: branch.zh, ja: ''};
+  assert.equal(materialText(earlierRegression, 'en'), expected.en);
+  assert.equal(materialText(earlierRegression, 'ja'), expected.ja);
+});
+
+test('a manual cast palette can edit a chosen native palette’s color without changing other palettes', () => {
+  const profile = cloneProfile();
+  const manual = {palette: [{id: 'manual-palette', zh: '新配色', en: 'New palette', manual: true}]};
+  const chosen = profile.palettes.at(-1);
+  const selection = libraryMaterialSelection(profile, 'hairColor', {palette: 'manual-palette'}, chosen.id);
+  const entries = materialChoices(profile, 'hairColor', selection, manual);
+  assert.deepEqual(entries.map(entry => entry.zh), chosen.hairColors.map(entry => entry.zh));
+  const changed = setLibraryMaterialWeight(profile, manual, 'hairColor', entries[0].id, selection, '27');
+  assert.equal(changed.profile.palettes.at(-1).hairColors[0].weight, 27);
+  assert.deepEqual(changed.profile.palettes.slice(0, -1), profile.palettes.slice(0, -1));
 });
 
 test('material weights accept finite nonnegative numbers and reject invalid text', () => {

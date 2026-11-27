@@ -280,6 +280,12 @@
     .legal-copy .legal-title { font-size: var(--fs-5); }
   }
 
+  .legal-copy:lang(ja) .legal-title {
+    font-size: clamp(1.25rem, 6vw, var(--fs-5));
+    word-break: keep-all;
+    overflow-wrap: normal;
+  }
+
   /* ---------- Motion between pages and printings ---------- */
   @media (prefers-reduced-motion: no-preference) {
     ::view-transition { background: var(--paper); pointer-events: none; }

@@ -4,7 +4,7 @@ import {
   normalizeAPIResourceConcurrency,
 } from './api-resources.mjs';
 import {localizeAppError} from './app-errors.mjs';
-import {t} from './i18n.mjs';
+import {t, translateMixedLabel} from './i18n.mjs';
 import {modelPrice, priceLabel} from './image-usage.mjs';
 
 export function setModelOptions(select, ids, value, placeholder) {
@@ -354,7 +354,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     providerInput.value = resourceProviderChoice(row, provider);
     concurrencyInput.value = String(normalizeAPIResourceConcurrency(row?.concurrency));
     for (const field of transportFields) form.elements.namedItem(field).value = row?.[field] || (field === 'format' ? 'openai' : '');
-    byId('apiResourceEditorTitle').textContent = t(row ? '编辑 API 资源' : '添加 API 资源');
+    translateMixedLabel(byId('apiResourceEditorTitle'), row ? '编辑 API 资源' : '添加 API 资源');
     feedback(formFeedback, '');
     renderEditor();
     const focus = resourceEditorInitialFocus(row, providerInput, nameInput);

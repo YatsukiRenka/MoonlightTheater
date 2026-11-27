@@ -42,12 +42,31 @@ export function t(text, params, language = lang) {
 
 export function materialText(entry, language = lang) {
   if (!entry) return '';
+  if (language === 'zh') return entry.zh;
   if (language === 'ja' && typeof entry.ja === 'string' && entry.ja) return entry.ja;
-  return language === 'zh' ? entry.zh : entry.en || t(entry.zh, undefined, language);
+  const translated = t(entry.zh, undefined, language);
+  if (translated !== entry.zh && (language === 'ja' || !entry.en || entry.en === entry.zh)) return translated;
+  return entry.en || entry.zh;
 }
 
 export function onLanguageChange(listener) {
   languageListeners.add(listener);
+}
+
+export function translateMixedLabel(element, key, language = lang) {
+  const translated = t(key, undefined, language);
+  if (language !== 'zh') {
+    element.textContent = translated;
+    return;
+  }
+  const parts = translated.split(/([A-Za-z][A-Za-z0-9]*(?:[ -][A-Za-z0-9]+)*)/u);
+  element.replaceChildren(...parts.map((part, index) => {
+    if (index % 2 === 0) return part;
+    const span = element.ownerDocument.createElement('span');
+    span.className = 'latin-fragment';
+    span.textContent = part;
+    return span;
+  }));
 }
 
 export function setLanguage(next) {
@@ -92,6 +111,10 @@ export function createDocumentTranslator(doc = document) {
     doc.title = translate(title);
     for (const element of explicit) {
       if (!element.isConnected) continue;
+      if (element.dataset.i18nLatin !== undefined) {
+        translateMixedLabel(element, element.dataset.i18n, language);
+        continue;
+      }
       const text = t(element.dataset.i18n, undefined, element.dataset.bootLang ?? language);
       if (element.textContent !== text) element.textContent = text;
     }

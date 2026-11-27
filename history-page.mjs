@@ -1,4 +1,4 @@
-import {feedbackForImageResult, feedbackForTarget, feedbacksForImageResult, filterPromptHistory, promptHistorySearchText} from './prompt-history.mjs';
+import {feedbackForImageResult, feedbackForTarget, feedbacksForImageResult, filterPromptHistory, matchesLegacyImagePrompt, promptHistorySearchText} from './prompt-history.mjs';
 import {t} from './i18n.mjs';
 
 export {filterPromptHistory, promptHistorySearchText};
@@ -47,10 +47,7 @@ export function findImageRatings(promptRecords, imageRecord) {
     if (feedback?.imageResultId === imageRecord.id) exact ??= feedback;
     if (imageRecord.castId) continue;
     // Older feedback did not store the image result ID. Match only an unambiguous cast.
-    const language = imageRecord.language;
-    const prompt = record.edits?.[language] ?? record.prompt?.[language];
-    if (feedback && !feedback.imageResultId && imageRecord.seed === record.seed
-        && imageRecord.prompt && imageRecord.prompt === prompt && record.time <= imageRecord.time) candidates.push(feedback);
+    if (feedback && !feedback.imageResultId && matchesLegacyImagePrompt(record, imageRecord)) candidates.push(feedback);
   }
   if (indexed.size) return [...indexed.values()];
   if (exact) return [exact];

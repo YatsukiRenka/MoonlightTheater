@@ -1,6 +1,7 @@
 import {clearLegacyImageResources, readImageResources, resolveImageResourceConfig, verifyImageResourceConfig} from './image-client.mjs';
 import {catalogPrice} from './image-usage.mjs';
 import {t} from './i18n.mjs';
+import {withWriteLock} from './storage-locks.mjs';
 
 export const apiProviderNames = Object.freeze({
   openai: 'OpenAI', gemini: 'Gemini', 'gemini-oauth': 'Gemini · Google OAuth', custom: '自定义接口',
@@ -39,7 +40,7 @@ export function localizedAPIResourceName(row, translate = t) {
   return suffix ? translate('{provider} {n}', {provider, n: suffix}) : provider;
 }
 
-const storageKey = 'moonlight-image-resources-v2';
+export const API_RESOURCES_KEY = 'moonlight-image-resources-v2';
 const identityFields = {
   openai: ['key'], gemini: ['key'], 'gemini-oauth': ['clientId', 'project'], custom: ['format', 'url', 'modelsURL', 'editsURL', 'key'],
 };
@@ -92,7 +93,7 @@ function savedConfig(provider, raw) {
 }
 
 export function readAPIResources(storage = globalThis.localStorage) {
-  const raw = storage.getItem(storageKey);
+  const raw = storage.getItem(API_RESOURCES_KEY);
   if (raw === null) {
     // Legacy provider IDs stay stable so the previous studio selection can be kept.
     return Object.entries(readImageResources(storage)).map(([provider, config]) => ({
@@ -136,31 +137,25 @@ export async function verifyAPIResource(provider, values, {
 }
 
 function persistResources(storage, rows) {
-  const previous = storage.getItem(storageKey);
-  try { storage.setItem(storageKey, JSON.stringify(rows)); }
+  const previous = storage.getItem(API_RESOURCES_KEY);
+  try { storage.setItem(API_RESOURCES_KEY, JSON.stringify(rows)); }
   catch { throw new Error(t('浏览器无法保存本地配置。')); }
   // Retire the migrated copy after the new one is safely recorded.
   try { clearLegacyImageResources(storage); }
   catch (error) {
     try {
-      if (previous === null) storage.removeItem(storageKey);
-      else storage.setItem(storageKey, previous);
+      if (previous === null) storage.removeItem(API_RESOURCES_KEY);
+      else storage.setItem(API_RESOURCES_KEY, previous);
     } catch {}
     throw new Error(t('浏览器无法移除旧版接口配置。'), {cause: error});
   }
-}
-
-function withWriteLock(action) {
-  const locks = globalThis.navigator?.locks;
-  // Return a promise so a failed validation still completes the lock callback.
-  return typeof locks?.request === 'function' ? locks.request(storageKey, async () => action()) : action();
 }
 
 export async function saveAPIResource({id, provider, name, values, verification, concurrency}, {
   storage = globalThis.localStorage, origin = location.origin,
 } = {}) {
   validatedProvider(provider);
-  return withWriteLock(() => {
+  return withWriteLock(API_RESOURCES_KEY, () => {
     const all = readAPIResources(storage);
     const previous = findTarget(all, id, provider);
     const match = savedProofs.get(verification);
@@ -179,7 +174,7 @@ export async function saveAPIResource({id, provider, name, values, verification,
 }
 
 export async function removeAPIResource(id, {storage = globalThis.localStorage} = {}) {
-  return withWriteLock(() => {
+  return withWriteLock(API_RESOURCES_KEY, () => {
     const rows = readAPIResources(storage);
     const remaining = rows.filter(row => row.id !== id);
     if (remaining.length === rows.length) return false;

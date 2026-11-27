@@ -105,7 +105,7 @@
       </div>
       <form id="imageForm" class="image-form" aria-describedby="imageConnection">
         <div class="image-control-row">
-          <label class="settinglabel">API 资源
+          <label class="settinglabel"><span class="mixed-label" data-i18n="API 资源" data-i18n-latin>API 资源</span>
             <select id="imageProvider" disabled><option value="">请先添加 API 资源</option></select>
           </label>
           <label class="settinglabel">模型
@@ -231,7 +231,7 @@
   <div class="pagehead resources-heading">
     <div><h1 id="settingsHeading">设置</h1></div>
     <div class="page-actions">
-      <button class="pill primary" id="addApiResource" type="button" disabled>添加 API 资源</button>
+      <button class="pill primary" id="addApiResource" type="button" data-i18n="添加 API 资源" data-i18n-latin disabled>添加 API 资源</button>
     </div>
   </div>
   <p id="resourceConnection" class="resource-connection note" role="status" hidden></p>
@@ -270,7 +270,7 @@
         <p class="note">浏览器管理历史数据库的位置。导出历史时可用浏览器的保存对话框选择备份文件位置。</p>
       </form>
       <section class="resource-card" id="driveHistoryCard" aria-labelledby="driveHistoryHeading">
-        <div class="section-heading"><h3 id="driveHistoryHeading">Google Drive 备份</h3><span class="resource-state right" id="driveHistoryState">未连接</span></div>
+        <div class="section-heading"><h3 id="driveHistoryHeading" data-i18n="Google Drive 备份" data-i18n-latin>Google Drive 备份</h3><span class="resource-state right" id="driveHistoryState">未连接</span></div>
         <div class="resource-actions">
           <button class="copy" type="button" id="connectDrive" aria-describedby="driveLoginHelp"><span class="drive-login-spinner" aria-hidden="true" hidden></span><span data-drive-login-label>使用 Google 登录</span></button>
           <button class="secondary" type="button" id="disconnectDrive" hidden>断开连接</button>
@@ -282,8 +282,8 @@
           <label class="drive-client-mode"><input type="checkbox" id="driveUseCustomClient">使用自己的 OAuth 客户端</label>
           <p class="note">自建站点或恢复旧备份时，可选用原来的 OAuth 客户端。</p>
           <div id="driveCustomClientFields" hidden>
-            <label class="settinglabel">Drive OAuth Client ID<input id="driveClientId" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
-            <label class="settinglabel">已获授权的 JavaScript 来源<input id="driveOAuthOrigin" readonly></label>
+            <label class="settinglabel"><span class="mixed-label" data-i18n="Drive OAuth Client ID" data-i18n-latin>Drive OAuth Client ID</span><input id="driveClientId" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+            <label class="settinglabel"><span class="mixed-label" data-i18n="已获授权的 JavaScript 来源" data-i18n-latin>已获授权的 JavaScript 来源</span><input id="driveOAuthOrigin" readonly></label>
             <p class="note">在 Google Cloud 启用 Drive API，并将此来源添加到 Web 应用的 OAuth 客户端。</p>
           </div>
         </details>
@@ -291,7 +291,7 @@
           <label class="settinglabel">备份口令<input id="drivePassphrase" type="password" maxlength="256" autocomplete="off"></label>
           <p class="note">在浏览器内加密后上传。恢复时输入该备份的口令。</p>
           <div class="resource-actions"><button class="copy" type="button" id="backupToDrive">加密备份到 Drive</button></div>
-          <label class="settinglabel">Drive 备份<select id="driveBackupList"></select></label>
+          <label class="settinglabel"><span class="mixed-label" data-i18n="Drive 备份" data-i18n-latin>Drive 备份</span><select id="driveBackupList"></select></label>
           <div class="resource-actions">
             <button class="secondary" type="button" id="refreshDriveBackups">刷新列表</button>
             <button class="secondary" type="button" id="restoreFromDrive" disabled>合并恢复</button>
@@ -357,10 +357,10 @@
           <input name="clientId" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none" required>
         </label>
         <div class="resource-callback">
-          <label class="settinglabel">已获授权的 JavaScript 来源<input id="oauthOrigin" readonly></label>
+          <label class="settinglabel"><span class="mixed-label" data-i18n="已获授权的 JavaScript 来源" data-i18n-latin>已获授权的 JavaScript 来源</span><input id="oauthOrigin" readonly></label>
           <button class="secondary" id="copyOAuthOrigin" type="button">复制</button>
         </div>
-        <p class="note">将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。</p>
+        <p class="note" data-i18n="将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。" data-i18n-latin>将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。</p>
       </fieldset>
       <label class="settinglabel">默认模型<select name="model" disabled><option value="">验证后获取模型</option></select></label>
       <p class="note resource-price" data-price hidden></p>

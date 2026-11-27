@@ -23,6 +23,12 @@
 
   ::-webkit-scrollbar-track { background: transparent; }
 
+  :root[data-theme="light"] {
+    --gutter-paper: color-mix(in srgb, var(--paper) 78%, transparent);
+    background-image: linear-gradient(var(--gutter-paper), var(--gutter-paper)), var(--grain);
+    background-blend-mode: normal, multiply;
+  }
+
   /* Lining figures are set once here and inherited. Later rules set the font longhands, never the
      font shorthand, which would reset them. */
   body {
@@ -157,6 +163,7 @@
 
   @media (forced-colors: active) {
     body::before { display: none; }
+    :root[data-theme="light"] { background-image: none; }
 
     :focus-visible { outline-color: Highlight; }
   }

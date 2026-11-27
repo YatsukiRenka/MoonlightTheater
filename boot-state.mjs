@@ -12,6 +12,7 @@ export function createBootState({firstLoad, startedAt, visibleAt = startedAt}) {
     startedAt,
     visibleAt,
     readyAt: null,
+    waxPending: false,
     milestones: Object.fromEntries(bootMilestones.map(name => [name, false])),
   };
 }
@@ -29,16 +30,12 @@ export function advanceBootState(state, event, now, milestone) {
     next = !readyBeforeDelay
       ? {...state, phase: 'visible', visibleAt: now}
       : {...state, phase: 'done'};
-  } else if (event === 'deadline' && state.phase === 'visible') {
-    const elapsed = now - state.visibleAt;
-    if (elapsed >= bootTimings.maximumVisible
-      || (state.readyAt !== null && elapsed >= bootTimings.minimumVisible)) {
-      next = {...state, phase: 'lifting'};
-    }
   }
 
-  if (next.phase === 'visible' && next.readyAt !== null
-    && now - next.visibleAt >= bootTimings.minimumVisible) {
+  if (next.phase !== 'visible') return next;
+  const elapsed = now - next.visibleAt;
+  if (elapsed >= bootTimings.maximumVisible) return {...next, phase: 'done'};
+  if (elapsed >= bootTimings.minimumVisible && next.readyAt !== null && !next.waxPending) {
     return {...next, phase: 'lifting'};
   }
   return next;
@@ -56,7 +53,7 @@ export function bootProgress(state) {
 export function nextBootDeadline(state) {
   if (state.phase === 'pending') return state.startedAt + bootTimings.delayedShow;
   if (state.phase !== 'visible') return null;
-  return state.readyAt === null
+  return state.readyAt === null || state.waxPending
     ? state.visibleAt + bootTimings.maximumVisible
     : state.visibleAt + bootTimings.minimumVisible;
 }

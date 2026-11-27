@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {historyRecord, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, retainImageHistory, saveImageHistory} from './image-history.mjs';
+import {historyRecord, mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, releaseStagedCloudImageHistory,
+  retainImageHistory, saveImageHistory, stageCloudImageHistory} from './image-history.mjs';
 
 const cloud = {version: 1, manifestId: 'manifest', renditions: [{}]};
 const limits = {imageCount: 2, imageBytes: 10};
@@ -29,7 +30,7 @@ function keptIds(existing, result) {
 }
 
 const staged = {key: 1, record: record('upload', 8, 1), stagedOriginal: true};
-const completed = {key: 1, record: record('upload', 2, 1, {cloud}), localCloud: true};
+const completed = {key: 1, record: record('upload', 2, 1, {cloud})};
 const cache = {key: 2, record: record('cache', 8, 2, {cloud})};
 const original = record('new', 2, 3);
 const thumbnail = record('new', 2, 3, {cloud});
@@ -43,7 +44,7 @@ const operations = [
   {name: 'stage for upload', incoming: [original], policy: {stageOriginal: true},
     expected: [['new', 'upload'], ['cache', 'new'], ['cache', 'new']]},
   {name: 'cloud sync', incoming: [thumbnail], policy: {cloudOnly: true},
-    expected: [['new', 'upload'], ['cache', 'new'], ['cache', 'new']]},
+    expected: [['new', 'upload'], ['cache', 'new'], ['new', 'upload']]},
   {name: 'import', incoming: [original], policy: {}, expected: [['new', 'upload'], ['cache', 'new'], ['cache', 'new']]},
   {name: 'prune', incoming: [], policy: {}, limits: {...limits, imageCount: 1}, expected: [['upload'], ['cache'], ['cache']]},
 ];
@@ -111,13 +112,14 @@ test('staging saves a batch even when it cannot fit by itself', () => {
   assert.equal(result.summary.overLimit, true);
 });
 
-test('cloud sync keeps the latest local thumbnail when protected originals fill the quota', () => {
-  const localThumbnail = {key: 2, record: record('local', 2, 1, {cloud}), localCloud: true};
-  const olderThumbnail = {key: 3, record: record('older', 1, 0, {cloud}), localCloud: true};
+test('cloud sync evicts cache batches when originals already fill the quota', () => {
+  const localThumbnail = {key: 2, record: record('local', 2, 1, {cloud})};
+  const olderThumbnail = {key: 3, record: record('older', 1, 0, {cloud})};
   const existing = [staged, localThumbnail, olderThumbnail];
   const result = retainImageHistory(existing, [thumbnail], {imageCount: 1, imageBytes: 8},
     {activeUploads: new Set(['upload']), cloudOnly: true});
-  assert.deepEqual(keptIds(existing, result), ['local', 'upload']);
+  assert.deepEqual(keptIds(existing, result), ['upload']);
+  assert.equal(result.summary.removed, 2);
 });
 
 test('cloud sync keeps active local uploads and skips incoming originals', () => {
@@ -155,14 +157,14 @@ function backupRecord(id, size, time) {
   return {id, time, images: [new Blob([new Uint8Array(size)])]};
 }
 
-function mockHistoryWithActiveUploads(t) {
-  const rows = new Map(Array.from({length: 4}, (_, index) => {
+function mockHistoryWithActiveUploads(t, {webLocks = true} = {}) {
+  const rows = new Map(Array.from({length: webLocks ? 4 : 0}, (_, index) => {
     const key = index + 1;
     return [key, {...backupRecord(`upload-${key}`, 15, key), stagedOriginal: true}];
   }));
   const held = [...rows.values()].map(({id}) => ({name: `moonlight-image-history:upload:${id}`}));
   let retaining = false;
-  replaceGlobal(t, 'navigator', {locks: {
+  replaceGlobal(t, 'navigator', webLocks ? {locks: {
     async request(name, action) {
       assert.equal(name, 'moonlight-image-history:retention');
       retaining = true;
@@ -176,14 +178,16 @@ function mockHistoryWithActiveUploads(t) {
       assert.ok(retaining);
       return {held};
     },
-  }});
+  }} : {});
 
   let nextKey = rows.size + 1;
+  let activeTransactions = 0;
   replaceGlobal(t, 'indexedDB', {
     open() {
       const request = {result: {
         close() {},
         transaction() {
+          assert.equal(++activeTransactions, 1, 'retention transactions start in order');
           const transaction = {objectStore: () => store};
           const store = {
             openCursor() {
@@ -195,7 +199,10 @@ function mockHistoryWithActiveUploads(t) {
                   primaryKey: next.value[0], value: next.value[1], continue: () => queueMicrotask(advance),
                 };
                 scan.onsuccess();
-                if (next.done) transaction.oncomplete();
+                if (next.done) {
+                  activeTransactions--;
+                  transaction.oncomplete();
+                }
               }
               queueMicrotask(advance);
               return scan;
@@ -240,13 +247,34 @@ test('pruning after retention is disabled leaves uploads held by another tab in 
   assert.equal(rows.size, 0);
 });
 
-test('cloud sync evicts failed staged originals after their upload locks release', async t => {
+test('cloud sync transaction evicts only cache and reports the exact count', async t => {
   const {rows, held} = mockHistoryWithActiveUploads(t);
+  for (const key of [2, 3, 4]) rows.delete(key);
   held.length = 0;
+  const original = rows.get(1);
+  rows.set(2, {...backupRecord('cache', 8, 4), cloud});
 
   const incoming = {...backupRecord('cloud', 8, 5), cloud};
-  const result = await mergeCloudImageHistory([incoming], {imageCount: 1, imageBytes: 8});
+  const result = await mergeCloudImageHistory([incoming], {imageCount: 2, imageBytes: 23});
 
-  assert.deepEqual(result, {added: 1, duplicates: 0, skipped: 0, removed: 4, total: 1});
-  assert.deepEqual([...rows.values()].map(row => row.id), ['cloud']);
+  assert.deepEqual(result, {added: 1, duplicates: 0, skipped: 0, removed: 1, total: 2});
+  assert.deepEqual([...rows.values()].map(row => row.id), [original.id, 'cloud']);
+  assert.equal(rows.get(1), original);
+});
+
+test('without Web Locks, retention serializes within the tab and respects its upload claim', async t => {
+  const {rows} = mockHistoryWithActiveUploads(t, {webLocks: false});
+  const capacity = {imageCount: 1, imageBytes: 8};
+  const original = backupRecord('local-upload', 8, 1);
+  assert.equal((await stageCloudImageHistory(original, capacity)).saved, true);
+  const [saved, pruned] = await Promise.all([
+    saveImageHistory(backupRecord('another-job', 8, 2), capacity),
+    pruneImageHistory({...capacity, imageCount: 0}),
+  ]);
+  assert.equal(saved.saved, false);
+  assert.equal(pruned.removed, 0);
+  assert.deepEqual([...rows.values()].map(row => row.id), ['local-upload']);
+  await releaseStagedCloudImageHistory(original.id);
+  assert.equal((await pruneImageHistory({...capacity, imageCount: 0})).removed, 1);
+  assert.equal(rows.size, 0);
 });

@@ -20,43 +20,37 @@ function pageFragment(hash) {
   return {key: ['library', 'history', 'settings'].includes(key) ? key : 'studio'};
 }
 
-export function navigationBreakpointEm(labelWidths, {gap = 0, fontSize = 16} = {}) {
-  const textWidth = labelWidths.reduce((total, width) => total + width, 0);
-  const gapsWidth = Math.max(0, labelWidths.length - 1) * gap;
-  return (textWidth + gapsWidth) / fontSize;
-}
-
-export function navigationNeedsMenu(availableWidth, labelWidths, options = {}) {
-  const fontSize = options.fontSize || 16;
-  return availableWidth / fontSize < navigationBreakpointEm(labelWidths, {...options, fontSize});
+export function navigationNeedsMenu(nav) {
+  return nav.scrollWidth > nav.clientWidth;
 }
 
 export function setupResponsiveNavigation(doc = document, win = window, closeMenu = () => {}) {
   const masthead = doc.querySelector('.masthead');
   const nav = masthead?.querySelector('.nav');
   if (!masthead || !nav) return;
+  const controls = masthead.querySelector('.utils');
+  const languages = controls.querySelector('.langs');
+  const theme = controls.querySelector('.theme-btn');
   const compact = win.matchMedia('(max-width: 56.249em)');
 
   function update() {
+    doc.documentElement.style.setProperty('--masthead-height', `${masthead.offsetHeight}px`);
     if (compact.matches) {
       masthead.removeAttribute('data-nav-overflow');
       return;
     }
-    const links = [...nav.querySelectorAll('a')];
-    const style = win.getComputedStyle(nav);
-    const fontSize = parseFloat(style.fontSize) || 16;
-    const gap = parseFloat(style.columnGap) || 0;
-    const widths = links.map(link => {
-      const range = doc.createRange();
-      range.selectNodeContents(link);
-      return range.getBoundingClientRect().width;
-    });
-    const overflows = navigationNeedsMenu(nav.clientWidth, widths, {gap, fontSize});
+    const gap = parseFloat(win.getComputedStyle(controls).columnGap) || 0;
+    const width = languages.getBoundingClientRect().width + theme.getBoundingClientRect().width + gap;
+    if (masthead.style.getPropertyValue('--masthead-controls-width') !== `${width}px`) {
+      masthead.style.setProperty('--masthead-controls-width', `${width}px`);
+    }
+    const overflows = navigationNeedsMenu(nav);
     masthead.toggleAttribute('data-nav-overflow', overflows);
     if (!overflows) closeMenu();
   }
 
-  win.addEventListener('resize', update, {passive: true});
+  const observer = new win.ResizeObserver(update);
+  for (const element of [masthead, nav, languages, theme, ...nav.querySelectorAll('a')]) observer.observe(element);
   compact.addEventListener('change', update);
   onLanguageChange(update);
   doc.fonts?.ready.then(update);

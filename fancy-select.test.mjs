@@ -187,7 +187,10 @@ test('drawn image setting select dispatches bubbling input and change to its rea
   installDom(t, elements);
 
   let saves = 0;
-  const controls = initializeImageControls(createImagePreferences(), () => { saves++; return true; });
+  const controls = initializeImageControls(createImagePreferences(), change => {
+    saves++;
+    return {preferences: change(createImagePreferences()), saved: true};
+  });
   controls.update('openai', 'openai', 'gpt-image-2.6-sunburst', true);
   const select = elements.get('imageShapeField').querySelector('select');
   assert(select);
@@ -206,6 +209,49 @@ test('drawn image setting select dispatches bubbling input and change to its rea
   assert.equal(saves, 1);
   controls.update('openai', 'openai', 'gpt-image-1.5', true);
   assert.equal(controls.capture().options.size, '1024x1536');
+  disposeSelect(select);
+});
+
+test('typing on a closed trigger selects by prefix and prevents the Studio roll shortcut', t => {
+  installDom(t, new Map());
+  const select = new TestSelect();
+  const disabled = new TestOption('Reserved image model', 'reserved');
+  disabled.disabled = true;
+  select.append(new TestOption('Art model', 'art'), disabled, new TestOption('Render model', 'render'));
+  let changes = 0;
+  select.addEventListener('change', () => changes++);
+  enhanceSelect(select);
+  const [trigger, menu] = select.afterElements;
+  const outcomes = [];
+  trigger.dispatchEvent({type: 'keydown', key: 'r', timeStamp: 5,
+    preventDefault: () => outcomes.push('handled'), stopPropagation: () => outcomes.push('stopped')});
+  assert.equal(select.value, 'render');
+  assert.equal(changes, 1);
+  assert.equal(menu.open, false);
+  assert.deepEqual(outcomes, ['handled', 'stopped']);
+  disposeSelect(select);
+});
+
+test('type-ahead in the open list focuses the matching enabled option until Enter', t => {
+  installDom(t, new Map());
+  const select = new TestSelect();
+  const disabled = new TestOption('Gemini Preview', 'disabled-gemini');
+  disabled.disabled = true;
+  select.append(new TestOption('Art model', 'art'), disabled, new TestOption('Gamma', 'gamma'),
+    new TestOption('Gemini Flash', 'gemini'));
+  enhanceSelect(select);
+  const [trigger, menu] = select.afterElements;
+  trigger.dispatchEvent({type: 'click'});
+  const key = (value, timeStamp) => menu.dispatchEvent({type: 'keydown', key: value, timeStamp,
+    preventDefault() {}, stopPropagation() {}});
+  key('g', 100);
+  assert.equal(document.activeElement.dataset.value, 'gamma');
+  key('e', 150);
+  assert.equal(document.activeElement.dataset.value, 'gemini');
+  assert.equal(select.value, 'art');
+  key('Enter', 200);
+  assert.equal(select.value, 'gemini');
+  assert.equal(document.activeElement, trigger);
   disposeSelect(select);
 });
 

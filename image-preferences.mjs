@@ -1,7 +1,60 @@
 import {imageOptionFields, legacyImageOptions} from './image-options.mjs';
 import {t} from './i18n.mjs';
+import {withWriteLock} from './storage-locks.mjs';
 
 export const IMAGE_PREFERENCES_KEY = 'moonlight-image-options-v1';
+const selectionKey = 'moonlight-image-preferences';
+
+function storedRecord(storage, key) {
+  try { return JSON.parse(storage.getItem(key)); } catch { return null; }
+}
+
+function browserStorage(name) {
+  try { return globalThis[name]; } catch { return undefined; }
+}
+
+export function readImageSelection(storage = browserStorage('sessionStorage')) {
+  const saved = storedRecord(storage, selectionKey);
+  const models = saved?.models && typeof saved.models === 'object' && !Array.isArray(saved.models) ? saved.models : {};
+  return {
+    resourceId: typeof saved?.resourceId === 'string' ? saved.resourceId : typeof saved?.provider === 'string' ? saved.provider : '',
+    models: Object.fromEntries(Object.entries(models).filter(([, value]) => typeof value === 'string')),
+    settings: saved?.settings && typeof saved.settings === 'object' ? saved.settings : {},
+    aspect: saved?.aspect,
+  };
+}
+
+export function saveImageSelection({resourceId, models}, storage = browserStorage('sessionStorage')) {
+  try {
+    storage.setItem(selectionKey, JSON.stringify({...storedRecord(storage, selectionKey), resourceId, models}));
+  } catch {}
+}
+
+export function selectedImageResource(rows, preferred) {
+  return rows.find(row => row.id === preferred) ?? rows.find(row => row.ready) ?? rows[0];
+}
+
+export function selectedImageModel(resource, preferred) {
+  const models = resource?.ready ? resource.models ?? [] : [];
+  if (models.includes(preferred)) return preferred;
+  return models.includes(resource?.model) ? resource.model : models[0] ?? '';
+}
+
+export function readImagePreferences(legacy, storage = browserStorage('localStorage')) {
+  return migrateImagePreferences(storedRecord(storage, IMAGE_PREFERENCES_KEY), legacy.settings, legacy.aspect);
+}
+
+export function mutateImagePreferences(change, legacy, storage = browserStorage('localStorage')) {
+  return withWriteLock(IMAGE_PREFERENCES_KEY, () => {
+    const preferences = change(readImagePreferences(legacy, storage));
+    try {
+      storage.setItem(IMAGE_PREFERENCES_KEY, JSON.stringify(preferences));
+      return {preferences, saved: true};
+    } catch {
+      return {preferences, saved: false};
+    }
+  });
+}
 
 const sharedFields = new Set([
   'aspectRatio', 'background', 'count', 'height', 'imageSize', 'mimeType', 'n', 'negativePrompt', 'negative_prompt',

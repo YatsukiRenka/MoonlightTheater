@@ -1,20 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {focusPageHeading, navigationBreakpointEm, navigationNeedsMenu, setupMenu, setupPageNavigation} from './masthead.mjs';
+import {focusPageHeading, navigationNeedsMenu, setupMenu, setupPageNavigation, setupResponsiveNavigation} from './masthead.mjs';
 import {lang, setLanguage} from './i18n.mjs';
 import {placeIndicator} from './moving-indicator.mjs';
 
 const activeStates = {'aria-current': 'page', 'aria-pressed': 'true', 'aria-selected': 'true', 'aria-checked': 'true'};
 
-test('navigation menu breakpoint follows measured labels in the active language', () => {
-  const zhWidths = [36, 54, 48, 24];
-  const enWidths = [34, 38, 45, 34];
-  const jaWidths = [36, 80, 42, 24];
-  const options = {fontSize: 16, gap: 12};
-  assert.equal(navigationBreakpointEm(zhWidths, options), 12.375);
-  assert.equal(navigationNeedsMenu(216, zhWidths, options), false);
-  assert.equal(navigationNeedsMenu(216, jaWidths, options), true);
-  assert.equal(navigationNeedsMenu(216, enWidths, options), false);
+test('desktop masthead only switches to the menu on rendered overflow and measures its sticky offset', () => {
+  assert.equal(navigationNeedsMenu({clientWidth: 400, scrollWidth: 400}), false);
+  const attributes = new Set();
+  const properties = new Map();
+  const style = {setProperty: (key, value) => properties.set(key, value), getPropertyValue: key => properties.get(key)};
+  const nav = {clientWidth: 400, scrollWidth: 390, querySelectorAll: () => []};
+  const languages = {getBoundingClientRect: () => ({width: 84})};
+  const theme = {getBoundingClientRect: () => ({width: 40})};
+  const controls = {querySelector: selector => selector === '.langs' ? languages : theme};
+  const masthead = {style, offsetHeight: 57, querySelector: selector => selector === '.nav' ? nav : controls,
+    toggleAttribute: (key, value) => value ? attributes.add(key) : attributes.delete(key),
+    removeAttribute: key => attributes.delete(key)};
+  let resized;
+  const win = {
+    ResizeObserver: class { constructor(update) { resized = update; } observe() {} },
+    matchMedia: () => ({matches: false, addEventListener() {}}),
+    getComputedStyle: () => ({columnGap: '12px'}),
+  };
+  setupResponsiveNavigation({querySelector: () => masthead, documentElement: {style}}, win);
+  assert.equal(properties.get('--masthead-height'), '57px');
+  assert.equal(properties.get('--masthead-controls-width'), '136px');
+  assert.equal(attributes.has('data-nav-overflow'), false);
+  nav.scrollWidth = 401;
+  resized();
+  assert.equal(attributes.has('data-nav-overflow'), true);
+  nav.clientWidth = 420;
+  masthead.offsetHeight = 61;
+  resized();
+  assert.equal(attributes.has('data-nav-overflow'), false);
+  assert.equal(properties.get('--masthead-height'), '61px');
 });
 
 // A minimal element: enough of the DOM for a row of items over one indicator. The class list

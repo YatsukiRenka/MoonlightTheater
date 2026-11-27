@@ -240,3 +240,20 @@ test('concurrent saves coordinate the read/modify/write with Web Locks', async t
   assert.equal(readAPIResources(storage).length, 1);
   assert.equal(acquisitions, 3);
 });
+
+test('without Web Locks concurrent saves keep both resources and credentials within the tab', async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
+  Object.defineProperty(globalThis.navigator, 'locks', {configurable: true, value: undefined});
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis.navigator, 'locks', original);
+    else delete globalThis.navigator.locks;
+  });
+  const storage = browserStorage();
+  const options = {origin, storage};
+  const [personal, team] = await Promise.all([proofFor('personal-key', options), proofFor('team-key', options)]);
+  await Promise.all([
+    saveOpenai('Personal', 'personal-key', personal, options), saveOpenai('Team', 'team-key', team, options),
+  ]);
+  assert.deepEqual(readAPIResources(storage).map(row => [row.name, row.config.key]),
+    [['Personal', 'personal-key'], ['Team', 'team-key']]);
+});

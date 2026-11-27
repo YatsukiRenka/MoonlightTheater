@@ -42,6 +42,13 @@ test('Japanese prompts localize built-in text and all eight golden seed selectio
     const prompt = renderPrompt(profile, selection, 'ja');
     assert.match(prompt, /[ぁ-ヿ一-龯]/);
     assert.doesNotMatch(prompt, /[A-Za-z]/);
+    for (const [slot, id] of Object.entries(selection)) {
+      if (slot === 'branch' || id === null || slot === 'legwear' && ['none', 'bare'].includes(id)) continue;
+      const selected = materialChoices(profile, slot, selection).find(entry => entry.id === id);
+      assert.ok(selected?.ja, `${seed}: missing Japanese material in ${slot}`);
+      const phrase = selected.ja.replace(/[。.!！？?]+$/u, '');
+      assert.ok(prompt.includes(phrase), `${seed}: Japanese prompt omitted ${slot} phrase ${phrase}`);
+    }
   }
 });
 
@@ -89,7 +96,7 @@ test('local designs deduplicate normalized input and import keeps existing entri
   assert.equal(resolveManualMaterial([entry], ' SILVER　ＷＡＶＥ ').entry, entry);
   const {entry: updated, updated: changed} = resolveManualMaterial([entry], '银白 波浪', 'Silvery waves');
   assert(changed);
-  assert.equal(updated.id, entry.id);
+  assert.notEqual(updated.id, entry.id);
   assert.equal(updated.en, 'Silvery waves');
   const exported = JSON.parse(JSON.stringify({hair: [entry, updated], pose: [{zh: '转身', en: 'Turning'}]}));
   const imported = importManualMaterials({hair: [entry]}, exported);
@@ -118,7 +125,7 @@ test('manual imports preserve optional Japanese text without replacing existing 
   });
   assert.equal(invalidTranslation.hair[0].ja, undefined);
   const updated = resolveManualMaterial([{...local, ja: '既存の訳'}], local.zh, 'updated English');
-  assert.equal(updated.entry.id, local.id);
+  assert.notEqual(updated.entry.id, local.id);
   assert.equal(updated.entry.ja, '既存の訳');
 });
 
@@ -134,7 +141,8 @@ test('Japanese manual input remains Japanese in prompts even with an optional En
   const legacy = {id: 'manual-legacy', zh: '辫子', en: 'braid', manual: true};
   assert.equal(resolveManualMaterial([legacy], 'braid', '', 'ja').entry, legacy);
   const updated = resolveManualMaterial([legacy], 'braid', 'plait', 'ja').entry;
-  assert.deepEqual(updated, {...legacy, en: 'plait'});
+  assert.notEqual(updated.id, legacy.id);
+  assert.deepEqual(updated, {...legacy, id: updated.id, en: 'plait'});
   const distinct = resolveManualMaterial([{...legacy, ja: 'おさげ'}], 'braid', '', 'ja');
   assert.equal(distinct.created, true);
   assert.equal(distinct.entry.ja, 'braid');

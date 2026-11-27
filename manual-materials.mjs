@@ -19,7 +19,7 @@ export function resolveManualMaterial(choices, text, translation = '', language 
   if (existing) {
     const sameSource = matches(existing[language]) || (language === 'ja' && !existing.ja);
     if (existing.manual && language !== 'en' && sameSource && english && existing.en !== english) {
-      return {entry: {...existing, en: english}, updated: true};
+      return {entry: {...existing, id: 'manual-' + crypto.randomUUID(), en: english}, updated: true, replaced: existing};
     }
     return {entry: existing};
   }

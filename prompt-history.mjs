@@ -26,7 +26,7 @@ function copyPreset(entry, weightField) {
 }
 
 function copyProfile(value) {
-  const profile = validate(validateLibraryWeights(value));
+  const profile = validate(validateLibraryWeights(value, {archived: true}));
   return {
     schemaVersion: profile.schemaVersion,
     profileVersion: profile.profileVersion,
@@ -363,7 +363,46 @@ export function trimPromptHistory(state, limit) {
   return {history, profiles, archivedManualMaterials, imageRatingOwners};
 }
 
-export function makePromptBackup(state) {
+export function matchesLegacyImagePrompt(owner, image) {
+  return !image.castId && image.seed === owner.seed && Boolean(image.prompt)
+    && image.prompt === (owner.edits?.[image.language] ?? owner.prompt?.[image.language]) && owner.time <= image.time;
+}
+
+export function retainImageRatingOwners(state, images, evicted) {
+  const casts = new Set(referencedRecords(state).map(record => record.id));
+  const byId = new Map(images.map(image => [image.id, image]));
+  const expired = evicted ? new Set(evicted.map(image => image.id)) : null;
+  const owners = {};
+  for (const [id, owner] of Object.entries(state.imageRatingOwners ?? {})) {
+    if (casts.has(id)) {
+      owners[id] = owner;
+      continue;
+    }
+    const retained = resultId => {
+      if (expired && !expired.has(resultId)) return true;
+      const image = byId.get(resultId);
+      return image && (!image.castId || image.castId === id);
+    };
+    const batches = Object.fromEntries(Object.entries(owner.imageFeedbackByResult ?? {}).filter(([resultId]) => retained(resultId)));
+    const legacy = owner.legacyImageFeedback;
+    const keepLegacy = legacy && (legacy.imageResultId
+      ? retained(legacy.imageResultId) : images.some(image => matchesLegacyImagePrompt(owner, image))
+        || (evicted && !evicted.some(image => matchesLegacyImagePrompt(owner, image))));
+    if (!keepLegacy && !Object.keys(batches).length) continue;
+    const next = {...owner};
+    if (Object.keys(batches).length) next.imageFeedbackByResult = batches;
+    else delete next.imageFeedbackByResult;
+    if (!keepLegacy) {
+      delete next.legacyImageFeedback;
+      delete next.prompt;
+      delete next.edits;
+    }
+    owners[id] = next;
+  }
+  return owners;
+}
+
+export function makePromptBackup(state, images) {
   const records = state.history.map(record => {
     const copy = copyRecord(record);
     if (copy.feedbackByTarget) {
@@ -383,7 +422,8 @@ export function makePromptBackup(state) {
     const used = entries.filter(Boolean).map(entry => ({...pick(entry, ['id', ...promptLanguages]), manual: true}));
     if (used.length) manualMaterials[key] = used;
   }
-  const imageRatingOwners = Object.fromEntries(Object.entries(state.imageRatingOwners ?? {})
+  const owners = images ? retainImageRatingOwners(state, images) : state.imageRatingOwners;
+  const imageRatingOwners = Object.fromEntries(Object.entries(owners ?? {})
     .map(([id, owner]) => [id, copyImageRatingOwner(owner)]));
   return {records, profiles, manualMaterials, imageRatingOwners};
 }
@@ -414,13 +454,14 @@ export function validatePromptBackup(backup) {
     }
   }
   for (const record of records) {
-    if (!record.parentCast) continue;
-    const {parentCast} = record;
-    if (slots.some(key => !Object.hasOwn(parentCast.selection, key))) fail();
-    const profile = profiles.get(parentCast.profileId);
-    const available = availableSelection(profile, parentCast.selection, manualBySlot);
-    if (slots.some(key => !Object.hasOwn(available, key) || !Object.is(available[key], parentCast.selection[key]))
-      || compatible(profile, parentCast.selection, manualBySlot)) fail();
+    for (const cast of [record, record.parentCast].filter(Boolean)) {
+      const {selection} = cast;
+      if (slots.some(key => !Object.hasOwn(selection, key))) fail();
+      const profile = profiles.get(cast.profileId);
+      const available = availableSelection(profile, selection, manualBySlot);
+      if (slots.some(key => !Object.hasOwn(available, key) || !Object.is(available[key], selection[key]))
+        || compatible(profile, selection, manualBySlot)) fail();
+    }
   }
   const imageRatingOwners = Object.fromEntries(Object.entries(backup.imageRatingOwners ?? {})
     .map(([id, owner]) => {

@@ -90,10 +90,13 @@ export const printFor = style => ({clean_cel: 'cel', soft_pastel: 'wash', graphi
 // Lommel–Seeliger reflectance is .5 across a full moon. At quarter phase .17 falls
 // about one fifth of the way across the lit equator from the terminator.
 export const CEL_THRESHOLDS = [.065, .17];
-export const WASH_THRESHOLDS = [.045, .105, .17];
+export const WASH_THRESHOLDS = [.06, .14, .22];
 export const EARTH_MARE_SHADE = .23;
 export const SHORE_RANGE = .08;
-export const WASH_BLEED = .034;
+export const WASH_BLEED = .05;
+export const WASH_TERMINATOR_BLEED = .04;
+export const WASH_SHORE_BLEED = .042;
+export const WASH_GRAIN_FREQUENCY = 95;
 export const SHORE_WARP = [[2, .17, 0], [3, .12, 1.29], [5, .115, 4.65]];
 export const SHORE_WARP_LIMIT = SHORE_WARP.reduce((sum, [, amplitude]) => sum + amplitude, 0);
 export const SHORE_TURN = Math.PI * (3 - Math.sqrt(5));
@@ -171,9 +174,9 @@ export function moonInks(tones, night, paperNight, diameter) {
   const palette = toOklab(tones.light);
   const field = toOklab(night);
   const highland = paperNight
-    ? gamutInk(.965, .12 * palette[1], .014 + .12 * palette[2])
+    ? gamutInk(.962, .35 * palette[1], .35 * palette[2])
     : gamutInk(Math.max(.32, palette[0]), palette[1], palette[2]);
-  const highlandShade = lowerInk(highland, paperNight ? .034 : .185);
+  const highlandShade = lowerInk(highland, paperNight ? .056 : .185);
   const mareDrop = diameter < HALFTONE_MIN ? .13 : .105;
   const mare = lowerInk(highland, mareDrop);
   const mareShade = lowerInk(highlandShade, mareDrop);
@@ -319,7 +322,7 @@ function valueNoise(seed) {
   return latticeNoise((x, y, z) => values[perm[perm[perm[x & 255] + (y & 255)] + (z & 255)]]);
 }
 
-// Match the shader's paper grain.
+// Sample the same grain cells in lunar surface coordinates in both renderers.
 const fract = value => value - Math.floor(value);
 function surfaceHash(x, y, z) {
   x = fract(x * .1031);
@@ -502,7 +505,12 @@ export function createCanvasMoon(canvas) {
         const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
         const incidence = x * lightX + z * lightZ;
         const distance = (rightward * x + lightZ * span) * normal;
-        const day = full ? 1 : lightZ === -1 ? 0 : step(-.5 * edge, .5 * edge, distance);
+        const terrainWash = irregularity[terrainIndex];
+        const wetEdge = Math.min(WASH_TERMINATOR_BLEED, .17 * (1 - Math.abs(lightZ))) * span * normal;
+        const softened = print === 'wash' && wetEdge > .5 * edge;
+        const day = full ? 1 : lightZ === -1 ? 0 : softened
+          ? step(-wetEdge, wetEdge, distance + (terrainWash - .5) * wetEdge * .7)
+          : step(-.5 * edge, .5 * edge, distance);
         const band = bandWidth > 0 ? bandFade * (1 - step(0, bandWidth, Math.abs(distance))) : 0;
         const surface = albedo[terrainIndex];
         const shore = mix(
@@ -521,19 +529,22 @@ export function createCanvasMoon(canvas) {
         }
         let exposure = 1;
         let mareCoverage = 0;
+        let washTexture = 0;
         if (day > 0) {
           const crater = craterIndex[terrainIndex];
           const relief = crater ? craterRelief(x, y, z, lightX, lightZ, CRATERS[crater - 1], cssDiameter) : 0;
           const rayBreak = 1 - .7 * step(1, 1.18, surface);
           let shoreSoftness = .025;
           if (print === 'wash') {
-            const paper = irregularity[terrainIndex];
+            const paper = terrainWash;
             const bleed = washHalfWidth(paper, .65 * edge);
             const distances = washBandDistances(incidence, z, lightX, lightZ);
-            const grain = surfaceHash(Math.floor(pixelX / dpr * 1.3), Math.floor(pixelY / dpr * 1.3), 37);
-            const pools = .025 * rayBreak * pigmentPool(-shore, bleed);
-            exposure = washValue(distances, paper, bleed) - pools + .22 * relief + 1.8 * (washPaperTone(paper, grain) - 1);
-            shoreSoftness = bleed;
+            const grain = surfaceHash(Math.floor(x * WASH_GRAIN_FREQUENCY), Math.floor(y * WASH_GRAIN_FREQUENCY),
+              Math.floor(z * WASH_GRAIN_FREQUENCY));
+            shoreSoftness = Math.max(.65 * edge, WASH_SHORE_BLEED * mix(.75, 1.25, paper));
+            const pools = .035 * rayBreak * pigmentPool(-shore, shoreSoftness);
+            exposure = (washValue(distances, paper, bleed) - .25) / .75 - pools + .22 * relief;
+            washTexture = .65 * (washPaperTone(paper, grain) - 1) * (1 - step(.9, 1, Math.hypot(x, y)));
           } else if (print === 'cel') {
             const reflectance = full ? .5 : bandReflectance(incidence, z);
             const cel = celBandIndex(reflectance);
@@ -556,7 +567,8 @@ export function createCanvasMoon(canvas) {
           const earth = mix(inks.nightGround[channel], inks.nightInk[channel], nightCoverage) + (channel === 0 ? nightLift : 0);
           const highland = mix(inks.highlandShade[channel], inks.highland[channel], exposure);
           const mare = mix(inks.mareShade[channel], inks.mare[channel], exposure);
-          color[channel] = mix(mix(earth, mix(highland, mare, mareCoverage), day), inks.terminator[channel], band);
+          const daylight = mix(highland, mare, mareCoverage) + (channel === 0 ? washTexture : 0);
+          color[channel] = mix(mix(earth, daylight, day), inks.terminator[channel], band);
         }
         const linear = fromOklab(...color);
         for (let channel = 0; channel < 3; channel++) data[offset + channel] = srgbByte(linear[channel]);

@@ -92,7 +92,7 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
     mergePrompts() {},
     applyPromptLimit: () => 0,
     refreshHistory() {},
-    cloud,
+    cloud: {onSettingsChange() {}, ...cloud},
   };
   if (loadOAuth) options.loadOAuth = loadOAuth;
   initializeHistoryBackup(options);

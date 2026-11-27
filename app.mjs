@@ -7,24 +7,27 @@ import {mountLibraryPage} from './library-page.mjs';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {readHistoryLimits} from './history-limits.mjs';
-import {feedbackForImageResult, feedbackForTarget, makePromptBackup, mergePromptBackup, ratingOwnerRecord, trimPromptHistory, withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
+import {feedbackForImageResult, feedbackForTarget, makePromptBackup, matchesLegacyImagePrompt, mergePromptBackup, ratingOwnerRecord, retainImageRatingOwners, trimPromptHistory, withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
 import {filterPromptHistory, findImageRating, findImageRatings, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {watchIndicator} from './moving-indicator.mjs';
 import {setupDrawer} from './drawer.mjs';
 import {mountToasts} from './toasts.mjs';
+import {onWebLocksUnavailable} from './storage-locks.mjs';
 import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
 import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
-import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, languagePromptDraft, matchesBuiltInText, phraseRange, releaseCastLocks,
- seedRollBlock, seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {canRollCast,captureCast,createCastSession,restoreCapturedCast,setCastLock,undoShortcut} from './cast-session.mjs';
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
+ seedRollBlock, seedRollState, seededPresentation, seededStyle, studioDockState, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+import {canRollCast,captureCast,castLocksChanged,createCastSession,isCastSlotLocked,restoreCapturedCast,setCastLock,undoShortcut} from './cast-session.mjs';
 import {mountCastEditor} from './cast-editor.mjs';
 import {t, lang, languages, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {setLiveRegionText} from './live-region.mjs';
-import {mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
+import {createPromptDrafts} from './prompt-drafts.mjs';
+import {onImageHistoryEviction} from './image-history.mjs';
+import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
 import './fancy-select.mjs';
 const bootCurtain=startBootCurtain();
@@ -42,12 +45,19 @@ model.library ??= model.active;
 model.active = model.current?.profileId ?? model.library;
 validate(model.profiles[model.library]);
 const pref=model.prefs;
-let committedModel=structuredClone(storedModel??{}),scheduledModel=structuredClone(storedModel??{});
+let scheduledModel=structuredClone(storedModel??{});
 const modelWriterId=crypto.randomUUID(),modelLocks=globalThis.navigator?.locks;
+function trimStoredHistory(state){
+ const {promptCount}=readHistoryLimits();
+ return state.history?.length>promptCount?trimPromptHistory(state,promptCount):{};
+}
+const modelWriter=createModelRevisionWriter(scheduledModel,(base,local)=>writeModelRevision({
+ storage:localStorage,key:storage,base,local,locks:modelLocks,writerId:modelWriterId,afterMerge:trimStoredHistory,
+}));
 let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
 let modelChannel;
 try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
-let expanded=false,dialogOpener,dialogRender,dialogError,restoreMessage='',restoreTimer,currentPage='studio';
+let expanded=false,dialogOpener,dialogRender,dialogError,restorePending,restoreTimer,currentPage='studio';
 const rowKeys=['palette','hair','expression','outfit','pose','silhouette','face','hairColor','eyeColor','headAccessory','nonhuman','legwear','footwear','prop','branch','style','presentation'];
 const leadKeys=rowKeys.slice(0,5);
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
@@ -56,7 +66,7 @@ const cur=()=>model.current,sel=()=>cur().selection;
 // style that stays pinned unless pref.styleAuto is set. Every other lock is listed in model.locks.
 if(model.locks.includes('branch')&&!pref.branch&&cur())pref.branch=cur().selection.branch;
 model.locks=model.locks.filter(key=>key!=='branch'&&key!=='style');
-const isLocked=k=>k==='branch'?Boolean(pref.branch):k==='style'?!pref.styleAuto:model.locks.includes(k);
+const isLocked=k=>isCastSlotLocked(model,k);
 const lockedKeys=()=>rowKeys.filter(isLocked);
 const castLockedKeys=()=>lockedKeys().filter(key=>key!=='style');
 const setLock=(key,locked)=>setCastLock(model,key,locked);
@@ -72,6 +82,7 @@ function manualFor(selection, manual=model.manualMaterials) {
  return selected;
 }
 const notify=mountToasts($('toastStack'),{polite:$('toastPolite'),assertive:$('toastAssertive')});
+onWebLocksUnavailable(()=>notify(()=>t('此环境无法安全地跨标签页保存，请只在一个标签页中修改。'),'warning'));
 const notifyStorageFailure=()=>notify(()=>t('浏览器存储空间不足，当前修改仅在本页保留'),'error');
 function applyStoredModel(next){
  for(const key of Object.keys(model))if(!Object.hasOwn(next,key))delete model[key];
@@ -80,18 +91,21 @@ function applyStoredModel(next){
  Object.assign(pref,next.prefs??{});model.prefs=pref;
 }
 function storageFailure(){const dialog=$('dialog');if(dialog.open)dialog.addEventListener('close',notifyStorageFailure,{once:true});else notifyStorageFailure()}
+function syncLockControls(){
+ updateRows();
+ instrument.locks(lockedKeys());
+}
 function enqueueModelWrite(previous,next,version){
  const write=modelWriteTail.then(async()=>{
-  const saved=await writeModelRevision({storage:localStorage,key:storage,base:previous,local:next,locks:modelLocks,writerId:modelWriterId,
-   afterMerge:state=>state.history?.length>readHistoryLimits().promptCount
-    ?trimPromptHistory(state,readHistoryLimits().promptCount):{}});
-  committedModel=saved;
-  applyStoredModel(mergeModelChanges(next,structuredClone(model),saved));
-  if(version===scheduledWriteVersion)scheduledModel=structuredClone(saved);
+  const saved=await modelWriter.write(previous,next);
+  const local=structuredClone(model);
+  applyStoredModel(mergeModelChanges(next,local,saved));
+  if(castLocksChanged(rowKeys,local,model))syncLockControls();
+  if(version===scheduledWriteVersion)scheduledModel=saved;
   modelChannel?.postMessage(saved);
   return saved;
  });
- const handled=write.catch(()=>{storageFailure();if(version===scheduledWriteVersion)scheduledModel=structuredClone(committedModel);return null});
+ const handled=write.catch(()=>{storageFailure();return null});
  modelWriteTail=handled.then(()=>undefined);
  return handled;
 }
@@ -100,19 +114,23 @@ function queueCurrentModel(){
  scheduledWriteVersion=version;scheduledModel=next;
  return enqueueModelWrite(previous,next,version);
 }
-function persist(){
- try{queueCurrentModel();return true}catch{storageFailure();return false}
+async function persist(){
+ try{return Boolean(await queueCurrentModel())}catch{storageFailure();return false}
 }
 async function transactStoredModel(mutate){
  const beforeMutation=structuredClone(model);
  const version=++writeVersion;scheduledWriteVersion=version;
  const operation=modelWriteTail.then(async()=>{
   const transaction=await mutateModelRevision({storage:localStorage,key:storage,locks:modelLocks,writerId:modelWriterId,
-   knownModel:committedModel,afterMerge:state=>state.history?.length>readHistoryLimits().promptCount
-    ?trimPromptHistory(state,readHistoryLimits().promptCount):{},mutate});
-  committedModel=transaction.model;
-  applyStoredModel(mergeModelChanges(beforeMutation,structuredClone(model),transaction.model));
-  if(version===scheduledWriteVersion)scheduledModel=structuredClone(transaction.model);
+   knownModel:modelWriter.committed,afterMerge:trimStoredHistory,mutate(latest){
+    const rebased=modelWriter.rebase(latest),mutation=mutate(rebased);
+    return !sameStoredModel(rebased,latest)&&mutation.commit===false?{...mutation,commit:true}:mutation;
+   }});
+  modelWriter.acknowledge(transaction.model);
+  const local=structuredClone(model);
+  applyStoredModel(mergeModelChanges(beforeMutation,local,transaction.model));
+  if(castLocksChanged(rowKeys,local,model))syncLockControls();
+  if(version===scheduledWriteVersion)scheduledModel=transaction.model;
   if(transaction.committed)modelChannel?.postMessage(transaction.model);
   return transaction.result;
  });
@@ -125,7 +143,7 @@ async function transactStoredModel(mutate){
 function receiveStoredModel(incoming,previousValue){
  if(!incoming||incoming.schemaVersion!==1)return;
  const operation=modelWriteTail.then(async()=>{
-  const local=structuredClone(model),persisted=committedModel;
+  const local=structuredClone(model),persisted=modelWriter.committed;
   const latest=readStoredModel(localStorage,storage);
   if(latest.schemaVersion!==1)return;
   let previousModel;
@@ -154,11 +172,10 @@ function receiveStoredModel(incoming,previousValue){
   const externalCurrent=rebased.current;
   const mergeVersion=writeVersion;
   const saved=sameStoredModel(rebased,latest)?latest:await writeModelRevision({storage:localStorage,key:storage,base:latest,local:rebased,locks:modelLocks,writerId:modelWriterId,
-   afterMerge:state=>state.history?.length>readHistoryLimits().promptCount
-    ?trimPromptHistory(state,readHistoryLimits().promptCount):{}});
-  committedModel=saved;
+   afterMerge:trimStoredHistory});
+  modelWriter.acknowledge(saved);
   applyStoredModel(mergeModelChanges(rebased,structuredClone(model),saved));
-  if(writeVersion===mergeVersion)scheduledModel=structuredClone(saved);
+  if(writeVersion===mergeVersion)scheduledModel=saved;
   if(!sameStoredModel(saved,latest))modelChannel?.postMessage(saved);
   const currentChanged=!sameStoredModel(beforeCurrent,externalCurrent);
   const instrumentChanged=beforeCurrent?.seed!==externalCurrent?.seed
@@ -166,14 +183,15 @@ function receiveStoredModel(incoming,previousValue){
    ||beforeCurrent?.selection?.style!==externalCurrent?.selection?.style;
   const libraryChanged=beforeLibrary!==model.library||!sameStoredModel(beforeProfile,model.profiles?.[model.library])
    ||!sameStoredModel(local.manualMaterials,model.manualMaterials)||!sameStoredModel(local.prefs,model.prefs);
+  const locksChanged=castLocksChanged(rowKeys,local,model);
   const historyChanged=!sameStoredModel(local.history,model.history)||!sameStoredModel(local.imageRatingOwners,model.imageRatingOwners);
   if(currentChanged&&model.current?.id===externalCurrent?.id){
    const castChanged=beforeCurrent?.id!==externalCurrent?.id;
-   if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;languagePrompt=null;rateUndo=null;clearEditReceipt()}
+   if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;rateUndo=null;clearEditReceipt()}
    draw(castChanged?'restore':'none');
    if(!castChanged&&instrumentChanged)instrument.cast({seed:cur().seed,colors:named(colors,sel().palette)||[],style:sel().style,kind:'restore'});
-  }else if(libraryChanged){
-   updateRows();
+  }else if(libraryChanged||locksChanged){
+   syncLockControls();
   }
   if(currentPage==='library'&&libraryChanged)libraryPage.refresh();
   if(currentPage==='history'&&historyChanged)refreshHistory();
@@ -184,6 +202,21 @@ function receiveStoredModel(incoming,previousValue){
 window.addEventListener('storage',event=>{if(event.key===storage&&event.newValue)try{receiveStoredModel(JSON.parse(event.newValue),event.oldValue)}catch{}});
 modelChannel?.addEventListener('message',event=>receiveStoredModel(event.data));
 function saveCurrent(){const i=model.history.findIndex(e=>e.id===cur().id);if(i>=0)model.history[i]=cur();return persist()}
+let promptDraftSession;
+try{promptDraftSession=sessionStorage}catch{}
+const promptDrafts=createPromptDrafts(drafts=>{
+ let changed=false;
+ for(const {castId,language,value} of drafts){
+  const index=model.history.findIndex(record=>record.id===castId);
+  const record=cur()?.id===castId?cur():model.history[index];
+  if(!record||record.edits?.[language]===value)continue;
+  (record.edits??={})[language]=value;
+  if(index>=0)model.history[index]=record;
+  changed=true;
+ }
+ return changed?persist():true;
+},{session:promptDraftSession});
+promptDrafts.recover();
 function profileId(){return 'profile-'+newSeed()}
 const localizedProfiles=new WeakMap();
 function localizedProfile(profile){
@@ -220,10 +253,9 @@ function commit(seed,result,kind='cast',key,{lock=false}={}){
  const s=result.selection,manual=manualFor(s);
  const prompt=result.prompt??{zh:renderPrompt(profile,s,'zh',manual),en:renderPrompt(profile,s,'en',manual)};
  const localized={...prompt,ja:prompt.ja??renderPrompt(profile,s,'ja',manual)};
- const pending=languagePrompt&&!languagePrompt.showGenerated?languagePrompt.draft:promptUndo?.language===lang?promptUndo.value:null;
+ const pending=promptUndo?.language===lang?promptUndo.value:null;
  const undo=supersededPromptEdit(previous,localized,lang,pending);
  promptUndo=undo===null?null:{language:lang,value:undo};
- languagePrompt=null;
  const derived=kind==='edit'?deriveCast(previous,model.history)
   :result.variantCount?{variantCount:result.variantCount}:{};
  model.active=profileId;
@@ -272,7 +304,7 @@ function slotSelection(k,value,manual){
  }
  return selected;
 }
-function setSlot(k,value,random=false,manual=model.manualMaterials,message=''){
+function setSlot(k,value,random=false,manual=model.manualMaterials,message='',archivedEntry){
  if(random&&isLocked(k))throw Error(t('请先解锁{label}',{label:label(k)}));
  if(!random&&value===sel()[k]&&manual===model.manualMaterials){
   if(isLocked(k))return;
@@ -290,13 +322,17 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message=''){
  const unlocked=replaced.filter(key=>model.locks.includes(key));
  rememberCast(random?'reroll':'edit');
  model.manualMaterials=manual;
+ if(archivedEntry)(model.archivedManualMaterials??=Object.create(null))[archivedEntry.id]=archivedEntry;
  model.locks=model.locks.filter(key=>Object.hasOwn(f,key));
  if(k==='style'&&random)pref.style=result.selection.style;
  // The catalogue number stays: an edited slot is a variant of the same cast.
  const saved=commit(cur().seed,result,'edit',k,{lock:!random});
  if(random)announce(t('已重抽{label}：{value}',{label:label(k),value:short(k,sel())}));
- else showEditReceipt(k,true,saved?message:'');
- if(!saved)return;
+ else {
+  const castId=cur().id;
+  showEditReceipt(k,true);
+  if(message)void saved.then(ok=>{if(ok&&cur().id===castId&&editReceipt?.key===k)showEditReceipt(k,true,message)});
+ }
  if(replaced.length||unlocked.length)notify(()=>[
   replaced.length&&t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(label).join(t('、'))}),
   unlocked.length&&t('已解除「{labels}」的锁定。',{labels:unlocked.map(label).join(t('、'))}),
@@ -317,7 +353,7 @@ const swatches=id=>'<span class="swatches">'+(named(colors,id)||[]).map(color=>'
 // ---------- Studio: the instrument and the ephemeris ----------
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 let instrument,shownSelection=null,similar=false,reading=null,rateUndo=null,
- copyTimer,promptUndo=null,languagePrompt=null,castEditor=null,editReceipt=null,editReceiptTimer;
+ copyTimer,promptUndo=null,castEditor=null,editReceipt=null,editReceiptTimer;
 function announce(message){
  setLiveRegionText($('castStatus'),message,{repeat:true});
 }
@@ -326,8 +362,9 @@ function announceCast(){
  announce(t('新角色 {number}：{first}、{second}、{third}',{number:catalogueNumber(cur()),first,second,third}));
 }
 function rememberCast(change){
+ promptDrafts.flush();
  clearEditReceipt();
- if(cur())castSession.remember(change,{...captureCast(model),similar,promptUndo,languagePrompt});
+ if(cur())castSession.remember(change,{...captureCast(model),similar,promptUndo});
 }
 function clearEditReceipt(){
  clearTimeout(editReceiptTimer);
@@ -362,12 +399,12 @@ function showEditReceipt(key,locked,message){
 function restoreSessionCast(index){
  const snapshot=castSession.restore(index);
  if(!snapshot)return;
+ promptDrafts.flush();
  castEditor?.close({restoreFocus:true});
  clearEditReceipt();
  const previous=cur(),oldText=rowKeys.map(key=>short(key,previous.selection));
  restoreCapturedCast(model,snapshot);
  similar=snapshot.similar;promptUndo=snapshot.promptUndo;
- languagePrompt=snapshot.languagePrompt?.language===lang?snapshot.languagePrompt:null;
  const changed=rowKeys.filter((key,i)=>!Object.is(previous.selection[key],sel()[key])||oldText[i]!==short(key,sel()));
  saveCurrent();
  draw('restore',changed);
@@ -568,7 +605,7 @@ function updateRows(motion='none',changed=[]){
 const promptNeedsSizingFallback=!CSS.supports('field-sizing','content');
 function renderScript(motion){
  const output=$('output'),generated=generatedPrompt(cur(),lang);
- const value=languagePrompt?(languagePrompt.showGenerated?generated:languagePrompt.draft):cur().edits?.[lang]??generated;
+ const value=promptDrafts.text(cur(),lang,generated);
  const changed=output.value!==value;
  const animate=changed&&motion==='cast'&&!reduced();
  const from=animate?developmentStart(output):undefined;
@@ -577,10 +614,9 @@ function renderScript(motion){
  count();
  if(animate)develop(output,520,from);
  markPhrase(reading?.dataset.key);
- const offerGenerated=languagePrompt&&!languagePrompt.showGenerated;
- $('promptUndo').hidden=!languagePrompt&&promptUndo?.language!==lang;
- $('promptUndoMessage').textContent=t(offerGenerated?'已保留提示词编辑':languagePrompt?'已生成当前语言的提示词':'提示词已按新设定重写');
- $('undoPrompt').textContent=t(offerGenerated?'使用重新生成的提示词':'撤销');
+ $('promptUndo').hidden=promptUndo?.language!==lang;
+ $('promptUndoMessage').textContent=t('提示词已按新设定重写');
+ $('undoPrompt').textContent=t('撤销');
 }
 function count(){
  const output=$('output');
@@ -691,14 +727,15 @@ function choose(key,opener) {
    setLock(key,false);persist();draw();showEditReceipt(key,false);
   },
   onManual({value,english,language}){
-   const {entry,created,updated}=resolveManualMaterial(entries,value,english,language);
+   const {entry,created,updated,replaced}=resolveManualMaterial(entries,value,english,language);
    let manual=model.manualMaterials;
    if(created||updated){
     const saved=manual[key]||[];
-    manual={...manual,[key]:saved.some(item=>item.id===entry.id)?saved.map(item=>item.id===entry.id?entry:item):[...saved,entry]};
+    const retained=saved.filter(item=>item.id!==replaced?.id);
+    manual={...manual,[key]:[...retained,entry]};
    }
    const message=t(created?'已使用并保存为新条目':updated?'已更新手动条目':'已使用现有条目');
-   setSlot(key,entry.id,false,manual,message);
+   setSlot(key,entry.id,false,manual,message,replaced);
   },
   onError:localizeAppError,
   onClose(){castEditor=null}
@@ -739,6 +776,7 @@ function updateTitle(){
  document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'素材与规则 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[currentPage]);
 }
 function page(key) {
+ promptDrafts.flush();
  currentPage=key;
  updateTitle();
  for (const id of ['studio','library','history','settings']) $(id).hidden=id!==key;
@@ -757,12 +795,10 @@ function page(key) {
  // The odds follow the library, which may have changed on another page.
  if(key==='studio'){
   updateRows();
-  clearTimeout(restoreTimer);
-  setLiveRegionText($('restoreStatus'),restoreMessage?t(restoreMessage):'',{repeat:Boolean(restoreMessage)});
-  if(restoreMessage)restoreTimer=setTimeout(()=>setLiveRegionText($('restoreStatus'),''),3200);
-  restoreMessage='';
+  showRestoreStatus(restorePending===cur().id);
+  restorePending=undefined;
  }
- measureStudioSpace();
+ measureFooterSpace();
  updateDock();
  if(key==='library')libraryPage.refresh();
  if(key==='history'){
@@ -770,6 +806,11 @@ function page(key) {
   showHistoryTab(historyIndex);
  }
  else imageViews.hideHistory();
+}
+function showRestoreStatus(restored){
+ clearTimeout(restoreTimer);
+ setLiveRegionText($('restoreStatus'),restored?t('已恢复角色设定和编辑文本'):'',{repeat:restored});
+ if(restored)restoreTimer=setTimeout(()=>setLiveRegionText($('restoreStatus'),''),3200);
 }
 function showError(message){
  if($('dialog').open){
@@ -905,19 +946,18 @@ function clearDismissedTip(event){
 recentCasts.addEventListener('pointerout',clearDismissedTip);
 recentCasts.addEventListener('focusout',clearDismissedTip);
 $('output').oninput=()=>{
- (cur().edits??={})[lang]=$('output').value;
+ promptDrafts.set(cur().id,lang,$('output').value);
  promptUndo=null;
- languagePrompt=null;
- renderScript();saveCurrent();
+ renderScript();
 };
+$('output').addEventListener('blur',()=>promptDrafts.flush());
+document.addEventListener('visibilitychange',()=>promptDrafts.flush());
+window.addEventListener('pagehide',()=>promptDrafts.pagehide());
 $('undoPrompt').onclick=()=>{
- if(languagePrompt)languagePrompt={...languagePrompt,showGenerated:!languagePrompt.showGenerated};
- else {
-  if(promptUndo?.language!==lang)return;
-  (cur().edits??={})[lang]=promptUndo.value;
-  promptUndo=null;
-  saveCurrent();
- }
+ if(promptUndo?.language!==lang)return;
+ promptDrafts.set(cur().id,lang,promptUndo.value);
+ promptUndo=null;
+ promptDrafts.flush();
  renderScript();
  $('output').focus({preventScroll:true});
 };
@@ -986,23 +1026,33 @@ document.addEventListener('keydown',event=>{
  if(key==='r'){event.preventDefault();roll()}
  else if(key==='c'){event.preventDefault();copyPrompt()}
 });
-// Move the original Roll control to the dock on narrow and touch-first devices.
-const dockMedia=matchMedia('(max-width: 56.249em), (pointer: coarse)');
+// Move the original Roll control only when the pin leaves view.
 const dock=$('dock'),rollPin=$('rollPin'),dockRollSlot=$('dockRollSlot'),rollButton=$('generate');
+const promptHead=$('scriptTitle').parentElement;
 const masthead=document.querySelector('.masthead'),rootStyles=document.documentElement.style;
 const studioFooter=document.querySelector('#main > .site-footer');
-let pinInView=true;
-function measureStudioSpace(){
+let pinInView=true,promptHeadInView=true;
+function measureFooterSpace(){
  const style=getComputedStyle(studioFooter);
  const margins=(parseFloat(style.marginBlockStart)||0)+(parseFloat(style.marginBlockEnd)||0);
- rootStyles.setProperty('--studio-footer-space',studioFooter.offsetHeight+margins+'px');
+ rootStyles.setProperty('--site-footer-space',studioFooter.offsetHeight+margins+'px');
+}
+function measureWrappedValues(){
+ const studio=$('studio');
+ if(studio.hidden)return;
+ const wrapped=[...$('castRows').querySelectorAll('.val-text')].some(text=>
+  text.offsetHeight>parseFloat(getComputedStyle(text).lineHeight)+1);
+ studio.toggleAttribute('data-wrapped-values',wrapped);
 }
 function updateDock(){
  const studioVisible=!$('studio').hidden;
- const visible=dockMedia.matches&&studioVisible&&!pinInView;
- const slot=visible?dockRollSlot:rollPin;
+ const state=studioDockState({width:innerWidth,pinVisible:pinInView,promptVisible:promptHeadInView});
+ const visible=studioVisible&&state.dockVisible;
+ const rollInDock=studioVisible&&state.rollInDock;
+ const slot=rollInDock?dockRollSlot:rollPin;
  const active=document.activeElement;
  if(visible)dock.hidden=false;
+ if(rollInDock)dockRollSlot.hidden=false;
  if(rollButton.parentElement!==slot){
   if(typeof slot.moveBefore==='function')slot.moveBefore(rollButton,null);
   else{
@@ -1010,30 +1060,38 @@ function updateDock(){
    if(active===rollButton)rollButton.focus({preventScroll:true});
   }
  }
+ if(!rollInDock)dockRollSlot.hidden=true;
  dock.hidden=!visible;
- if(!visible&&studioVisible&&active===$('dockCopy'))rollButton.focus({preventScroll:true});
+ if(!visible&&studioVisible&&active===$('dockCopy')){
+  const target=promptHeadInView?$('copy'):rollButton;
+  target.focus({preventScroll:true});
+ }
  rootStyles.setProperty('--dock-reserve',dock.offsetHeight+'px');
 }
-// A pin tucked under the sticky masthead counts as gone.
-let pinObserver,mastheadHeight;
-function observePin(){
+window.addEventListener('resize',updateDock,{passive:true});
+// Controls under the sticky masthead are outside the usable viewport.
+let dockObserver,mastheadHeight;
+function observeDockTargets(){
  const height=masthead.offsetHeight;
  if(height===mastheadHeight)return;
  mastheadHeight=height;
- rootStyles.setProperty('--masthead-height',height+'px');
- pinObserver?.disconnect();
- pinObserver=new IntersectionObserver(([entry])=>{
-  pinInView=entry.isIntersecting;
+ dockObserver?.disconnect();
+ dockObserver=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+   if(entry.target===rollPin)pinInView=entry.isIntersecting;
+   if(entry.target===promptHead)promptHeadInView=entry.isIntersecting&&entry.intersectionRatio>=.99;
+  }
   updateDock();
- },{rootMargin:`-${height}px 0px 0px 0px`});
- pinObserver.observe(rollPin);
+ },{rootMargin:`-${height}px 0px 0px 0px`,threshold:[0,.99]});
+ dockObserver.observe(rollPin);
+ dockObserver.observe(promptHead);
 }
-observePin();
-new ResizeObserver(observePin).observe(masthead);
+observeDockTargets();
+new ResizeObserver(observeDockTargets).observe(masthead);
 new ResizeObserver(updateDock).observe(dock,{box:'border-box'});
-const studioSpaceObserver=new ResizeObserver(measureStudioSpace);
+new ResizeObserver(measureWrappedValues).observe($('slots'));
+const studioSpaceObserver=new ResizeObserver(measureFooterSpace);
 studioSpaceObserver.observe(studioFooter);
-dockMedia.addEventListener('change',updateDock);
 $('exportConfig').onclick=()=>{
  dl('moonlight-theater-design-library.json',exportDesignLibrary(libraryProfile(),model.manualMaterials,pref.exploration));
 };
@@ -1044,7 +1102,7 @@ $('file').onchange=async()=>{
  if(!file)return;
  try {
   const incoming=JSON.parse(await file.text());
-  validateLibraryWeights(incoming);
+  validateLibraryWeights(incoming,{knownProfiles:Object.values(model.profiles)});
   validate(incoming);
   showDialog(()=>{
    $('dtitle').textContent=t('选择导入方式');
@@ -1056,7 +1114,7 @@ $('file').onchange=async()=>{
    const mode=event.target.closest('[data-mode]')?.dataset.mode;
    if(!mode)return;
    attempt(()=>{
-    const {profile,manual}=importDesignLibrary(libraryProfile(),model.manualMaterials,incoming,mode);
+    const {profile,manual}=importDesignLibrary(libraryProfile(),model.manualMaterials,incoming,mode,Object.values(model.profiles));
     let saved;
     if(mode==='merge'){
      model.manualMaterials=manual;
@@ -1073,7 +1131,7 @@ $('file').onchange=async()=>{
      saved=commit(seed,result);
     }
     libraryPage.refresh({clearUndo:true});closeDialog();
-    if(saved)notify(()=>t(mode==='merge'?'已合并设计库':'已替换设计库'),'success');
+    void saved.then(ok=>{if(ok)notify(()=>t(mode==='merge'?'已合并设计库':'已替换设计库'),'success')});
    });
   };
  }catch(error){showError(()=>t('导入失败：{message}',{message:localizeAppError(error)}))}
@@ -1082,14 +1140,19 @@ $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;
  const record=model.history.find(entry=>entry.id===button.dataset.restore);
  if(!record)return;
+ promptDrafts.flush();
  clearEditReceipt();
  model.current=structuredClone(record);model.active=record.profileId;
- promptUndo=null;languagePrompt=null;
+ promptUndo=null;
  if(choicesFor('style',sel(),libraryProfile()).some(entry=>entry.id===sel().style))pref.style=sel().style;
  pref.branch='';model.locks=[];similar=false;
  const saved=persist();draw('cast');announceCast();
- restoreMessage=saved?'已恢复角色设定和编辑文本':'';
  location.hash='studio';
+ void saved.then(ok=>{
+  if(!ok||cur().id!==record.id)return;
+  if(currentPage==='studio')showRestoreStatus(true);
+  else restorePending=record.id;
+ });
 };
 const dialog=$('dialog');
 $('close').onclick=closeDialog;
@@ -1119,6 +1182,7 @@ if(!cur())make('new');else draw();
 const libraryPage=mountLibraryPage({
  index:$('libraryIndex'),materials:$('libraryMaterials'),rules:$('libraryRules'),
  getProfile:libraryProfile,getManual:()=>model.manualMaterials,getSelection:sel,getExploration:()=>pref.exploration,
+ getBuiltInBranch:id=>base.branches.find(branch=>branch.id===id),
  saveProfile:saveLibrary,
  saveManual(manual,removedEntries=[]){
   const archived=model.archivedManualMaterials??=Object.create(null);
@@ -1134,8 +1198,7 @@ function promptImageOwner(record){
   if(!record.seed||!record.prompt||!languages.includes(record.language)||!Number.isFinite(record.time))return null;
   const candidates=new Map();
   for(const cast of [cur(),...model.history,...Object.values(model.imageRatingOwners)]){
-   const prompt=cast?.edits?.[record.language]??cast?.prompt?.[record.language];
-   if(cast?.seed===record.seed&&prompt===record.prompt&&cast.time<=record.time)candidates.set(cast.id,cast);
+   if(cast&&matchesLegacyImagePrompt(cast,record))candidates.set(cast.id,cast);
   }
   return candidates.size===1?candidates.values().next().value:null;
  }
@@ -1239,23 +1302,30 @@ backupDialog.addEventListener('close',()=>{
 
 const backupView=initializeHistoryBackup({
  cloud:cloudHistory,
- readPrompts:()=>makePromptBackup(model),
- async mergePrompts(backup){
+ readPrompts(images){promptDrafts.flush();return makePromptBackup(model,images)},
+ async mergePrompts(backup,images){
   return transactStoredModel(latest=>{
    const result=mergePromptBackup(latest,backup,readHistoryLimits().promptCount);
    const next={...latest,...result.patch};
+   next.imageRatingOwners=retainImageRatingOwners(next,images);
    return {model:next,result,commit:!sameStoredModel(next,latest)};
   });
  },
- async applyPromptLimit(limit){
+ async applyPromptLimit(limit,images){
   return transactStoredModel(latest=>{
    const before=latest.history.length;
    const patch=before>limit?trimPromptHistory(latest,limit):{};
-   return {model:{...latest,...patch},result:before-(patch.history?.length??before),commit:before>limit};
+   const next={...latest,...patch};
+   if(images)next.imageRatingOwners=retainImageRatingOwners(next,images);
+   return {model:next,result:before-(patch.history?.length??before),commit:!sameStoredModel(next,latest)};
   });
  },
  refreshHistory,
 });
+onImageHistoryEviction((images,evicted)=>transactStoredModel(latest=>{
+ const imageRatingOwners=retainImageRatingOwners(latest,images,evicted);
+ return {model:{...latest,imageRatingOwners},commit:!sameStoredModel(imageRatingOwners,latest.imageRatingOwners)};
+}).catch(storageFailure));
 
 const visibilityKey='moonlight-image-studio-hidden';
 function setImageVisibility(visible) {
@@ -1273,9 +1343,8 @@ $('toggleImageStudio').onclick=()=>{
  if(visible)$('imageStudio').scrollIntoView({behavior:reduced()?'auto':'smooth',block:'nearest'});
  if(!visible&&location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
 };
-onLanguageChange((next,previous)=>{
- const draft=languagePromptDraft($('output').value,generatedPrompt(cur(),previous),cur().edits?.[next],generatedPrompt(cur(),next));
- languagePrompt=draft===null?null:{language:next,draft,showGenerated:false};
+onLanguageChange(()=>{
+ promptDrafts.flush();
  updateTitle();
  draw();
  if(!seedForm.hidden)renderSeedHint();
@@ -1295,10 +1364,11 @@ onLanguageChange((next,previous)=>{
  if($('restoreStatus').textContent)setLiveRegionText($('restoreStatus'),t('已恢复角色设定和编辑文本'));
  if(currentPage==='history'&&historyIndex===0)records();
  setImageVisibility(!$('imageStudio').hidden);
- measureStudioSpace();
+ measureFooterSpace();
  updateDock();
 });
 setupPageNavigation(page,document,window,(anchor,{focus})=>{
+ promptDrafts.flush();
  if(anchor!=='historyBackup')backupDrawer.close();
  if(anchor==='historyBackup'){
   window.scrollTo({top:0,left:0,behavior:'instant'});

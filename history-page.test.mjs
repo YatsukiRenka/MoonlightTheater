@@ -25,6 +25,26 @@ const records = [
   promptRecord('cast-c', 'C9'),
 ];
 
+test('changing, clearing, and undoing a rating updates batch summary and filter membership', () => {
+  const batch = {id: 'rated-image', castId: 'cast', seed: 'A42'};
+  let owner = promptRecord(batch.castId, batch.seed);
+  const visible = () => filterImageHistory([batch], {rating: '喜欢',
+    ratingForRecord: record => findImageRatings([owner], record)});
+  const summarize = () => findImageRating([owner], batch)?.rating;
+  const liked = {rating: '喜欢', time: 1};
+  owner = withFeedbackForImageResult(owner, batch.id, 0, liked);
+  assert.deepEqual(visible(), [batch]);
+  assert.equal(summarize(), '喜欢');
+  owner = withFeedbackForImageResult(owner, batch.id, 0, {rating: '不喜欢', time: 2});
+  assert.deepEqual(visible(), []);
+  assert.equal(summarize(), '不喜欢');
+  owner = withFeedbackForImageResult(owner, batch.id, 0, null);
+  assert.deepEqual(visible(), []);
+  assert.equal(summarize(), undefined);
+  owner = withFeedbackForImageResult(owner, batch.id, 0, liked);
+  assert.deepEqual(visible(), [batch]);
+  assert.equal(summarize(), '喜欢');
+});
 test('prompt ledger renders row header, cast, style, time, rating, and restore in shared desktop order', () => {
   class TestElement {
     constructor(tagName) {

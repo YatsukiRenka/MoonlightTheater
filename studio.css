@@ -4,7 +4,7 @@
 @layer pages {
   #studio {
     --studio-legend-space: 3.25rem;
-    --instrument-space: max(0px, 100svh - var(--masthead-height, var(--head)) - var(--studio-footer-space, 10rem) - var(--studio-legend-space));
+    --instrument-space: max(0px, 100svh - var(--masthead-height, var(--head)) - var(--site-footer-space, 10rem) - var(--studio-legend-space));
     --row-tool-size: var(--h-s);
     --row-tools-space: calc(2 * var(--row-tool-size));
     display: block;
@@ -1122,13 +1122,19 @@
 
   .plate-toggle > span:first-child { display: inline-grid; }
 
+  :root[data-boot-page] {
+    --boot-flight-duration: 900ms;
+    --boot-reveal-delay: 300ms;
+    --boot-reveal-duration: 600ms;
+    --boot-edge-delay: 600ms;
+    --boot-edge-duration: 300ms;
+  }
+
   .boot-curtain {
     --boot-diameter: min(56vmin, 26rem);
     --boot-center: 44%;
     --boot-copy-gap: clamp(1rem, 4vh, 1.75rem);
-    --boot-wax-duration: var(--t3);
-    --boot-flight-duration: var(--t4);
-    --boot-flight-delay: 200ms;
+    --boot-wax-duration: 900ms;
     --boot-fade-duration: var(--t2);
     position: fixed;
     z-index: 1000;
@@ -1263,7 +1269,8 @@
   }
 
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    .boot-portrait { mask-image: url("#boot-wax"); }
+    .boot-curtain[data-boot-wax="pending"] .boot-portrait { visibility: hidden; }
+    .boot-curtain[data-boot-wax="active"] .boot-portrait { mask-image: url("#boot-wax"); }
 
     /* Flatten the shadow to first quarter, then grow the lit ellipse on the left. */
     .boot-wax-shadow, .boot-wax-light {
@@ -1271,9 +1278,16 @@
       transform-origin: center;
     }
 
-    .boot-wax-shadow { animation: boot-wax-shadow var(--boot-wax-duration) var(--ease-mech) both; }
-    .boot-wax-light { animation: boot-wax-light var(--boot-wax-duration) var(--ease-mech) both; }
-    .boot-portrait img { animation: boot-portrait-settle var(--t4) var(--ease) both; }
+    .boot-curtain[data-boot-wax="active"] .boot-wax-shadow {
+      animation: boot-wax-shadow var(--boot-wax-duration) var(--ease-mech) both;
+    }
+
+    .boot-curtain[data-boot-wax="active"] .boot-wax-light {
+      animation: boot-wax-light var(--boot-wax-duration) var(--ease-mech) both;
+    }
+    .boot-curtain[data-boot-wax="active"] .boot-portrait img {
+      animation: boot-portrait-settle var(--boot-wax-duration) var(--ease) both;
+    }
 
     @keyframes boot-wax-shadow {
       from { transform: scaleX(.9); }
@@ -1292,19 +1306,28 @@
   }
 
   html[data-boot-state="lifting"] .boot-curtain:not([data-boot-exit="eyepiece"]) {
-    animation: boot-fade var(--boot-fade-duration) var(--ease) var(--boot-flight-delay) both;
+    animation: boot-fade var(--boot-fade-duration) var(--ease) both;
   }
 
-  html[data-boot-state="lifting"] .boot-curtain:not([data-boot-exit="eyepiece"]) .boot-aperture {
-    animation: boot-fade var(--boot-flight-delay) var(--ease) both;
-  }
-
-  html[data-boot-state="lifting"] .boot-curtain :is(.boot-copy, .boot-progress, .boot-portrait) {
-    animation: boot-fade var(--boot-flight-delay) var(--ease) both;
+  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] :is(.boot-copy, .boot-progress, .boot-portrait) {
+    animation: boot-fade var(--boot-reveal-delay) var(--ease) both;
   }
 
   html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-aperture {
-    animation: boot-flight var(--boot-flight-duration) var(--ease-mech) var(--boot-flight-delay) both;
+    animation: boot-flight var(--boot-flight-duration) var(--ease-mech) both;
+  }
+
+  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-ground {
+    animation: boot-fade var(--boot-reveal-duration) var(--ease) var(--boot-reveal-delay) both;
+  }
+
+  html[data-boot-state="lifting"] .boot-curtain[data-boot-exit="eyepiece"] .boot-aperture::after {
+    animation: boot-fade var(--boot-edge-duration) linear var(--boot-edge-delay) both;
+  }
+
+  html[data-boot-state="lifting"][data-boot-exit="eyepiece"] .field-stop,
+  html[data-boot-state="lifting"][data-boot-exit="eyepiece"][data-theme="light"] .aperture::after {
+    animation: boot-edge-in var(--boot-edge-duration) linear var(--boot-edge-delay) both;
   }
 
   @keyframes boot-flight {
@@ -1315,6 +1338,7 @@
   }
 
   @keyframes boot-fade { to { opacity: 0; } }
+  @keyframes boot-edge-in { from { opacity: 0; } }
 
   @media (prefers-reduced-motion: reduce) {
     .boot-progress { display: none; }
@@ -1327,7 +1351,7 @@
     .boot-title { color: CanvasText; }
   }
 
-  /* The dock holds the same roll control when its pin leaves view on narrow or touch layouts. */
+  /* The dock holds the same roll control when the stage controls leave view. */
   .dock {
     position: fixed;
     z-index: 25;
@@ -1412,8 +1436,6 @@
 
   :root:lang(en) .cast-table tbody th { white-space: normal; overflow-wrap:normal; }
 
-  /* English and Japanese pages show the English material text: long Latin phrases that wrap, so
-     they take a tighter leading than CJK values. */
   :root:is(:lang(en), :lang(ja)) .val { line-height: 1.35; }
 
   :root:lang(en) :is(.script, .script-body) { max-inline-size: 100%; }
@@ -1421,12 +1443,13 @@
   :root:lang(en) .val { max-inline-size: 68ch; }
 
   :root:lang(ja) .cast-table .c-lbl { width: 9.25em; min-width: 9.25em; }
+  :root:lang(ja) .val { word-break: auto-phrase; text-wrap: pretty; }
 
   .reading,
   .seed-digits { letter-spacing: 0; }
 
   /* At narrow widths, controls share the first line and the value spans the row below. */
-  @container ephemeris (max-width: 34rem) {
+  @media (max-width: 56.249em) {
     #studio .script-body,
     #studio #output { flex: none; min-block-size: 0; max-block-size: none; field-sizing: content; overflow: hidden; }
 
@@ -1589,20 +1612,44 @@
     }
 
     .legend-row { padding-block: .5rem 0; }
+    .dock { justify-content: flex-end; }
+    .dock-roll-slot { flex: 0 1 10rem; }
+  }
 
+  @media (min-width: 56.25em) and (max-width: 75em) {
+    #studio:not([hidden]) { --row-tool-size: 32px; }
+    .cast-table { table-layout: auto; }
+    :root:is(:lang(zh), :lang(en), :lang(ja)) .cast-table .c-lbl {
+      width: auto;
+      min-width: 0;
+    }
+    .cast-table .c-val { width: 100%; min-inline-size: 0; }
+    .cast-table .c-tools { width: calc(var(--row-tools-space) + .25rem); }
+    .cast-table .c-odds { width: 3rem; }
+    .cast-table tbody th { padding-inline-end: .375rem; }
+    .cast-table .row-head { inline-size: max-content; max-inline-size: 7em; gap: .25rem; }
+    :root:lang(en) .cast-table .row-head { max-inline-size: 7.25em; }
+    :root:lang(en) .cast-table .row-head > .lbl {
+      font-size: var(--fs-1);
+      letter-spacing: var(--track-caps);
+    }
+    :root:lang(ja) .cast-table .row-head { letter-spacing: 0; }
   }
 
   /* Short screens preserve the catalogue title and make room for the prompt. */
   @media (min-width: 56.25em) and (max-height: 50rem) {
-    :is(.script-body, #output) { min-height: 8.625rem; }
+    #studio[data-wrapped-values] :is(.script-body, #output) {
+      min-block-size: calc(3 * var(--fs-2) * var(--lh-prompt) + 1.5rem);
+    }
 
-    .ephem-main { padding-block-start: .75rem; }
+    .ephem-main { padding-block-start: .5rem; }
 
-    .designation { margin-block-end: .75rem; }
+    .designation { margin-block-end: .5rem; }
+    .seed-btn { font-size: 3.25rem; }
 
-    .cast-table tbody :is(th, .c-odds) { padding-block: .5rem; }
+    .cast-table tbody :is(th, .c-odds) { padding-block: .3125rem; }
 
-    .cast-table tbody .c-val { padding-block: .25rem; }
+    .cast-table tbody .c-val { padding-block: .1875rem; }
 
     :root:lang(en) .seed-btn { gap: .25em; }
   }
@@ -1702,6 +1749,12 @@
     .legend-row { margin-block-end: 0; }
 
     .script-foot { row-gap: .5rem; }
+  }
+
+  @media (min-width: 18em) and (max-width: 22em) {
+    :root:lang(ja) .legend { grid-template-columns: minmax(0, 1fr); }
+    :root:lang(ja) .legend > div { grid-area: auto; }
+    :root:lang(ja) .legend dd { white-space: nowrap; }
   }
 
   @media (pointer: coarse) {

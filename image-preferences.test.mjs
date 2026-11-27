@@ -3,13 +3,69 @@ import {test} from 'node:test';
 import {imageCapabilities, imageOptionRatio} from './image-options.mjs';
 import {
   IMAGE_PREFERENCES_KEY, applyImagePreset, createImagePreferences, deleteImagePreset,
-  migrateImagePreferences, renameImagePreset, resolveImagePreference, saveImagePreset,
-  updateImagePreference,
+  migrateImagePreferences, mutateImagePreferences, readImagePreferences, readImageSelection, renameImagePreset,
+  resolveImagePreference, saveImagePreset, saveImageSelection, selectedImageModel, selectedImageResource, updateImagePreference,
 } from './image-preferences.mjs';
 
 const openAI = (model = 'gpt-image-2.6-sunburst') => imageCapabilities('openai', 'openai', model);
 const gemini = (model = 'gemini-nano-banana-2.1') => imageCapabilities('gemini', 'gemini', model);
 
+function memoryStorage(entries = []) {
+  const data = new Map(entries);
+  return {getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value)};
+}
+
+test('stale tabs apply option and preset mutations to current storage under the shared lock', async t => {
+  const storage = memoryStorage();
+  const legacy = {settings: {}};
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let tail = Promise.resolve();
+  let acquisitions = 0;
+  Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {locks: {request(name, action) {
+    assert.equal(name, IMAGE_PREFERENCES_KEY);
+    acquisitions++;
+    const next = tail.then(action);
+    tail = next.catch(() => {});
+    return next;
+  }}}});
+  t.after(() => Object.defineProperty(globalThis, 'navigator', original));
+  const tabA = change => mutateImagePreferences(change, legacy, storage);
+  const tabB = change => mutateImagePreferences(change, legacy, storage);
+  await Promise.all([tabA(state => saveImagePreset(state, 'Portrait')), tabB(state => saveImagePreset(state, 'Landscape'))]);
+  await Promise.all([
+    tabA(state => updateImagePreference(state, 'openai:a', 'quality', 'high', openAI())),
+    tabB(state => renameImagePreset(state, 'Portrait', 'Headshot')),
+    tabB(state => updateImagePreference(state, 'openai:b', 'n', '2', openAI())),
+  ]);
+  await tabA(state => deleteImagePreset(state, 'Landscape'));
+  const latest = readImagePreferences(legacy, storage);
+  assert.deepEqual(latest.presets.map(preset => preset.name), ['Headshot']);
+  assert.equal(latest.base.quality, 'high');
+  assert.equal(latest.base.n, '2');
+  assert.equal(acquisitions, 6);
+});
+
+test('studio reload restores the chosen resource and model, with safe fallbacks after removal', () => {
+  const storage = memoryStorage([['moonlight-image-preferences', JSON.stringify({provider: 'openai',
+    settings: {legacy: {n: 2}}, aspect: 'portrait'})]]);
+  const selection = readImageSelection(storage);
+  assert.equal(selection.resourceId, 'openai');
+  selection.resourceId = 'gateway-b';
+  selection.models['gateway-b'] = 'portrait-model';
+  saveImageSelection(selection, storage);
+  const reloaded = readImageSelection(storage);
+  assert.deepEqual(reloaded.settings, {legacy: {n: 2}});
+  assert.equal(reloaded.aspect, 'portrait');
+  const resources = [
+    {id: 'gateway-a', ready: true, model: 'first', models: ['first']},
+    {id: 'gateway-b', ready: true, model: 'second', models: ['second', 'portrait-model']},
+  ];
+  const selected = selectedImageResource(resources, reloaded.resourceId);
+  assert.equal(selected.id, 'gateway-b');
+  assert.equal(selectedImageModel(selected, reloaded.models[selected.id]), 'portrait-model');
+  assert.equal(selectedImageModel({...selected, models: ['second']}, reloaded.models[selected.id]), 'second');
+  assert.equal(selectedImageResource(resources.slice(0, 1), reloaded.resourceId).id, 'gateway-a');
+});
 test('saved preferences normalize their version and migrate legacy settings into model overrides', () => {
   const legacy = {
     'openai:openai:gpt-image-2': {size: '1024x1536', quality: 'high'},
