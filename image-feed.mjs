@@ -1,0 +1,685 @@
+import {imageFrameSourceKey} from './image-deck.mjs';
+import {t} from './i18n.mjs';
+
+const visibleStackSize = 4;
+
+function asList(value) {
+  if (Array.isArray(value)) return value;
+  if (value instanceof Map) return [...value.values()];
+  return [];
+}
+
+function asId(value) {
+  return value === undefined || value === null || value === '' ? '' : String(value);
+}
+
+function getRecord(records, ...ids) {
+  for (const id of ids) {
+    const key = asId(id);
+    if (!key) continue;
+    const record = records instanceof Map ? records.get(id) ?? records.get(key) : records?.[key];
+    if (record) return record;
+  }
+  return null;
+}
+
+function recordFrames(record) {
+  if (!record || !Array.isArray(record.images)) return [];
+  const indices = Array.isArray(record.imageIndices) && record.imageIndices.length === record.images.length
+    ? record.imageIndices
+    : record.images.map((_, index) => index);
+  return record.images.map((image, index) => ({image, frameIndex: indices[index]}))
+    .filter(frame => Number.isSafeInteger(frame.frameIndex) && frame.frameIndex >= 0 && frame.image)
+    .sort((left, right) => left.frameIndex - right.frameIndex);
+}
+
+function recordTime(record) {
+  const value = typeof record?.time === 'number' ? record.time : Date.parse(record?.time);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function jobTime(job) {
+  const value = typeof job?.createdAt === 'number' ? job.createdAt : Date.parse(job?.createdAt);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function newestFirst(timeFor, idFor) {
+  return (left, right) => timeFor(right) - timeFor(left)
+    || idFor(left).localeCompare(idFor(right), 'en');
+}
+
+function mergeRecords(primary, fallback) {
+  if (!primary) return fallback;
+  if (!fallback) return primary;
+
+  const frames = new Map();
+  for (const frame of recordFrames(fallback)) frames.set(frame.frameIndex, frame.image);
+  for (const frame of recordFrames(primary)) frames.set(frame.frameIndex, frame.image);
+  const ordered = [...frames.entries()].sort(([left], [right]) => left - right);
+  const primaryPartial = new Set(primary.partialIndices || []);
+  const fallbackPartial = new Set(fallback.partialIndices || []);
+  const partialIndices = ordered.flatMap(([index]) => primaryPartial.has(index) || fallbackPartial.has(index) ? [index] : []);
+  return {
+    ...fallback,
+    ...primary,
+    id: primary.id ?? fallback.id,
+    images: ordered.map(([, image]) => image),
+    imageIndices: ordered.map(([index]) => index),
+    partialIndices,
+    cloud: primary.cloud ?? fallback.cloud,
+  };
+}
+
+function jobResultId(job) {
+  return asId(job?.resultId ?? job?.id);
+}
+
+function sortHistory(history) {
+  return [...history].sort(newestFirst(recordTime, record => asId(record?.id)));
+}
+
+function isCompleted(job) {
+  return job?.status === 'completed';
+}
+
+/**
+ * Build one ordered feed model. Active job cards precede History. Completed jobs
+ * without a History row remain as temporary batch cards until the row arrives.
+ */
+export function buildImageFeedEntries({jobs = [], history = [], records = new Map(), seenHistoryIds = new Set()} = {}) {
+  const jobList = asList(jobs);
+  const historyList = asList(history);
+  const seen = seenHistoryIds instanceof Set ? seenHistoryIds : new Set(seenHistoryIds || []);
+  const historyById = new Map();
+  for (const record of sortHistory(historyList)) {
+    const id = asId(record?.id);
+    if (id && !historyById.has(id)) historyById.set(id, record);
+  }
+
+  const activeJobs = jobList.filter(job => !isCompleted(job))
+    .sort(newestFirst(jobTime, job => asId(job?.id)));
+  const activeResultIds = new Set(activeJobs.map(jobResultId).filter(Boolean));
+  const entries = [];
+
+  for (const job of activeJobs) {
+    const id = jobResultId(job);
+    const stored = historyById.get(id);
+    const live = getRecord(records, job.resultId, job.id);
+    const record = mergeRecords(live, stored);
+    entries.push({
+      kind: 'job',
+      key: `job:${asId(job.id)}`,
+      id: asId(job.id),
+      resultId: id,
+      job,
+      record,
+    });
+  }
+
+  const completedFallbacks = [];
+  const completedFallbackIds = new Set();
+  for (const job of jobList) {
+    if (!isCompleted(job)) continue;
+    const id = jobResultId(job);
+    if (!id || completedFallbackIds.has(id) || historyById.has(id) || activeResultIds.has(id) || seen.has(id)) continue;
+    const record = getRecord(records, job.resultId, job.id);
+    if (!record) continue;
+    completedFallbackIds.add(id);
+    completedFallbacks.push({job, record, id});
+  }
+
+  const batches = [];
+  for (const record of historyById.values()) {
+    const id = asId(record.id);
+    if (!id || activeResultIds.has(id)) continue;
+    const completedJob = jobList.find(job => isCompleted(job) && jobResultId(job) === id);
+    const liveRecord = completedJob ? getRecord(records, completedJob.resultId, completedJob.id) : null;
+    batches.push({
+      kind: 'batch',
+      key: `batch:${id}`,
+      id,
+      record: mergeRecords(liveRecord, record),
+      job: completedJob || null,
+      temporary: false,
+    });
+  }
+
+  for (const {job, record, id} of completedFallbacks) {
+    batches.push({
+      kind: 'batch',
+      key: `batch:${id}`,
+      id,
+      record,
+      job,
+      temporary: true,
+    });
+  }
+
+  batches.sort(newestFirst(entry => recordTime(entry.record), entry => entry.id));
+  return [...entries, ...batches];
+}
+
+/** Return frames in the exact order used by cards and the viewer. */
+export function getFeedFrames(options = {}) {
+  const entries = buildImageFeedEntries(options);
+  const frames = [];
+  for (const entry of entries) {
+    if (!entry.record) continue;
+    const partial = new Set(entry.record.partialIndices || []);
+    const completed = entry.kind === 'job' && Array.isArray(entry.job?.frames)
+      ? new Set(entry.job.frames.filter(frame => frame.status === 'completed').map(frame => frame.index))
+      : null;
+    for (const {image, frameIndex} of recordFrames(entry.record)) {
+      if (partial.has(frameIndex) || (completed && !completed.has(frameIndex))) continue;
+      frames.push({
+        key: JSON.stringify([entry.id, frameIndex]),
+        record: entry.record,
+        frameIndex,
+        image,
+      });
+    }
+  }
+  return frames;
+}
+
+/** Describe the visible front and fan for a batch card. */
+export function imageFeedStackModel(images, imageIndices) {
+  const indices = Array.isArray(imageIndices) && imageIndices.length === images.length
+    ? imageIndices
+    : images.map((_, index) => index);
+  const visible = images.slice(0, visibleStackSize).map((image, index) => ({
+    image,
+    frameIndex: indices[index],
+    position: index,
+  }));
+  return {
+    visible,
+    total: images.length,
+    count: images.length > visibleStackSize ? images.length : null,
+  };
+}
+
+export function imageFeedGridSpan(height, rowGap, rowHeight = 1) {
+  if (!Number.isFinite(height) || height <= 0) return 1;
+  const gap = Number.isFinite(rowGap) && rowGap >= 0 ? rowGap : 0;
+  const row = Number.isFinite(rowHeight) && rowHeight > 0 ? rowHeight : 1;
+  return Math.max(1, Math.ceil((height + gap) / (row + gap)));
+}
+
+/**
+ * Keep unchanged image nodes and URLs across feed updates. `adoptedFrames` is
+ * used when a live job card becomes a History batch card.
+ */
+export function reconcileImageFeedFrames(record, mountedFrames = new Map(), {
+  adoptedFrames = new Map(),
+  createImage = () => document.createElement('img'),
+  createObjectURL = image => URL.createObjectURL(image),
+  revokeObjectURL = url => URL.revokeObjectURL(url),
+} = {}) {
+  const framesForRecord = recordFrames(record);
+  const model = imageFeedStackModel(framesForRecord.map(frame => frame.image), framesForRecord.map(frame => frame.frameIndex));
+  const frameList = model.visible;
+  const next = new Map();
+  const used = new Set();
+  const revoked = new Set();
+  const revoke = frame => {
+    if (!frame?.url || revoked.has(frame.url)) return;
+    revoked.add(frame.url);
+    revokeObjectURL(frame.url);
+  };
+
+  for (const frame of frameList) {
+    const source = imageFrameSourceKey(record, frame.frameIndex, frame.image);
+    const previous = mountedFrames.get(frame.frameIndex);
+    const transfer = adoptedFrames.get(frame.frameIndex);
+    const candidate = previous || transfer;
+    const candidateSource = candidate?.source ?? candidate?.sourceKey;
+    if (candidate && candidateSource === source) {
+      next.set(frame.frameIndex, candidate);
+      used.add(candidate);
+      continue;
+    }
+
+    revoke(candidate);
+    const image = createImage();
+    const url = createObjectURL(frame.image);
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.referrerPolicy = 'no-referrer';
+    image.draggable = false;
+    image.src = url;
+    const mounted = {source, blob: frame.image, url, img: image};
+    next.set(frame.frameIndex, mounted);
+    used.add(mounted);
+  }
+
+  for (const frame of mountedFrames.values()) {
+    if (!used.has(frame)) revoke(frame);
+  }
+  for (const frame of adoptedFrames.values()) {
+    if (!used.has(frame)) revoke(frame);
+  }
+
+  return next;
+}
+
+function dateForRecord(record) {
+  const date = new Date(record?.time);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+function createTime(record, language) {
+  const date = dateForRecord(record);
+  if (!date) return null;
+  const element = document.createElement('time');
+  element.dateTime = date.toISOString();
+  element.textContent = date.toLocaleString(language || document.documentElement.lang || undefined);
+  return element;
+}
+
+function positionImage(image, position, stack) {
+  image.className = 'image-feed-image';
+  image.alt = '';
+  image.draggable = false;
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  image.referrerPolicy = 'no-referrer';
+  image.style.setProperty('--image-feed-position', String(position));
+  image.onload = () => {
+    if (position === 0 && image.naturalWidth && image.naturalHeight) {
+      stack.style.setProperty('--image-feed-ratio', `${image.naturalWidth} / ${image.naturalHeight}`);
+    }
+  };
+}
+
+function createCloudMark() {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const path = document.createElementNS(namespace, 'path');
+  path.setAttribute('d', 'M4.25 11.8a2.75 2.75 0 0 1 .35-5.48 3.5 3.5 0 0 1 6.65-.72 2.55 2.55 0 0 1 .45 5.07H4.25z');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.25');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
+}
+
+function setChildrenInOrder(parent, children) {
+  let cursor = parent.firstChild;
+  for (const child of children) {
+    if (child === cursor) cursor = cursor.nextSibling;
+    else parent.insertBefore(child, cursor);
+  }
+  while (cursor) {
+    const next = cursor.nextSibling;
+    cursor.remove();
+    cursor = next;
+  }
+}
+
+function visibleScrollAnchor(container, preferred = []) {
+  const scroll = container.closest('.image-feed-scroll') || container.parentElement;
+  if (!scroll || !scroll.clientHeight || !scroll.getClientRects().length) return null;
+  const viewport = scroll.getBoundingClientRect();
+  const candidates = [...preferred.map(value => value.node ? value : {node: value}), ...container.children];
+  for (const candidate of candidates) {
+    const {node} = candidate;
+    if (!node?.isConnected || node.parentElement !== container) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > viewport.top && rect.top < viewport.bottom) {
+      return {scroll, node, id: candidate.id, offset: rect.top - viewport.top};
+    }
+  }
+  return null;
+}
+
+export function mountImageFeed({
+  container,
+  empty,
+  jobView,
+  onOpen = () => {},
+  focusAnchor = () => null,
+  ratingForImage = () => null,
+  createImage,
+  createObjectURL,
+  revokeObjectURL,
+} = {}) {
+  if (!container) throw new TypeError('Image feed requires a container.');
+
+  const seenHistoryIds = new Set();
+  const cards = new Map();
+  let currentOptions = {jobs: [], history: [], records: new Map()};
+  let currentEntries = [];
+  let currentFrames = [];
+
+  const imageOptions = {
+    createImage: createImage || (() => document.createElement('img')),
+    createObjectURL: createObjectURL || (image => URL.createObjectURL(image)),
+    revokeObjectURL: revokeObjectURL || (url => URL.revokeObjectURL(url)),
+  };
+  let resizeObserver;
+  let resizeHandler;
+  const observedNodes = new Set();
+
+  function measureGridNode(node) {
+    if (!node?.isConnected || node.parentElement !== container || !container.getClientRects().length) return;
+    const height = node.getBoundingClientRect().height;
+    if (!height) return;
+    const styles = getComputedStyle(container);
+    const rowGap = Number.parseFloat(styles.rowGap) || 0;
+    const rowHeight = Number.parseFloat(styles.gridAutoRows) || 1;
+    node.style.gridRowEnd = `span ${imageFeedGridSpan(height, rowGap, rowHeight)}`;
+  }
+
+  function observeNodes(nodes) {
+    const nextNodes = new Set(nodes);
+    if (resizeObserver) {
+      for (const node of observedNodes) {
+        if (nextNodes.has(node)) continue;
+        resizeObserver.unobserve(node);
+        observedNodes.delete(node);
+      }
+      for (const node of nextNodes) {
+        if (observedNodes.has(node)) continue;
+        resizeObserver.observe(node);
+        observedNodes.add(node);
+      }
+    } else {
+      observedNodes.clear();
+      for (const node of nextNodes) observedNodes.add(node);
+    }
+    for (const node of nextNodes) measureGridNode(node);
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(entries => {
+      for (const entry of entries) measureGridNode(entry.target);
+    });
+  } else if (typeof window !== 'undefined') {
+    resizeHandler = () => {
+      for (const node of observedNodes) measureGridNode(node);
+    };
+    window.addEventListener('resize', resizeHandler, {passive: true});
+  }
+
+  function ratingFor(record) {
+    const front = recordFrames(record)[0];
+    return front ? ratingForImage(record, front.frameIndex) : null;
+  }
+
+  function createCard(record, jobEntry) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'image-feed-card';
+    button.dataset.batchId = asId(record.id);
+
+    const stack = document.createElement('span');
+    stack.className = 'image-feed-stack';
+    const count = document.createElement('span');
+    count.className = 'image-feed-count';
+    count.hidden = true;
+    stack.append(count);
+
+    const details = document.createElement('span');
+    details.className = 'image-feed-details';
+    const seed = document.createElement('span');
+    seed.className = 'image-feed-seed';
+    const model = document.createElement('span');
+    model.className = 'image-feed-model';
+    const time = document.createElement('span');
+    time.className = 'image-feed-time';
+    const rating = document.createElement('span');
+    rating.className = 'image-feed-rating';
+    rating.hidden = true;
+    const cloud = document.createElement('span');
+    cloud.className = 'image-feed-cloud';
+    cloud.setAttribute('role', 'img');
+    cloud.setAttribute('aria-label', t('云端缩略图'));
+    cloud.append(createCloudMark());
+    cloud.hidden = true;
+    details.append(seed, model, time, rating, cloud);
+    button.append(stack, details);
+    button.addEventListener('click', () => {
+      const frames = currentFrames.filter(frame => asId(frame.record.id) === asId(record.id));
+      const first = frames[0] ?? recordFrames(record)[0];
+      if (!first) return;
+      onOpen({frames: currentFrames, record: card.record, frameIndex: first.frameIndex, opener: button});
+    });
+
+    const formerJobNode = jobEntry?.node;
+    const shouldRestoreFocus = Boolean(jobEntry?.focusedOnPromotion || formerJobNode?.contains(document.activeElement));
+    if (formerJobNode?.isConnected) formerJobNode.replaceWith(button);
+    else if (formerJobNode?.parentElement === container) formerJobNode.replaceWith(button);
+    if (shouldRestoreFocus) button.focus({preventScroll: true});
+
+    const card = {
+      id: asId(record.id),
+      button,
+      stack,
+      count,
+      seed,
+      model,
+      time,
+      rating,
+      cloud,
+      record,
+      jobEntry,
+      frames: new Map(),
+    };
+    updateCard(card, record, jobEntry);
+    return card;
+  }
+
+  function updateCard(card, record, jobEntry = card.jobEntry) {
+    const previousFront = recordFrames(card.record)[0]?.frameIndex;
+    const adoptedFrames = jobEntry?.frameImages || new Map();
+    card.frames = reconcileImageFeedFrames(record, card.frames, {...imageOptions, adoptedFrames});
+    card.record = record;
+    card.jobEntry = null;
+
+    const model = imageFeedStackModel(recordFrames(record).map(frame => frame.image), recordFrames(record).map(frame => frame.frameIndex));
+    const visibleFrames = model.visible;
+    card.stack.style.setProperty('--image-feed-fan', `${Math.max(0, visibleFrames.length - 1) * 10}px`);
+    const nodes = visibleFrames.map((frame, position) => {
+      const mounted = card.frames.get(frame.frameIndex);
+      const image = mounted.img;
+      positionImage(image, position, card.stack);
+      return image;
+    });
+    card.count.textContent = model.count === null ? '' : `×${model.count}`;
+    card.count.hidden = model.count === null;
+    setChildrenInOrder(card.stack, [...nodes, card.count]);
+    card.button.dataset.batchId = asId(record.id);
+    card.seed.textContent = t('Nº {seed}', {seed: record.castNo ?? record.seed ?? ''});
+    card.model.textContent = record.model || '';
+    card.model.hidden = !record.model;
+    const date = createTime(record, document.documentElement.lang);
+    card.time.replaceChildren();
+    if (date) card.time.append(date);
+    card.time.hidden = !date;
+    const feedback = ratingFor(record);
+    card.rating.textContent = feedback?.rating ? t(feedback.rating) : '';
+    card.rating.hidden = !feedback?.rating;
+    card.rating.dataset.rating = feedback?.rating || '';
+    card.cloud.hidden = !record.cloud;
+    card.cloud.setAttribute('aria-label', t('云端缩略图'));
+    const first = recordFrames(record)[0];
+    if (first) {
+      const currentImage = card.frames.get(first.frameIndex)?.img;
+      if (currentImage?.naturalWidth && currentImage?.naturalHeight) {
+        card.stack.style.setProperty('--image-feed-ratio', `${currentImage.naturalWidth} / ${currentImage.naturalHeight}`);
+      }
+    }
+    if (previousFront !== first?.frameIndex) card.stack.scrollTop = 0;
+    if (jobEntry?.frameImages instanceof Map) jobEntry.frameImages.clear();
+    if (jobEntry) jobEntry.focusedOnPromotion = false;
+    measureGridNode(card.button);
+  }
+
+  function disposeCard(card) {
+    for (const frame of card.frames.values()) {
+      if (frame.url) imageOptions.revokeObjectURL?.(frame.url);
+    }
+    card.frames.clear();
+    card.button.remove();
+  }
+
+  function jobEntryForBatch(entry, jobs) {
+    if (!jobView || !entry.job) return null;
+    const job = jobs.find(candidate => asId(candidate.id) === asId(entry.job.id));
+    if (!job) return null;
+    const current = jobView.getEntry?.(job.id);
+    if (!current) return null;
+    return jobView.promote?.(job.id) || current;
+  }
+
+  function update(options = {}) {
+    currentOptions = {
+      jobs: asList(options.jobs),
+      history: asList(options.history),
+      records: options.records ?? new Map(),
+    };
+    const historyById = new Map(currentOptions.history.map(record => [asId(record?.id), record]));
+    for (const job of currentOptions.jobs) {
+      if (!isCompleted(job) || !Array.isArray(job.frames) || !job.frames.length) continue;
+      const id = jobResultId(job);
+      const durable = historyById.get(id);
+      if (!durable) continue;
+      const expected = new Set(job.frames.filter(frame => frame.status === 'completed').map(frame => frame.index));
+      const stored = new Set(recordFrames(durable).map(frame => frame.frameIndex));
+      if (expected.size && [...expected].every(index => stored.has(index))) seenHistoryIds.add(id);
+    }
+
+    const entries = buildImageFeedEntries({...currentOptions, seenHistoryIds});
+    const jobsByResultId = new Map(currentOptions.jobs.map(job => [jobResultId(job), job]));
+    const preferredAnchors = [];
+    for (const entry of entries) {
+      if (entry.kind !== 'batch') continue;
+      const job = jobsByResultId.get(entry.id);
+      const node = job && jobView?.getNode?.(job.id);
+      if (node) preferredAnchors.push({node, id: entry.id});
+    }
+    const anchor = visibleScrollAnchor(container, preferredAnchors);
+    const nextCards = new Map();
+    const orderedNodes = [];
+
+    for (const entry of entries) {
+      if (entry.kind === 'job') {
+        const node = jobView?.getNode?.(entry.job.id);
+        if (node) orderedNodes.push(node);
+        continue;
+      }
+      if (!recordFrames(entry.record).length) continue;
+
+      const job = jobsByResultId.get(entry.id);
+      const jobEntry = job && jobView?.getEntry?.(job.id)
+        ? jobEntryForBatch(entry, currentOptions.jobs)
+        : null;
+      let card = cards.get(entry.id);
+      if (!card) card = createCard(entry.record, jobEntry);
+      else if (card.record !== entry.record || jobEntry?.frameImages?.size) updateCard(card, entry.record, jobEntry);
+      nextCards.set(entry.id, card);
+      orderedNodes.push(card.button);
+    }
+
+    const focusedRemoved = [];
+    const oldNodes = [...container.children];
+    for (const [id, card] of cards) {
+      if (nextCards.has(id)) continue;
+      if (card.button.contains(document.activeElement)) {
+        focusedRemoved.push({oldIndex: oldNodes.indexOf(card.button)});
+      }
+      disposeCard(card);
+    }
+    cards.clear();
+    for (const [id, card] of nextCards) cards.set(id, card);
+    setChildrenInOrder(container, orderedNodes);
+    observeNodes(orderedNodes);
+    for (const {oldIndex} of focusedRemoved) {
+      const start = Math.min(Math.max(0, oldIndex), Math.max(0, orderedNodes.length - 1));
+      const candidates = [...orderedNodes.slice(start), ...orderedNodes.slice(0, start).reverse()];
+      const target = candidates.map(firstFocusable).find(Boolean) ?? focusAnchor();
+      target?.focus?.({preventScroll: true});
+    }
+    if (empty) empty.hidden = orderedNodes.length > 0;
+    currentEntries = entries;
+    currentFrames = getFeedFrames({...currentOptions, seenHistoryIds});
+
+    if (anchor?.node?.isConnected && anchor.scroll.getClientRects().length) {
+      const viewport = anchor.scroll.getBoundingClientRect();
+      const nextOffset = anchor.node.getBoundingClientRect().top - viewport.top;
+      anchor.scroll.scrollTop += nextOffset - anchor.offset;
+    } else if (anchor?.id && cards.has(anchor.id) && anchor.scroll.getClientRects().length) {
+      const viewport = anchor.scroll.getBoundingClientRect();
+      const replacement = cards.get(anchor.id).button;
+      const nextOffset = replacement.getBoundingClientRect().top - viewport.top;
+      anchor.scroll.scrollTop += nextOffset - anchor.offset;
+    }
+    return entries;
+  }
+
+  function refreshRating(recordId) {
+    const card = cards.get(asId(recordId));
+    if (!card) return false;
+    const feedback = ratingFor(card.record);
+    card.rating.textContent = feedback?.rating ? t(feedback.rating) : '';
+    card.rating.hidden = !feedback?.rating;
+    card.rating.dataset.rating = feedback?.rating || '';
+    return true;
+  }
+
+  function refreshLanguage() {
+    for (const card of cards.values()) updateCard(card, card.record);
+  }
+
+  function getCard(recordId) {
+    const id = asId(recordId);
+    const batch = cards.get(id)?.button;
+    if (isFocusableAndVisible(batch)) return batch;
+    const job = currentOptions.jobs.find(candidate => jobResultId(candidate) === id);
+    if (!job) return null;
+    const entry = jobView?.getEntry?.(job.id);
+    const stack = entry?.stack;
+    if (isFocusableAndVisible(stack)) return stack;
+    const action = entry?.node?.querySelector?.('button:not([hidden]):not([disabled])');
+    return isFocusableAndVisible(action) ? action : null;
+  }
+
+  function isFocusableAndVisible(node) {
+    return Boolean(node?.isConnected && !node.disabled && !node.hidden
+      && node.getClientRects?.().length && !node.closest?.('[hidden], [inert], [aria-hidden="true"]'));
+  }
+
+  function firstFocusable(node) {
+    if (!node) return null;
+    if (isFocusableAndVisible(node)) return node;
+    const button = node.querySelector?.('button:not([hidden]):not([disabled])');
+    return isFocusableAndVisible(button) ? button : null;
+  }
+
+  function dispose() {
+    resizeObserver?.disconnect();
+    observedNodes.clear();
+    if (resizeHandler && typeof window !== 'undefined') window.removeEventListener('resize', resizeHandler);
+    for (const card of cards.values()) disposeCard(card);
+    cards.clear();
+    currentEntries = [];
+    currentFrames = [];
+  }
+
+  return {
+    update,
+    refreshRating,
+    refreshLanguage,
+    getCard,
+    dispose,
+    get entries() { return currentEntries; },
+    get frames() { return currentFrames; },
+    get batches() { return [...cards.values()]; },
+  };
+}

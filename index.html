@@ -96,70 +96,69 @@
       </div>
     </section>
   </div>
-  <div id="imageDrawer" role="region" aria-labelledby="imageHeading" tabindex="-1" hidden>
+  <div id="imageDrawer" role="region" aria-label="生图" tabindex="-1" hidden>
     <div id="imageDrawerGrip" role="separator" aria-label="调整生图面板宽度" aria-orientation="vertical" aria-controls="imageStudio" aria-valuemin="30" aria-valuemax="60" aria-valuenow="40" tabindex="0"></div>
     <div id="imageStudio" class="image-studio">
-      <div class="image-plate-head">
-        <h2 class="label" id="imageHeading">图像底片</h2>
-        <button class="link" id="openStudioResource" type="button" aria-haspopup="dialog" aria-controls="apiResourceEditor" disabled>添加接口</button>
-      </div>
       <form id="imageForm" class="image-form" aria-describedby="imageConnection">
         <div class="image-control-row">
-          <label class="settinglabel"><span class="mixed-label" data-i18n="API 资源" data-i18n-latin>API 资源</span>
-            <select id="imageProvider" disabled><option value="">请先添加 API 资源</option></select>
-          </label>
-          <label class="settinglabel">模型
+          <div class="image-resource-field">
+            <label class="settinglabel">
+              <span class="mixed-label" data-i18n="API 资源" data-i18n-latin>API 资源</span>
+              <span id="imageResourceChoice"><select id="imageProvider" disabled><option value="">请先添加 API 资源</option></select></span>
+            </label>
+            <button class="link" id="openStudioResource" type="button" aria-haspopup="dialog" aria-controls="apiResourceEditor" disabled>添加接口</button>
+          </div>
+          <label class="settinglabel" id="imageModelField">模型
             <select id="imageModel" disabled><option value="">请先验证接口</option></select>
           </label>
           <div id="imageShapeField"></div>
-          <div class="image-count-actions">
-            <div id="imageCountField"></div>
-            <button class="pill primary" type="submit" id="imageGenerate" disabled>生成</button>
-          </div>
-          <p class="note" id="imagePromptRequired" data-i18n="请先生成提示词" hidden>请先生成提示词</p>
+          <div id="imageCountField"></div>
+          <button class="pill primary" type="submit" id="imageGenerate" aria-describedby="imagePromptRequired" disabled>生成</button>
         </div>
-        <p class="note" id="imageConnection" hidden></p>
-        <div class="image-auth" id="imageAuth" hidden><button class="secondary" type="button" id="imageGoogle"></button></div>
-        <p class="note" id="imageAdjustments" role="status" hidden></p>
-        <p id="imageStatus" class="image-status" role="status"></p>
+        <div class="image-drawer-messages">
+          <p class="note" id="imagePromptRequired" data-i18n="请先生成提示词" hidden>请先生成提示词</p>
+          <p class="note" id="imageConnection" hidden></p>
+          <div class="image-auth" id="imageAuth" hidden><button class="secondary" type="button" id="imageGoogle"></button></div>
+          <p class="note" id="imageAdjustments" role="status" hidden></p>
+          <p id="imageStatus" class="image-status" role="status"></p>
+          <p id="imageCloudStatus" class="image-status" role="status" hidden></p>
+          <p id="imageFeedStatus" class="image-status image-error" role="alert"></p>
+          <div id="imageJobMessages" hidden></div>
+        </div>
         <details id="imageAdvanced" class="image-advanced" hidden>
           <summary>高级图像设置<i data-icon="down" aria-hidden="true"></i></summary>
-          <fieldset id="imageAdvancedFields"></fieldset>
-          <div>
-            <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-            <button class="link" type="button" id="imageAddReference" disabled>添加参考图片</button>
-            <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
-            <p class="note" id="imageReferenceStatus" role="status" hidden></p>
-          </div>
-          <div id="imageEditLayer" class="image-edit-layer" hidden>
-            <label class="settinglabel">局部编辑<select id="imageEditType"></select></label>
-            <label class="settinglabel" id="imageLayerLabel" hidden>上传透明 PNG<input type="file" id="imageLayerFile" accept="image/png"></label>
-            <p class="note">遮罩或标注图须与第一张参考图尺寸一致。</p>
-          </div>
-          <p class="note" id="imageAdvancedNote" hidden></p>
-          <div class="image-presets">
-            <label class="settinglabel">预设<select id="imagePreset" disabled></select></label>
-            <label class="settinglabel">预设名称<input id="imagePresetName" maxlength="80" autocomplete="off"></label>
-            <div class="image-preset-actions">
-              <button class="link" type="button" id="applyImagePreset" disabled>应用</button>
-              <button class="link" type="button" id="saveImagePreset" disabled>保存预设</button>
-              <button class="link" type="button" id="renameImagePreset" disabled>重命名</button>
-              <button class="link" type="button" id="deleteImagePreset" disabled>删除</button>
+          <div class="image-advanced-scroll">
+            <fieldset id="imageAdvancedFields"></fieldset>
+            <div>
+              <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+              <button class="link" type="button" id="imageAddReference" disabled>添加参考图片</button>
+              <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
+              <p class="note" id="imageReferenceStatus" role="status" hidden></p>
             </div>
-            <p class="note" id="imagePresetStatus" role="status" hidden></p>
+            <div id="imageEditLayer" class="image-edit-layer" hidden>
+              <label class="settinglabel">局部编辑<select id="imageEditType"></select></label>
+              <label class="settinglabel" id="imageLayerLabel" hidden>上传透明 PNG<input type="file" id="imageLayerFile" accept="image/png"></label>
+              <p class="note">遮罩或标注图须与第一张参考图尺寸一致。</p>
+            </div>
+            <p class="note" id="imageAdvancedNote" hidden></p>
+            <div class="image-presets">
+              <label class="settinglabel">预设<select id="imagePreset" disabled></select></label>
+              <label class="settinglabel">预设名称<input id="imagePresetName" maxlength="80" autocomplete="off"></label>
+              <div class="image-preset-actions">
+                <button class="link" type="button" id="applyImagePreset" disabled>应用</button>
+                <button class="link" type="button" id="saveImagePreset" disabled>保存预设</button>
+                <button class="link" type="button" id="renameImagePreset" disabled>重命名</button>
+                <button class="link" type="button" id="deleteImagePreset" disabled>删除</button>
+              </div>
+              <p class="note" id="imagePresetStatus" role="status" hidden></p>
+            </div>
           </div>
         </details>
       </form>
-      <section class="image-queue" id="imageQueue" aria-labelledby="imageQueueHeading" hidden>
-        <h3 class="label" id="imageQueueHeading">生图队列</h3>
-        <ol id="imageJobs" class="image-jobs"></ol>
-      </section>
-      <section class="image-results" aria-labelledby="imageResultsHeading">
-        <h3 class="label" id="imageResultsHeading">生图结果</h3>
-        <p id="imageCloudStatus" class="image-status" role="status" hidden></p>
-        <p id="imageEmpty" class="note">生成的角色图将在这里显示</p>
-        <div id="imageGallery"></div>
-      </section>
+      <div class="image-feed-scroll">
+        <p id="imageEmpty" class="image-feed-empty">生成的角色图将在这里显示</p>
+        <div id="imageFeed" class="image-feed"></div>
+      </div>
     </div>
   </div>
   <button type="button" class="icon-btn image-drawer-handle" id="imageDrawerHandle" aria-label="展开生图面板" title="展开生图面板" aria-expanded="false" aria-controls="imageDrawer"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m7 4-4 4 4 4m5-8-4 4 4 4"/></svg></button>

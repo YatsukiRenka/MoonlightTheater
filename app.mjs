@@ -1292,12 +1292,18 @@ const backupView=initializeHistoryBackup({
    return {model:next,result:before-(patch.history?.length??before),commit:!sameStoredModel(next,latest)};
   });
  },
- refreshHistory,
+ refreshHistory(){
+  refreshHistory();
+  imageViews.announceFeedHistoryChange();
+ },
 });
-onImageHistoryEviction((images,evicted)=>transactStoredModel(latest=>{
- const imageRatingOwners=retainImageRatingOwners(latest,images,evicted);
- return {model:{...latest,imageRatingOwners},commit:!sameStoredModel(imageRatingOwners,latest.imageRatingOwners)};
-}).catch(storageFailure));
+onImageHistoryEviction((images,evicted)=>{
+ imageViews.announceFeedHistoryChange();
+ return transactStoredModel(latest=>{
+  const imageRatingOwners=retainImageRatingOwners(latest,images,evicted);
+  return {model:{...latest,imageRatingOwners},commit:!sameStoredModel(imageRatingOwners,latest.imageRatingOwners)};
+ }).catch(storageFailure);
+});
 
 const studio=$('studio');
 function syncDrawerPresentation(drawerOpen){
@@ -1308,8 +1314,13 @@ function syncDrawerPresentation(drawerOpen){
 const imageDrawer=initializeImageDrawer({
  stage:studio,drawer:$('imageDrawer'),grip:$('imageDrawerGrip'),handle:$('imageDrawerHandle'),
  openers:[$('openImageDrawer')],translate:t,
- onOpen(){castEditor?.close({restoreFocus:false});syncDrawerPresentation(true)},
+ onOpen(){
+  castEditor?.close({restoreFocus:false});
+  syncDrawerPresentation(true);
+  imageViews.openFeed();
+ },
  onClose(){
+  imageViews.closeViewer();
   syncDrawerPresentation(false);
   if(location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
  },

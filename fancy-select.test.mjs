@@ -212,6 +212,23 @@ test('drawn image setting select dispatches bubbling input and change to its rea
   disposeSelect(select);
 });
 
+test('a drawn trigger exposes the full selected name and keeps menu option names intact', t => {
+  installDom(t, new Map());
+  const select = new TestSelect();
+  const longName = 'Fake OpenAI: OpenAI';
+  select.append(new TestOption(longName, 'openai'), new TestOption('Another provider', 'other'));
+  enhanceSelect(select);
+  t.after(() => disposeSelect(select));
+  const [trigger, menu] = select.afterElements;
+
+  assert.equal(trigger.title, longName);
+  assert.equal(menu.querySelectorAll('[role="option"]')[0].querySelector('.fs-label').textContent, longName);
+  select.value = 'other';
+  assert.equal(trigger.title, 'Another provider');
+  select.selectedIndex = -1;
+  assert.equal(trigger.title, '');
+});
+
 test('typing on a closed trigger selects by prefix and prevents the Studio roll shortcut', t => {
   installDom(t, new Map());
   const select = new TestSelect();

@@ -33,9 +33,19 @@ test('backup messages inflect prompts and imported frame counts independently', 
   assert.equal(t(removed, {prompts: 0, images: 2}, 'en'), 'Removed 0 prompts and 2 image batches.');
 });
 
-test('both image count field states use the short English label', () => {
+test('the image count field and its adjustments use a short English label', () => {
   assert.equal(t('数量', undefined, 'en'), 'Images');
   assert.equal(t('图片数量', undefined, 'en'), 'Images');
+});
+
+test('the viewer position and cloud mark are localized in every interface language', () => {
+  const position = {n: 3, total: 27};
+  assert.equal(t('第 {n} / {total} 张', position, 'zh'), '第 3 / 27 张');
+  assert.equal(t('第 {n} / {total} 张', position, 'en'), 'Image 3 of 27');
+  assert.equal(t('第 {n} / {total} 张', position, 'ja'), '3 / 27 枚目');
+  assert.equal(t('云端缩略图', undefined, 'zh'), '云端缩略图');
+  assert.equal(t('云端缩略图', undefined, 'en'), 'Cloud thumbnail');
+  assert.equal(t('云端缩略图', undefined, 'ja'), 'クラウドのサムネイル');
 });
 
 test('material names use all three locales, with English fallback for old entries', () => {

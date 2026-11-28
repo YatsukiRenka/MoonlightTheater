@@ -107,7 +107,7 @@ export function initializeImageControls(initialPreferences, mutate) {
     const none = (label, value = '—') => ({key: '', label: t(label), values: [['', value]]});
     if (!caps) {
       size.replaceChildren(control(none('尺寸与方向'), true));
-      count.replaceChildren(control(none('图片数量'), true));
+      count.replaceChildren(control(none('数量'), true));
       advancedFields.replaceChildren();
       return;
     }

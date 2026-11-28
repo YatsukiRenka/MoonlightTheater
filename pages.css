@@ -2,7 +2,7 @@
 @layer pages {
   :root[data-boot-page] {
     --sky-margin: min(9.7222vw, 15.5556svh);
-    --page-moon-gutter: max(0px, calc(var(--sky-margin) - var(--margin)));
+    --page-moon-gutter: max(0px, calc(var(--sky-margin) - var(--margin) + 27px));
   }
 
   :root[data-boot-page] #main {

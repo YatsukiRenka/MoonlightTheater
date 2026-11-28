@@ -115,14 +115,14 @@
 
   #promptZone { transition: opacity var(--t3) var(--ease), visibility var(--t3) var(--ease); }
 
-  #studio[data-prompt="closed"] #promptZone,
-  #studio[data-image-drawer="open"] #promptZone {
+  #studio[data-prompt="closed"] #promptZone {
     visibility: hidden;
     opacity: 0;
     pointer-events: none;
   }
 
-  #studio[data-image-drawer="open"] #promptZone { transition: none; }
+  /* The prompt stays painted under the open drawer, so the frosted sheet has something to blur. */
+  #studio[data-image-drawer="open"] #promptZone { pointer-events: none; }
 
   .recent-casts {
     position: relative;

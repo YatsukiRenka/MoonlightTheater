@@ -6,6 +6,7 @@ const BASE_WIDTH = 1440;
 const BASE_HEIGHT = 900;
 const BASE_MOON_RADIUS = 110;
 const MARGIN_UNITS = 140;
+const POSE_CLEARANCE = 27;
 
 const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
 
@@ -26,13 +27,14 @@ function studioMoon(promptOpen, width, height, controlsHeight) {
 
 function pageMoon(page, width, height, unit) {
   const margin = 80 * unit;
+  const radius = BASE_MOON_RADIUS * .5 * unit;
   if (page === 'library') {
-    return {center: {x: width - margin, y: HEADER_HEIGHT + margin}, scale: .5};
+    return {center: {x: width - margin, y: HEADER_HEIGHT + radius + POSE_CLEARANCE}, scale: .5};
   }
   if (page === 'history') {
-    return {center: {x: margin, y: height - FOOTER_HEIGHT - margin}, scale: .5};
+    return {center: {x: margin, y: height - FOOTER_HEIGHT - radius - POSE_CLEARANCE}, scale: .5};
   }
-  return {center: {x: margin, y: HEADER_HEIGHT + margin}, scale: .5};
+  return {center: {x: margin, y: HEADER_HEIGHT + radius + POSE_CLEARANCE}, scale: .5};
 }
 
 function plateFor(page, promptOpen, center, baseCenter, unit) {
@@ -66,26 +68,37 @@ export function poseTextRegions(pose, width, height) {
   const mainTop = HEADER_HEIGHT;
   const mainBottom = height - FOOTER_HEIGHT;
   const unit = viewportUnit(width, height);
+  const pageMargin = studioZones(width, false).margin;
+  const chromeRegions = [
+    {x: pageMargin, y: 0, width: width - pageMargin * 2, height: mainTop},
+    {x: pageMargin, y: mainBottom, width: width - pageMargin * 2, height: FOOTER_HEIGHT},
+  ];
   if (pose.page === 'studio') {
     const zones = studioZones(width, pose.promptOpen);
+    const moonControlsTop = pose.moon.center.y + pose.moon.orbitDiameter / 2 + STUDIO_ORBIT_GAP;
     const regions = [
+      ...chromeRegions,
       {x: zones.settings.x, y: mainTop, width: zones.settings.width, height: mainBottom - mainTop},
+      {
+        x: zones.moon.x,
+        y: moonControlsTop,
+        width: zones.moon.width,
+        height: Math.max(0, mainBottom - moonControlsTop),
+      },
     ];
     if (pose.promptOpen) {
       regions.push({x: zones.prompt.x, y: mainTop, width: zones.prompt.width, height: mainBottom - mainTop});
     }
     return regions;
   }
-  const corner = MARGIN_UNITS * unit;
-  const margin = studioZones(width, false).margin;
+  const corner = MARGIN_UNITS * unit + POSE_CLEARANCE;
+  const regions = [...chromeRegions];
   if (pose.page === 'library') {
-    return [
-      {x: margin, y: mainTop, width: Math.max(0, width - margin - corner), height: mainBottom - mainTop},
-    ];
+    regions.push({x: pageMargin, y: mainTop, width: Math.max(0, width - pageMargin - corner), height: mainBottom - mainTop});
+    return regions;
   }
-  return [
-    {x: corner, y: mainTop, width: Math.max(0, width - corner - margin), height: mainBottom - mainTop},
-  ];
+  regions.push({x: corner, y: mainTop, width: Math.max(0, width - corner - pageMargin), height: mainBottom - mainTop});
+  return regions;
 }
 
 export function poseFor(page, promptOpen, width, height, {controlsHeight = 56} = {}) {

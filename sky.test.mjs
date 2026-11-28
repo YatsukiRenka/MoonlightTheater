@@ -5,6 +5,7 @@ import {STUDIO_ORBIT_GAP, studioZones} from './studio-layout.mjs';
 
 const viewports = [[1280, 720], [1440, 900], [1920, 1080]];
 const pages = ['studio', 'library', 'history', 'settings'];
+const MOON_PARALLAX_LIMIT = 3;
 
 function moonBox(pose) {
   return {
@@ -32,7 +33,30 @@ function overlaps(first, second) {
     && first.y + first.height > second.y;
 }
 
-test('every page pose keeps moon inside viewport and clear of reserved text regions', () => {
+function clearance(first, second) {
+  const horizontal = Math.max(
+    second.x - (first.x + first.width),
+    first.x - (second.x + second.width),
+    0,
+  );
+  const vertical = Math.max(
+    second.y - (first.y + first.height),
+    first.y - (second.y + second.height),
+    0,
+  );
+  return Math.hypot(horizontal, vertical);
+}
+
+function expandForParallax(box, allowance) {
+  return {
+    x: box.x - allowance,
+    y: box.y - allowance,
+    width: box.width + allowance * 2,
+    height: box.height + allowance * 2,
+  };
+}
+
+test('every page pose keeps moon inside viewport and 24px clear of text and controls', () => {
   for (const [width, height] of viewports) {
     for (const page of pages) {
       for (const promptOpen of [false, true]) {
@@ -42,8 +66,11 @@ test('every page pose keeps moon inside viewport and clear of reserved text regi
         assert.ok(box.y >= 0, `${width}×${height} ${page} top ${box.y}`);
         assert.ok(box.x + box.width <= width, `${width}×${height} ${page} right`);
         assert.ok(box.y + box.height <= height, `${width}×${height} ${page} bottom`);
+        const movingMoonBox = expandForParallax(box, MOON_PARALLAX_LIMIT);
         for (const region of pose.textRegions) {
-          assert.equal(overlaps(box, region), false, `${width}×${height} ${page} overlaps ${JSON.stringify(region)}`);
+          const minimumClearance = clearance(movingMoonBox, region);
+          assert.ok(minimumClearance >= 24,
+            `${width}x${height} ${page} worst-case clearance ${minimumClearance}px from ${JSON.stringify(region)}`);
         }
       }
     }
@@ -91,15 +118,15 @@ test('other pages reserve different corner margins and use restrained plate shif
   const [width, height] = [1440, 900];
   const poses = ['library', 'history', 'settings'].map(page => poseFor(page, false, width, height));
   assert.deepEqual(poses.map(pose => pose.moon.center), [
-    {x: 1360, y: 152},
-    {x: 80, y: 748},
-    {x: 80, y: 152},
+    {x: 1360, y: 154},
+    {x: 80, y: 746},
+    {x: 80, y: 154},
   ]);
   assert.deepEqual(poses.map(pose => pose.plate.rotate), [-18, 14, 26]);
   assert.deepEqual(poses.map(pose => pose.plate.origin), [
-    {x: 1360, y: 152},
-    {x: 80, y: 748},
-    {x: 80, y: 152},
+    {x: 1360, y: 154},
+    {x: 80, y: 746},
+    {x: 80, y: 154},
   ]);
   assert.deepEqual(poses.map(pose => pose.plate.translate), [
     {x: -92, y: 44},

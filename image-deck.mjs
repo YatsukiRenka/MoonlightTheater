@@ -19,6 +19,17 @@ function cloudFrameSourceKey(record, frameIndex) {
   return JSON.stringify([record.cloud.version ?? null, record.cloud.manifestId ?? null, record.cloud.batchId ?? null, 'unmapped', slot]);
 }
 
+export function imageFrameSourceKey(record, frameIndex, image) {
+  if (!record || record.id === undefined || record.id === null || !image) return null;
+  return JSON.stringify([
+    record.id,
+    frameIndex,
+    image.size,
+    image.type,
+    cloudFrameSourceKey(record, frameIndex),
+  ]);
+}
+
 export function nextImageRating(previous, rating, time = Date.now()) {
   const cleared = previous?.rating === rating;
   return {
@@ -29,7 +40,8 @@ export function nextImageRating(previous, rating, time = Date.now()) {
 
 export function mountImageDeck(container, record, {
   compact = false, preview = false, initialIndex = 0, initialRatio = 1, keyboardScope, openPreview, cloud,
-  ratingForImage, onRateImage, canRate = () => true, develop = false, ratingContainer,
+  ratingForImage, onRateImage, canRate = () => true, ratingContainer,
+  externalNavigation = false,
 } = {}) {
   let images = [...record.images];
   let imageIndices = record.imageIndices?.length === images.length
@@ -43,7 +55,6 @@ export function mountImageDeck(container, record, {
   deck.className = 'image-deck';
   deck.classList.toggle('image-deck-compact', compact);
   deck.classList.toggle('image-deck-preview', preview);
-  deck.classList.toggle('is-developing', develop);
   deck.style.setProperty('--image-ratio', String(initialRatio));
   const stage = document.createElement('div');
   stage.className = 'image-deck-stage';
@@ -73,8 +84,7 @@ export function mountImageDeck(container, record, {
     let failed = false;
     const item = {
       card, image, blob: images[index], frameIndex: imageIndices[index], tier: 0, sourceVersion: 0,
-      sourceRecordId: record.id,
-      sourceCloudState: cloudFrameSourceKey(record, imageIndices[index]),
+      sourceKey: imageFrameSourceKey(record, imageIndices[index], images[index]),
       get failed() { return failed; },
       clearFailure() { failed = false; },
     };
@@ -110,7 +120,8 @@ export function mountImageDeck(container, record, {
     return item;
   }
   for (let index = 0; index < urls.length; index++) cards.push(createCard(urls[index], index));
-  const caption = document.createElement('figcaption');
+  const caption = document.createElement(externalNavigation ? 'div' : 'figcaption');
+  if (externalNavigation) caption.className = 'image-deck-caption';
   let metadata;
   if (!compact && !preview) {
     metadata = document.createElement('span');
@@ -284,11 +295,8 @@ export function mountImageDeck(container, record, {
   }
 
   function hasSameMountedSource(item, nextRecord, frameIndex, image) {
-    return item.sourceRecordId === nextRecord.id
-      && item.frameIndex === frameIndex
-      && item.blob.size === image.size
-      && item.blob.type === image.type
-      && item.sourceCloudState === cloudFrameSourceKey(nextRecord, frameIndex);
+    const nextSourceKey = imageFrameSourceKey(nextRecord, frameIndex, image);
+    return nextSourceKey !== null && item.sourceKey === nextSourceKey;
   }
 
   function currentImageRating() {
@@ -525,6 +533,7 @@ export function mountImageDeck(container, record, {
 
   const keyTarget = keyboardScope || deck;
   function enableNavigation() {
+    if (externalNavigation) return;
     for (const {button} of navigationButtons) button.hidden = cards.length < 2;
     if (navigationButtons.length || cards.length < 2) return;
     for (const [offset, name, direction] of [[-1, '上一张', 'left'], [1, '下一张', 'right']]) {
@@ -558,7 +567,13 @@ export function mountImageDeck(container, record, {
   show(initialIndex);
   let unregisterRatingView = () => {};
   const deckView = {
+    element: deck,
+    stage,
+    caption,
     get currentIndex() { return current; },
+    get selectedFrameIndex() { return recordImageIndex(); },
+    get record() { return record; },
+    select(index) { show(index); },
     updateRecord(nextRecord) {
       let selectedFrameIndex = recordImageIndex();
       const incomingIndices = nextRecord.imageIndices?.length === nextRecord.images.length
@@ -596,8 +611,7 @@ export function mountImageDeck(container, record, {
             item.clearFailure();
             item.blob = image;
             item.frameIndex = frameIndex;
-            item.sourceRecordId = nextRecord.id;
-            item.sourceCloudState = cloudFrameSourceKey(nextRecord, frameIndex);
+            item.sourceKey = imageFrameSourceKey(nextRecord, frameIndex, image);
             item.sourceVersion++;
             item.tier = 0;
             originals.delete(frameIndex);
@@ -612,8 +626,7 @@ export function mountImageDeck(container, record, {
           item = createCard(url, insertionIndex, beforeItem?.card ?? null);
           item.blob = image;
           item.frameIndex = frameIndex;
-          item.sourceRecordId = nextRecord.id;
-          item.sourceCloudState = cloudFrameSourceKey(nextRecord, frameIndex);
+          item.sourceKey = imageFrameSourceKey(nextRecord, frameIndex, image);
           nextCards.splice(insertionIndex, 0, item);
           frameURLs.set(item, url);
         }

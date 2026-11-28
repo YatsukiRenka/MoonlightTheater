@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mountImageDeck} from './image-deck.mjs';
+import {imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 
 class Element {
@@ -528,4 +528,50 @@ test('unchanged frame snapshots reuse mounted URL, changed source identity revok
   assert.notEqual(image.src, currentURL);
   assert.ok(revoked.includes(currentURL));
   assert.equal(created.length, 7);
+});
+
+test('viewer deck exposes frame refs and selection without adding local navigation', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, createElement: tag => new Element(tag)},
+  });
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  const record = {
+    id: 'batch', model: 'model', language: 'en', seed: 'seed',
+    images: [new Blob(['first'], {type: 'image/png'}), new Blob(['second'], {type: 'image/png'})],
+    imageIndices: [3, 7],
+  };
+  const container = new Element('div');
+  const deck = mountImageDeck(container, record, {preview: true, externalNavigation: true});
+  t.after(() => deck.dispose());
+
+  assert.equal(deck.element, container.children[0]);
+  assert.equal(deck.stage.parentNode, deck.element);
+  assert.equal(deck.caption.parentNode, deck.element);
+  assert.equal(deck.record.id, 'batch');
+  assert.equal(deck.selectedFrameIndex, 3);
+  assert.equal(descendants(container).some(element => element.classList.contains('image-deck-nav')), false);
+
+  deck.select(1);
+  assert.equal(deck.currentIndex, 1);
+  assert.equal(deck.selectedFrameIndex, 7);
+});
+
+test('image frame source key includes record, index, blob shape and cloud state', () => {
+  const image = new Blob(['same'], {type: 'image/png'});
+  const record = {id: 'batch'};
+  const key = imageFrameSourceKey(record, 4, image);
+
+  assert.equal(key, imageFrameSourceKey(record, 4, new Blob(['else'], {type: 'image/png'})));
+  assert.notEqual(key, imageFrameSourceKey(record, 5, image));
+  assert.notEqual(key, imageFrameSourceKey({...record, id: 'other'}, 4, image));
+  assert.notEqual(key, imageFrameSourceKey(record, 4, new Blob(['same'], {type: 'image/jpeg'})));
+  assert.notEqual(key, imageFrameSourceKey({...record, cloud: {
+    version: 1, manifestId: 'manifest', batchId: 'batch', renditions: [{}],
+  }}, 4, image));
 });

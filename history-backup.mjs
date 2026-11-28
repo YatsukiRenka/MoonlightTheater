@@ -546,8 +546,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     void run(driveStatus, async () => {
       const result = await cloud.optimize((completed, total) => {
         status(driveStatus, () => t(t('正在验证云端原图 · {done} / {total}'), {done: completed, total}));
-      });
-      refreshHistory();
+      }).finally(refreshHistory);
       return () => {
         const messages = [
           result.replaced > 0 && t('已将 {n} 批本地原图替换为缩略图。', {n: result.replaced}),

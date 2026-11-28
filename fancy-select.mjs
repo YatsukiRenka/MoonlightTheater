@@ -86,6 +86,7 @@ export function refresh(select) {
   const {trigger, menu, value} = state;
   const current = select.options[select.selectedIndex];
   value.textContent = current?.text ?? '';
+  trigger.title = value.textContent;
   trigger.disabled = select.disabled;
   menu.replaceChildren(...Array.from(select.options, (option, index) => {
     const item = document.createElement('div');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setLanguage, t as translate} from './i18n.mjs';
 import {formatImageJobElapsed, imageJobProgress, mountImageJobView} from './image-job-view.mjs';
+import {imageFrameSourceKey} from './image-deck.mjs';
 import {ImageJobQueue} from './image-jobs.mjs';
 import {createImageJobHistorySaver} from './images.mjs';
 
@@ -11,6 +12,7 @@ class TestElement {
   classList = {toggle() {}};
   style = {setProperty() {}, removeProperty() {}};
   attributes = new Map();
+  listeners = new Map();
   hidden = false;
   textContent = '';
 
@@ -25,8 +27,12 @@ class TestElement {
   }
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   removeAttribute(name) { this.attributes.delete(name); }
-  addEventListener() {}
+  addEventListener(name, listener) { this.listeners.set(name, listener); }
+  removeEventListener(name) { this.listeners.delete(name); }
+  dispatch(name, event = {}) { return this.listeners.get(name)?.(event); }
   focus() { document.activeElement = this; }
+  getClientRects() { return []; }
+  getBoundingClientRect() { return {top: 0, bottom: 0, left: 0, right: 0}; }
   contains(element) { return this === element || this.children.some(child => child.contains?.(element)); }
   querySelector(selector) {
     if (selector !== 'button:not([hidden]):not([disabled])') return null;
@@ -46,10 +52,23 @@ class TestElement {
 }
 
 function installDom(t) {
+  let nextURL = 0;
+  const created = [];
+  const revoked = [];
+  class TestURL extends URL {
+    static createObjectURL(blob) {
+      const value = 'blob:test/' + (++nextURL);
+      created.push({value, blob});
+      return value;
+    }
+    static revokeObjectURL(value) { revoked.push(value); }
+  }
   const values = {
     document: {hidden: true, activeElement: null,
       createElement: tag => Object.assign(new TestElement(), {tagName: tag}), addEventListener() {}},
-    IntersectionObserver: class { observe() {} },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+    URL: TestURL,
+    window: {addEventListener() {}, removeEventListener() {}},
   };
   for (const [name, value] of Object.entries(values)) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -59,6 +78,26 @@ function installDom(t) {
       else Reflect.deleteProperty(globalThis, name);
     });
   }
+  return {created, revoked};
+}
+
+function byClass(root, className) {
+  if (String(root.className).split(/\s+/).includes(className)) return root;
+  for (const child of root.children) {
+    const found = byClass(child, className);
+    if (found) return found;
+  }
+  return null;
+}
+
+function click(button) {
+  return button.dispatch('click');
+}
+
+function visibleJobActions(root) {
+  return byClass(root, 'image-job-actions').children
+    .filter(child => child.tagName === 'button' && !child.hidden && !child.disabled)
+    .map(button => button.textContent);
 }
 
 test('elapsed time displays tabular minutes and seconds without rounding up', () => {
@@ -77,12 +116,145 @@ test('progress stays indeterminate until the provider reports a fraction or a sp
   assert.equal(imageJobProgress({current: 3, total: 3, fraction: 1}), 1);
 });
 
+test('job cards expose status-specific actions and a concrete reason for terminal failures and interruptions', t => {
+  installDom(t);
+  t.after(() => setLanguage('zh'));
+  const container = new TestElement();
+  const view = mountImageJobView({
+    plate: new TestElement(), container,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
+  });
+  const base = {
+    id: 'status-actions', resultId: 'batch-status-actions',
+    snapshot: {context: {seed: 'S-1'}, model: 'image-model'},
+    frames: [{index: 0, status: 'queued'}], progress: null,
+  };
+  const cases = [
+    ['queued', ['取消'], ''],
+    ['running', ['取消'], ''],
+    ['partial', ['重试', '移除'], '1/2 张完成。第 2 张未返回图片'],
+    ['failed', ['重试', '移除'], '接口返回 HTTP 500。'],
+    ['cancelled', ['重试', '移除'], '已发送的请求仍可能计费。'],
+    ['interrupted', ['重试', '移除'], '第 1 张因页面重载中断'],
+    ['completed', [], ''],
+  ];
+
+  for (const [status, actions, reason] of cases) {
+    const frames = status === 'partial'
+      ? [{index: 0, status: 'completed', image: new Blob(['done'])},
+        {index: 1, status: 'failed', errorCode: 'missing-image'}]
+      : status === 'interrupted'
+        ? [{index: 0, status: 'interrupted', errorCode: 'interrupted'}]
+        : status === 'completed'
+          ? [{index: 0, status: 'completed', image: new Blob(['done'])}]
+          : [{index: 0, status}];
+    const job = {
+      ...base, status, frames, hasUnsavedFrames: status === 'partial',
+      startedAt: status === 'running' || status === 'cancelled' ? Date.now() : null,
+      error: status === 'failed' ? new Error('接口返回 HTTP 500。') : null,
+      settled: true,
+    };
+    view.update(job, status === 'cancelled' ? translate('已发送的请求仍可能计费。') : '');
+    const card = view.getNode(job.id);
+    assert.equal(byClass(card, 'image-job-status').textContent, translate({
+      queued: '排队中', running: '生成中', partial: '部分完成', failed: '失败',
+      cancelled: '已取消', interrupted: '已中断', completed: '已完成',
+    }[status]));
+    assert.deepEqual(visibleJobActions(card), actions);
+    if (reason) assert.ok(byClass(card, 'image-job-detail').textContent.includes(translate(reason)));
+  }
+
+  view.update({...base, status: 'cancelled', startedAt: null, settled: true,
+    frames: [{index: 0, status: 'cancelled'}]});
+  assert.equal(byClass(view.getNode(base.id), 'image-job-detail').textContent, translate('请求发送前已取消。'));
+});
+
+test('partial and completed image stacks use shared source keys and open at the first finished frame', t => {
+  const {created, revoked} = installDom(t);
+  const container = new TestElement();
+  const messages = Object.assign(new TestElement(), {hidden: true});
+  const opened = [];
+  const view = mountImageJobView({
+    plate: new TestElement(), container, messages, onOpen: value => opened.push(value),
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
+  });
+  const imageA = new Blob(['image a'], {type: 'image/png'});
+  const imageB = new Blob(['image b'], {type: 'image/png'});
+  const record = {
+    id: 'batch-stack', images: [imageA, imageB], imageIndices: [0, 1],
+    partialIndices: [], cloud: null,
+  };
+  const job = {
+    id: 'job-stack', resultId: record.id,
+    snapshot: {context: {seed: 'S-2'}, model: 'image-model'},
+    status: 'partial', hasUnsavedFrames: true,
+    frames: [{index: 0, status: 'completed'}, {index: 1, status: 'completed'}],
+  };
+
+  view.update(job, '', false, record);
+  const entry = view.getEntry(job.id);
+  const firstFrame = entry.frameImages.get(0);
+  assert.equal(firstFrame.source, imageFrameSourceKey(record, 0, imageA));
+  assert.equal(entry.openButton.tagName, 'button');
+  assert.equal(entry.openButton.hidden, false);
+  click(entry.openButton);
+  assert.deepEqual(opened[0], {jobId: job.id, frameIndex: 0, opener: entry.openButton});
+
+  view.setRecord(job.id, {...record, time: 5});
+  assert.equal(entry.frameImages.get(0).img, firstFrame.img);
+  assert.equal(entry.frameImages.get(0).url, firstFrame.url);
+  assert.equal(created.length, 2);
+  assert.deepEqual(revoked, []);
+
+  view.update({...job, status: 'completed', hasUnsavedFrames: false}, '', false, record);
+  const promoted = view.promote(job.id);
+  assert.equal(promoted, entry);
+  assert.equal(entry.promoted, true);
+  assert.equal(firstFrame.transferred, true);
+  view.warn(job.id, '无法保存到 History。');
+  assert.equal(byClass(messages, 'image-job-message').textContent, '无法保存到 History。');
+  view.update({...job, status: 'completed', hasUnsavedFrames: false}, '', false,
+    {...record, time: 10});
+  assert.equal(entry.frameImages.get(0).img, firstFrame.img);
+  assert.equal(revoked.length, 0);
+  assert.equal(messages.hidden, false);
+});
+
+test('streamed previews update their URL by source identity and disappear on terminal failure', t => {
+  const {created, revoked} = installDom(t);
+  const container = new TestElement();
+  const view = mountImageJobView({
+    plate: new TestElement(), container,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
+  });
+  const job = {
+    id: 'stream-preview', resultId: 'stream-batch',
+    snapshot: {context: {seed: 'S-3'}, model: 'image-model'},
+    status: 'running', startedAt: Date.now(),
+    frames: [{index: 0, status: 'running', partial: new Blob(['one'], {type: 'image/png'})}],
+  };
+  view.update(job);
+  const entry = view.getEntry(job.id);
+  const preview = entry.frameImages.get(0);
+  const oldURL = preview.url;
+  view.update({...job, frames: [{...job.frames[0], partial: new Blob(['two'], {type: 'image/png'})}]});
+  assert.equal(entry.frameImages.get(0).img, preview.img);
+  assert.notEqual(entry.frameImages.get(0).url, oldURL);
+  assert.deepEqual(revoked, [oldURL]);
+  assert.equal(created.length, 2);
+
+  view.update({...job, status: 'failed', frames: [{index: 0, status: 'failed'}],
+    error: new Error('接口返回 HTTP 500。')});
+  assert.equal(entry.previewHost.hidden, true);
+  assert.equal(entry.plate.hidden, true);
+});
+
 test('keeps one job status visible through start and shows localized failure reason under header', t => {
   installDom(t);
   const list = new TestElement();
   const view = mountImageJobView({
-    plate: new TestElement(), section: new TestElement(), list,
-    cancel() {}, retry() {}, remove() {}, elapsed: () => 0, onWaiting() {},
+    plate: new TestElement(), container: list,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
   });
   const job = {
     id: 'status-job',
@@ -94,12 +266,11 @@ test('keeps one job status visible through start and shows localized failure rea
   const row = list.children[0];
   const header = row.children[0];
   const status = header.children.find(child => child.className === 'image-job-status');
-  const actions = header.children.find(child => child.className === 'image-job-actions');
+  const actions = byClass(header, 'image-job-actions');
   const visibleActions = () => actions.children.filter(button => !button.hidden).map(button => button.textContent);
   assert.equal(status.textContent, '排队中');
   view.warn('status-job', '请先完成 Google 授权。');
-  assert.equal(row.children.find(child => child.className === 'note' && child.hidden === false).textContent,
-    '请先完成 Google 授权。');
+  assert.equal(byClass(row, 'image-job-warning').textContent, '请先完成 Google 授权。');
 
   const running = {...job, status: 'running', startedAt: Date.now()};
   view.update(running);
@@ -107,12 +278,12 @@ test('keeps one job status visible through start and shows localized failure rea
   assert.equal(status.textContent, '生成中');
   assert.equal(header.children.filter(child => child.className === 'image-job-status').length, 1);
   assert.deepEqual(visibleActions(), ['取消']);
-  assert.equal(row.children.find(child => child.className === 'image-job-progress').hidden, true);
+  assert.equal(byClass(row, 'image-job-progress').hidden, true);
   assert.equal(row.attributes.has('aria-busy'), false);
 
   const reason = '接口返回 HTTP 500。';
   view.update({...running, status: 'failed', error: new Error(reason), frames: [{status: 'failed'}, {status: 'failed'}]});
-  const detail = row.children[1];
+  const detail = byClass(row, 'image-job-detail');
   assert.equal(status.textContent, '失败');
   assert.equal(row.attributes.has('aria-busy'), false);
   assert.equal(detail.textContent, reason);
@@ -128,13 +299,13 @@ test('a stored upstream failure keeps its specific reason after switching the pa
   installDom(t);
   t.after(() => setLanguage('zh'));
   const list = new TestElement();
-  const view = mountImageJobView({plate: new TestElement(), section: new TestElement(), list,
-    cancel() {}, retry() {}, remove() {}, elapsed: () => 0, onWaiting() {}});
+  const view = mountImageJobView({plate: new TestElement(), container: list,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0});
   const reason = '已达到接口速率限制或配额，请稍后再试。';
   setLanguage('en');
   view.update({id: 'upstream-failure', snapshot: {context: {seed: 'S'}, model: 'image-model'},
     status: 'failed', result: {warningStatus: 429}, error: translate(reason), frames: [{status: 'failed'}]});
-  const detail = list.children[0].children[1];
+  const detail = byClass(list.children[0], 'image-job-detail');
   assert.equal(detail.textContent, translate(reason));
   for (const language of ['ja', 'zh', 'en']) {
     setLanguage(language);
@@ -147,15 +318,15 @@ test('refreshes queued authorization notices through their translation closure',
   installDom(t);
   const list = new TestElement();
   const view = mountImageJobView({
-    plate: new TestElement(), section: new TestElement(), list,
-    cancel() {}, retry() {}, remove() {}, elapsed: () => 0, onWaiting() {},
+    plate: new TestElement(), container: list,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
   });
   const job = {id: 'paused-job', snapshot: {context: {seed: '1234'}, model: 'image-model'},
     status: 'queued', frames: [{status: 'queued'}], progress: null};
   let translated = 'Authorize Google first.';
   view.update(job);
   view.warn(job.id, () => translated);
-  const warning = list.children[0].children.find(child => child.className === 'note' && !child.hidden);
+  const warning = byClass(list.children[0], 'image-job-warning');
   assert.equal(warning.textContent, 'Authorize Google first.');
 
   translated = '请先完成 Google 授权。';
@@ -170,13 +341,13 @@ test('changes retry into row-local confirmation whenever a retryable endpoint ch
   let confirmations = 0;
   let resolveRetry;
   const view = mountImageJobView({
-    plate: new TestElement(), section: new TestElement(), list,
+    plate: new TestElement(), container: list,
     cancel() {}, retry() {
       retries++;
       if (retries === 1) return new Promise(resolve => { resolveRetry = resolve; });
       return Promise.resolve();
     }, confirmEndpointChange() { confirmations++; },
-    remove() {}, elapsed: () => 0, onWaiting() {},
+    remove() {}, elapsed: () => 0,
   });
   const job = {
     id: 'endpoint-job', snapshot: {context: {seed: 'ABCD'}, model: 'image-model'},
@@ -185,10 +356,10 @@ test('changes retry into row-local confirmation whenever a retryable endpoint ch
 
   view.update(job);
   const row = list.children[0];
-  const actions = row.children[0].children.find(child => child.className === 'image-job-actions');
+  const actions = byClass(row, 'image-job-actions');
   const retry = actions.children[1];
   assert.equal(retry.textContent, '重试');
-  const retryTask = retry.onclick();
+  const retryTask = click(retry);
   assert.equal(retry.disabled, true);
   resolveRetry();
   await retryTask;
@@ -197,18 +368,19 @@ test('changes retry into row-local confirmation whenever a retryable endpoint ch
 
   assert.equal(view.requireEndpointConfirmation('endpoint-job'), true);
   assert.equal(retry.textContent, '确认使用当前接口');
-  assert.equal(row.children[1].textContent, '目标接口已更改。确认使用当前接口重试？');
-  await retry.onclick();
+  assert.ok(byClass(row, 'image-job-detail').textContent.includes('目标接口已更改。确认使用当前接口重试？'));
+  assert.ok(byClass(row, 'image-job-detail').textContent.includes('第 1 张因页面重载中断'));
+  await click(retry);
   assert.equal(confirmations, 1);
 
   view.clearEndpointConfirmation('endpoint-job');
   assert.equal(retry.textContent, '重试');
-  assert.equal(row.children[1].hidden, true);
+  assert.equal(byClass(row, 'image-job-detail').textContent, '第 1 张因页面重载中断');
 
   for (const status of ['cancelled', 'failed']) {
     view.update({...job, status});
     assert.equal(view.requireEndpointConfirmation('endpoint-job'), true);
-    await retry.onclick();
+    await click(retry);
     assert.equal(retries, 1);
     view.update({...job, status: 'queued'});
     assert.equal(retry.hidden, true);
@@ -221,7 +393,7 @@ test('changes retry into row-local confirmation whenever a retryable endpoint ch
   view.update({...job, status: 'cancelled', settled: true});
   assert.equal(actions.children[2].disabled, false);
 
-  const warning = row.children[3];
+  const warning = byClass(row, 'image-job-warning');
   view.warn('endpoint-job', 'This task resource was removed.');
   assert.equal(warning.hidden, false);
   assert.equal(warning.textContent, 'This task resource was removed.');
@@ -236,9 +408,9 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
   const retried = [];
   const removed = [];
   const view = mountImageJobView({
-    plate: new TestElement(), section: new TestElement(), list,
+    plate: new TestElement(), container: list,
     cancel() {}, retry(id) { retried.push(id); }, remove(id) { removed.push(id); },
-    elapsed: () => 0, onWaiting() {},
+    elapsed: () => 0,
   });
   const job = {
     id: 'partial-job',
@@ -254,22 +426,22 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
 
   view.update(job);
   const row = list.children[0];
-  const status = row.children[0].children.find(child => child.className === 'image-job-status');
-  const actions = row.children[0].children.find(child => child.className === 'image-job-actions');
+  const status = byClass(row, 'image-job-status');
+  const actions = byClass(row, 'image-job-actions');
   const [cancel, retry, remove, discard, keep, notice] = actions.children;
   assert.equal(status.textContent, '部分完成');
-  assert.equal(row.children[1].textContent, '1/2 张完成。第 2 张未返回图片');
+  assert.equal(byClass(row, 'image-job-detail').textContent, '1/2 张完成。第 2 张未返回图片');
   assert.equal(retry.hidden, false);
   assert.equal(remove.hidden, false);
   assert.equal(notice.hidden, true);
   assert.equal(view.requireEndpointConfirmation(job.id), true);
-  assert.match(row.children[1].textContent, /1\/2 张完成。第 2 张未返回图片/);
-  assert.match(row.children[1].textContent, /目标接口已更改/);
+  assert.match(byClass(row, 'image-job-detail').textContent, /1\/2 张完成。第 2 张未返回图片/);
+  assert.match(byClass(row, 'image-job-detail').textContent, /目标接口已更改/);
   view.clearEndpointConfirmation(job.id);
 
-  retry.onclick();
+  click(retry);
   assert.deepEqual(retried, ['partial-job']);
-  remove.onclick();
+  click(remove);
   assert.deepEqual(removed, []);
   assert.equal(remove.hidden, true);
   assert.equal(discard.hidden, false);
@@ -280,23 +452,23 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
   setLanguage('en');
   view.refreshLanguage();
   assert.equal(status.textContent, 'Partially complete');
-  assert.equal(row.children[1].textContent, 'Completed 1 of 2 images. Image 2 was not returned.');
+  assert.equal(byClass(row, 'image-job-detail').textContent, 'Completed 1 of 2 images. Image 2 was not returned.');
   assert.equal(translate('{done}/{total} 张完成', {done: 1, total: 1}, 'en'), 'Completed 1 of 1 image');
 
   setLanguage('ja');
   view.refreshLanguage();
   assert.equal(status.textContent, '一部完了');
-  assert.equal(row.children[1].textContent, '2枚中1枚完了。画像2枚目が返されませんでした。');
+  assert.equal(byClass(row, 'image-job-detail').textContent, '2枚中1枚完了。画像2枚目が返されませんでした。');
   setLanguage('zh');
   view.refreshLanguage();
-  assert.equal(row.children[1].textContent, '1/2 张完成。第 2 张未返回图片');
+  assert.equal(byClass(row, 'image-job-detail').textContent, '1/2 张完成。第 2 张未返回图片');
 
-  keep.onclick();
+  click(keep);
   assert.equal(remove.hidden, false);
   assert.equal(discard.hidden, true);
   assert.equal(notice.hidden, true);
-  remove.onclick();
-  discard.onclick();
+  click(remove);
+  click(discard);
   assert.deepEqual(removed, ['partial-job']);
   assert.equal(cancel.hidden, true);
 });
@@ -306,8 +478,8 @@ test('cleared History loses its confirmation after an unsuccessful save and the 
   setLanguage('zh');
   const list = new TestElement();
   const removed = [];
-  const view = mountImageJobView({plate: new TestElement(), section: new TestElement(), list,
-    cancel() {}, retry() {}, remove(id) { removed.push(id); }, elapsed: () => 0, onWaiting() {}});
+  const view = mountImageJobView({plate: new TestElement(), container: list,
+    cancel() {}, retry() {}, remove(id) { removed.push(id); }, elapsed: () => 0});
   const history = new Map();
   const first = {blob: new Blob(['first original'])};
   let writable = true;
@@ -339,9 +511,9 @@ test('cleared History loses its confirmation after an unsuccessful save and the 
   assert.equal(queue.get(id).status, 'partial');
   assert.equal(queue.get(id).frames[0].confirmed, false);
   assert.equal(await queue.get(id).frames[0].image.blob.text(), 'first original');
-  const actions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  const actions = byClass(list.children[0], 'image-job-actions');
   const [, , remove, discard, keep, notice] = actions.children;
-  remove.onclick();
+  click(remove);
   assert.deepEqual(removed, []);
   assert.equal(notice.textContent, '未保存的原图将被丢弃。');
   assert.equal(notice.hidden, false);
@@ -360,7 +532,7 @@ test('a released batch stays out of cleared History after a capacity increase an
   const history = new Map();
   let saves = 0;
   function setup(run) {
-    const queue = new ImageJobQueue({storage, ownerId: 'owner', run,
+    const queue = new ImageJobQueue({storage, ownerId: 'owner', run, clock: null,
       onChange({type, job}) {
         if (job) saver.update(job, {recover: type === 'recovered'});
       },
@@ -394,37 +566,26 @@ test('a released batch stays out of cleared History after a capacity increase an
   assert.equal(history.has(resultId), false);
   assert.deepEqual(records.get(id).frames.map(frame => [frame.confirmed, frame.image]), [[true, null]]);
 
-  const list = new TestElement();
-  const view = mountImageJobView({plate: new TestElement(), section: new TestElement(), list,
-    cancel() {}, retry() {}, remove: id => reloaded.queue.remove(id), elapsed: () => 0, onWaiting() {},
-  });
-  view.update(reloaded.queue.get(id));
-  const actions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
-  const [, , remove, discard, , notice] = actions.children;
-  remove.onclick();
-  assert.equal(discard.hidden, true);
-  assert.equal(notice.hidden, true);
+  assert.equal(reloaded.queue.remove(id), true);
   await waitFor(() => !reloaded.queue.get(id) && !records.has(id));
 });
 
-test('remove confirmation focuses Keep and removal moves focus to the next row or queue heading', t => {
+test('remove confirmation focuses Keep and removal moves focus to the next card or drawer', t => {
   installDom(t);
   const list = new TestElement();
-  const section = new TestElement();
-  const queueHeading = Object.assign(new TestElement(), {tagName: 'h3'});
-  section.append(queueHeading);
+  const drawer = new TestElement();
   const generate = Object.assign(new TestElement(), {tagName: 'button', disabled: false});
   const knownJobs = new Map();
   let view;
   const viewOptions = {
-    plate: new TestElement(), section, list,
-    focusAnchor: () => generate.disabled ? queueHeading : generate,
+    plate: new TestElement(), container: list,
+    focusAnchor: () => generate.disabled ? drawer : generate,
     cancel() {}, retry() {}, remove(id) {
       view.update({...knownJobs.get(id), removing: true});
       document.activeElement = new TestElement();
       view.remove(id);
     },
-    elapsed: () => 0, onWaiting() {},
+    elapsed: () => 0,
   };
   view = mountImageJobView(viewOptions);
   const first = {
@@ -441,27 +602,26 @@ test('remove confirmation focuses Keep and removal moves focus to the next row o
   view.update(first);
   view.update(second);
 
-  const firstActions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  const firstActions = byClass(list.children[0], 'image-job-actions');
   const [, , removeFirst, discardFirst, keepFirst] = firstActions.children;
-  removeFirst.onclick();
+  click(removeFirst);
   assert.equal(document.activeElement, keepFirst);
-  discardFirst.onclick();
+  click(discardFirst);
   assert.equal(list.children.length, 1);
-  const nextActions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  const nextActions = byClass(list.children[0], 'image-job-actions');
   assert.equal(document.activeElement, nextActions.children[0]);
 
   const finalJob = {...second, status: 'partial', hasUnsavedFrames: true, frames: [{index: 0, status: 'completed'}]};
   knownJobs.set(second.id, finalJob);
   view.update(finalJob);
-  const lastActions = list.children[0].children[0].children.find(child => child.className === 'image-job-actions');
+  const lastActions = byClass(list.children[0], 'image-job-actions');
   const [, , removeLast, discardLast, keepLast] = lastActions.children;
-  removeLast.onclick();
+  click(removeLast);
   assert.equal(document.activeElement, keepLast);
   generate.disabled = true;
-  discardLast.onclick();
+  click(discardLast);
   assert.equal(list.children.length, 0);
-  assert.equal(document.activeElement, queueHeading);
-  assert.equal(section.hidden, false);
+  assert.equal(document.activeElement, drawer);
 });
 
 test('retry rejection preserves partial count and frame reason', async t => {
@@ -469,9 +629,9 @@ test('retry rejection preserves partial count and frame reason', async t => {
   t.after(() => setLanguage('zh'));
   const list = new TestElement();
   const view = mountImageJobView({
-    plate: new TestElement(), section: new TestElement(), list,
+    plate: new TestElement(), container: list,
     cancel() {}, retry: async () => { throw new Error('接口返回 HTTP 500。'); },
-    remove() {}, elapsed: () => 0, onWaiting() {},
+    remove() {}, elapsed: () => 0,
   });
   const job = {
     id: 'partial-retry-error',
@@ -486,12 +646,12 @@ test('retry rejection preserves partial count and frame reason', async t => {
 
   view.update(job);
   const row = list.children[0];
-  const retry = row.children[0].children.find(child => child.className === 'image-job-actions').children[1];
-  await retry.onclick();
-  assert.equal(row.children[1].textContent, '1/2 张完成。第 2 张未返回图片');
+  const retry = byClass(row, 'image-job-actions').children[1];
+  await click(retry);
+  assert.equal(byClass(row, 'image-job-detail').textContent, '1/2 张完成。第 2 张未返回图片');
 
   setLanguage('en');
   view.refreshLanguage();
-  assert.equal(row.children[1].textContent, 'Completed 1 of 2 images. Image 2 was not returned.');
+  assert.equal(byClass(row, 'image-job-detail').textContent, 'Completed 1 of 2 images. Image 2 was not returned.');
   setLanguage('zh');
 });

@@ -1,0 +1,266 @@
+dialog.image-viewer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ink);
+}
+
+dialog.image-viewer::backdrop {
+  background: rgb(9 7 16 / 72%);
+  backdrop-filter: blur(20px) saturate(.72);
+}
+
+.image-viewer-shell {
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+}
+
+.image-viewer-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.image-viewer-close {
+  position: absolute;
+  z-index: 20;
+  inset-block-start: clamp(1rem, 3vw, 2.5rem);
+  inset-inline-end: clamp(1rem, 3vw, 2.5rem);
+  border: 1px solid var(--line-2);
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.image-viewer-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.image-viewer-print {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: auto minmax(0, auto);
+  justify-items: center;
+  inline-size: min(34rem, calc(100vw - 8rem));
+  min-inline-size: min(34rem, calc(100vw - 8rem));
+  max-inline-size: min(92rem, calc(100vw - 8rem));
+  max-block-size: calc(100dvh - 2rem);
+  background: var(--paper-2);
+  box-shadow: var(--shadow);
+  outline: 1px solid var(--line-2);
+  outline-offset: -1px;
+}
+
+.image-viewer-visual {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: calc(100% - 1rem);
+  place-items: center;
+  margin: .5rem .5rem 0;
+  overflow: visible;
+  touch-action: none;
+}
+
+.image-viewer-deck {
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+}
+
+.image-viewer .image-viewer-deck-stage {
+  inline-size: 100%;
+  block-size: 100%;
+  aspect-ratio: auto;
+  margin: 0;
+  overflow: visible;
+  touch-action: none;
+}
+
+.image-viewer .image-deck-card {
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  overflow: visible;
+}
+
+.image-viewer .image-deck-card img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  object-position: center;
+  user-select: none;
+  -webkit-user-drag: none;
+  will-change: transform;
+}
+
+.image-viewer-visual.is-zoomed .image-deck-card[data-position="front"] img {
+  cursor: grab;
+}
+
+.image-viewer-visual.is-dragging .image-deck-card[data-position="front"] img {
+  cursor: grabbing;
+}
+
+dialog.image-viewer .image-viewer-visual > .image-viewer-exit {
+  z-index: 10;
+  pointer-events: none;
+  opacity: 1;
+}
+
+.image-viewer-caption {
+  position: relative;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .375rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  max-block-size: 10rem;
+  overflow: auto;
+  padding: .4rem .35rem .35rem;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  line-height: var(--lh-label);
+  scrollbar-gutter: stable;
+}
+
+.image-viewer-imprint-row {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.image-viewer-imprint-primary { align-items: flex-start; }
+.image-viewer-imprint-secondary { flex-wrap: wrap; align-items: flex-start; }
+
+.image-viewer-meta {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem .45rem;
+  min-inline-size: 0;
+  color: var(--ink-2);
+  font-variant-numeric: lining-nums tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.image-viewer-meta span + span::before {
+  margin-inline-end: .45rem;
+  color: var(--ink-3);
+  content: "·";
+}
+
+.image-viewer-position {
+  flex: 0 0 auto;
+  color: var(--ink-2);
+  font-variant-numeric: lining-nums tabular-nums;
+  white-space: nowrap;
+}
+
+.image-viewer-rating-slot {
+  display: flex;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  align-items: center;
+}
+
+.image-viewer-actions {
+  display: flex;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  justify-content: flex-end;
+}
+
+.image-viewer-rating-slot:empty { display: none; }
+
+.image-viewer-rating,
+.image-viewer-rating .image-rating {
+  min-inline-size: 0;
+}
+
+.image-viewer .image-viewer-rating .image-rating {
+  inline-size: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.image-viewer .image-viewer-actions > .image-deck-caption {
+  display: flex;
+  width: auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .375rem .625rem;
+  margin: 0;
+  padding: 0;
+}
+
+.image-viewer-actions .image-deck-count { display: none; }
+
+.image-viewer .image-viewer-actions a {
+  margin-inline-start: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: .1875rem;
+}
+
+.image-viewer .image-viewer-actions .cloud-image-action {
+  min-height: var(--h-m);
+  padding-inline: .5rem;
+  font-size: var(--fs-1);
+}
+
+.image-viewer-actions .cloud-image-status {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.image-viewer-nav {
+  position: absolute;
+  z-index: 20;
+  inset-block-start: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-2);
+  background: var(--paper-2);
+  color: var(--ink);
+  opacity: 1;
+  translate: 0 -50%;
+}
+
+.image-viewer-nav.left { inset-inline-start: clamp(1rem, 3vw, 2.5rem); }
+.image-viewer-nav.right { inset-inline-end: clamp(1rem, 3vw, 2.5rem); }
