@@ -769,7 +769,7 @@
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
     column-gap: var(--gutter);
-    height: 7px;
+    height: .4375rem;
     border-bottom: 1px solid var(--line);
     pointer-events: none;
   }

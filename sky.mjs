@@ -26,7 +26,7 @@ export function mountSky(sky, {
   bezel.style.setProperty('--gear-idle-direction', 'normal');
   rete.style.setProperty('--gear-idle-duration', `${SKY_TUNING.idle.rete}ms`);
   rete.style.setProperty('--gear-idle-direction', 'reverse');
-  studio?.style.setProperty('--studio-settings-inset', px(STUDIO_SETTINGS_INSET));
+  studio?.style.setProperty('--studio-settings-inset', `${STUDIO_SETTINGS_INSET / 16}rem`);
 
   let frame = 0;
   let previousTime = null;
@@ -41,10 +41,16 @@ export function mountSky(sky, {
   let dialUnit;
   let layoutMix;
   let layoutWidth;
+  let layoutRem;
+
+  // The root font size shrinks on windows smaller than the reference; the pose follows it.
+  function rootScale() {
+    return Number.parseFloat(windowRef.getComputedStyle?.(documentRef.documentElement).fontSize) / 16 || 1;
+  }
 
   function getPose() {
     return poseFor(page, promptOpen, sky.clientWidth || windowRef.innerWidth,
-      sky.clientHeight || windowRef.innerHeight);
+      sky.clientHeight || windowRef.innerHeight, rootScale());
   }
 
   function render() {
@@ -65,11 +71,12 @@ export function mountSky(sky, {
     rete.style.rotate = `${state.reteAngle}deg`;
     bezel.style.rotate = `${state.bezelAngle}deg`;
     if (page === 'studio' && studio) {
-      studio.style.setProperty('--moon-controls-top', px(moonControlsTop(state) - viewport.shellBar));
-      if (layoutMix !== state.studioMix || layoutWidth !== state.width) {
+      studio.style.setProperty('--moon-controls-top', px(moonControlsTop(state) - viewport.shellBar * state.rem));
+      if (layoutMix !== state.studioMix || layoutWidth !== state.width || layoutRem !== state.rem) {
         layoutMix = state.studioMix;
         layoutWidth = state.width;
-        const zones = studioZonesAt(layoutWidth, layoutMix);
+        layoutRem = state.rem;
+        const zones = studioZonesAt(layoutWidth, layoutMix, layoutRem);
         studio.style.setProperty('--studio-moon-track', px(zones.moon.width));
         studio.style.setProperty('--studio-track-gutter', px(zones.prompt.x - zones.settings.x - zones.settings.width));
         studio.style.setProperty('--studio-prompt-track', px(zones.prompt.width));
@@ -146,7 +153,7 @@ export function mountSky(sky, {
 
   function resize() {
     const target = getPose();
-    documentRef.documentElement.style.setProperty('--page-moon-inset', px(pageMoonInset(target.unit)));
+    documentRef.documentElement.style.setProperty('--page-moon-inset', px(pageMoonInset(target.unit, target.rem)));
     moveTo(page, promptOpen, 'instant');
   }
 
@@ -154,7 +161,7 @@ export function mountSky(sky, {
     if (documentRef.hidden || reduced.matches) return;
     const x = (event.clientX / windowRef.innerWidth - .5) * 2;
     const y = (event.clientY / windowRef.innerHeight - .5) * 2;
-    const factor = clearance.parallax / Math.max(1, Math.hypot(x, y));
+    const factor = clearance.parallax * (state?.rem ?? 1) / Math.max(1, Math.hypot(x, y));
     shiftGoal = {x: x * factor, y: y * factor};
     schedule();
   }

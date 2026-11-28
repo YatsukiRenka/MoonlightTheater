@@ -2,7 +2,9 @@ import {STUDIO_SETTINGS_INSET, studioZonesAt} from './studio-layout.mjs';
 
 // One instrument: the old astrolabe at page scale. The moon sits at the plate's zenith, so the
 // circles of equal altitude always ring it. A pose places the moon; the plate follows.
-// Reference pixels at 1440 × 900; angles are clockwise screen degrees.
+// Reference pixels at 1440 × 900; angles are clockwise screen degrees. The instrument scales with
+// the window (`unit`); lengths that mirror the page's rem lengths scale with `rem`, the root font
+// size over 16.
 export const SKY_TUNING = {
   viewport: {width: 1440, height: 900, shellBar: 72},
   radii: {face: 110, orbit: 165, m: 178, limb: 1500},
@@ -42,10 +44,10 @@ function viewportUnit(width, height) {
 export const plateScale = unit => radii.limb * unit / plate.limbOut;
 export const zenithDistance = unit => plate.zenith * plateScale(unit);
 
-export function pageMoonInset(unit) {
+export function pageMoonInset(unit, rem = 1) {
   const {library, history, settings} = SKY_TUNING.poses;
   return 2 * radii.m * Math.max(library.scale, history.scale, settings.scale) * unit
-    + 2 * clearance.parallax + clearance.text + clearance.edge;
+    + (2 * clearance.parallax + clearance.text + clearance.edge) * rem;
 }
 
 // The plate's turn that puts its centre `zenithDistance` from the moon and its rim `sliver`
@@ -71,22 +73,23 @@ function plateTurn(center, preset, width, height, unit) {
   return Math.atan2(center.x - pole.x, pole.y - center.y) / radians;
 }
 
-export function poseFor(page, promptOpen, width, height) {
+export function poseFor(page, promptOpen, width, height, rem = 1) {
   if (!(width > 0) || !(height > 0)) throw new RangeError('Viewport dimensions must be positive');
   const name = ['library', 'history', 'settings'].includes(page) ? page : 'studio';
   const open = name === 'studio' && Boolean(promptOpen);
   const preset = SKY_TUNING.poses[name === 'studio' ? (open ? 'studioOpen' : 'studioClosed') : name];
   const unit = viewportUnit(width, height);
   const studioMix = Number(open);
-  const {moon} = studioZonesAt(width, studioMix);
+  const {moon} = studioZonesAt(width, studioMix, rem);
+  const bar = viewport.shellBar * rem;
   const middle = moon.x + moon.width / 2;
   const bezel = radii.m * preset.scale * unit;
-  const edge = bezel + clearance.parallax + clearance.edge;
-  const top = viewport.shellBar + bezel + clearance.text + clearance.parallax;
+  const edge = bezel + (clearance.parallax + clearance.edge) * rem;
+  const top = bar + bezel + (clearance.text + clearance.parallax) * rem;
   const center = name === 'studio'
-    ? {x: middle, y: open ? viewport.shellBar + middle : height * SKY_TUNING.studioClosedY}
+    ? {x: middle, y: open ? bar + middle : height * SKY_TUNING.studioClosedY}
     : {x: name === 'library' ? width - edge : edge, y: name === 'history' ? height - top : top};
-  return {page: name, promptOpen: open, width, height, unit, center, studioMix, scale: preset.scale,
+  return {page: name, promptOpen: open, width, height, unit, rem, center, studioMix, scale: preset.scale,
     plateAngle: plateTurn(center, preset, width, height, unit)};
 }
 
@@ -158,30 +161,31 @@ export function sampleSky({from, to, duration, roll, plateTurnBy, faceSettle}, e
 }
 
 export function moonControlsTop(state) {
-  return state.center.y + radii.m * state.scale * state.unit + clearance.controls;
+  return state.center.y + radii.m * state.scale * state.unit + clearance.controls * state.rem;
 }
 
 export function pageTextRegions(state, page = state.page) {
-  const {width, height, unit} = state;
-  const y = viewport.shellBar;
+  const {width, height, unit, rem} = state;
+  const y = viewport.shellBar * rem;
+  const settingsInset = STUDIO_SETTINGS_INSET * rem;
   const mainHeight = height - y * 2;
-  const zones = studioZonesAt(width, state.studioMix);
+  const zones = studioZonesAt(width, state.studioMix, rem);
   if (page === 'studio') {
     return [
-      {x: zones.settings.x + STUDIO_SETTINGS_INSET, y,
-        width: width - zones.settings.x - STUDIO_SETTINGS_INSET, height: mainHeight},
+      {x: zones.settings.x + settingsInset, y,
+        width: width - zones.settings.x - settingsInset, height: mainHeight},
       {x: zones.moon.x, y: moonControlsTop(state), width: zones.moon.width,
         height: Math.max(0, height - y - moonControlsTop(state))},
     ];
   }
-  const inset = pageMoonInset(unit);
+  const inset = pageMoonInset(unit, rem);
   const x = page === 'library' ? zones.margin : inset;
   return [{x, y, width: width - inset - zones.margin, height: mainHeight}];
 }
 
 export function moonClearsText(state, regions) {
   const {x, y} = state.center;
-  const minimum = radii.m * state.scale * state.unit + clearance.parallax + clearance.text;
+  const minimum = radii.m * state.scale * state.unit + (clearance.parallax + clearance.text) * state.rem;
   return regions.every(region => {
     const dx = Math.max(region.x - x, x - (region.x + region.width), 0);
     const dy = Math.max(region.y - y, y - (region.y + region.height), 0);

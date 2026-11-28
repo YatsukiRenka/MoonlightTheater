@@ -210,9 +210,9 @@ export function mountImageJobView({
     const stackFrames = status === 'partial' || status === 'completed' ? completed.slice(0, 4) : [];
     const stackNodes = stackFrames.map((frameImage, position) => {
       frameImage.img.style.setProperty('--job-image-position', String(position));
-      frameImage.img.style.setProperty('--job-image-block-offset', `${position * 2}px`);
-      frameImage.img.style.setProperty('--job-image-offset', `${position * 10}px`);
-      frameImage.img.style.setProperty('--job-image-trailing', `${Math.max(0, stackFrames.length - position - 1) * 10}px`);
+      frameImage.img.style.setProperty('--job-image-block-offset', `${position * .125}rem`);
+      frameImage.img.style.setProperty('--job-image-offset', `${position * .625}rem`);
+      frameImage.img.style.setProperty('--job-image-trailing', `${Math.max(0, stackFrames.length - position - 1) * .625}rem`);
       return frameImage.img;
     });
     if (!sameNodes(view.stack, stackNodes)) view.stack.replaceChildren(...stackNodes);

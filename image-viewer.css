@@ -48,7 +48,7 @@ dialog.image-viewer {
 
 dialog.image-viewer::backdrop {
   background: rgb(9 7 16 / 92%);
-  backdrop-filter: blur(20px) saturate(.72);
+  backdrop-filter: blur(1.25rem) saturate(.72);
 }
 
 [data-theme="light"] dialog.image-viewer::backdrop {
@@ -83,8 +83,8 @@ dialog.image-viewer::backdrop {
   inset-block-start: var(--viewer-close-top);
   inset-inline-end: clamp(1rem, 2.2vw, 2rem);
   display: grid;
-  inline-size: 48px;
-  block-size: 48px;
+  inline-size: 3rem;
+  block-size: 3rem;
   place-items: center;
   padding: 0;
   border: 0;
@@ -224,7 +224,7 @@ dialog.image-viewer .image-viewer-visual > .image-viewer-exit {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: .75rem;
-  min-block-size: 32px;
+  min-block-size: 2rem;
   color: var(--viewer-ink);
   font-variant-numeric: lining-nums tabular-nums;
   pointer-events: auto;
@@ -240,8 +240,8 @@ dialog.image-viewer .image-viewer-visual > .image-viewer-exit {
   justify-self: start;
   align-items: center;
   gap: .4rem;
-  min-inline-size: 16px;
-  min-block-size: 24px;
+  min-inline-size: 1rem;
+  min-block-size: 1.5rem;
   color: var(--viewer-muted);
   white-space: nowrap;
 }
@@ -249,8 +249,8 @@ dialog.image-viewer .image-viewer-visual > .image-viewer-exit {
 .image-viewer-sync svg {
   display: block;
   flex: 0 0 auto;
-  inline-size: 16px;
-  block-size: 16px;
+  inline-size: 1rem;
+  block-size: 1rem;
   overflow: visible;
 }
 
@@ -295,7 +295,7 @@ dialog.image-viewer .image-viewer-visual > .image-viewer-exit {
 
 dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   display: inline-flex;
-  min-block-size: 32px;
+  min-block-size: 2rem;
   align-items: center;
   padding: 0;
   border: 0;
@@ -306,7 +306,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   position: absolute;
   z-index: 14;
   display: grid;
-  grid-template-rows: minmax(32px, auto) minmax(24px, auto);
+  grid-template-rows: minmax(2rem, auto) minmax(1.5rem, auto);
   align-content: start;
   justify-items: center;
   gap: .25rem;
@@ -318,7 +318,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 .image-viewer-rating-line {
   display: flex;
   min-inline-size: 0;
-  min-block-size: 32px;
+  min-block-size: 2rem;
   align-items: center;
   justify-content: center;
   gap: .45rem;
@@ -343,7 +343,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 .image-viewer-feedback {
   display: flex;
   min-inline-size: 0;
-  min-block-size: 24px;
+  min-block-size: 1.5rem;
   align-items: center;
   justify-content: center;
   gap: .4rem;
@@ -366,7 +366,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   z-index: 14;
   display: flex;
   min-inline-size: 0;
-  min-block-size: 32px;
+  min-block-size: 2rem;
   align-items: center;
   justify-content: flex-start;
   color: var(--viewer-ink);
@@ -380,8 +380,8 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 .image-viewer-download-action {
   display: inline-flex;
   box-sizing: border-box;
-  block-size: var(--h-s, 32px);
-  min-block-size: var(--h-s, 32px);
+  block-size: var(--h-s, 2rem);
+  min-block-size: var(--h-s, 2rem);
   align-items: center;
   text-decoration: none;
   white-space: nowrap;
@@ -537,7 +537,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 .image-viewer-note input:not([type="hidden"]) {
   inline-size: 100%;
   min-inline-size: 0;
-  min-block-size: 40px;
+  min-block-size: 2.5rem;
   padding: .4rem .25rem;
   border: 0;
   border-block-end: 1px solid var(--viewer-rule);
@@ -596,8 +596,8 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 }
 
 .image-viewer-close svg {
-  inline-size: 20px;
-  block-size: 20px;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
 }
 
 .image-viewer-step svg {

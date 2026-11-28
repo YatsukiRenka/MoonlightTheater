@@ -106,7 +106,7 @@
 }
 
 .image-deck {
-  --image-max-height: min(640px, 70dvh);
+  --image-max-height: min(40rem, 70dvh);
   --image-width: calc(var(--image-max-height) * var(--image-ratio, 1));
   position: relative;
   margin: 0;
@@ -214,9 +214,9 @@
 
 
 
-.image-deck-preview { --image-max-height: min(780px, max(1px, calc(100dvh - 132px))); }
+.image-deck-preview { --image-max-height: min(48.75rem, max(1px, calc(100dvh - 8.25rem))); }
 
-.image-deck-preview .image-deck-stage { width: min(900px, calc(100vw - 58px), var(--image-width)); }
+.image-deck-preview .image-deck-stage { width: min(56.25rem, calc(100vw - 3.625rem), var(--image-width)); }
 
 .image-deck-preview .image-deck-card { cursor: default; }
 

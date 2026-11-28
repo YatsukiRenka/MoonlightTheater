@@ -9,6 +9,11 @@
   [hidden] { display: none !important; }
 
   html {
+    /* Below the 1440 × 900 reference the page shrinks in proportion instead of crowding: every rem
+       length follows this. The bounds stay in rem, so the reader's own text size still counts. */
+    font-size: max(.75rem, min(1rem,
+      100vw / 90 * env(preferred-text-scale, 1),
+      100vh / 56.25 * env(preferred-text-scale, 1)));
     --anchor-offset: calc(var(--masthead-height, var(--head)) + 1rem);
     min-width: 0;
     background-color: var(--paper);
@@ -52,11 +57,11 @@
   /* The application shell owns the viewport. Its pages scroll inside #main, while legal pages
      keep their document flow. */
   :root[data-boot-page] body {
-    --shell-bar: 72px;
+    --shell-bar: 4.5rem;
     display: grid;
     grid-template-rows: var(--shell-bar) minmax(0, 1fr) var(--shell-bar);
-    min-inline-size: 1280px;
-    min-block-size: 720px;
+    min-inline-size: 80rem;
+    min-block-size: 45rem;
     block-size: 100vh;
     block-size: 100dvh;
   }

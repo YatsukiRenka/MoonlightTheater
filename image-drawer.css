@@ -58,7 +58,7 @@
   #imageDrawerLayer {
     --image-drawer-paper-share: 30%;
     --image-drawer-glass: color-mix(in srgb, var(--paper-2) var(--image-drawer-paper-share), transparent);
-    --image-drawer-frost: blur(6px) saturate(1.1);
+    --image-drawer-frost: blur(.375rem) saturate(1.1);
   }
 
   :root[data-theme="light"] #imageDrawerLayer { --image-drawer-paper-share: 22%; }

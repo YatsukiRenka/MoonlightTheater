@@ -6,7 +6,7 @@
     min-width: 0;
   }
 
-  @container image-drawer (min-width: 720px) {
+  @container image-drawer (min-width: 45rem) {
     .image-feed { --image-feed-columns: 3; }
   }
 
@@ -58,7 +58,7 @@
   }
 
   /* Only the strip that shows past the picture in front, so a see-through picture stays see-through. */
-  .image-feed-image:not(:first-child) { clip-path: inset(0 0 0 calc(100% - 10px)); }
+  .image-feed-image:not(:first-child) { clip-path: inset(0 0 0 calc(100% - .625rem)); }
 
   .image-feed-count {
     position: absolute;
@@ -72,8 +72,8 @@
     font-size: var(--fs-1);
     line-height: 1.25;
     font-variant-numeric: lining-nums tabular-nums;
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(.375rem);
+    backdrop-filter: blur(.375rem);
   }
 
   .image-feed-card:active { scale: var(--press); }

@@ -296,9 +296,9 @@ function positionImage(image, position, total) {
   image.decoding = 'async';
   image.referrerPolicy = 'no-referrer';
   image.style.setProperty('--image-feed-position', String(position));
-  image.style.setProperty('--image-feed-block-offset', `${position * 2}px`);
-  image.style.setProperty('--image-feed-offset', `${position * 10}px`);
-  image.style.setProperty('--image-feed-trailing', `${Math.max(0, total - position - 1) * 10}px`);
+  image.style.setProperty('--image-feed-block-offset', `${position * .125}rem`);
+  image.style.setProperty('--image-feed-offset', `${position * .625}rem`);
+  image.style.setProperty('--image-feed-trailing', `${Math.max(0, total - position - 1) * .625}rem`);
 }
 
 function setChildrenInOrder(parent, children) {

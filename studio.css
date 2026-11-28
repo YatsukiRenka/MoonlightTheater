@@ -58,8 +58,8 @@
   .settings-head {
     flex: 0 1 auto;
     min-inline-size: 0;
-    max-block-size: min(16rem, max(253.5px, calc(44dvh - 63.36px)));
-    padding: .875rem 6px .5rem max(var(--studio-settings-inset, 24px), clamp(.5rem, 1.25vw, 1.25rem));
+    max-block-size: min(16rem, max(15.84375rem, calc(44dvh - 3.96rem)));
+    padding: .875rem .375rem .5rem max(var(--studio-settings-inset, 1.5rem), clamp(.5rem, 1.25vw, 1.25rem));
     box-sizing: border-box;
     overflow-x: hidden;
     overflow-y: auto;
@@ -72,8 +72,8 @@
     flex: 1 1 0;
     min-inline-size: 0;
     min-block-size: 0;
-    padding-inline-start: max(var(--studio-settings-inset, 24px), clamp(.5rem, 1.25vw, 1.25rem));
-    padding-inline-end: 6px;
+    padding-inline-start: max(var(--studio-settings-inset, 1.5rem), clamp(.5rem, 1.25vw, 1.25rem));
+    padding-inline-end: .375rem;
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -82,9 +82,9 @@
 
   #slots { inline-size: 100%; min-inline-size: 0; }
 
-  .settings-scroll::-webkit-scrollbar { inline-size: 6px; }
+  .settings-scroll::-webkit-scrollbar { inline-size: .375rem; }
   .settings-scroll::-webkit-scrollbar-thumb { background: var(--line-2); }
-  .settings-head::-webkit-scrollbar { inline-size: 5px; }
+  .settings-head::-webkit-scrollbar { inline-size: .3125rem; }
   .settings-head::-webkit-scrollbar-thumb { background: var(--line-2); }
 
   #studio[data-prompt="open"] #promptZone {
@@ -1016,9 +1016,9 @@
   .boot-progress {
     /* One extra pixel keeps the stroke inside the SVG viewport. */
     position: absolute;
-    inset: -9px;
-    inline-size: calc(100% + 18px);
-    block-size: calc(100% + 18px);
+    inset: -.5625rem;
+    inline-size: calc(100% + 1.125rem);
+    block-size: calc(100% + 1.125rem);
     transform: rotate(-90deg);
     fill: none;
     stroke: var(--accent);
@@ -1219,7 +1219,7 @@
   }
 
   @media (pointer: coarse) {
-    #studio { --row-tool-size: 40px; }
+    #studio { --row-tool-size: 2.5rem; }
 
     #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll, #generatePrompt) {
       min-block-size: var(--h-l);

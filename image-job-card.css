@@ -116,7 +116,7 @@
   }
 
   /* Only the strip that shows past the picture in front, so a see-through picture stays see-through. */
-  .image-job-stack > img:not(:first-child) { clip-path: inset(0 0 0 calc(100% - 10px)); }
+  .image-job-stack > img:not(:first-child) { clip-path: inset(0 0 0 calc(100% - .625rem)); }
 
   .image-job-stack:focus-visible {
     outline: 2px solid var(--accent);
@@ -148,8 +148,8 @@
     color: #fff;
     font-size: var(--fs-1);
     line-height: 1.25;
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(.375rem);
+    backdrop-filter: blur(.375rem);
   }
 
   .image-job-mark {

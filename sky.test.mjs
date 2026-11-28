@@ -441,3 +441,21 @@ test('a hidden tab pauses the active train and reduced motion completes it witho
     controller.destroy();
   }
 });
+
+test('a smaller window with a smaller root font shows the same sky, smaller', () => {
+  // 1280 × 720 at 80% is the 1600 × 900 page; 1080 × 675 at 75% is the 1440 × 900 page.
+  for (const [width, height, rem] of [[1600, 900, .8], [1440, 900, .75], [1920, 1200, .5]]) {
+    for (const [page, open] of poses) {
+      const full = restingSky(poseFor(page, open, width, height));
+      const small = restingSky(poseFor(page, open, width * rem, height * rem, rem));
+      const context = `${page} ${open} ${width}x${height} at ${rem}`;
+      assert.ok(distance(small.center, {x: full.center.x * rem, y: full.center.y * rem}) < 1e-6, context);
+      assert.ok(Math.abs(small.unit - full.unit * rem) < 1e-9, context);
+      assert.ok(Math.abs(angleDifference(small.plateAngle - full.plateAngle)) < 1e-6, context);
+      const regions = pageTextRegions(small);
+      assert.deepEqual(regions.map(region => Object.values(region).map(value => Math.round(value * 1e6))),
+        pageTextRegions(full).map(region => Object.values(region).map(value => Math.round(value * rem * 1e6))), context);
+      assert.ok(moonClearsText(small, regions), context);
+    }
+  }
+});

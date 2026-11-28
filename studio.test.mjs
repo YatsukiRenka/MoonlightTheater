@@ -346,3 +346,19 @@ test('settings reflect GPT Image and Nano Banana generations and remove incompat
   assert(banana('gemini-nano-banana-2.1').thinkingLevel.some(([value]) => value === 'MEDIUM'));
   assert(!Object.hasOwn(banana('gemini-3-pro-image-preview'), 'thinkingLevel'));
 });
+
+test('studio tracks shrink with the root font size', () => {
+  // The page at 1280 wide and 80% is the 1600-wide page, smaller.
+  for (const open of [false, true]) {
+    const full = studioZones(1600, open);
+    const small = studioZones(1280, open, .8);
+    for (const zone of ['moon', 'settings', 'prompt']) {
+      closeTo(small[zone].x, full[zone].x * .8);
+      closeTo(small[zone].width, full[zone].width * .8);
+    }
+    closeTo(small.margin, full.margin * .8);
+  }
+  closeTo(studioZonesAt(1280, .5, .8).prompt.x, studioZonesAt(1600, .5).prompt.x * .8);
+  // The margin's rem bounds follow the root font size: 4.5rem caps it on a wide, short window.
+  closeTo(studioZones(1920, false, .75).margin, 54);
+});
