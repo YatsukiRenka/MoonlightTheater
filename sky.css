@@ -59,7 +59,8 @@
 #settings .settings-content::before {
   display: block;
   z-index: -1;
-  background: color-mix(in srgb, var(--paper) 40%, transparent);
+  /* No wash: a lighter patch under the text cut every wheel that crossed its edge. */
+  background: none;
   content: "";
   mask-image:
     linear-gradient(to right, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent),
@@ -79,7 +80,7 @@
   }
 }
 
-#sky > :is(.sky-stars-background, #skyPlate, #dial) {
+#sky > :is(.sky-stars-background, .sky-twinkles, #skyPlate, #dial) {
   position: absolute;
   margin: 0;
   translate: var(--sky-parallax-x, 0px) var(--sky-parallax-y, 0px);
@@ -87,8 +88,8 @@
 }
 
 #sky > .sky-stars-background,
-#skyPlate,
-#skyPlate > .plate-svg {
+#sky > .sky-twinkles,
+#skyPlate {
   inset: 0;
   width: 100%;
   height: 100%;
@@ -96,7 +97,31 @@
 
 #sky > .sky-stars-background { z-index: 0; }
 #skyPlate { z-index: 1; }
-#skyPlate > .plate-svg { display: block; overflow: visible; }
+/* The instrument is one element the size of its limb: moving and turning it is compositor work. */
+#skyPlate > .sky-gear {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: calc(2 * var(--gear-radius));
+  height: calc(2 * var(--gear-radius));
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+#skyPlate > .sky-gear > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+#skyPlate > .sky-gear > .gear-spin {
+  transform-box: border-box;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
 
 /* Positioning groups translate each wheel. Rotating children use their local SVG origin. */
 #sky :is(.gear-spin, .moon-orbit, .rule) {
@@ -108,9 +133,11 @@
   animation: gear-idle var(--gear-idle-duration) linear infinite var(--gear-idle-direction);
 }
 
+/* Chrome runs a `transform` animation on the compositor but not a `rotate` one, so the idle turn
+   uses transform and the travel angle set by script uses rotate. */
 @keyframes gear-idle {
-  from { rotate: 0turn; }
-  to { rotate: 1turn; }
+  from { transform: rotate(0turn); }
+  to { transform: rotate(1turn); }
 }
 
 #dial > .moon-mechanism {
@@ -120,6 +147,19 @@
   height: 100%;
   overflow: visible;
   pointer-events: none;
+}
+
+/* The bezel's ticks are their own element, so the idle turn repaints nothing. */
+#sky #dial > .moon-bezel-spin {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  transform-box: border-box;
+  transform-origin: 50% 50%;
+  will-change: transform;
 }
 
 #sky .moon-orbit { transition: opacity var(--t3) var(--ease); }
@@ -153,9 +193,10 @@
 #sky .limb-num {
   fill: var(--ink-2);
   font-family: var(--f-serif);
-  font-size: 12px;
+  /* In the plate's own units: the plate is drawn about three times its old size. */
+  font-size: 5px;
   font-variant-numeric: lining-nums tabular-nums;
-  opacity: .8;
+  opacity: .7;
   text-anchor: middle;
   dominant-baseline: middle;
 }
@@ -165,7 +206,13 @@
   opacity: .24;
 }
 
-#sky .sky-stars-background .sky-star-twinkle {
+#sky .sky-twinkles > .sky-star-twinkle {
+  position: absolute;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  translate: -50% -50%;
+  opacity: .24;
   animation: sky-star-twinkle 8s ease-in-out var(--twinkle-delay, 0s) infinite alternate;
   will-change: opacity;
 }
@@ -320,12 +367,12 @@
 }
 
 #sky.is-train-moving .gear-spin,
-#sky.is-motion-paused :is(.gear-spin, .sky-star) {
+#sky.is-motion-paused :is(.gear-spin, .sky-star-twinkle) {
   animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #sky :is(.gear-spin, .sky-star) { animation-play-state: paused; }
+  #sky :is(.gear-spin, .sky-star-twinkle) { animation-play-state: paused; }
   #sky .star.ping .star-ping { animation: none; }
   #sky :is(.moon-orbit, .rule) { transition: none; }
 }

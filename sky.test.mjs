@@ -4,8 +4,8 @@ import test from 'node:test';
 import {moonMechanismMarkup, starAngle} from './instrument.mjs';
 import {mountSky} from './sky.mjs';
 import {
-  GEAR_NAMES, SKY_TUNING, chromeTextRegions, idleSpeeds, moonClearsText, pageTextRegions, poseFor,
-  restingTrain, sampleTrain, trainMotion, trainParts,
+  SKY_TUNING, chromeTextRegions, moonClearsText, pageTextRegions, poseFor,
+  restingSky, sampleSky, skyMotion, skyParts, zenithDistance,
 } from './sky-poses.mjs';
 import {studioZones} from './studio-layout.mjs';
 
@@ -44,42 +44,36 @@ function assertClear(moon, regions, context) {
   }
 }
 
-function assertGeometry(state, context) {
-  const parts = trainParts(state);
-  const [moon, ...wheels] = parts;
-  for (const [i, length] of SKY_TUNING.links.entries()) {
-    close(distance(parts[i].center, parts[i + 1].center), length * state.unit, context);
+const windowCorners = ({width, height}) => [{x: 0, y: 0}, {x: width, y: 0}, {x: 0, y: height}, {x: width, y: height}];
+
+// The instrument is one piece: the moon sits on the plate's zenith, and the limb is larger than the window.
+function assertGeometry(state, context, moving = false) {
+  const {moon, plate} = skyParts(state);
+  const {width, height, unit} = state;
+  close(distance(moon.center, plate.center), zenithDistance(unit), `${context}: the moon stays on the zenith`);
+  // The zenith is straight "up" on the plate, whatever way the plate is turned.
+  const turn = state.plateAngle * Math.PI / 180;
+  close(plate.center.x + zenithDistance(unit) * Math.sin(turn), moon.center.x, `${context}: zenith x`);
+  close(plate.center.y - zenithDistance(unit) * Math.cos(turn), moon.center.y, `${context}: zenith y`);
+  assert.ok(plate.radius * 2 > Math.max(width, height), `${context}: the limb cannot fit in the window`);
+  const reach = windowCorners(state).map(corner => distance(plate.center, corner));
+  assert.ok(Math.min(...reach) < plate.radius, `${context}: part of the window is inside the limb`);
+  if (!moving) {
+    // At rest the rim clips exactly one corner, by the tuned depth.
+    const outside = reach.filter(length => length > plate.radius);
+    assert.equal(outside.length, 1, `${context}: the limb clips one corner`);
+    close(outside[0] - plate.radius, SKY_TUNING.sliver * unit, `${context}: depth of the clipped corner`);
   }
-  const ring = wheels.pop();
-  const {width, height} = state;
-  for (const {center: {x, y}} of wheels) {
-    assert.ok(x >= parallax && x <= width - parallax && y >= parallax && y <= height - parallax, context);
-  }
-  // W3 lies inside the rim, while a viewport corner lies outside it for any parallax.
-  assert.ok(distance(ring.center, parts[3].center) < ring.radius, context);
-  const farthest = Math.max(...[{x: 0, y: 0}, {x: width, y: 0}, {x: 0, y: height}, {x: width, y: height}]
-    .map(corner => distance(ring.center, corner)));
-  assert.ok(farthest - parallax > ring.radius, `${context}: R must cut the viewport`);
-  assert.ok(ring.radius * 2 > Math.max(width, height), `${context}: R cannot fit in the viewport`);
   assert.ok(moon.center.x >= moon.radius + parallax && width - moon.center.x >= moon.radius + parallax, context);
   assertClear(moon, chromeTextRegions(state), context);
   return moon;
 }
 
-function assertRolling(start, state, context) {
-  const parts = trainParts(state);
-  const before = trainParts(start);
-  for (let i = 0; i < parts.length - 1; i++) {
-    const heading = (a, b) => Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
-    const deltaAlpha = angleDifference(heading(parts[i].center, parts[i + 1].center)
-      - heading(before[i].center, before[i + 1].center));
-    const deltaPrior = state.rotations[i] - start.rotations[i];
-    const ratio = parts[i].pitchRadius / parts[i + 1].pitchRadius;
-    const expected = i < 3
-      ? -ratio * deltaPrior + (1 + ratio) * deltaAlpha
-      : ratio * deltaPrior + (1 - ratio) * deltaAlpha;
-    close(state.rotations[i + 1] - start.rotations[i + 1], expected, context);
-  }
+// The rete is geared to the plate, and the bezel turns with the moon's roll.
+function assertGearing(start, state, route, context) {
+  close(state.reteAngle - start.reteAngle, SKY_TUNING.reteGearing * (state.plateAngle - start.plateAngle), `${context}: rete gearing`);
+  const share = route.roll ? (state.bezelAngle - start.bezelAngle) / route.roll : 0;
+  assert.ok(share >= -1e-9 && share <= 1 + 1e-9, `${context}: bezel follows the roll`);
 }
 
 function assertStudioFrame(state, context) {
@@ -93,11 +87,11 @@ function assertStudioFrame(state, context) {
   }
 }
 
-test('resting poses place the whole moon outside running text and keep the chain geometry at each desktop size', () => {
+test('resting poses keep the moon on the zenith, outside running text, with the limb clipping one corner', () => {
   for (const [width, height] of sizes) {
     for (const [name, open] of poses) {
       const context = `${width}×${height} ${name} ${open}`;
-      const pose = restingTrain(poseFor(name, open, width, height));
+      const pose = restingSky(poseFor(name, open, width, height));
       const moon = assertGeometry(pose, context);
       assertClear(moon, pageTextRegions(pose), context);
       assert.ok(moonClearsText(pose, pageTextRegions(pose)), context);
@@ -158,7 +152,6 @@ test('the moon bezel, setting orbit, and pointer share moon centre and scale in 
 
   const dialCss = cssDeclarations(skyCss, '#sky > #dial', 'moon transform');
   const overlayCss = cssDeclarations(skyCss, '.moon-mechanism', 'moon mechanism overlay');
-  const gearCss = cssDeclarations(skyCss, '.gear-spin', 'bezel tick rotation');
   const orbitCss = cssDeclarations(skyCss, '.moon-orbit, .rule', 'orbit and pointer rotation');
   assert.match(dialCss, /transform-origin:\s*0\s+0\s*;/);
   assert.match(overlayCss, /position:\s*absolute\s*;/);
@@ -166,8 +159,6 @@ test('the moon bezel, setting orbit, and pointer share moon centre and scale in 
   assert.match(overlayCss, /width:\s*100%\s*;/);
   assert.match(overlayCss, /height:\s*100%\s*;/);
   assert.doesNotMatch(overlayCss, /(?:^|;)\s*translate\s*:/);
-  assert.match(gearCss, /transform-box:\s*view-box\s*;/);
-  assert.match(gearCss, /transform-origin:\s*0\s+0\s*;/);
   assert.match(orbitCss, /transform-box:\s*view-box\s*;/);
   assert.match(orbitCss, /transform-origin:\s*0\s+0\s*;/);
 
@@ -177,7 +168,7 @@ test('the moon bezel, setting orbit, and pointer share moon centre and scale in 
       try {
         controller.moveTo(page, promptOpen, 'instant');
         const pose = poseFor(page, promptOpen, width, height);
-        const [part] = trainParts(pose);
+        const part = skyParts(pose).moon;
         const transform = /^translate3d\(([-\d.]+)px, ([-\d.]+)px, 0\) scale\(([-\d.]+)\)$/.exec(moon.style.transform);
         assert.ok(transform, `${width}×${height} ${page} ${promptOpen}: rendered moon transform`);
         const translateX = Number(transform[1]);
@@ -207,11 +198,11 @@ test('the moon bezel, setting orbit, and pointer share moon centre and scale in 
   const {moon, controller, step} = fakeEnvironment();
   const orbit = moon.nodes.get('.moon-orbit');
   try {
-    const start = restingTrain(poseFor('studio', false, 1440, 900));
+    const start = restingSky(poseFor('studio', false, 1440, 900));
     const target = poseFor('studio', true, 1440, 900);
     controller.moveTo('studio', true, 'prompt');
     step(300);
-    const moving = sampleTrain(trainMotion(start, target, SKY_TUNING.duration.prompt), 300);
+    const moving = sampleSky(skyMotion(start, target, SKY_TUNING.duration.prompt), 300);
     const transform = /^translate3d\(([-\d.]+)px, ([-\d.]+)px, 0\) scale\(([-\d.]+)\)$/.exec(moon.style.transform);
     assert.ok(transform, 'moving moon transform is rendered');
     const dialWidth = Number.parseFloat(moon.style.width);
@@ -243,15 +234,15 @@ test('the moon bezel, setting orbit, and pointer share moon centre and scale in 
 
 function assertMotion(start, target, context, checkInterruptions) {
   const duration = start.page === 'studio' && target.page === 'studio' ? 600 : 900;
-  const route = trainMotion(start, target, duration);
-  assert.deepEqual(sampleTrain(route, 0), start);
+  const route = skyMotion(start, target, duration);
+  assert.deepEqual(sampleSky(route, 0), start);
   let showText = false;
   let previous = start;
   for (let step = 0; step <= 20; step++) {
-    const sample = sampleTrain(route, duration * step / 20);
+    const sample = sampleSky(route, duration * step / 20);
     const label = `${context} at ${step * 5}%`;
-    const moon = assertGeometry(sample, label);
-    assertRolling(previous, sample, label);
+    const moon = assertGeometry(sample, label, step < 20);
+    assertGearing(start, sample, route, label);
     const regions = pageTextRegions(sample, target.page);
     if (moonClearsText(sample, regions)) showText = true;
     if (showText) assertClear(moon, regions, label);
@@ -272,10 +263,10 @@ function assertMotion(start, target, context, checkInterruptions) {
   assertStudioFrame(previous, context);
 }
 
-test('every glide and sampled interruption keeps link lengths, rolling, viewport and text clearance', () => {
+test('every glide and sampled interruption keeps the moon on the zenith, the gearing, and the text clearance', () => {
   for (const [width, height] of sizes) {
     for (const [fromPage, fromOpen] of poses) {
-      const start = restingTrain(poseFor(fromPage, fromOpen, width, height));
+      const start = restingSky(poseFor(fromPage, fromOpen, width, height));
       for (const [toPage, toOpen] of poses) {
         assertMotion(start, poseFor(toPage, toOpen, width, height),
           `${width}×${height} ${fromPage} ${fromOpen} to ${toPage} ${toOpen}`, true);
@@ -284,26 +275,40 @@ test('every glide and sampled interruption keeps link lengths, rolling, viewport
   }
 });
 
-test('M rolls by its travelled distance, visibly turns the face, and returns its face to the cast frame', () => {
-  const start = restingTrain(poseFor('studio', false, 1440, 900));
+test('the moon rolls by its travelled distance, turns its face on the way, and rests upright on the studio', () => {
+  const start = restingSky(poseFor('studio', false, 1440, 900));
   const target = poseFor('studio', true, 1440, 900);
-  const route = trainMotion(start, target, 600);
-  const onTheWay = sampleTrain(route, 300);
-  const end = sampleTrain(route, 600);
-  const angle = -distance(start.center, onTheWay.center) / trainParts(start)[0].pitchRadius * 180 / Math.PI;
-  close(onTheWay.rotations[0], angle, 'driver rolls through path distance');
+  const route = skyMotion(start, target, 600);
+  const onTheWay = sampleSky(route, 300);
+  const end = sampleSky(route, 600);
+  const rolled = -distance(start.center, end.center) / (SKY_TUNING.radii.m * start.unit) * 180 / Math.PI;
+  close(end.bezelAngle, rolled, 'the bezel rolls through the path length');
   assert.notEqual(onTheWay.faceAngle, 0);
   assertStudioFrame(end, 'fixed star and readout frame');
-  assert.notEqual(end.rotations[0], 0, 'the geared bezel preserves its roll');
 });
 
-test('idle turns M in four minutes and keeps each mesh rolling at fixed link angles', () => {
-  const speeds = idleSpeeds();
-  const start = restingTrain(poseFor('studio', false, 1440, 900));
-  const running = {...start, rotations: speeds.map(speed => speed * 240_000)};
-  close(running.rotations[0], 360, 'M period');
-  assertRolling(start, running, 'idle');
-  assertStudioFrame(running, 'no idle rotation of face or stars');
+test('the plate turns between pages and takes the short way round', () => {
+  for (const [width, height] of sizes) {
+    const angles = poses.map(([page, open]) => poseFor(page, open, width, height).plateAngle);
+    assert.ok(new Set(angles.map(angle => Math.round(angle))).size >= 3, `${width}×${height}: pages show the plate at different turns`);
+    const start = restingSky(poseFor('library', false, width, height));
+    const route = skyMotion(start, poseFor('history', false, width, height), 900);
+    assert.ok(Math.abs(route.plateTurnBy) <= 180);
+  }
+});
+
+test('at rest only the bezel and the rete turn, at their tuned periods', () => {
+  const {sky, moon, controller} = fakeEnvironment();
+  try {
+    const bezel = moon.nodes.get('.moon-bezel-spin');
+    const rete = sky.nodes.get('[data-gear="plate"]').nodes.get('.rete');
+    assert.equal(bezel.style.values.get('--gear-idle-duration'), `${SKY_TUNING.idle.bezel}ms`);
+    assert.equal(rete.style.values.get('--gear-idle-duration'), `${SKY_TUNING.idle.rete}ms`);
+    assert.notEqual(bezel.style.values.get('--gear-idle-direction'), rete.style.values.get('--gear-idle-direction'));
+    assert.equal(SKY_TUNING.idle.bezel, 240_000);
+  } finally {
+    controller.destroy();
+  }
 });
 
 function fakeElement() {
@@ -338,11 +343,9 @@ function fakeEnvironment(width = 1440, height = 900) {
   const studio = fakeElement();
   sky.nodes.set('#dial', moon);
   for (const selector of ['.aperture', '.moon-orbit', '.moon-bezel-spin']) moon.nodes.set(selector, fakeElement());
-  for (const name of GEAR_NAMES.slice(1)) {
-    const gear = fakeElement();
-    gear.nodes.set('.gear-spin', fakeElement());
-    sky.nodes.set(`[data-gear="${name}"]`, gear);
-  }
+  const plate = fakeElement();
+  plate.nodes.set('.rete', fakeElement());
+  sky.nodes.set('[data-gear="plate"]', plate);
   function step(ms) {
     time += ms;
     const callbacks = [...frames.values()];

@@ -1,7 +1,7 @@
 import {STUDIO_SETTINGS_INSET, studioZonesAt} from './studio-layout.mjs';
 import {
-  GEAR_NAMES, SKY_TUNING, idleSpeeds, moonClearsText, moonControlsTop, pageMoonInset,
-  pageTextRegions, poseFor, restingTrain, sampleTrain, trainMotion, trainParts,
+  SKY_TUNING, moonClearsText, moonControlsTop, pageMoonInset,
+  pageTextRegions, poseFor, restingSky, sampleSky, skyMotion, skyParts,
 } from './sky-poses.mjs';
 
 const {radii, viewport, clearance} = SKY_TUNING;
@@ -17,14 +17,15 @@ export function mountSky(sky, {
   const dial = sky.querySelector('#dial');
   const aperture = dial.querySelector('.aperture');
   const orbit = dial.querySelector('.moon-orbit');
-  const wheels = GEAR_NAMES.slice(1).map(name => sky.querySelector(`[data-gear="${name}"]`));
-  const spins = [dial.querySelector('.moon-bezel-spin'), ...wheels.map(wheel => wheel.querySelector('.gear-spin'))];
-  // Keep the CSS idle phase on its own rotate property. Pausing it preserves the current mesh
-  // while JS adds each travel delta through transform.
-  for (const [index, speed] of idleSpeeds().entries()) {
-    spins[index].style.setProperty('--gear-idle-duration', `${360 / Math.abs(speed)}ms`);
-    spins[index].style.setProperty('--gear-idle-direction', speed < 0 ? 'reverse' : 'normal');
-  }
+  const plate = sky.querySelector('[data-gear="plate"]');
+  const rete = plate.querySelector('.rete');
+  const bezel = dial.querySelector('.moon-bezel-spin');
+  // The CSS idle turn animates transform; the travel angle goes on the rotate property, so pausing
+  // the idle turn keeps its phase while a glide adds to it.
+  bezel.style.setProperty('--gear-idle-duration', `${SKY_TUNING.idle.bezel}ms`);
+  bezel.style.setProperty('--gear-idle-direction', 'normal');
+  rete.style.setProperty('--gear-idle-duration', `${SKY_TUNING.idle.rete}ms`);
+  rete.style.setProperty('--gear-idle-direction', 'reverse');
   studio?.style.setProperty('--studio-settings-inset', px(STUDIO_SETTINGS_INSET));
 
   let frame = 0;
@@ -47,23 +48,22 @@ export function mountSky(sky, {
   }
 
   function render() {
-    const parts = trainParts(state);
+    const parts = skyParts(state);
     const {x, y} = state.center;
     if (dialUnit !== state.unit) {
       dialUnit = state.unit;
       dial.style.width = dial.style.height = px(2 * radii.face * dialUnit);
     }
-    const {faceRadius} = parts[0];
+    const {faceRadius} = parts.moon;
     dial.style.transform = `translate3d(${px(x - faceRadius)}, ${px(y - faceRadius)}, 0) scale(${state.scale})`;
     const faceAngle = `${state.faceAngle}deg`;
     aperture.style.setProperty('--moon-face-angle', faceAngle);
     orbit.style.rotate = faceAngle;
-    for (const [index, {center}] of parts.slice(1).entries()) {
-      wheels[index].setAttribute('transform', `translate(${center.x} ${center.y}) scale(${state.unit})`);
-    }
-    for (const [index, spin] of spins.entries()) {
-      spin.style.transform = `rotate(${state.rotations[index]}deg)`;
-    }
+    // The plate's box is its unscaled circle, turned and scaled about its own centre.
+    plate.style.transform = `translate3d(${px(parts.plate.center.x - radii.limb)}, ${px(parts.plate.center.y - radii.limb)}, 0) `
+      + `scale(${state.unit}) rotate(${state.plateAngle}deg)`;
+    rete.style.rotate = `${state.reteAngle}deg`;
+    bezel.style.rotate = `${state.bezelAngle}deg`;
     if (page === 'studio' && studio) {
       studio.style.setProperty('--moon-controls-top', px(moonControlsTop(state) - viewport.shellBar));
       if (layoutMix !== state.studioMix || layoutWidth !== state.width) {
@@ -98,7 +98,7 @@ export function mountSky(sky, {
     if (motion) {
       elapsed += Math.max(0, now - (previousTime ?? now));
       previousTime = now;
-      state = sampleTrain(motion, elapsed);
+      state = sampleSky(motion, elapsed);
       if (elapsed >= motion.duration) {
         motion = null;
         sky.classList.remove('is-train-moving');
@@ -132,9 +132,9 @@ export function mountSky(sky, {
     }
 
     const duration = reduced.matches ? 0 : SKY_TUNING.duration[kind];
-    if (!state) state = restingTrain(target);
-    else if (!duration) state = sampleTrain(trainMotion(state, target, 0), 0);
-    else motion = trainMotion(state, target, duration);
+    if (!state) state = restingSky(target);
+    else if (!duration) state = sampleSky(skyMotion(state, target, 0), 0);
+    else motion = skyMotion(state, target, duration);
     if (!duration) motion = null;
 
     elapsed = 0;
@@ -169,7 +169,7 @@ export function mountSky(sky, {
     previousTime = null;
     if (reduced.matches) {
       if (motion) {
-        state = sampleTrain(motion, motion.duration);
+        state = sampleSky(motion, motion.duration);
         motion = null;
         sky.classList.remove('is-train-moving');
         render();

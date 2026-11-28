@@ -1,50 +1,74 @@
 import {STUDIO_SETTINGS_INSET, studioZonesAt} from './studio-layout.mjs';
 
+// One instrument: the old astrolabe at page scale. The moon sits at the plate's zenith, so the
+// circles of equal altitude always ring it. A pose places the moon; the plate follows.
 // Reference pixels at 1440 × 900; angles are clockwise screen degrees.
 export const SKY_TUNING = {
   viewport: {width: 1440, height: 900, shellBar: 72},
-  radii: {face: 110, orbit: 165, m: 178, w1: 150, w2: 250, w3: 90, r: 2300},
-  gap: 14,
-  get links() {
-    const {m, w1, w2, w3, r} = this.radii;
-    return [m + w1 + this.gap, w1 + w2 + this.gap, w2 + w3 + this.gap, r - w3 - this.gap];
-  },
+  radii: {face: 110, orbit: 165, m: 178, limb: 1500},
+  // The old plate's own units: its limb's outer radius and the zenith's distance from the pole.
+  plate: {limbOut: 496, limbIn: 440, zenith: 230},
+  // How far the limb's rim lies inside the window corner it clips.
+  sliver: 110,
   clearance: {text: 24, parallax: 6, controls: 32, edge: 2},
   studioClosedY: .4,
+  // `corner` is the window corner the limb clips.
   poses: {
-    studioClosed: {scale: 1, directions: [35, -25, 60, 200]},
-    studioOpen: {scale: .68, directions: [28, -30, 57, 245]},
-    library: {scale: .5, directions: [112, -157, 109, 224]},
-    history: {scale: .5, directions: [6, -10, -5, 229]},
-    settings: {scale: .5, directions: [69, -29, 43, 232]},
+    studioClosed: {scale: 1, corner: 'se'},
+    studioOpen: {scale: .68, corner: 'se'},
+    library: {scale: .5, corner: 'sw'},
+    history: {scale: .5, corner: 'ne'},
+    settings: {scale: .5, corner: 'se'},
   },
-  idlePeriod: 240_000,
+  // The rete turns against the plate, and once on its own in this many milliseconds at idle.
+  reteGearing: -1.6,
+  idle: {bezel: 240_000, rete: 1_500_000},
   parallax: {ease: .16, stop: .025},
   duration: {page: 900, prompt: 600, instant: 0},
   ease: [.62, 0, .22, 1], // --ease-mech
   settleFacePower: 3,
 };
 
-export const GEAR_NAMES = ['m', 'w1', 'w2', 'w3', 'r'];
-const {viewport, radii, clearance, links} = SKY_TUNING;
+const {viewport, radii, clearance, plate} = SKY_TUNING;
 const fullTurn = 360;
 const radians = Math.PI / 180;
-const zeroRotation = [0, 0, 0, 0, 0];
 const mix = (start, end, progress) => start + (end - start) * progress;
 const shortestTurn = angle => ((angle + 180) % fullTurn + fullTurn) % fullTurn - 180;
-
-const pitch = [radii.m];
-for (let i = 0; i < links.length - 1; i++) pitch.push(links[i] - pitch[i]);
-pitch.push(links.at(-1) + pitch.at(-1));
 
 function viewportUnit(width, height) {
   return Math.min(width / viewport.width, height / viewport.height);
 }
 
+export const plateScale = unit => radii.limb * unit / plate.limbOut;
+export const zenithDistance = unit => plate.zenith * plateScale(unit);
+
 export function pageMoonInset(unit) {
   const {library, history, settings} = SKY_TUNING.poses;
   return 2 * radii.m * Math.max(library.scale, history.scale, settings.scale) * unit
     + 2 * clearance.parallax + clearance.text + clearance.edge;
+}
+
+// The plate's turn that puts its centre `zenithDistance` from the moon and its rim `sliver`
+// inside the chosen window corner. Turn 0 has the zenith straight above the plate's centre.
+function plateTurn(center, preset, width, height, unit) {
+  const corner = {x: preset.corner.includes('e') ? width : 0, y: preset.corner.includes('s') ? height : 0};
+  const reach = zenithDistance(unit);
+  const dx = corner.x - center.x;
+  const dy = corner.y - center.y;
+  const span = Math.hypot(dx, dy);
+  // The plate's centre is `reach` from the moon and `far` from the corner.
+  const far = Math.min(span + reach, Math.max(Math.abs(span - reach), radii.limb * unit + SKY_TUNING.sliver * unit));
+  const along = (reach ** 2 - far ** 2 + span ** 2) / (2 * span);
+  const across = Math.sqrt(Math.max(0, reach ** 2 - along ** 2));
+  // Two centres fit. Take the one that keeps the rest of the window deepest inside the limb.
+  const corners = [{x: 0, y: 0}, {x: width, y: 0}, {x: 0, y: height}, {x: width, y: height}]
+    .filter(other => other.x !== corner.x || other.y !== corner.y);
+  const [pole] = [across, -across].map(side => ({
+    x: center.x + (along * dx - side * dy) / span,
+    y: center.y + (along * dy + side * dx) / span,
+  })).map(point => ({point, worst: Math.max(...corners.map(other => Math.hypot(other.x - point.x, other.y - point.y)))}))
+    .sort((a, b) => a.worst - b.worst).map(({point}) => point);
+  return Math.atan2(center.x - pole.x, pole.y - center.y) / radians;
 }
 
 export function poseFor(page, promptOpen, width, height) {
@@ -62,47 +86,30 @@ export function poseFor(page, promptOpen, width, height) {
   const center = name === 'studio'
     ? {x: middle, y: open ? viewport.shellBar + middle : height * SKY_TUNING.studioClosedY}
     : {x: name === 'library' ? width - edge : edge, y: name === 'history' ? height - top : top};
-  return {page: name, promptOpen: open, width, height, unit, center, studioMix, ...preset};
+  return {page: name, promptOpen: open, width, height, unit, center, studioMix, scale: preset.scale,
+    plateAngle: plateTurn(center, preset, width, height, unit)};
 }
 
-export function trainParts({center, scale, unit, directions}) {
-  const parts = [{
-    center,
-    radius: radii.m * scale * unit,
-    faceRadius: radii.face * scale * unit,
-    orbitRadius: radii.orbit * scale * unit,
-    pitchRadius: pitch[0] * unit,
-  }];
-  for (let i = 0; i < links.length; i++) {
-    const previous = parts[i].center;
-    const angle = directions[i] * radians;
-    const length = links[i] * unit;
-    parts.push({
-      center: {x: previous.x + length * Math.cos(angle), y: previous.y + length * Math.sin(angle)},
-      radius: radii[GEAR_NAMES[i + 1]] * unit,
-      pitchRadius: pitch[i + 1] * unit,
-    });
-  }
-  return parts;
+// Screen geometry of the instrument for a state: the moon wheel and the plate it sits on.
+export function skyParts({center, scale, unit, plateAngle}) {
+  const reach = zenithDistance(unit);
+  const angle = plateAngle * radians;
+  return {
+    moon: {
+      center,
+      radius: radii.m * scale * unit,
+      faceRadius: radii.face * scale * unit,
+      orbitRadius: radii.orbit * scale * unit,
+    },
+    plate: {
+      center: {x: center.x - reach * Math.sin(angle), y: center.y + reach * Math.cos(angle)},
+      radius: radii.limb * unit,
+    },
+  };
 }
 
-// Angular deltas in degrees, including the internal mesh at the final link.
-export function rollingDeltas(driver, directionDeltas) {
-  const rotations = [driver];
-  for (let i = 0; i < links.length; i++) {
-    const ratio = pitch[i] / pitch[i + 1];
-    const signedRatio = i === links.length - 1 ? ratio : -ratio;
-    rotations.push(signedRatio * rotations[i] + (1 - signedRatio) * directionDeltas[i]);
-  }
-  return rotations;
-}
-
-export function idleSpeeds() {
-  return rollingDeltas(fullTurn / SKY_TUNING.idlePeriod, [0, 0, 0, 0]);
-}
-
-export function restingTrain(pose) {
-  return {...pose, rotations: [...zeroRotation], faceAngle: 0};
+export function restingSky(pose) {
+  return {...pose, reteAngle: 0, bezelAngle: 0, faceAngle: 0};
 }
 
 function bezier(a, b, t) {
@@ -122,31 +129,31 @@ function mechanicalEase(time) {
   return bezier(y1, y2, (low + high) / 2);
 }
 
-export function trainMotion(from, to, duration) {
-  const directionDeltas = to.directions.map((direction, i) => shortestTurn(direction - from.directions[i]));
+export function skyMotion(from, to, duration) {
   const dx = to.center.x - from.center.x;
   const dy = to.center.y - from.center.y;
   const direction = Math.sign(Math.abs(dx) >= Math.abs(dy) ? dx : dy);
-  const roll = direction * Math.hypot(dx, dy) / (pitch[0] * to.unit * radians);
+  // The moon turns like a wheel rolling the length of its path.
+  const roll = direction * Math.hypot(dx, dy) / (radii.m * to.unit * radians);
+  const plateTurnBy = shortestTurn(to.plateAngle - from.plateAngle);
   const faceSettle = to.page === 'studio' ? shortestTurn(-from.faceAngle - roll) : 0;
-  return {from, to, duration, directionDeltas, roll, faceSettle};
+  return {from, to, duration, roll, plateTurnBy, faceSettle};
 }
 
-export function sampleTrain({from, to, duration, directionDeltas, roll, faceSettle}, elapsed) {
+export function sampleSky({from, to, duration, roll, plateTurnBy, faceSettle}, elapsed) {
   const t = duration > 0 ? mechanicalEase(elapsed / duration) : 1;
   if (t === 0) return from;
-  const driver = roll * t;
-  const deltas = directionDeltas.map(delta => delta * t);
-  const rotations = rollingDeltas(driver, deltas).map((delta, i) => from.rotations[i] + delta);
   return {
     ...to,
     center: {x: mix(from.center.x, to.center.x, t), y: mix(from.center.y, to.center.y, t)},
     scale: mix(from.scale, to.scale, t),
     studioMix: mix(from.studioMix, to.studioMix, t),
-    directions: from.directions.map((direction, i) => direction + deltas[i]),
-    rotations,
+    plateAngle: from.plateAngle + plateTurnBy * t,
+    // The rete is geared to the plate; the bezel is geared to the moon's roll.
+    reteAngle: from.reteAngle + SKY_TUNING.reteGearing * plateTurnBy * t,
+    bezelAngle: from.bezelAngle + roll * t,
     // The textured face and the star orbit settle together on the cast's upright frame.
-    faceAngle: from.faceAngle + driver + faceSettle * t ** SKY_TUNING.settleFacePower,
+    faceAngle: from.faceAngle + roll * t + faceSettle * t ** SKY_TUNING.settleFacePower,
   };
 }
 

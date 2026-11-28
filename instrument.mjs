@@ -1,4 +1,4 @@
-// The moon wheel, three engraved wheels, and outer limb share one viewport-scaled train.
+// The old astrolabe at page scale: one plate with its rete, and the moon at the plate's zenith.
 import {
   illumination, moonInks, oklabToSrgb, phaseIndex, phaseNames,
   WASH_POOL_CORE, WASH_POOL_EDGE, WASH_POOL_OPACITY, WASH_POOL_RADIUS,
@@ -40,32 +40,40 @@ export function catalogue(count = 150, width = 1440, height = 900) {
 export const starAngle = (index, count) => count <= 1 ? 0 : index * 360 / count;
 export const starRadius = () => radii.orbit;
 
+const twinkles = (_, index) => index % 9 === 0;
+
 function backgroundStarMarkup(width, height) {
-  return catalogue(150, width, height).map(({x, y, size, delay}, index) => {
-    const twinkle = index % 9 === 0 ? ' sky-star-twinkle' : '';
-    return `<circle class="sky-star${twinkle}" cx="${f(x / width * 100)}%" cy="${f(y / height * 100)}%" r="${f(size)}px" style="--twinkle-delay:${f(delay)}s"/>`;
-  }).join('');
+  return catalogue(150, width, height).filter((star, index) => !twinkles(star, index)).map(({x, y, size}) =>
+    `<circle class="sky-star" cx="${f(x / width * 100)}%" cy="${f(y / height * 100)}%" r="${f(size)}px"/>`).join('');
 }
 
-function eclipticMarkup() {
-  const innerTropic = projectionRadius * T((90 - OBLIQUITY) / 2);
-  const eclipticRadius = (OLD_PLATE.limbIn + innerTropic) / 2;
-  const eclipticY = -(OLD_PLATE.limbIn - innerTropic) / 2;
-  let ticks = '';
-  for (let degrees = 0; degrees < 360; degrees += 5) {
-    const length = degrees % 30 === 0 ? 12 : 5;
-    const [x1, y1] = polar(eclipticRadius - 12, degrees);
-    const [x2, y2] = polar(eclipticRadius - 12 + length, degrees);
-    ticks += `M${f(x1)} ${f(y1 + eclipticY)}L${f(x2)} ${f(y2 + eclipticY)}`;
+// A fading SVG circle repaints the whole star field every frame; a fading element does not.
+function twinklingStarMarkup(width, height) {
+  return catalogue(150, width, height).filter(twinkles).map(({x, y, size, delay}) =>
+    `<i class="sky-star-twinkle" style="left:${f(x / width * 100)}%;top:${f(y / height * 100)}%;width:${f(2 * size)}px;height:${f(2 * size)}px;--twinkle-delay:${f(delay)}s"></i>`).join('');
+}
+
+// Tick marks from `from` to `from + length(degrees)` along each radius.
+function tickPath(from, step, length) {
+  let path = '';
+  for (let degrees = 0; degrees < 360; degrees += step) {
+    const [x1, y1] = polar(from, degrees);
+    const [x2, y2] = polar(from + length(degrees), degrees);
+    path += `M${f(x1)} ${f(y1)}L${f(x2)} ${f(y2)}`;
   }
-  const scale = radii.w1 / OLD_PLATE.limbIn;
-  return `<g class="sky-gear" data-gear="w1"><g class="gear-spin"><g transform="scale(${scale})">
-    <path class="en en-ecl" d="${circle(0, eclipticY, eclipticRadius)}${circle(0, eclipticY, eclipticRadius - 12)}"/>
-    <path class="en en-ecl-tick" d="${ticks}"/>
-  </g></g></g>`;
+  return path;
 }
 
-function altitudeMarkup() {
+function almucantar(altitude) {
+  const zenithDistance = Math.PI / 2 - altitude * D2R;
+  const first = projectionRadius * Math.tan((colatitude + zenithDistance) / 2);
+  const second = projectionRadius * Math.tan((colatitude - zenithDistance) / 2);
+  return {cy: -(first + second) / 2, radius: Math.abs(first - second) / 2};
+}
+
+// The plate: the old engraving in its own units (pole at the origin, zenith straight above it).
+function plateFaceMarkup() {
+  const {limbIn, limbOut} = OLD_PLATE;
   const zenithY = -projectionRadius * Math.tan(colatitude / 2);
   const nadirY = projectionRadius * Math.tan((Math.PI / 2 + latitude) / 2);
   const half = (nadirY - zenithY) / 2;
@@ -81,71 +89,60 @@ function altitudeMarkup() {
     return circle(cx, middle, radius) + circle(-cx, middle, radius);
   }).join('');
   const twilight = almucantar(-18);
-  const scale = radii.w2 / OLD_PLATE.limbIn;
-  return `<defs>
-    <clipPath id="instrument-w2-edge"><circle r="${OLD_PLATE.limbIn}"/></clipPath>
-    <clipPath id="instrument-w2-sky"><path d="${circle(0, horizon.cy, horizon.radius)}"/></clipPath>
-  </defs>
-  <g class="sky-gear" data-gear="w2"><g class="gear-spin"><g transform="scale(${scale})" clip-path="url(#instrument-w2-edge)">
-    <path class="en en-axis" d="M0 -440V440M-440 0H440"/>
-    <g clip-path="url(#instrument-w2-sky)">
-      <path class="en en-fine" d="${rings([5, 15, 25, 35, 45, 55, 65, 75, 85])}"/>
-      <path class="en en-alm" d="${rings([10, 20, 30, 40, 50, 60, 70, 80])}"/>
-      <path class="en en-az" d="${azimuths}"/>
-    </g>
-    <path class="en en-horizon" d="${circle(0, horizon.cy, horizon.radius)}"/>
-    <path class="en en-twilight" d="${circle(0, twilight.cy, twilight.radius)}"/>
-  </g></g></g>`;
-}
-
-function almucantar(altitude) {
-  const zenithDistance = Math.PI / 2 - altitude * D2R;
-  const first = projectionRadius * Math.tan((colatitude + zenithDistance) / 2);
-  const second = projectionRadius * Math.tan((colatitude - zenithDistance) / 2);
-  return {cy: -(first + second) / 2, radius: Math.abs(first - second) / 2};
-}
-
-function tropicMarkup() {
-  const scale = radii.w3 / projectionRadius;
-  return `<g class="sky-gear" data-gear="w3"><g class="gear-spin"><g transform="scale(${scale})">
-    <path class="en en-tropic" d="${circle(0, 0, oldTropicRadius)}${circle(0, 0, projectionRadius)}"/>
-  </g></g></g>`;
-}
-
-function limbMarkup() {
-  const scale = radii.r / OLD_PLATE.limbOut;
-  const innerRadius = OLD_PLATE.limbIn * scale;
-  let ticks = '';
-  for (let degrees = 0; degrees < 360; degrees++) {
-    // Preserve the limb's original 5/10/16-unit proportions at its current radius.
-    const length = (degrees % 10 === 0 ? 16 : degrees % 5 === 0 ? 10 : 5) * scale;
-    const [x1, y1] = polar(innerRadius, degrees);
-    const [x2, y2] = polar(innerRadius + length, degrees);
-    ticks += `M${f(x1)} ${f(y1)}L${f(x2)} ${f(y2)}`;
-  }
+  const ticks = tickPath(limbIn, 1, degrees => degrees % 10 === 0 ? 16 : degrees % 5 === 0 ? 10 : 5);
   let dots = '';
   for (let degrees = 10; degrees < 360; degrees += 10) {
     if (degrees % 30 === 0) continue;
-    const [x, y] = polar(innerRadius + 30 * scale, degrees);
-    dots += circle(x, y, 1.1 * scale);
+    const [x, y] = polar(limbIn + 30, degrees);
+    dots += circle(x, y, 1.1);
   }
   const numbers = Array.from({length: 12}, (_, index) => {
     const degrees = index * 30;
-    return `<text class="limb-num" transform="rotate(${degrees}) translate(0 ${-(innerRadius + 32 * scale)})">${degrees}</text>`;
+    return `<text class="limb-num" transform="rotate(${degrees}) translate(0 ${-(limbIn + 32)})">${degrees}</text>`;
   }).join('');
-  return `<g class="sky-gear" data-gear="r"><g class="gear-spin"><path class="en en-ring en-r-ring" d="${circle(0, 0, innerRadius)}${circle(0, 0, radii.r)}"/>
-    <path class="en en-ring-fine" d="${circle(0, 0, innerRadius + 20 * scale)}"/>
-    <path class="en en-tick en-r-tick" d="${ticks}"/><path class="en en-dot" d="${dots}"/>${numbers}
-  </g></g>`;
+  return `<svg class="plate-face" viewBox="${-limbOut} ${-limbOut} ${2 * limbOut} ${2 * limbOut}" aria-hidden="true" focusable="false">
+    <defs>
+      <clipPath id="instrument-plate-edge"><circle r="${limbIn}"/></clipPath>
+      <clipPath id="instrument-plate-sky"><path d="${circle(0, horizon.cy, horizon.radius)}"/></clipPath>
+    </defs>
+    <g clip-path="url(#instrument-plate-edge)">
+      <path class="en en-axis" d="M0 ${-limbIn}V${limbIn}M${-limbIn} 0H${limbIn}"/>
+      <path class="en en-tropic" d="${circle(0, 0, oldTropicRadius)}${circle(0, 0, projectionRadius)}"/>
+      <g clip-path="url(#instrument-plate-sky)">
+        <path class="en en-fine" d="${rings([5, 15, 25, 35, 45, 55, 65, 75, 85])}"/>
+        <path class="en en-alm" d="${rings([10, 20, 30, 40, 50, 60, 70, 80])}"/>
+        <path class="en en-az" d="${azimuths}"/>
+      </g>
+      <path class="en en-horizon" d="${circle(0, horizon.cy, horizon.radius)}"/>
+      <path class="en en-twilight" d="${circle(0, twilight.cy, twilight.radius)}"/>
+    </g>
+    <path class="en en-ring" d="${circle(0, 0, limbIn)}${circle(0, 0, limbOut)}"/>
+    <path class="en en-ring-fine" d="${circle(0, 0, limbIn + 20)}"/>
+    <path class="en en-tick" d="${ticks}"/><path class="en en-dot" d="${dots}"/>${numbers}
+  </svg>`;
 }
 
-function plateMarkup() {
-  return `<svg class="plate-svg" width="100%" height="100%" aria-hidden="true" focusable="false">
-    ${eclipticMarkup()}
-    ${altitudeMarkup()}
-    ${tropicMarkup()}
-    ${limbMarkup()}
+// The rete: the eccentric ecliptic ring, turning about the pole inside the limb.
+function reteMarkup() {
+  const {limbIn, limbOut} = OLD_PLATE;
+  const eclipticRadius = (limbIn + oldTropicRadius) / 2;
+  const eclipticY = -(limbIn - oldTropicRadius) / 2;
+  let ticks = '';
+  for (let degrees = 0; degrees < 360; degrees += 5) {
+    const length = degrees % 30 === 0 ? 12 : 5;
+    const [x1, y1] = polar(eclipticRadius - 12, degrees);
+    const [x2, y2] = polar(eclipticRadius - 12 + length, degrees);
+    ticks += `M${f(x1)} ${f(y1 + eclipticY)}L${f(x2)} ${f(y2 + eclipticY)}`;
+  }
+  return `<svg class="rete gear-spin" viewBox="${-limbOut} ${-limbOut} ${2 * limbOut} ${2 * limbOut}" aria-hidden="true" focusable="false">
+    <path class="en en-ecl" d="${circle(0, eclipticY, eclipticRadius)}${circle(0, eclipticY, eclipticRadius - 12)}"/>
+    <path class="en en-ecl-tick" d="${ticks}"/>
   </svg>`;
+}
+
+// One element holds the whole instrument: it moves and turns as a piece, and the rete turns inside it.
+function plateMarkup() {
+  return `<div class="sky-gear" data-gear="plate" style="--gear-radius:${radii.limb}px">${plateFaceMarkup()}${reteMarkup()}</div>`;
 }
 
 function starMarkup(keys) {
@@ -186,15 +183,14 @@ export function moonMechanismMarkup(keys) {
     <g class="moon-mechanism-center" transform="translate(${radii.face} ${radii.face})">
       <circle class="moon-bezel en en-ring" r="${radius}"/>
       <circle class="moon-bezel-fine en en-ring-fine" r="${radius - 4}"/>
-      <g class="moon-bezel-spin gear-spin" data-gear="m">
-        <path class="moon-bezel-tick en en-tick" d="${ticks}"/>
-      </g>
       <g class="moon-orbit">
         <circle class="setting-orbit" r="${radii.orbit}"/>
         <g class="setting-stars">${starMarkup(keys)}</g>
         ${ruleMarkup()}
       </g>
     </g>
+  </svg><svg class="moon-bezel-spin gear-spin" data-gear="m" viewBox="${-radii.face} ${-radii.face} ${diameter} ${diameter}" aria-hidden="true" focusable="false">
+    <path class="moon-bezel-tick en en-tick" d="${ticks}"/>
   </svg>`;
 }
 
@@ -319,10 +315,13 @@ export function mountInstrument(dial, {
       }
       starField.replaceChildren();
       starField.insertAdjacentHTML('afterbegin', backgroundStarMarkup(window.innerWidth || 1440, window.innerHeight || 900));
+      sky.querySelector(':scope > .sky-twinkles')?.remove();
+      starField.insertAdjacentHTML('afterend',
+        `<div class="sky-twinkles" aria-hidden="true">${twinklingStarMarkup(window.innerWidth || 1440, window.innerHeight || 900)}</div>`);
     }
     plate.replaceChildren();
     plate.insertAdjacentHTML('afterbegin', plateMarkup());
-    dial.querySelector('.moon-mechanism')?.remove();
+    for (const old of dial.querySelectorAll('.moon-mechanism, .moon-bezel-spin')) old.remove();
     dial.insertAdjacentHTML('beforeend', moonMechanismMarkup(keys));
     const orbit = dial.querySelector('.moon-orbit');
     rule = orbit.querySelector('.rule');
