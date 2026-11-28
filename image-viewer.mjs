@@ -261,6 +261,8 @@ export function createImageViewer({
   onRateImage,
   canRate = () => true,
   focusFallback,
+  onClose,
+  showPrompt = false,
   isUploading = () => false,
   mountDeck: mountDeckView = mountImageDeck,
 } = {}) {
@@ -288,6 +290,10 @@ export function createImageViewer({
   let detailsTitle;
   let detailsList;
   let progress;
+  let side;
+  let prompt;
+  let promptTitle;
+  let promptText;
   let note;
   let deck;
   let order = [];
@@ -327,7 +333,7 @@ export function createImageViewer({
     placeViewerElement(topRow, layout.top);
     placeViewerElement(bottomRow, layout.bottom);
     placeViewerElement(details, layout.details);
-    placeViewerElement(note, layout.note);
+    placeViewerElement(side, layout.note);
     placeViewerElement(download, layout.download);
     if (image) {
       image.style.width = fittedImage.width + 'px';
@@ -368,6 +374,34 @@ export function createImageViewer({
       }
       return [term, item];
     }));
+  }
+
+  function renderPrompt() {
+    const frame = currentFrame();
+    const text = showPrompt ? frame?.record.prompt : null;
+    if (typeof text !== 'string' || !text.trim()) {
+      if (prompt) prompt.remove();
+      prompt = undefined;
+      promptTitle = undefined;
+      promptText = undefined;
+      side.classList.remove('has-prompt');
+      return;
+    }
+
+    if (!prompt) {
+      prompt = viewerElement(doc, 'div', 'prompt');
+      promptTitle = viewerElement(doc, 'h3', 'prompt-title');
+      promptTitle.classList.add('image-viewer-details-title');
+      promptText = viewerElement(doc, 'div', 'prompt-text');
+      prompt.append(promptTitle, promptText);
+      side.insertBefore(prompt, note);
+      side.classList.add('has-prompt');
+    }
+
+    promptTitle.textContent = t('提示词', {n: 1});
+    if (promptText.textContent !== text) promptText.textContent = text;
+    promptText.lang = frame.record.language === 'en' || frame.record.language === 'ja'
+      ? frame.record.language : 'zh-CN';
   }
 
   function refreshSyncState() {
@@ -427,6 +461,7 @@ export function createImageViewer({
     refreshSyncState();
     updateCopyLabel();
     renderDetails();
+    renderPrompt();
   }
 
   function disposeDeck() {
@@ -479,6 +514,9 @@ export function createImageViewer({
 
   function prepareDialog() {
     if (dialog) return;
+    prompt = undefined;
+    promptTitle = undefined;
+    promptText = undefined;
     dialog = doc.createElement('dialog');
     dialog.className = 'image-viewer';
     dialog.setAttribute('aria-labelledby', 'imageViewerTitle');
@@ -526,10 +564,12 @@ export function createImageViewer({
     progress = viewerElement(doc, 'div', 'progress');
     detailsBody.append(detailsTitle, detailsList, progress);
     details.append(detailsBody);
+    side = viewerElement(doc, 'div', 'side');
     note = viewerElement(doc, 'div', 'note');
     note.hidden = true;
+    side.append(note);
 
-    shell.append(title, stageRegion, topRow, details, note, bottomRow, download, previousButton, nextButton, closeButton);
+    shell.append(title, stageRegion, topRow, details, side, bottomRow, download, previousButton, nextButton, closeButton);
     dialog.append(shell);
 
     copyButton.addEventListener('click', copyStoredPrompt);
@@ -554,7 +594,7 @@ export function createImageViewer({
 
   function handleDialogClick(event) {
     if (shouldCloseImageViewerForClick(event.target, activeImage(), topRow, bottomRow, download,
-      details, note, closeButton, previousButton, nextButton)) close();
+      details, side, closeButton, previousButton, nextButton)) close();
   }
 
   function handleImageLoad(event) {
@@ -841,6 +881,7 @@ export function createImageViewer({
     opener = undefined;
     openerRecordId = undefined;
     restoreImageViewerFocus(restoreTo, focusFallback, recordId);
+    onClose?.();
     return true;
   }
 

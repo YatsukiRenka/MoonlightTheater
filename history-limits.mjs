@@ -1,11 +1,12 @@
 import {t} from './i18n.mjs';
 const storageKey = 'moonlight-history-limits-v1';
 const limitsSaved = new EventTarget();
-export const imageCapacityUnits = Object.freeze({MB: 1_000_000, GB: 1_000_000_000, MiB: 1024 * 1024});
+export const imageCapacityUnits = Object.freeze({MB: 1_000_000, GB: 1_000_000_000});
 
-const defaultImageBytes = 64 * imageCapacityUnits.MiB;
+const binaryMiB = 1024 * 1024;
+const defaultImageBytes = 64 * imageCapacityUnits.MB;
 export const defaultHistoryLimits = Object.freeze({promptCount: 100, imageCount: 30,
-  imageCapacity: defaultImageBytes / imageCapacityUnits.MiB, imageUnit: 'MiB', imageBytes: defaultImageBytes});
+  imageCapacity: defaultImageBytes / imageCapacityUnits.MB, imageUnit: 'MB', imageBytes: defaultImageBytes});
 export const historyLimitRanges = Object.freeze({
   promptCount: Object.freeze({min: 0, max: 500}),
   imageCount: Object.freeze({min: 0, max: 500}),
@@ -18,20 +19,33 @@ export function minimumImageCapacity(imageUnit) {
 
 const labels = {promptCount: '提示词历史条数', imageCount: '生图历史批次数'};
 
-function parseImageCapacity(values) {
+function parseImageCapacity(values, {allowLegacyMiB = true} = {}) {
   if (values?.imageCapacity === undefined && values?.imageUnit === undefined) {
+    if (!allowLegacyMiB) return null;
     const legacy = values?.imageMiB;
-    const imageBytes = Number.isFinite(legacy) ? Math.floor(legacy * imageCapacityUnits.MiB) : NaN;
+    const imageBytes = Number.isFinite(legacy) ? Math.floor(legacy * binaryMiB) : NaN;
     if (Number.isSafeInteger(imageBytes) && imageBytes > 0) {
-      return {imageCapacity: imageBytes / imageCapacityUnits.MiB, imageUnit: 'MiB', imageBytes};
+      return {imageCapacity: imageBytes / imageCapacityUnits.MB, imageUnit: 'MB', imageBytes};
     }
     return null;
   }
   const {imageCapacity, imageUnit} = values;
-  if (!Object.hasOwn(imageCapacityUnits, imageUnit)) return null;
   const numeric = typeof imageCapacity === 'string' && /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(imageCapacity.trim())
     ? Number(imageCapacity) : imageCapacity;
   if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  if (imageUnit === 'MiB') {
+    if (!allowLegacyMiB) return null;
+    const scaled = numeric * binaryMiB;
+    const parsedBytes = Math.round(scaled);
+    const imageBytes = Number.isSafeInteger(values.imageBytes) && values.imageBytes > 0 ? values.imageBytes : parsedBytes;
+    if (scaled < 1 || !Number.isSafeInteger(parsedBytes) || !Number.isSafeInteger(imageBytes)) return null;
+    return {imageCapacity: imageBytes / imageCapacityUnits.MB, imageUnit: 'MB', imageBytes};
+  }
+  if (!Object.hasOwn(imageCapacityUnits, imageUnit)) return null;
+  if (Number.isSafeInteger(values.imageBytes) && values.imageBytes > 0
+    && numeric === values.imageBytes / imageCapacityUnits[imageUnit]) {
+    return {imageCapacity: numeric, imageUnit, imageBytes: values.imageBytes};
+  }
   const scaled = numeric * imageCapacityUnits[imageUnit];
   const imageBytes = Math.round(scaled);
   return scaled >= 1 && Number.isSafeInteger(imageBytes) ? {imageCapacity: numeric, imageUnit, imageBytes} : null;
@@ -52,7 +66,7 @@ export function parseImageCapacityInput(input, displayed) {
     const {imageCapacity, imageUnit, imageBytes} = displayed;
     return {imageCapacity, imageUnit, imageBytes};
   }
-  return parseImageCapacity(input);
+  return parseImageCapacity(input, {allowLegacyMiB: false});
 }
 
 export function imageHistoryByteLimit(limits) {
@@ -70,9 +84,9 @@ function historyLimits(values, strict = false) {
       limits[key] = defaultHistoryLimits[key];
     } else limits[key] = number;
   }
-  const capacity = parseImageCapacity(values);
+  const capacity = parseImageCapacity(values, {allowLegacyMiB: !strict});
   if (capacity) return {...limits, ...capacity};
-  if (strict) throw new Error(t('请用 MB、GB 或 MiB 填写有效的生图历史大小。容量需至少为 1 字节，且不能超过安全整数范围。'));
+  if (strict) throw new Error(t('请用 MB 或 GB 填写有效的生图历史大小。容量需至少为 1 字节，且不能超过安全整数范围。'));
   return {...defaultHistoryLimits, ...limits};
 }
 

@@ -360,6 +360,11 @@ export function mountImageFeed({
   let lastLayout = null;
 
   function layoutFeed(nodes = [...container.children], savedAnchor) {
+    if (!nodes.length) {
+      container.style.removeProperty('block-size');
+      lastLayout = null;
+      return;
+    }
     if (!container.getClientRects().length) return;
     const width = container.getBoundingClientRect().width;
     if (!width) return;

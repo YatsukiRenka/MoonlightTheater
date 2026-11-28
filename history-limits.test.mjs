@@ -21,11 +21,11 @@ function saveDisplayedLimits({promptCount, imageCount, ...capacity}, storage) {
   return saveHistoryLimits({promptCount, imageCount, ...submitDisplayedCapacity(capacity)}, storage);
 }
 
-test('default capacity displays as 64 MiB and an unchanged save retains the same bytes', () => {
+test('default capacity displays as 64 MB and an unchanged save retains the same bytes', () => {
   const storage = storageFixture();
   const limits = readHistoryLimits(storage);
-  assert.equal(limits.imageBytes, 67_108_864);
-  assert.deepEqual(formatImageCapacity(limits), {imageCapacity: '64', imageUnit: 'MiB', approximate: false});
+  assert.equal(limits.imageBytes, 64_000_000);
+  assert.deepEqual(formatImageCapacity(limits), {imageCapacity: '64', imageUnit: 'MB', approximate: false});
   assert.deepEqual(saveDisplayedLimits(limits, storage), limits);
   assert.deepEqual(readHistoryLimits(storage), limits);
 });
@@ -83,18 +83,30 @@ test('invalid limits leave saved values intact and damaged values fall back indi
   for (const value of ['', 0, -1, 0.0000001, Number.MAX_SAFE_INTEGER, Infinity, false, undefined]) {
     assert.throws(() => saveHistoryLimits({...settings, imageCapacity: value}, storage), /有效的生图历史大小/);
   }
-  assert.throws(() => saveHistoryLimits({...settings, imageUnit: 'KiB'}, storage), /MB、GB 或 MiB/);
+  assert.throws(() => saveHistoryLimits({...settings, imageUnit: 'KiB'}, storage), /请用 MB 或 GB/);
+  assert.throws(() => saveHistoryLimits({...settings, imageUnit: 'MiB'}, storage), /请用 MB 或 GB/);
+  assert.equal(parseImageCapacityInput({imageCapacity: 64, imageUnit: 'MiB'}, settings), null);
+  assert.throws(() => saveHistoryLimits({promptCount: 20, imageCount: 5, imageMiB: 64}, storage), /请用 MB 或 GB/);
   assert.deepEqual(readHistoryLimits(storage), settings);
   assert.deepEqual(readHistoryLimits(storageFixture('{broken')), defaultHistoryLimits);
 });
 
-test('legacy MiB limits retain the exact byte cap on migration', () => {
-  const storage = storageFixture('{"promptCount":20,"imageCount":5,"imageMiB":64}');
-  const migrated = {promptCount: 20, imageCount: 5, imageCapacity: 64, imageUnit: 'MiB', imageBytes: 67_108_864};
+test('stored MiB and legacy imageMiB limits migrate to decimal MB without changing exact bytes', () => {
+  const storedMiB = '{"promptCount":20,"imageCount":5,"imageCapacity":64,"imageUnit":"MiB","imageBytes":67108864}';
+  const storage = storageFixture(storedMiB);
+  const migrated = {promptCount: 20, imageCount: 5, imageCapacity: 67.108864, imageUnit: 'MB', imageBytes: 67_108_864};
   assert.deepEqual(readHistoryLimits(storage), migrated);
-  assert.deepEqual(formatImageCapacity(migrated), {imageCapacity: '64', imageUnit: 'MiB', approximate: false});
+  assert.equal(storage.getItem('moonlight-history-limits-v1'), storedMiB);
+  assert.deepEqual(formatImageCapacity(migrated), {imageCapacity: '67.109', imageUnit: 'MB', approximate: true});
   assert.deepEqual(saveDisplayedLimits(migrated, storage), migrated);
   assert.deepEqual(readHistoryLimits(storage), migrated);
+
+  const legacyStorage = storageFixture('{"promptCount":20,"imageCount":5,"imageMiB":64}');
+  const legacy = readHistoryLimits(legacyStorage);
+  assert.deepEqual(legacy, migrated);
+  assert.equal(formatImageCapacity(legacy).imageCapacity, '67.109');
+  assert.deepEqual(saveDisplayedLimits(legacy, legacyStorage), migrated);
+  assert.deepEqual(readHistoryLimits(legacyStorage), migrated);
   assert.equal(imageHistoryByteLimit({imageMiB: 1}), 1_048_576);
 });
 
@@ -103,7 +115,6 @@ test('capacity bounds keep a compact, positive display and preserve the exact by
   const ranges = [
     {imageUnit: 'MB', unitBytes: 1_000_000, oneByteDisplay: '1e-6'},
     {imageUnit: 'GB', unitBytes: 1_000_000_000, oneByteDisplay: '1e-9'},
-    {imageUnit: 'MiB', unitBytes: 1_048_576, oneByteDisplay: '9.54e-7'},
   ];
   for (const {imageUnit, unitBytes, oneByteDisplay} of ranges) {
     assert.equal(minimumImageCapacity(imageUnit), 1 / unitBytes);
@@ -114,9 +125,9 @@ test('capacity bounds keep a compact, positive display and preserve the exact by
     assert.equal(saveDisplayedLimits(limits, storage).imageBytes, 1);
     assert.throws(() => saveHistoryLimits({...input, imageCapacity: 0.99 / unitBytes}, storage), /至少为 1 字节/);
   }
-  const largest = saveHistoryLimits({...defaultHistoryLimits, imageCapacity: Number.MAX_SAFE_INTEGER / 1_048_576}, storage);
+  const largest = saveHistoryLimits({...defaultHistoryLimits, imageCapacity: Number.MAX_SAFE_INTEGER / 1_000_000_000, imageUnit: 'GB'}, storage);
   assert.equal(largest.imageBytes, Number.MAX_SAFE_INTEGER);
-  assert.deepEqual(formatImageCapacity(largest), {imageCapacity: '8589934592', imageUnit: 'MiB', approximate: true});
+  assert.deepEqual(formatImageCapacity(largest), {imageCapacity: '9007199.255', imageUnit: 'GB', approximate: true});
   assert.deepEqual(saveDisplayedLimits(largest, storage), largest);
   assert.deepEqual(readHistoryLimits(storage), largest);
   assert.throws(() => saveHistoryLimits({...largest, imageCapacity: 8589934592}, storage), /安全整数范围/);

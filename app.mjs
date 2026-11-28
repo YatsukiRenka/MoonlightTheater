@@ -1257,7 +1257,6 @@ imageViews=initializeImages(()=>{
   castNo:formatSeed(seed,variant),castSnapshot:{id,seed,time,selection:{...selection}}};
 },cloudHistory,{
  notify,
- imageRating:record=>findImageRating([...model.history,...Object.values(model.imageRatingOwners)],record),
  imageRatings:imageRatingsForHistory,
  ratingForImage(record,imageIndex){
   return feedbackForImageResult(imageRatingOwner(model,record),record.id,imageIndex)

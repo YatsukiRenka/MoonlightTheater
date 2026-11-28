@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {formatSeed} from './ephemeris.mjs';
-import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistoryDesignation, imageHistorySearchText, promptHistorySearchText, reconcileImageHistoryCards, renderPromptHistory} from './history-page.mjs';
+import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistoryDesignation, imageHistorySearchText, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {trimPromptHistory, withFeedbackForImageResult} from './prompt-history.mjs';
 
 function promptRecord(id, seed, metadata = {}) {
@@ -47,125 +47,6 @@ test('changing, clearing, and undoing a rating updates batch summary and filter 
   assert.equal(summarize(), '喜欢');
 });
 
-test('background history refresh reuses edited batch card and removes records pruned by retention', () => {
-  class Card {
-    constructor(id, parentNode = null) {
-      this.dataset = {imageId: id};
-      this.parentNode = parentNode;
-      this.deck = {currentIndex: 1, frame: 'local original', disposeCount: 0, dispose() { this.disposeCount++; }};
-      this.noteForm = {hidden: false};
-      this.noteInput = {value: 'keep this note'};
-    }
-
-    get nextElementSibling() {
-      if (!this.parentNode) return null;
-      return this.parentNode.children[this.parentNode.children.indexOf(this) + 1] ?? null;
-    }
-
-    remove() {
-      if (!this.parentNode) return;
-      if (this.parentNode.activeElement === this.noteInput) this.parentNode.activeElement = null;
-      this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
-      this.parentNode = null;
-    }
-  }
-
-  const container = {
-    children: [],
-    insertBefore(card, next) {
-      card.remove();
-      const index = next ? this.children.indexOf(next) : this.children.length;
-      this.children.splice(index, 0, card);
-      card.parentNode = this;
-    },
-  };
-  const edited = new Card('edited', container);
-  const pruned = new Card('pruned', container);
-  container.children.push(edited, pruned);
-  container.activeElement = edited.noteInput;
-  const localRecord = {id: 'edited', castNo: 'Nº A42', seed: 'A42', provider: 'openai', model: 'image-model',
-    time: 20, language: 'en', prompt: 'stable prompt', metrics: null, text: '', sources: [],
-    images: ['local original'], imageIndices: [0], partialIndices: []};
-  const entries = new Map([
-    ['edited', {record: localRecord, card: edited, deck: edited.deck}],
-    ['pruned', {record: {id: 'pruned'}, card: pruned, deck: pruned.deck}],
-  ]);
-  const refreshedRecord = {...localRecord, images: ['cloud thumbnail'], cloud: {manifestId: 'new-manifest'}};
-  const newRecord = {id: 'new', time: 30, cloud: {manifestId: 'new-batch'}};
-  const mounted = [];
-  let cardUpdates = 0;
-  let ratingUpdates = 0;
-
-  reconcileImageHistoryCards(container, entries, [newRecord, refreshedRecord], record => {
-    const card = new Card(record.id);
-    const entry = {record, card, deck: card.deck};
-    entries.set(record.id, entry);
-    mounted.push(entry);
-    return entry;
-  }, () => { cardUpdates++; }, () => { ratingUpdates++; });
-
-  assert.deepEqual(container.children.map(card => card.dataset.imageId), ['new', 'edited']);
-  assert.equal(entries.get('edited').card, edited);
-  assert.equal(entries.get('edited').record, refreshedRecord);
-  assert.equal(edited.noteForm.hidden, false);
-  assert.equal(edited.noteInput.value, 'keep this note');
-  assert.equal(edited.deck.currentIndex, 1);
-  assert.equal(edited.deck.frame, 'local original');
-  assert.equal(container.activeElement, edited.noteInput);
-  assert.equal(pruned.deck.disposeCount, 1);
-  assert.equal(entries.has('pruned'), false);
-  assert.equal(mounted.length, 1);
-  assert.equal(mounted[0].record, newRecord);
-  assert.equal(cardUpdates, 0);
-  assert.equal(ratingUpdates, 1);
-});
-
-test('History reconciles an open batch when a new frame index arrives', () => {
-  const card = {
-    dataset: {imageId: 'batch'},
-    parentNode: null,
-    remove() {
-      if (!this.parentNode) return;
-      this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
-      this.parentNode = null;
-    },
-    get nextElementSibling() {
-      if (!this.parentNode) return null;
-      return this.parentNode.children[this.parentNode.children.indexOf(this) + 1] ?? null;
-    },
-  };
-  const container = {
-    children: [card],
-    insertBefore(node, next) {
-      node.remove();
-      const index = next ? this.children.indexOf(next) : this.children.length;
-      this.children.splice(index, 0, node);
-      node.parentNode = this;
-    },
-  };
-  card.parentNode = container;
-  const original = {
-    id: 'batch', seed: 'A42', provider: 'openai', model: 'image-model', time: 20,
-    language: 'en', prompt: 'stable prompt', metrics: null, text: '', sources: [],
-    images: ['frame zero'], imageIndices: [0], partialIndices: [],
-  };
-  const later = {...original, images: ['frame zero', 'frame two'], imageIndices: [0, 2]};
-  const deck = {currentIndex: 0, updates: 0, updateRecord(record) { this.record = record; this.updates++; }, dispose() {}};
-  const entry = {record: original, card, deck};
-  const entries = new Map([['batch', entry]]);
-  let mounts = 0;
-
-  reconcileImageHistoryCards(container, entries, [later], () => {
-    mounts++;
-    throw new Error('existing History card should be reused');
-  }, (current, record) => current.deck.updateRecord(record));
-
-  assert.equal(mounts, 0);
-  assert.equal(deck.updates, 1);
-  assert.equal(deck.record, later);
-  assert.equal(entry.record, later);
-  assert.equal(container.children[0], card);
-});
 test('prompt ledger renders row header, cast, style, time, rating, and restore in shared desktop order', () => {
   class TestElement {
     constructor(tagName) {

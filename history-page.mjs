@@ -38,52 +38,6 @@ export function filterImageHistory(records, {
   });
 }
 
-export function reconcileImageHistoryCards(container, entries, records, mountCard, updateCard, updateRating) {
-  const visibleIds = new Set(records.map(record => record.id));
-  for (const [id, entry] of entries) {
-    if (visibleIds.has(id)) continue;
-    entry.deck?.dispose();
-    entry.card.remove();
-    entries.delete(id);
-  }
-
-  let next = null;
-  for (let index = records.length - 1; index >= 0; index--) {
-    const record = records[index];
-    let entry = entries.get(record.id);
-    if (entry) {
-      if (!sameImageHistoryCardContent(entry.record, record)) updateCard(entry, record);
-      entry.record = record;
-      updateRating?.(entry);
-    } else {
-      entry = mountCard(record);
-    }
-    if (entry.card.parentNode !== container || entry.card.nextElementSibling !== next) {
-      container.insertBefore(entry.card, next);
-    }
-    next = entry.card;
-  }
-}
-
-function sameImageHistoryCardContent(left, right) {
-  const leftFrameIndices = historyFrameIndices(left);
-  const rightFrameIndices = historyFrameIndices(right);
-  return left.castNo === right.castNo && left.seed === right.seed
-    && left.provider === right.provider && left.model === right.model && left.time === right.time
-    && left.language === right.language && left.prompt === right.prompt
-    && JSON.stringify(left.metrics) === JSON.stringify(right.metrics)
-    && left.text === right.text && JSON.stringify(left.sources) === JSON.stringify(right.sources)
-    && leftFrameIndices.length === rightFrameIndices.length
-    && leftFrameIndices.every((index, slot) => index === rightFrameIndices[slot]);
-}
-
-function historyFrameIndices(record) {
-  if (Array.isArray(record.imageIndices) && record.imageIndices.length === record.images?.length) {
-    return record.imageIndices;
-  }
-  return Array.from({length: record.images?.length ?? 0}, (_, index) => index);
-}
-
 export function findImageRatings(promptRecords, imageRecord) {
   if (!imageRecord?.id) return [];
   const indexed = new Map();

@@ -4,7 +4,7 @@
 @import "./image-job-card.css";
 @import "./image-viewer.css";
 
-/* Image settings and the History deck. Shared controls live in components.css. */
+/* Image settings and shared image controls. Shared controls live in components.css. */
 @layer legacy {
 .image-status {
   margin: 0;
@@ -14,29 +14,6 @@
 }
 
 .image-status:not(:empty) { margin-block: .5rem; }
-
-.image-metrics dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5625rem), 1fr));
-  gap: 0.4375rem;
-  margin: 0 0 0.75rem;
-}
-
-.image-metrics dl > div {
-  padding: .4375rem 0;
-  border-block-start: 1px solid var(--line);
-}
-
-.image-metrics dt {
-  color: var(--ink-3);
-  font-size: var(--fs-1);
-}
-
-.image-metrics dd {
-  margin: 0.25rem 0 0;
-  font-size: var(--fs-1);
-  overflow-wrap: anywhere;
-}
 
 .image-advanced {
   border-block: 1px solid var(--line);
@@ -135,8 +112,6 @@
   position: relative;
   margin: 0;
 }
-
-.image-deck-compact { --image-max-height: min(208px, 55dvh); }
 
 .image-rating {
   display: flex;
@@ -327,43 +302,11 @@
   font-variant-numeric: lining-nums tabular-nums;
 }
 
-.image-deck a,
-.image-sources a {
+.image-deck a {
   color: var(--accent);
   margin-left: auto;
   text-decoration: underline;
   text-underline-offset: 0.1875rem;
-}
-
-.image-sources {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.4375rem;
-}
-
-.image-sources a {
-  margin-left: 0;
-  overflow-wrap: anywhere;
-}
-
-dialog.image-preview {
-  width: fit-content;
-  min-width: min(240px, calc(100vw - 24px));
-  max-width: min(960px, calc(100vw - 24px));
-  max-height: calc(100dvh - 24px);
-  padding: 1rem;
-  border: 1px solid var(--line-2);
-  border-radius: 0;
-  background: var(--paper-2);
-  color: var(--ink);
-  overflow: auto;
-}
-
-dialog.image-preview:has(.image-deck-nav) {
-  width: min(960px, calc(100vw - 24px));
-  inset-block: 12px auto;
-  margin-block: 0;
 }
 
 .image-deck-preview { --image-max-height: min(780px, max(1px, calc(100dvh - 132px))); }
@@ -410,7 +353,6 @@ dialog.image-preview:has(.image-deck-nav) {
 }
 
 @media (forced-colors: active) {
-  .image-metrics dl > div,
   .image-deck-card,
   .image-reference-list img,
   .image-advanced { border-color: CanvasText; }

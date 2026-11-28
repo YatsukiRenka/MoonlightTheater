@@ -393,7 +393,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 }
 
 .image-viewer-details,
-.image-viewer-note {
+.image-viewer-side {
   position: absolute;
   z-index: 10;
   display: flex;
@@ -404,11 +404,56 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 }
 
 .image-viewer-details-body,
+.image-viewer-prompt-text,
 .image-viewer-note {
   max-block-size: 100%;
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--viewer-rule) transparent;
+}
+
+.image-viewer-side {
+  min-block-size: 0;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 1rem;
+  pointer-events: none;
+}
+
+.image-viewer-prompt,
+.image-viewer-note {
+  min-inline-size: 0;
+  pointer-events: auto;
+}
+
+.image-viewer-prompt {
+  display: flex;
+  min-block-size: 0;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: .65rem;
+  overflow: hidden;
+}
+
+.image-viewer-prompt-title {
+  flex: 0 0 auto;
+}
+
+.image-viewer-prompt-text {
+  min-block-size: 0;
+  flex: 0 1 auto;
+  color: var(--viewer-ink);
+  font-size: var(--fs-0, .75rem);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.image-viewer-side.has-prompt .image-viewer-note {
+  max-block-size: 50%;
+  overflow: auto;
 }
 
 .image-viewer-details-body {
@@ -459,6 +504,8 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 }
 
 .image-viewer-note {
+  display: flex;
+  margin-block-start: auto;
   justify-content: center;
   overflow: visible;
 }
@@ -545,8 +592,6 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 
 .image-viewer-step.is-next {
   inset-inline-end: 0;
-  inset-block-start: calc(var(--viewer-close-top) + 48px);
-  block-size: auto;
   background: linear-gradient(270deg, var(--viewer-edge-scrim), var(--viewer-edge-scrim-mid) 58%, transparent);
 }
 
@@ -644,7 +689,9 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   .image-viewer-top,
   .image-viewer-bottom,
   .image-viewer-details,
+  .image-viewer-side,
   .image-viewer-note,
+  .image-viewer-prompt-text,
   .image-viewer-download {
     color: CanvasText;
     forced-color-adjust: auto;

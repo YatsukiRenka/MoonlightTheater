@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {t} from './i18n.mjs';
 import {
   buildImageViewerOrder,
   clampImageViewerPan,
@@ -39,6 +40,13 @@ function fakeElement(tagName, ownerDocument) {
       if (child.parentNode) child.remove();
       child.parentNode = this;
       this.children.push(child);
+      return child;
+    },
+    insertBefore(child, reference) {
+      if (child.parentNode) child.remove();
+      const index = this.children.indexOf(reference);
+      child.parentNode = this;
+      this.children.splice(index < 0 ? this.children.length : index, 0, child);
       return child;
     },
     replaceChildren(...children) {
@@ -116,6 +124,33 @@ function findClass(root, className) {
     if (match) return match;
   }
   return null;
+}
+
+function mountTestDeck(doc) {
+  return (container, _record, {viewerControls}) => {
+    const element = doc.createElement('figure');
+    const stage = doc.createElement('div');
+    const card = doc.createElement('div');
+    const mountedImage = doc.createElement('img');
+    mountedImage.naturalWidth = 400;
+    mountedImage.naturalHeight = 900;
+    card.dataset.position = 'front';
+    card.append(mountedImage);
+    stage.append(card);
+    stage.querySelector = selector => selector.endsWith(' img') ? mountedImage : card;
+    viewerControls.note.replaceChildren(doc.createElement('form'));
+    viewerControls.note.hidden = false;
+    element.append(stage);
+    container.append(element);
+    return {
+      element,
+      stage,
+      dispose() { element.remove(); },
+      selectFrame() { return true; },
+      updateRecord() {},
+      refreshLanguage() {},
+    };
+  };
 }
 
 test('viewer protects the picture, rows, columns and steps, and closes on blurred space or close control', async () => {
@@ -198,6 +233,77 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
   findClass(doc.body, close.className).listeners.get('click')[0]();
   assert.equal(viewer.isOpen, false);
   assert.equal(doc.activeElement, opener);
+});
+
+test('optional prompt stays above note and follows stepped or replaced records', () => {
+  const doc = fakeDocument();
+  const opener = doc.createElement('button');
+  doc.body.append(opener);
+  doc.activeElement = opener;
+  const first = {id: 'first', language: 'en', prompt: 'first line\nsecond line', images: [image('first')]};
+  const second = {id: 'second', language: 'ja', prompt: '日本語の prompt', images: [image('second')]};
+  const withoutPrompt = {id: 'empty', language: 'en', prompt: ' \n  ', images: [image('empty')]};
+  const viewer = createImageViewer({document: doc, mountDeck: mountTestDeck(doc), showPrompt: true});
+
+  assert.equal(viewer.open({frames: [{record: first}, {record: second}, {record: withoutPrompt}], record: first}), true);
+  let dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
+  let side = findClass(dialog, 'image-viewer-side');
+  let prompt = findClass(side, 'image-viewer-prompt');
+  let promptTitle = findClass(prompt, 'image-viewer-prompt-title');
+  let promptText = findClass(prompt, 'image-viewer-prompt-text');
+  const note = findClass(side, 'image-viewer-note');
+
+  assert.deepEqual(side.children, [prompt, note]);
+  assert.equal(promptTitle.textContent, t('提示词', {n: 1}));
+  assert.equal(promptText.textContent, first.prompt);
+  assert.equal(promptText.lang, 'en');
+
+  findClass(dialog, 'is-next').listeners.get('click')[0]();
+  assert.equal(promptText.textContent, second.prompt);
+  assert.equal(promptText.lang, 'ja');
+
+  viewer.update([{record: {...second, language: 'zh', prompt: 'replacement prompt'}}]);
+  assert.equal(promptText.textContent, 'replacement prompt');
+  assert.equal(promptText.lang, 'zh-CN');
+  viewer.refreshLanguage();
+  assert.equal(promptTitle.textContent, t('提示词', {n: 1}));
+
+  viewer.update([{record: withoutPrompt}]);
+  assert.equal(findClass(side, 'image-viewer-prompt'), null);
+  assert.deepEqual(side.children, [note]);
+  viewer.close();
+
+  const withoutPromptOption = createImageViewer({document: doc, mountDeck: mountTestDeck(doc)});
+  assert.equal(withoutPromptOption.open({frames: [{record: first}], record: first}), true);
+  dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
+  side = findClass(dialog, 'image-viewer-side');
+  assert.equal(findClass(side, 'image-viewer-prompt'), null);
+  assert.equal(side.children.length, 1);
+  withoutPromptOption.close();
+});
+
+test('viewer calls onClose once after each successful close and focus restoration', () => {
+  const doc = fakeDocument();
+  const opener = doc.createElement('button');
+  doc.body.append(opener);
+  doc.activeElement = opener;
+  const record = {id: 'close-callback', prompt: 'prompt', images: [image('close callback')]};
+  const closeEvents = [];
+  const viewer = createImageViewer({
+    document: doc,
+    mountDeck: mountTestDeck(doc),
+    onClose() { closeEvents.push(doc.activeElement); },
+  });
+
+  assert.equal(viewer.open({frames: [{record}], record}), true);
+  assert.equal(viewer.close(), true);
+  assert.deepEqual(closeEvents, [opener]);
+  assert.equal(viewer.close(), false);
+  assert.deepEqual(closeEvents, [opener]);
+
+  assert.equal(viewer.open({frames: [{record}], record}), true);
+  assert.equal(viewer.close(), true);
+  assert.deepEqual(closeEvents, [opener, opener]);
 });
 
 test('viewer order groups batches in feed order, sorts frames, and deduplicates a completed job batch', () => {

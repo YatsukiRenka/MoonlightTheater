@@ -45,7 +45,7 @@ export function nextImageRating(previous, rating, time = Date.now()) {
 }
 
 export function mountImageDeck(container, record, {
-  compact = false, preview = false, initialIndex = 0, initialRatio = 1, keyboardScope, openPreview, cloud,
+  preview = false, initialIndex = 0, cloud,
   ratingForImage, onRateImage, canRate = () => true, ratingContainer,
   externalNavigation = false, viewerControls,
 } = {}) {
@@ -59,9 +59,7 @@ export function mountImageDeck(container, record, {
   const urls = images.map(image => URL.createObjectURL(image));
   const deck = document.createElement('figure');
   deck.className = 'image-deck';
-  deck.classList.toggle('image-deck-compact', compact);
   deck.classList.toggle('image-deck-preview', preview);
-  deck.style.setProperty('--image-ratio', String(initialRatio));
   const stage = document.createElement('div');
   stage.className = 'image-deck-stage';
   stage.classList.toggle('has-stack', !preview && images.length > 1);
@@ -69,7 +67,6 @@ export function mountImageDeck(container, record, {
   stage.setAttribute('aria-label', t('本批生成图片'));
   let current = initialIndex;
   let swipe;
-  let suppressClick = false;
   let remote = record.cloud && cloud;
   const mediaURLs = new Set();
   const pending = new Map();
@@ -95,7 +92,7 @@ export function mountImageDeck(container, record, {
       clearFailure() { failed = false; },
     };
     image.alt = preview ? t('第 {n} 张生成的角色图', {n: index + 1}) : '';
-    image.loading = compact ? 'lazy' : 'eager';
+    image.loading = 'eager';
     image.draggable = false;
     image.referrerPolicy = 'no-referrer';
     image.onload = () => { if (cards[current] === item) setImageRatio(image); };
@@ -106,19 +103,7 @@ export function mountImageDeck(container, record, {
     };
     if (!preview) {
       card.type = 'button';
-      card.setAttribute('aria-label', t('放大查看角色图 {n}', {n: index + 1}));
-      card.onclick = event => {
-        if (suppressClick && event.detail !== 0) return;
-        const ratio = image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1;
-        const cardIndex = cards.indexOf(item);
-        const sourceRecord = record;
-        const sourceIndex = sourceRecord.imageIndices?.indexOf(item.frameIndex) ?? cardIndex;
-        openPreview({record: sourceRecord, index: sourceIndex, ratio, select: index => {
-          const frameIndex = sourceRecord.imageIndices?.[index] ?? index;
-          const deckIndex = imageIndices.indexOf(frameIndex);
-          show(deckIndex >= 0 ? deckIndex : cardIndex, true);
-        }});
-      };
+      card.setAttribute('aria-label', t('第 {n} 张生成的角色图', {n: index + 1}));
     }
     card.append(image);
     stage.insertBefore(card, before);
@@ -129,7 +114,7 @@ export function mountImageDeck(container, record, {
   const caption = document.createElement(externalNavigation ? 'div' : 'figcaption');
   if (externalNavigation) caption.className = 'image-deck-caption';
   let metadata;
-  if (!compact && !preview) {
+  if (!preview) {
     metadata = document.createElement('span');
     metadata.textContent = model + ' · ' + promptLanguageLabel(language) + ' · ' + seed;
     caption.append(metadata);
@@ -577,7 +562,6 @@ export function mountImageDeck(container, record, {
     show(current + (event.key === 'ArrowLeft' ? -1 : 1), event.target === cards[current].card);
   }
 
-  const keyTarget = keyboardScope || deck;
   function enableNavigation() {
     if (externalNavigation) return;
     for (const {button} of navigationButtons) button.hidden = cards.length < 2;
@@ -592,9 +576,8 @@ export function mountImageDeck(container, record, {
       deck.insertBefore(arrow, caption);
       navigationButtons.push({button: arrow, label: name});
     }
-    keyTarget.addEventListener('keydown', handleKeys);
+    deck.addEventListener('keydown', handleKeys);
     stage.onpointerdown = event => {
-      if (event.isPrimary) suppressClick = false;
       swipe = event.isPrimary && event.pointerType === 'touch'
         ? {id: event.pointerId, x: event.clientX, y: event.clientY} : undefined;
     };
@@ -605,8 +588,8 @@ export function mountImageDeck(container, record, {
       swipe = undefined;
       // A narrow portrait may offer less room for a horizontal swipe.
       const threshold = Math.min(45, stage.clientWidth / 3);
-      suppressClick = Math.max(Math.abs(dx), Math.abs(dy)) >= threshold;
-      if (suppressClick && Math.abs(dx) > Math.abs(dy)) show(current + (dx < 0 ? 1 : -1));
+      const crossedThreshold = Math.max(Math.abs(dx), Math.abs(dy)) >= threshold;
+      if (crossedThreshold && Math.abs(dx) > Math.abs(dy)) show(current + (dx < 0 ? 1 : -1));
     };
   }
   if (cards.length > 1) enableNavigation();
@@ -714,7 +697,7 @@ export function mountImageDeck(container, record, {
       for (let index = 0; index < cards.length; index++) {
         const item = cards[index];
         item.image.alt = preview ? t('第 {n} 张生成的角色图', {n: index + 1}) : '';
-        if (!preview) item.card.setAttribute('aria-label', t('放大查看角色图 {n}', {n: index + 1}));
+        if (!preview) item.card.setAttribute('aria-label', t('第 {n} 张生成的角色图', {n: index + 1}));
       }
       enableNavigation();
       if (!cards.length) {
@@ -754,7 +737,7 @@ export function mountImageDeck(container, record, {
       for (let index = 0; index < cards.length; index++) {
         const card = cards[index];
         card.image.alt = preview ? t('第 {n} 张生成的角色图', {n: index + 1}) : '';
-        if (!preview) card.card.setAttribute('aria-label', t('放大查看角色图 {n}', {n: index + 1}));
+        if (!preview) card.card.setAttribute('aria-label', t('第 {n} 张生成的角色图', {n: index + 1}));
         if (card.failed) card.card.textContent = t('图片载入失败');
       }
       for (const {button, label} of navigationButtons) button.setAttribute('aria-label', t(label));
@@ -779,7 +762,7 @@ export function mountImageDeck(container, record, {
     },
     dispose() {
       unregisterRatingView();
-      keyTarget.removeEventListener('keydown', handleKeys);
+      deck.removeEventListener('keydown', handleKeys);
       ratingPanel.remove();
       if (viewerControls) {
         if (noteForm.parentNode === viewerControls.note) viewerControls.note.hidden = true;

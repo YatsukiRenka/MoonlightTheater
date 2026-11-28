@@ -11,6 +11,7 @@ import {
 } from './image-feed.mjs';
 import {imageFrameSourceKey} from './image-deck.mjs';
 import {t as translateText} from './i18n.mjs';
+import {mountImageHistoryFeed} from './images.mjs';
 
 class TestElement {
   constructor(tagName, ownerDocument) {
@@ -543,4 +544,102 @@ test('two and three masonry columns fill the measured inner width after a drawer
   columns = 3;
   resize();
   assertColumnsFillWidth();
+});
+
+test('History opens only matching feed frames and holds their order until a rating change can be applied on close', t => {
+  const document = installFeedDom(t);
+  const scroller = new TestElement('div', document);
+  scroller.connected = true;
+  scroller.clientHeight = 300;
+  const container = new TestElement('div', document);
+  container.getClientRects = () => scroller.hidden ? [] : [{}];
+  scroller.append(container);
+  const pressedFilter = new TestElement('button', document);
+  pressedFilter.connected = true;
+  const ratings = new Map([
+    ['older-match', 'like'], ['newer-match', 'like'], ['wrong-query', 'like'],
+  ]);
+  let options;
+  let opened;
+  const refreshedFrames = [];
+  const counts = [];
+  const viewer = {
+    isOpen: false,
+    open(request) {
+      opened = request;
+      this.isOpen = true;
+      document.activeElement = new TestElement('h2', document);
+    },
+    update(frames) { refreshedFrames.push(frames); },
+    close() {
+      if (!this.isOpen) return;
+      this.isOpen = false;
+      options.focusFallback(opened.record.id).focus();
+      options.onClose();
+    },
+  };
+  const createUrl = t.mock.method(URL, 'createObjectURL', () => 'blob:history');
+  const revokeUrl = t.mock.method(URL, 'revokeObjectURL', () => {});
+  const history = mountImageHistoryFeed({
+    container,
+    ratingForRecord: record => [{rating: ratings.get(record.id)}],
+    focusAnchor: () => pressedFilter,
+    onCountChange: (total, visible) => counts.push([total, visible]),
+    createViewer(viewerOptions) {
+      options = viewerOptions;
+      return viewer;
+    },
+  });
+  const newer = {...batch('newer-match', 40, [image('one'), image('two')]), prompt: 'Forest', imageIndices: [0, 1]};
+  const older = {...batch('older-match', 20), prompt: 'Forest dusk'};
+  const wrongQuery = {...batch('wrong-query', 50), prompt: 'Ocean'};
+  const unrated = {...batch('unrated', 60), prompt: 'Forest'};
+  const criteria = {rating: 'like', query: 'forest'};
+  const tileIds = () => container.children.map(tile => tile.dataset.batchId);
+  const frameIds = frames => frames.map(frame => [frame.record.id, frame.frameIndex]);
+
+  history.update([older, wrongQuery, unrated, newer], criteria);
+  assert.deepEqual(tileIds(), [newer.id, older.id]);
+  assert.deepEqual(counts.at(-1), [4, 2]);
+  assert.equal(options.showPrompt, true);
+  assert.equal(options.focusFallback('missing-record'), pressedFilter);
+  const originalTile = container.children[0];
+  originalTile.listeners.get('click')();
+  assert.equal(opened.opener, originalTile);
+  assert.equal(opened.record, newer);
+  assert.equal(opened.frameIndex, 0);
+  assert.deepEqual(frameIds(opened.frames), [[newer.id, 0], [newer.id, 1], [older.id, 0]]);
+
+  const previousRatings = [{rating: ratings.get(newer.id)}];
+  ratings.set(newer.id, 'dislike');
+  history.refreshRating(newer.id, previousRatings);
+  assert.deepEqual(tileIds(), [newer.id, older.id]);
+  assert.equal(refreshedFrames.length, 0);
+  const replacement = {...newer, prompt: 'Forest at night'};
+  history.update([older, wrongQuery, unrated, replacement], criteria);
+  assert.equal(container.children[0], originalTile);
+  assert.deepEqual(frameIds(refreshedFrames.at(-1)), frameIds(opened.frames));
+  assert.equal(refreshedFrames.at(-1)[0].record, replacement);
+
+  viewer.close();
+  assert.deepEqual(tileIds(), [older.id]);
+  assert.deepEqual(counts.at(-1), [4, 1]);
+  assert.equal(document.activeElement, pressedFilter);
+  assert.equal(revokeUrl.mock.callCount(), 2);
+
+  ratings.set(unrated.id, 'like');
+  history.refreshRating(unrated.id);
+  assert.deepEqual(tileIds(), [unrated.id, older.id]);
+  container.children[0].listeners.get('click')();
+  scroller.hidden = true;
+  history.hide();
+  assert.equal(viewer.isOpen, false);
+  assert.deepEqual(tileIds(), []);
+  assert.equal(container.style.getPropertyValue('block-size'), '');
+  assert.equal(revokeUrl.mock.callCount(), createUrl.mock.callCount());
+
+  scroller.hidden = false;
+  history.update([older], criteria);
+  assert.deepEqual(tileIds(), [older.id]);
+  history.hide();
 });

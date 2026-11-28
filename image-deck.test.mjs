@@ -201,22 +201,8 @@ test('viewer shows the note column only for a rated frame and keeps undo beside 
   assert.equal(ratings.get(0), null);
 });
 
-test('Studio, History and preview rating controls follow saved rating and note state', async t => {
-  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: {activeElement: null, createElement: tag => new Element(tag)},
-  });
-  t.after(() => {
-    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
-    else Reflect.deleteProperty(globalThis, 'document');
-  });
-
+test('open viewer instances keep ratings and notes synchronized', t => {
   const record = {id: 'result-1', model: 'model', language: 'en', seed: 'seed', images: [new Blob(['image'], {type: 'image/png'})]};
-  const studio = new Element('div');
-  const history = new Element('div');
-  const historyRating = new Element('div');
-  const preview = new Element('div');
   let feedback = null;
   const options = {
     ratingForImage: () => feedback,
@@ -226,96 +212,28 @@ test('Studio, History and preview rating controls follow saved rating and note s
       return true;
     },
   };
+  const first = mountViewerDeck(t, record, options);
+  const second = mountViewerDeck(t, record, options);
 
-  const studioDeck = mountImageDeck(studio, record, options);
-  const historyDeck = mountImageDeck(history, record, {...options, compact: true, ratingContainer: historyRating});
-  const previewDeck = mountImageDeck(preview, record, {...options, preview: true});
-  t.after(() => {
-    studioDeck.dispose();
-    historyDeck.dispose();
-    previewDeck.dispose();
-  });
-
-  rateButton(historyRating, '喜欢').onclick();
-  for (const container of [studio, historyRating, preview]) {
-    assert.equal(rateButton(container, '喜欢').getAttribute('aria-pressed'), 'true');
+  rateButton(first.ratingContainer, '喜欢').onclick();
+  for (const viewer of [first, second]) {
+    assert.equal(rateButton(viewer.ratingContainer, '喜欢').getAttribute('aria-pressed'), 'true');
   }
 
-  descendants(historyRating).find(element => element.dataset.rateAction === 'undo').focus();
-  rateButton(studio, '一般').onclick();
-  assert.equal(feedback.rating, '一般');
-  assert.equal(document.activeElement, rateButton(historyRating, '一般'));
-
-  const noteAction = descendants(historyRating).find(element => element.dataset.rateAction === 'note');
-  noteAction.onclick();
-  const noteInput = descendants(historyRating).find(element => element.tag === 'input');
+  const noteInput = descendants(second.viewerControls.note).find(element => element.tag === 'input');
+  const noteForm = descendants(second.viewerControls.note).find(element => element.tag === 'form');
   noteInput.value = 'Keep the star map';
   noteInput.oninput();
-  const noteForm = descendants(historyRating).find(element => element.tag === 'form');
   noteForm.onsubmit({preventDefault() {}});
 
   assert.equal(feedback.note, 'Keep the star map');
-  for (const container of [studio, historyRating, preview]) {
-    assert.ok(container.textContent.includes('Keep the star map'));
-  }
+  assert.equal(descendants(first.viewerControls.note).find(element => element.tag === 'input').value, 'Keep the star map');
+  assert.equal(noteInput.value, 'Keep the star map');
 
-  const statusItems = descendants(historyRating).filter(element => element.classList.contains('rate-status-item'));
-  assert.ok(statusItems.length > 0);
-  for (const item of statusItems) {
-    assert.equal(item.children.length, 2);
-    assert.ok(item.children[0].classList.contains('dot'));
-  }
-
-  descendants(historyRating).find(element => element.dataset.rateAction === 'note').focus();
-  rateButton(studio, '一般').onclick();
+  rateButton(first.ratingContainer, '喜欢').onclick();
   assert.equal(feedback, null);
-  assert.equal(rateButton(historyRating, '喜欢').getAttribute('aria-pressed'), 'false');
-  assert.equal(document.activeElement, rateButton(historyRating, '喜欢'));
-
-  historyDeck.dispose();
-  assert.equal(historyRating.children.length, 0);
-});
-
-test('an open History deck adds later frames without changing selected frame or focus', async t => {
-  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: {activeElement: null, createElement: tag => new Element(tag)},
-  });
-  t.after(() => {
-    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
-    else Reflect.deleteProperty(globalThis, 'document');
-  });
-
-  const frames = [
-    new Blob(['frame zero'], {type: 'image/png'}),
-    new Blob(['frame one'], {type: 'image/png'}),
-    new Blob(['frame two'], {type: 'image/png'}),
-  ];
-  const record = {
-    id: 'batch', model: 'model', language: 'en', seed: 'seed',
-    images: [frames[0], frames[2]], imageIndices: [0, 2], partialIndices: [],
-  };
-  const container = new Element('div');
-  const deck = mountImageDeck(container, record, {compact: true, initialIndex: 1});
-  t.after(() => deck.dispose());
-
-  const originalCards = descendants(container).filter(element => element.classList.contains('image-deck-card'));
-  const selectedCard = originalCards[1];
-  selectedCard.focus();
-
-  deck.updateRecord({...record, images: frames, imageIndices: [0, 1, 2]});
-
-  const cards = descendants(container).filter(element => element.classList.contains('image-deck-card'));
-  const next = descendants(container).find(element => element.classList.contains('image-deck-nav')
-    && element.classList.contains('right'));
-  const count = descendants(container).find(element => element.classList.contains('image-deck-count'));
-  assert.equal(cards.length, 3);
-  assert.equal(cards[2], selectedCard);
-  assert.equal(deck.currentIndex, 2);
-  assert.equal(document.activeElement, selectedCard);
-  assert.ok(next);
-  assert.equal(count.textContent, '3 / 3');
+  assert.equal(rateButton(first.ratingContainer, '喜欢').getAttribute('aria-pressed'), 'false');
+  assert.equal(rateButton(second.ratingContainer, '喜欢').getAttribute('aria-pressed'), 'false');
 });
 
 test('an unchanged deck update preserves an open note draft and its focus', async t => {
@@ -566,7 +484,7 @@ test('unchanged frame snapshots reuse mounted URL, changed source identity revok
   const firstBlob = new Blob(['same bytes'], {type: 'image/png'});
   const record = {id: 'batch', model: 'model', language: 'en', seed: 'seed', images: [firstBlob], imageIndices: [5]};
   const container = new Element('div');
-  deck = mountImageDeck(container, record, {compact: true});
+  deck = mountImageDeck(container, record);
   let image = descendants(container).find(element => element.tag === 'img');
   const originalURL = image.src;
 

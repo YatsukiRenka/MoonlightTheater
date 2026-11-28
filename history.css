@@ -1,4 +1,4 @@
-/* History is a ruled archive. Its records use tables and image plates, not cards. */
+/* History is a ruled archive with a prompt ledger and image feed. */
 @layer pages {
   #history { --history-copy-inset: clamp(1rem, 4vw, 3.5rem); }
 
@@ -25,7 +25,7 @@
     block-size: 100%;
     max-inline-size: none;
     object-fit: cover;
-    object-position: 78% center;
+    object-position: 78% 25%;
   }
 
   .history-frontispiece::before {
@@ -235,83 +235,39 @@
 
   :lang(zh) #history .history-ledger tbody th,
   :lang(zh) #history .history-ledger td,
-  :lang(zh) #history .image-history-plate :is(h2, pre),
   :lang(ja) #history .history-ledger tbody th,
-  :lang(ja) #history .history-ledger td,
-  :lang(ja) #history .image-history-plate :is(h2, pre) {
+  :lang(ja) #history .history-ledger td {
     word-break: keep-all;
     overflow-wrap: anywhere;
     text-wrap: pretty;
   }
 
   :lang(ja) #history .history-ledger tbody th,
-  :lang(ja) #history .history-ledger td,
-  :lang(ja) #history .image-history-plate :is(h2, pre) {
+  :lang(ja) #history .history-ledger td {
     word-break: auto-phrase;
   }
 
   .history-file-feedback:empty,
   .history-result-status:empty { display: none; }
 
-  .image-history-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 36rem), 1fr));
-    align-items: start;
-    gap: 1rem;
+  #imageHistory {
+    container-name: history-image-feed;
+    container-type: inline-size;
   }
 
-  .image-history-plate {
-    min-inline-size: 0;
-    padding: 1rem;
-    border: 1px solid var(--line-2);
-    border-radius: 0;
-    background: transparent;
+  #imageRecords { --image-feed-columns: 4; }
+
+  @container history-image-feed (min-width: 1100px) {
+    #imageRecords { --image-feed-columns: 5; }
   }
 
-  .image-history-plate h2 {
-    margin: 0;
-    color: var(--ink);
-    font-family: var(--f-serif);
-    font-size: var(--fs-3);
-    font-weight: 500;
-    line-height: 1.35;
-    overflow-wrap: anywhere;
+  @container history-image-feed (min-width: 1400px) {
+    #imageRecords { --image-feed-columns: 6; }
   }
 
-  .image-history-plate time,
-  .image-history-rating {
-    display: block;
-    margin-block-start: .25rem;
-    color: var(--ink-3);
-    font-size: var(--fs-1);
-    font-variant-numeric: lining-nums tabular-nums;
+  @container history-image-feed (min-width: 1700px) {
+    #imageRecords { --image-feed-columns: 7; }
   }
-
-  .image-history-media {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    gap: 1rem;
-    min-inline-size: 0;
-  }
-
-  .image-history-thumbnails,
-  .image-history-rating-controls { min-inline-size: 0; }
-
-  .image-history-rating-controls .image-rating {
-    margin-block-start: 0;
-    padding-block-start: 0;
-    border-block-start: 0;
-  }
-
-  .image-history-rating-controls .note-form .field {
-    flex: 1 1 18rem;
-    min-inline-size: min(100%, 18rem);
-  }
-
-  .image-history-plate details { margin-block-start: .75rem; border-block-start: 1px solid var(--line); }
-  .image-history-plate summary { min-block-size: var(--h-m); padding-block: .625rem; color: var(--ink-2); cursor: pointer; }
-  .image-history-plate pre { margin: 0 0 .75rem; color: var(--ink-2); font: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
 
   @media (max-width: 56.249em) {
     #history { --history-copy-inset: .875rem; }
@@ -389,15 +345,6 @@
     .history-restore { min-block-size: var(--h-s); }
   }
 
-  @media (min-width: 56.25em) {
-    .image-history-media {
-      grid-template-columns: minmax(12rem, 1fr) minmax(20rem, 1fr);
-      gap: 1.25rem;
-    }
-
-    .image-history-rating-controls .rate-group { flex-wrap: nowrap; }
-  }
-
   @media (max-width: 21.999em) {
     #history { --history-copy-inset: .5rem; }
     .history-copy { inline-size: 72%; }
@@ -422,8 +369,7 @@
   }
 
   @media (forced-colors: active) {
-    .history-frontispiece,
-    .image-history-plate { border-color: CanvasText; background: Canvas; color: CanvasText; }
+    .history-frontispiece { border-color: CanvasText; background: Canvas; color: CanvasText; }
     .history-frontispiece img { filter: none; mix-blend-mode: normal; }
     .history-frontispiece::before { background: Canvas; }
   }

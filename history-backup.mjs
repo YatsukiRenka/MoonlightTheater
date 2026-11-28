@@ -12,8 +12,7 @@ import {t} from './i18n.mjs';
 const driveClientKey = 'moonlight-history-drive-client';
 const driveModeKey = 'moonlight-history-drive-client-mode';
 const extension = '.mlhistory';
-const mib = 1024 * 1024;
-const formatSize = bytes => (Number(bytes) / mib).toFixed(1) + ' MiB';
+const formatSize = bytes => (Number(bytes) / 1_000_000).toFixed(1) + ' MB';
 
 async function chooseSaveFile(filename) {
   if (typeof window.showSaveFilePicker !== 'function') return null;

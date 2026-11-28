@@ -119,18 +119,17 @@ test('stale retention form asks before saving its displayed capacity', async t =
   const unitInput = fields.get('imageUnit');
   const filledLimits = readHistoryLimits(storage);
   assert.deepEqual(filledLimits, defaultHistoryLimits);
-  assert.equal(capacityInput.min, String(1 / (1024 * 1024)));
+  assert.equal(capacityInput.min, String(1 / 1_000_000));
   unitInput.value = 'GB';
   unitInput.onchange();
   assert.equal(capacityInput.min, '1e-9');
-  unitInput.value = 'MiB';
+  unitInput.value = 'MB';
   unitInput.onchange();
-
   const changedLimits = saveHistoryLimits({...filledLimits, imageCapacity: 100, imageUnit: 'MB'}, storage);
   window.dispatchEvent(new Event('storage'));
   assert.match(elements.get('imageHistoryLimit').textContent, /总计 100 MB/);
   assert.equal(capacityInput.value, '64');
-  assert.equal(unitInput.value, 'MiB');
+  assert.equal(unitInput.value, 'MB');
 
   const submit = () => form.onsubmit({preventDefault() {}});
   submit();
