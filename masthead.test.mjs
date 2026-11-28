@@ -239,7 +239,7 @@ test('language changes refresh an open menu name without closing it or moving fo
   setLanguage(previousLanguage);
 });
 
-function navigationFixture(hash, {onFragment, reducedMotion = false} = {}) {
+function navigationFixture(hash, {onFragment, reducedMotion = false, readyForPage = () => undefined} = {}) {
   const rendered = [];
   const frames = [];
   const positions = [];
@@ -294,7 +294,10 @@ function navigationFixture(hash, {onFragment, reducedMotion = false} = {}) {
     scrollTo(options) { positions.push(options); },
     requestAnimationFrame(callback) { frames.push(callback); },
   };
-  setupPageNavigation(key => rendered.push(key), doc, win, onFragment);
+  setupPageNavigation(key => {
+    rendered.push(key);
+    return readyForPage(key);
+  }, doc, win, onFragment);
   function visit(next) {
     win.location.hash = next;
     win.fire('hashchange');
@@ -349,6 +352,28 @@ test('page entrance is skipped when reduced motion is requested', () => {
   nav.visit('#library');
   assert.equal(nav.elements.library.classList.contains('page-entering'), false);
   assert.equal(nav.transitions, 0);
+});
+
+test('the entrance and fragment wait for the latest page to be clear', async () => {
+  const ready = new Map();
+  const nav = navigationFixture('#studio', {readyForPage: key => key === 'studio' ? undefined
+    : new Promise(resolve => ready.set(key, resolve))});
+  nav.visit('#libraryRules');
+  nav.visit('#history');
+  nav.visit('#historyBackup');
+  assert.deepEqual(nav.rendered, ['studio', 'library', 'history']);
+  assert.equal(nav.elements.history.classList.contains('page-entering'), false);
+
+  ready.get('library')();
+  await Promise.resolve();
+  assert.deepEqual(nav.positions, [atTop]);
+  assert.equal(nav.elements.library.classList.contains('page-entering'), false);
+
+  ready.get('history')();
+  await Promise.resolve();
+  assert.deepEqual(nav.positions, [atTop, atAnchor('historyBackup')]);
+  assert.equal(nav.elements.history.classList.contains('page-entering'), true);
+  assert.deepEqual(nav.focused, []);
 });
 
 test('turning on reduced motion cancels an active entrance without restarting it later', () => {

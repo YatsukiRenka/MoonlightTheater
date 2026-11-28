@@ -1,27 +1,26 @@
 @layer pages {
   .image-feed {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-flow: row;
-    grid-auto-rows: 1px;
-    column-gap: clamp(.75rem, 1.25vw, 1.25rem);
-    row-gap: 1rem;
-    align-items: start;
+    position: relative;
+    display: block;
+    --image-feed-columns: 2;
     min-width: 0;
   }
 
   @container image-drawer (min-width: 720px) {
-    .image-feed { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .image-feed { --image-feed-columns: 3; }
+  }
+
+  .image-feed > .image-feed-card,
+  .image-feed > .image-job-card {
+    position: absolute;
+    inset-block-start: var(--image-feed-y, 0px);
+    inset-inline-start: var(--image-feed-x, 0px);
+    inline-size: var(--image-feed-card-width, 100%);
   }
 
   .image-feed-card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-self: start;
+    display: block;
     min-width: 0;
-    width: 100%;
-    grid-row-end: span 1;
     padding: 0;
     border: 0;
     background: transparent;
@@ -33,90 +32,48 @@
   }
 
   .image-feed-card:focus-visible {
-    outline: var(--focus-w) solid var(--accent);
-    outline-offset: var(--focus-gap);
+    z-index: 6;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .image-feed-stack {
     position: relative;
     display: block;
-    width: calc(100% - var(--image-feed-fan, 0px));
+    width: 100%;
     aspect-ratio: var(--image-feed-ratio, 1 / 1);
-    overflow: visible;
+    overflow: hidden;
     isolation: isolate;
+    background: var(--paper-2);
   }
 
   .image-feed-image {
     position: absolute;
-    inset-block-start: calc(var(--image-feed-position) * 2px);
-    inset-inline-start: calc(var(--image-feed-position) * 10px);
+    inset-block-start: var(--image-feed-block-offset);
+    inset-inline-start: var(--image-feed-offset);
     z-index: calc(4 - var(--image-feed-position));
-    width: 100%;
-    height: calc(100% - var(--image-feed-position) * 2px);
-    border: 1px solid var(--line-2);
+    inline-size: calc(100% - var(--image-feed-offset) - var(--image-feed-trailing));
+    block-size: calc(100% - var(--image-feed-block-offset));
+    border: 0;
     background: var(--paper-2);
     object-fit: cover;
-    opacity: calc(1 - var(--image-feed-position) * .11);
   }
 
   .image-feed-count {
     position: absolute;
-    inset-inline-end: .25rem;
-    inset-block-end: .25rem;
+    inset-inline-end: .5rem;
+    inset-block-end: .5rem;
     z-index: 5;
-    padding: .05rem .35rem;
-    border: 1px solid var(--line-2);
-    background: var(--paper-2);
-    color: var(--ink);
+    padding: .15rem .35rem;
+    border-radius: .15rem;
+    background: rgb(13 11 19 / .72);
+    color: #fff;
     font-size: var(--fs-1);
     line-height: 1.25;
     font-variant-numeric: lining-nums tabular-nums;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
   }
-
-  .image-feed-details {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: .15rem .5rem;
-    min-width: 0;
-    padding-block-start: .4rem;
-    color: var(--ink-2);
-    font-size: var(--fs-1);
-    line-height: var(--lh-body);
-    font-variant-numeric: lining-nums tabular-nums;
-  }
-
-  .image-feed-seed {
-    color: var(--ink);
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .image-feed-model {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .image-feed-time time { white-space: nowrap; }
-
-  .image-feed-rating {
-    color: var(--accent);
-    white-space: nowrap;
-  }
-
-  .image-feed-cloud {
-    display: inline-flex;
-    width: 1em;
-    height: 1em;
-    align-items: center;
-    color: var(--ink-2);
-    line-height: 1;
-  }
-
-  .image-feed-cloud svg { display: block; width: 100%; height: 100%; }
-
-  .image-feed-card:hover .image-feed-details,
-  .image-feed-card:focus-visible .image-feed-details { color: var(--ink); }
 
   .image-feed-card:active { scale: var(--press); }
 

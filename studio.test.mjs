@@ -9,7 +9,7 @@ import {importManualMaterials, resolveManualMaterial} from './manual-materials.m
 import {catalogPrice, modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {importDesignLibrary} from './design-library.mjs';
 import {imageCapabilities, imageOptionFields, prepareImageOptions} from './image-options.mjs';
-import {studioPromptState, studioZones} from './studio-layout.mjs';
+import {studioPromptState, studioZones, studioZonesAt} from './studio-layout.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
 const savedSeed = 'TESTSEED';
@@ -41,25 +41,23 @@ test('studio tracks share the masthead edges and leave a 24px settings-to-prompt
   }
 });
 
-test('settings stay outside the full drawer width range in either prompt state', () => {
-  for (const availableWidth of [1280, 1440, 1920]) {
-    for (const open of [false, true]) {
-      for (const drawerWidth of [30, 40, 60]) {
-        const {moon, settings} = studioZones(availableWidth, open, drawerWidth);
-        const drawerStart = availableWidth * (1 - drawerWidth / 100);
-        closeTo(drawerStart - (settings.x + settings.width), 24);
-        closeTo(settings.x, moon.x + moon.width);
-        assert.ok(settings.width >= 200);
-      }
-    }
+test('studio tracks fill the frame while the prompt slides', () => {
+  for (const width of [1280, 1440, 1920]) {
+    const closed = studioZones(width, false);
+    const open = studioZones(width, true);
+    const halfway = studioZonesAt(width, .5);
+    closeTo(halfway.moon.width, (closed.moon.width + open.moon.width) / 2);
+    closeTo(halfway.settings.x, halfway.moon.x + halfway.moon.width);
+    closeTo(halfway.prompt.x - (halfway.settings.x + halfway.settings.width), 12);
+    closeTo(halfway.prompt.x + halfway.prompt.width, width - halfway.margin);
   }
 });
 
-test('generate stays primary until a prompt exists and a drawer covers the prompt without closing it', () => {
-  assert.deepEqual(studioPromptState(false, true, false), {open: false, exposed: false, nextStep: true});
-  assert.deepEqual(studioPromptState(true, false, false), {open: false, exposed: false, nextStep: false});
-  assert.deepEqual(studioPromptState(true, true, false), {open: true, exposed: true, nextStep: false});
-  assert.deepEqual(studioPromptState(true, true, true), {open: true, exposed: false, nextStep: false});
+test('a prompt needs a generated cast, and the drawer covers it without changing its open state', () => {
+  assert.deepEqual(studioPromptState(false, true, false), {open: false, exposed: false});
+  assert.deepEqual(studioPromptState(true, false, false), {open: false, exposed: false});
+  assert.deepEqual(studioPromptState(true, true, false), {open: true, exposed: true});
+  assert.deepEqual(studioPromptState(true, true, true), {open: true, exposed: false});
 });
 
 test('replaying a saved seed restores the generated cast, including any edited prompt', () => {

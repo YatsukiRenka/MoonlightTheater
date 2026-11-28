@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {
   buildImageFeedEntries,
   getFeedFrames,
-  imageFeedGridSpan,
+  imageFeedColumnLayout,
+  imageFeedTileAccessibleName,
   imageFeedStackModel,
   mountImageFeed,
   reconcileImageFeedFrames,
 } from './image-feed.mjs';
 import {imageFrameSourceKey} from './image-deck.mjs';
+import {t as translateText} from './i18n.mjs';
 
 class TestElement {
   constructor(tagName, ownerDocument) {
@@ -18,7 +20,12 @@ class TestElement {
     this.dataset = {};
     this.attributes = new Map();
     this.listeners = new Map();
-    this.style = {setProperty() {}, removeProperty() {}};
+    const styleProperties = new Map();
+    this.style = {
+      setProperty(name, value) { styleProperties.set(name, String(value)); },
+      removeProperty(name) { styleProperties.delete(name); },
+      getPropertyValue(name) { return styleProperties.get(name) || ''; },
+    };
     this.className = '';
     this.hidden = false;
     this.disabled = false;
@@ -116,7 +123,9 @@ function installFeedDom(t) {
   const previousResizeObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
   Object.defineProperty(globalThis, 'document', {configurable: true, value: document});
   Object.defineProperty(globalThis, 'window', {configurable: true, value: {addEventListener() {}, removeEventListener() {}}});
-  Object.defineProperty(globalThis, 'getComputedStyle', {configurable: true, value: () => ({rowGap: '16px', gridAutoRows: '1px'})});
+  Object.defineProperty(globalThis, 'getComputedStyle', {configurable: true, value: () => ({
+    getPropertyValue: name => name === '--image-feed-columns' ? '2' : '',
+  })});
   Object.defineProperty(globalThis, 'ResizeObserver', {configurable: true, value: undefined});
   t.after(() => {
     for (const [name, descriptor] of [
@@ -348,7 +357,7 @@ test('partial job promotes into one History button while keeping its image nodes
   }];
   const records = new Map([['batch-1', initialRecord]]);
   const feed = mountImageFeed({
-    container, empty, jobView, ratingForImage: () => null,
+    container, empty, jobView,
     createObjectURL: () => { throw new Error('feed should adopt live job URLs'); },
     revokeObjectURL: url => revoked.push(url),
   });
@@ -405,9 +414,133 @@ test('partial job promotes into one History button while keeping its image nodes
   assert.deepEqual(revoked.sort(), ['blob:job-first', 'blob:job-second']);
 });
 
-test('grid row span reflects aspect-driven card height without changing visual order', () => {
-  assert.equal(imageFeedGridSpan(1, 16), 1);
-  assert.equal(imageFeedGridSpan(100, 16), 7);
-  assert.equal(imageFeedGridSpan(100, 16, 2), 7);
-  assert.equal(imageFeedGridSpan(0, 16), 1);
+test('masonry packing uses shortest column, keeps fractional heights, and scales to 500 tiles', () => {
+  const layout = imageFeedColumnLayout([100.5, 60.25, 50, 30, 30], 2);
+  assert.deepEqual(layout.placements, [
+    {column: 0, top: 0, blockSize: 100.5},
+    {column: 1, top: 0, blockSize: 60.25},
+    {column: 1, top: 60.25, blockSize: 50},
+    {column: 0, top: 100.5, blockSize: 30},
+    {column: 1, top: 110.25, blockSize: 30},
+  ]);
+  assert.equal(layout.blockSize, 140.25);
+
+  const tied = imageFeedColumnLayout([20, 20, 5], 2);
+  assert.deepEqual(tied.placements.map(({column, top}) => [column, top]), [[0, 0], [1, 0], [0, 20]]);
+
+  const longFeed = imageFeedColumnLayout(Array(500).fill(100.25), 3);
+  assert.equal(longFeed.placements.length, 500);
+  assert.equal(longFeed.blockSize, 16_741.75);
+});
+
+test('feed packs once per frame after resize notifications and cancels a pending layout on dispose', t => {
+  const document = installFeedDom(t);
+  const container = new TestElement('div', document);
+  const pending = new Map();
+  let nextFrame = 0;
+  let notifyResize;
+  window.requestAnimationFrame = callback => {
+    const id = ++nextFrame;
+    pending.set(id, callback);
+    return id;
+  };
+  window.cancelAnimationFrame = id => pending.delete(id);
+  Object.defineProperty(globalThis, 'ResizeObserver', {configurable: true, value: class {
+    constructor(callback) { notifyResize = callback; }
+    observe() {}
+    disconnect() {}
+  }});
+
+  const feed = mountImageFeed({container});
+  notifyResize();
+  notifyResize();
+  assert.equal(pending.size, 1);
+  const [[id, layout]] = pending;
+  pending.delete(id);
+  layout();
+  notifyResize();
+  assert.equal(pending.size, 1);
+  feed.dispose();
+  assert.equal(pending.size, 0);
+});
+
+test('batch tiles keep image identity accessible without rendering captions or ratings', t => {
+  const document = installFeedDom(t);
+  const scroll = new TestElement('div', document);
+  scroll.className = 'image-feed-scroll';
+  scroll.clientHeight = 300;
+  scroll.connected = true;
+  const container = new TestElement('div', document);
+  container.className = 'image-feed';
+  scroll.append(container);
+  const record = {...batch('tile-result', Date.UTC(2026, 10, 28),
+    Array.from({length: 7}, (_, index) => image(`tile-${index}`))), castNo: 'S-41'};
+  const feed = mountImageFeed({
+    container,
+    createObjectURL: () => 'blob:tile-image',
+    revokeObjectURL() {},
+  });
+  t.after(() => feed.dispose());
+
+  feed.update({history: [record]});
+
+  const tile = container.children[0];
+  assert.equal(tile.children.length, 1);
+  assert.equal(tile.children[0].className, 'image-feed-stack');
+  const count = tile.children[0].children.at(-1);
+  assert.equal(count.className, 'image-feed-count');
+  assert.equal(count.textContent, '×7');
+  assert.equal(count.hidden, false);
+  for (const language of ['zh', 'en', 'ja']) {
+    assert.equal(translateText('×{n}', {n: 7}, language), '×7');
+  }
+  assert.equal(tile.attributes.get('aria-label'), imageFeedTileAccessibleName(record));
+  assert.equal(tile.style.getPropertyValue('--image-feed-card-width'), '50px');
+  assert.equal(tile.style.getPropertyValue('--image-feed-x'), '0px');
+  assert.equal(tile.style.getPropertyValue('--image-feed-y'), '0px');
+  assert.equal(container.style.getPropertyValue('block-size'), '100px');
+  assert.notEqual(imageFeedTileAccessibleName(record, 'en'), imageFeedTileAccessibleName(record, 'ja'));
+  assert.equal(tile.children.some(child => child.className.includes('caption')
+    || child.className.includes('rating')), false);
+});
+
+test('two and three masonry columns fill the measured inner width after a drawer resize', t => {
+  const document = installFeedDom(t);
+  const container = new TestElement('div', document);
+  container.connected = true;
+
+  let innerWidth = 399;
+  let columns = 2;
+  let resize;
+  container.getBoundingClientRect = () => ({width: innerWidth});
+  window.addEventListener = (name, listener) => { if (name === 'resize') resize = listener; };
+  Object.defineProperty(globalThis, 'getComputedStyle', {configurable: true, value: () => ({
+    getPropertyValue: name => name === '--image-feed-columns' ? String(columns) : '',
+  })});
+
+  const feed = mountImageFeed({
+    container,
+    createObjectURL: () => 'blob:column-test',
+    revokeObjectURL() {},
+  });
+  t.after(() => feed.dispose());
+  feed.update({history: [batch('first', 3), batch('second', 2), batch('third', 1)]});
+
+  function assertColumnsFillWidth() {
+    let edge = 0;
+    for (const tile of container.children.slice(0, columns)) {
+      const width = Number.parseFloat(tile.style.getPropertyValue('--image-feed-card-width'));
+      const start = Number.parseFloat(tile.style.getPropertyValue('--image-feed-x'));
+      assert.equal(start, edge);
+      assert.equal(width, innerWidth / columns);
+      edge = start + width;
+    }
+    assert.equal(edge, innerWidth);
+  }
+
+  assertColumnsFillWidth();
+  innerWidth = 821;
+  columns = 3;
+  resize();
+  assertColumnsFillWidth();
 });

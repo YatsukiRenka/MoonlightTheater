@@ -44,7 +44,6 @@
 <main id="main" tabindex="-1"><section id="studio" data-prompt="closed" data-image-drawer="closed" aria-label="创作台">
   <div class="studio-grid">
     <div class="moon-zone">
-      <div id="moonTrack" aria-hidden="true"></div>
       <div class="moon-controls" id="moonControls">
         <div class="roll-pin" id="rollPin"><button type="button" class="pill primary roll" id="generate" aria-describedby="rollHint" aria-keyshortcuts="R" data-i18n="抽取">抽取</button></div>
         <span class="vh" id="rollHint" data-i18n="抽取所有未锁定的设定">抽取所有未锁定的设定</span>
@@ -96,8 +95,9 @@
       </div>
     </section>
   </div>
+  <div id="imageDrawerLayer">
   <div id="imageDrawer" role="region" aria-label="生图" tabindex="-1" hidden>
-    <div id="imageDrawerGrip" role="separator" aria-label="调整生图面板宽度" aria-orientation="vertical" aria-controls="imageStudio" aria-valuemin="30" aria-valuemax="60" aria-valuenow="40" tabindex="0"></div>
+    <div id="imageDrawerGrip" role="separator" aria-label="调整生图面板宽度" aria-orientation="vertical" aria-controls="imageStudio" aria-valuemin="24" aria-valuemax="60" aria-valuenow="30" tabindex="0"></div>
     <div id="imageStudio" class="image-studio">
       <form id="imageForm" class="image-form" aria-describedby="imageConnection">
         <div class="image-control-row">
@@ -161,7 +161,8 @@
       </div>
     </div>
   </div>
-  <button type="button" class="icon-btn image-drawer-handle" id="imageDrawerHandle" aria-label="展开生图面板" title="展开生图面板" aria-expanded="false" aria-controls="imageDrawer"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m7 4-4 4 4 4m5-8-4 4 4 4"/></svg></button>
+  <button type="button" class="icon-btn image-drawer-handle" id="imageDrawerHandle" data-state="idle" aria-label="生图" title="生图" aria-expanded="false" aria-controls="imageDrawer"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m7 4-4 4 4 4m5-8-4 4 4 4"/></svg><span class="image-drawer-handle-spinner" aria-hidden="true" hidden></span><span class="image-drawer-handle-count" aria-hidden="true" hidden></span><span class="image-drawer-handle-dot" aria-hidden="true" hidden></span></button>
+  </div>
   <p class="vh" id="castStatus" role="status"></p><p class="vh" id="castError" role="alert"></p>
 </section>
 <section id="library" aria-labelledby="libraryHeading" hidden>

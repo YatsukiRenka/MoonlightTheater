@@ -2,6 +2,7 @@ import {t} from './i18n.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {imageUpstreamErrorMessage} from './image-client.mjs';
 import {imageFrameSourceKey} from './image-deck.mjs';
+import {imageFeedTileAccessibleName} from './image-feed.mjs';
 
 export function localizeImageJobError(job, message = job.error) {
   return imageUpstreamErrorMessage(job.result?.warningStatus) ?? localizeAppError(message);
@@ -106,14 +107,11 @@ export function mountImageJobView({
   }
 
   function updateStackLayout(view) {
-    const count = view.stack.children.length;
-    view.stack.dataset.count = String(count);
-    view.stack.style.setProperty('--job-fan', Math.min(3, Math.max(0, count - 1)) * 10 + 'px');
-    const front = view.stack.children[0];
+    const front = view.stack.children[0] || view.previewHost.children[0];
     if (front?.naturalWidth > 0 && front.naturalHeight > 0) {
-      view.plate.style.setProperty('--job-aspect-ratio', front.naturalWidth + ' / ' + front.naturalHeight);
+      view.node.style.setProperty('--job-aspect-ratio', front.naturalWidth + ' / ' + front.naturalHeight);
     } else {
-      view.plate.style.removeProperty('--job-aspect-ratio');
+      view.node.style.removeProperty('--job-aspect-ratio');
     }
   }
 
@@ -209,10 +207,17 @@ export function mountImageJobView({
       .filter(frameImage => frameImage.completed && !frameImage.partial)
       .sort((first, second) => first.index - second.index);
     const stackFrames = status === 'partial' || status === 'completed' ? completed.slice(0, 4) : [];
-    const stackNodes = stackFrames.map(frameImage => frameImage.img);
+    const stackNodes = stackFrames.map((frameImage, position) => {
+      frameImage.img.style.setProperty('--job-image-position', String(position));
+      frameImage.img.style.setProperty('--job-image-block-offset', `${position * 2}px`);
+      frameImage.img.style.setProperty('--job-image-offset', `${position * 10}px`);
+      frameImage.img.style.setProperty('--job-image-trailing', `${Math.max(0, stackFrames.length - position - 1) * 10}px`);
+      return frameImage.img;
+    });
     if (!sameNodes(view.stack, stackNodes)) view.stack.replaceChildren(...stackNodes);
-    updateStackLayout(view);
     view.stack.hidden = !stackNodes.length;
+    view.count.textContent = completed.length > 4 ? t('×{n}', {n: completed.length}) : '';
+    view.count.hidden = completed.length <= 4;
     const firstImage = stackFrames[0];
     view.stack.setAttribute('aria-label', firstImage
       ? t('第 {n} 张 · {status}', {n: firstImage.index + 1, status: t('已完成')})
@@ -224,11 +229,10 @@ export function mountImageJobView({
       : null;
     const previewNodes = preview ? [preview.img] : [];
     if (!sameNodes(view.previewHost, previewNodes)) view.previewHost.replaceChildren(...previewNodes);
+    updateStackLayout(view);
     view.previewHost.hidden = !preview;
 
-    const hasStack = stackNodes.length > 0;
-    const showPlate = status === 'queued' || status === 'running' || hasStack;
-    view.plate.hidden = !showPlate;
+    view.plate.hidden = false;
     view.plate.dataset.state = status;
     view.mark.hidden = status !== 'running';
     view.plateLabel.hidden = status !== 'queued';
@@ -271,7 +275,7 @@ export function mountImageJobView({
       view.time.dateTime = 'PT' + Math.floor(ms / 1000) + 'S';
       view.time.textContent = label;
     }
-    view.time.hidden = job.status !== 'running';
+    view.time.hidden = job.startedAt == null;
     view.time.setAttribute('aria-label', t('已用时间 {time}', {time: label}));
     const fraction = imageJobProgress(job.progress);
     if (fraction === null) {
@@ -316,19 +320,18 @@ export function mountImageJobView({
     node.dataset.jobId = job.id;
     if (job.resultId) node.dataset.batchId = job.resultId;
     node.tabIndex = -1;
+    node.setAttribute('aria-label', imageFeedTileAccessibleName({
+      castNo: job.snapshot?.context?.castNo,
+      seed: job.snapshot?.context?.seed,
+      model: job.snapshot?.model,
+      time: job.createdAt,
+    }));
     const header = document.createElement('div');
     header.className = 'image-job-card-header';
-    const cast = document.createElement('span');
-    cast.className = 'image-job-cast';
-    cast.textContent = t('Nº {seed}', {seed: job.snapshot.context.castNo ?? job.snapshot.context.seed});
-    const model = document.createElement('span');
-    model.className = 'image-job-model';
-    model.textContent = job.snapshot.model;
     const status = document.createElement('strong');
     status.className = 'image-job-status';
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
-    header.append(cast, model, status);
 
     const plate = document.createElement('div');
     plate.className = 'image-job-plate';
@@ -351,12 +354,16 @@ export function mountImageJobView({
     mark.setAttribute('aria-hidden', 'true');
     const time = document.createElement('time');
     time.className = 'image-job-time';
+    header.append(time, status, mark);
+    const count = document.createElement('span');
+    count.className = 'image-job-count';
+    count.hidden = true;
     const progress = document.createElement('div');
     progress.className = 'image-job-progress';
     progress.setAttribute('role', 'progressbar');
     progress.setAttribute('aria-label', t('生图进度'));
     progress.hidden = true;
-    plate.append(stack, previewHost, plateLabel, mark, time, progress);
+    plate.append(stack, previewHost, count, plateLabel, progress, header);
 
     const detail = document.createElement('p');
     detail.className = 'image-job-detail note';
@@ -380,6 +387,8 @@ export function mountImageJobView({
     removeNotice.hidden = true;
     const actions = document.createElement('div');
     actions.className = 'image-job-actions';
+    const overlay = document.createElement('div');
+    overlay.className = 'image-job-overlay';
     let endpointConfirmation = false;
     let removeConfirmation = false;
     let view;
@@ -440,18 +449,13 @@ export function mountImageJobView({
       viewAPI.update(view.job, view.message, view.error);
     });
     actions.append(removeNotice);
-    header.append(actions);
-    node.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !buttons[0].hidden) {
-        event.preventDefault();
-        cancel(job.id);
-      }
-    });
-    node.append(header, plate, detail, frames, warning);
+    overlay.append(detail, frames, warning, actions);
+    plate.append(overlay);
+    node.append(plate);
     feed.append(node);
     view = {
       node, status, time, buttons, stack, openButton: stack, previewHost, plate,
-      plateLabel, mark, frames, detail, warning, progress, removeNotice,
+      plateLabel, mark, count, frames, detail, warning, progress, removeNotice,
       frameImages: new Map(), waiting: false, job, record: null, promoted: false, focusedOnPromotion: false,
       endpointConfirmation, removeConfirmation, removalHandoff: false,
       message: '', error: false, warningMessage: '', retryPending: false,
@@ -525,6 +529,12 @@ export function mountImageJobView({
       view.message = message;
       view.error = error;
       if (record) view.record = record;
+      view.node.setAttribute('aria-label', imageFeedTileAccessibleName({
+        castNo: job.snapshot?.context?.castNo,
+        seed: job.snapshot?.context?.seed,
+        model: job.snapshot?.model,
+        time: job.createdAt,
+      }));
       setText(view.status, t(labels[job.status]));
       view.status.dataset.state = job.status;
       view.node.dataset.state = job.status;

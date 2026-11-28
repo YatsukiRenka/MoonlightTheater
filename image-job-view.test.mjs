@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setLanguage, t as translate} from './i18n.mjs';
 import {formatImageJobElapsed, imageJobProgress, mountImageJobView} from './image-job-view.mjs';
+import {imageFeedTileAccessibleName} from './image-feed.mjs';
 import {imageFrameSourceKey} from './image-deck.mjs';
 import {ImageJobQueue} from './image-jobs.mjs';
 import {createImageJobHistorySaver} from './images.mjs';
@@ -246,7 +247,9 @@ test('streamed previews update their URL by source identity and disappear on ter
   view.update({...job, status: 'failed', frames: [{index: 0, status: 'failed'}],
     error: new Error('接口返回 HTTP 500。')});
   assert.equal(entry.previewHost.hidden, true);
-  assert.equal(entry.plate.hidden, true);
+  assert.equal(entry.plate.hidden, false);
+  assert.equal(entry.plate.contains(entry.detail), true);
+  assert.equal(entry.detail.hidden, false);
 });
 
 test('keeps one job status visible through start and shows localized failure reason under header', t => {
@@ -264,10 +267,17 @@ test('keeps one job status visible through start and shows localized failure rea
 
   view.update(job);
   const row = list.children[0];
-  const header = row.children[0];
-  const status = header.children.find(child => child.className === 'image-job-status');
-  const actions = byClass(header, 'image-job-actions');
+  const plate = byClass(row, 'image-job-plate');
+  const header = byClass(row, 'image-job-card-header');
+  const status = byClass(header, 'image-job-status');
+  const actions = byClass(row, 'image-job-actions');
   const visibleActions = () => actions.children.filter(button => !button.hidden).map(button => button.textContent);
+  assert.equal(row.attributes.get('aria-label'), imageFeedTileAccessibleName({
+    seed: '1234', model: 'gpt-image-2',
+  }));
+  assert.equal(plate.contains(status), true);
+  assert.equal(plate.contains(actions), true);
+  assert.equal(plate.contains(byClass(row, 'image-job-detail')), true);
   assert.equal(status.textContent, '排队中');
   view.warn('status-job', '请先完成 Google 授权。');
   assert.equal(byClass(row, 'image-job-warning').textContent, '请先完成 Google 授权。');
@@ -279,13 +289,15 @@ test('keeps one job status visible through start and shows localized failure rea
   assert.equal(header.children.filter(child => child.className === 'image-job-status').length, 1);
   assert.deepEqual(visibleActions(), ['取消']);
   assert.equal(byClass(row, 'image-job-progress').hidden, true);
-  assert.equal(row.attributes.has('aria-busy'), false);
+  assert.equal(byClass(row, 'image-job-time').hidden, false);
+  assert.equal(plate.attributes.get('aria-busy'), 'true');
 
   const reason = '接口返回 HTTP 500。';
   view.update({...running, status: 'failed', error: new Error(reason), frames: [{status: 'failed'}, {status: 'failed'}]});
   const detail = byClass(row, 'image-job-detail');
   assert.equal(status.textContent, '失败');
-  assert.equal(row.attributes.has('aria-busy'), false);
+  assert.equal(plate.attributes.get('aria-busy'), 'false');
+  assert.equal(plate.contains(detail), true);
   assert.equal(detail.textContent, reason);
   assert.equal(detail.hidden, false);
   assert.equal(detail.attributes.get('role'), 'alert');
@@ -428,12 +440,15 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
   const row = list.children[0];
   const status = byClass(row, 'image-job-status');
   const actions = byClass(row, 'image-job-actions');
+  const plate = byClass(row, 'image-job-plate');
   const [cancel, retry, remove, discard, keep, notice] = actions.children;
   assert.equal(status.textContent, '部分完成');
   assert.equal(byClass(row, 'image-job-detail').textContent, '1/2 张完成。第 2 张未返回图片');
   assert.equal(retry.hidden, false);
   assert.equal(remove.hidden, false);
   assert.equal(notice.hidden, true);
+  assert.equal(plate.contains(actions), true);
+  assert.equal(plate.contains(notice), true);
   assert.equal(view.requireEndpointConfirmation(job.id), true);
   assert.match(byClass(row, 'image-job-detail').textContent, /1\/2 张完成。第 2 张未返回图片/);
   assert.match(byClass(row, 'image-job-detail').textContent, /目标接口已更改/);
@@ -471,6 +486,34 @@ test('partial jobs show completed count and missing-frame reason, then confirm o
   click(discard);
   assert.deepEqual(removed, ['partial-job']);
   assert.equal(cancel.hidden, true);
+});
+
+test('job stack count remains inside tile with state and frame actions', t => {
+  installDom(t);
+  const list = new TestElement();
+  const view = mountImageJobView({plate: new TestElement(), container: list,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0});
+  const completedFrames = Array.from({length: 5}, (_, index) => ({
+    index,
+    status: 'completed',
+    image: new Blob([`frame ${index}`], {type: 'image/png'}),
+  }));
+  const job = {
+    id: 'stack-count-job',
+    snapshot: {context: {seed: 'S-5'}, model: 'image-model'},
+    status: 'partial',
+    hasUnsavedFrames: true,
+    frames: [...completedFrames, {index: 5, status: 'failed', errorCode: 'missing-image'}],
+  };
+
+  view.update(job);
+
+  const entry = view.getEntry(job.id);
+  assert.equal(entry.plate.contains(entry.status), true);
+  assert.equal(entry.plate.contains(byClass(entry.node, 'image-job-actions')), true);
+  assert.equal(entry.count.textContent, '×5');
+  assert.equal(entry.count.hidden, false);
+  assert.equal(entry.plate.contains(entry.count), true);
 });
 
 test('cleared History loses its confirmation after an unsuccessful save and the partial job asks before Remove', async t => {

@@ -17,23 +17,12 @@
 
   .studio-grid {
     display: grid;
-    grid-template-columns: 40% minmax(0, 1fr) 0px 0px;
+    grid-template-columns: var(--studio-moon-track, 40%) minmax(0, 1fr) var(--studio-track-gutter, 0px) var(--studio-prompt-track, 0px);
     inline-size: calc(100% - 2 * var(--margin));
     block-size: 100%;
     min-inline-size: 0;
     min-block-size: 0;
     margin-inline: var(--margin);
-    transition: grid-template-columns var(--t3) var(--ease-mech);
-  }
-
-  #studio[data-prompt="open"] .studio-grid {
-    grid-template-columns: calc((100% - var(--gutter)) / 5) minmax(0, 1fr) var(--gutter) calc((100% - var(--gutter)) * .4);
-  }
-
-  #studio[data-image-drawer="open"] .studio-grid {
-    grid-template-columns: calc((100% - var(--gutter)) / 5) minmax(0, 1fr) var(--gutter)
-      calc((100% + 2 * var(--margin)) * var(--image-drawer-share, .4) - var(--margin));
-    transition: none;
   }
 
   .moon-zone,
@@ -42,28 +31,18 @@
 
   .moon-zone {
     position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    row-gap: 28px;
+    display: block;
   }
-
-  #moonTrack {
-    flex: none;
-    inline-size: var(--moon-orbit-diameter, 0px);
-    block-size: var(--moon-orbit-diameter, 0px);
-    transition: inline-size var(--t3) var(--ease-mech), block-size var(--t3) var(--ease-mech);
-  }
-
-  #studio[data-image-drawer="open"] #moonTrack { transition: none; }
 
   .moon-controls {
+    position: absolute;
+    inset-block-start: var(--moon-controls-top, 0px);
+    inset-inline-start: 50%;
     display: grid;
-    flex: none;
     justify-items: center;
     row-gap: .5rem;
     inline-size: min(100%, 24rem);
+    transform: translateX(-50%);
   }
 
   .settings-zone {
@@ -80,7 +59,7 @@
     flex: 0 1 auto;
     min-inline-size: 0;
     max-block-size: min(16rem, max(253.5px, calc(44dvh - 63.36px)));
-    padding: .875rem 0 .5rem clamp(.5rem, 1.25vw, 1.25rem);
+    padding: .875rem 6px .5rem max(var(--studio-settings-inset, 24px), clamp(.5rem, 1.25vw, 1.25rem));
     box-sizing: border-box;
     overflow-x: hidden;
     overflow-y: auto;
@@ -93,6 +72,8 @@
     flex: 1 1 0;
     min-inline-size: 0;
     min-block-size: 0;
+    padding-inline-start: max(var(--studio-settings-inset, 24px), clamp(.5rem, 1.25vw, 1.25rem));
+    padding-inline-end: 6px;
     overflow: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -187,7 +168,7 @@
     inset-block-start: calc(100% - .0625rem);
     inset-inline-start: 50%;
     width: max-content;
-    max-width: min(18rem, calc(100vw - 2 * var(--margin)));
+    max-width: min(18rem, 100%);
     padding: .5rem .625rem;
     border: 1px solid var(--line-2);
     background: var(--paper-2);
@@ -310,6 +291,7 @@
   .designation-row {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: clamp(.375rem, 2cqi, 1rem);
   }
 
@@ -324,8 +306,8 @@
   #generatePrompt {
     display: inline-grid;
     flex: none;
-    block-size: var(--h-m);
-    min-height: var(--h-m);
+    block-size: var(--h-l);
+    min-height: var(--h-l);
     padding-inline: .875rem;
   }
 

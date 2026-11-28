@@ -4,15 +4,14 @@ import {
   buildImageViewerOrder,
   clampImageViewerPan,
   createImageViewer,
-  imageViewerCaptionFields,
+  imageViewerDetailFields,
   imageViewerFitSize,
+  imageViewerLayout,
   imageViewerPixelScale,
-  imageViewerPrintDimensions,
+  imageViewerSyncState,
   imageViewerWheelScale,
   panImageViewer,
   restoreImageViewerFocus,
-  createImageViewerImprint,
-  shouldCloseImageViewerForClick,
   stepImageViewerIndex,
   zoomImageViewerAt,
 } from './image-viewer.mjs';
@@ -119,67 +118,86 @@ function findClass(root, className) {
   return null;
 }
 
-test('viewer imprint uses two rows with metadata and position above rating and actions', () => {
-  const doc = {createElement: tagName => fakeElement(tagName)};
-  const {caption, metadata, position, rating, actions} = createImageViewerImprint(doc);
-  const [firstRow, secondRow] = caption.children;
-
-  assert.equal(caption.className, 'image-viewer-caption');
-  assert.deepEqual(firstRow.children, [metadata, position]);
-  assert.equal(firstRow.className, 'image-viewer-imprint-row image-viewer-imprint-primary');
-  assert.equal(position.attributes.get('aria-live'), 'polite');
-  assert.deepEqual(secondRow.children, [rating, actions]);
-  assert.equal(secondRow.className, 'image-viewer-imprint-row image-viewer-imprint-secondary');
-});
-
-test('mounted viewer fits image, keeps imprint position interactive, and dismisses from blurred area', () => {
+test('viewer protects the picture, rows, columns and steps, and closes on blurred space or close control', async () => {
   const doc = fakeDocument();
+  const copied = [];
+  doc.defaultView.navigator = {clipboard: {async writeText(value) { copied.push(value); }}};
   const opener = doc.createElement('button');
   doc.body.append(opener);
   doc.activeElement = opener;
-  const record = {id: 'portrait', seed: 'portrait-seed', model: 'test-model', images: [image('portrait')]};
+  const record = {id: 'portrait', seed: 'portrait-seed', model: 'test-model', prompt: 'Stored batch prompt',
+    images: [image('portrait-a'), image('portrait-b')]};
   let mountedImage;
-  const mountDeck = container => {
+  const mountDeck = (container, _record, {viewerControls, ratingContainer}) => {
     const element = doc.createElement('figure');
     const stage = doc.createElement('div');
     const card = doc.createElement('div');
+    const animate = () => ({finished: Promise.resolve(), cancel() {}});
+    card.animate = animate;
+    card.cloneNode = () => Object.assign(doc.createElement('div'), {animate});
     mountedImage = doc.createElement('img');
     mountedImage.naturalWidth = 400;
     mountedImage.naturalHeight = 900;
     card.append(mountedImage);
     stage.append(card);
-    stage.querySelector = () => mountedImage;
-    const caption = doc.createElement('div');
-    caption.className = 'image-deck-caption';
-    element.append(stage, caption);
+    stage.querySelector = selector => selector.endsWith(' img') ? mountedImage : card;
+    viewerControls.note.hidden = false;
+    ratingContainer.append(doc.createElement('button'));
+    element.append(stage);
     container.append(element);
-    return {element, stage, caption, dispose() { element.remove(); }, select() {}, updateRecord() {}};
+    return {element, stage, dispose() { element.remove(); }, selectFrame() { return true; }, updateRecord() {}};
   };
-  const viewer = createImageViewer({document: doc, mountDeck});
+  let uploading = false;
+  const viewer = createImageViewer({document: doc, mountDeck, isUploading: () => uploading});
 
   assert.equal(viewer.open({frames: [{record}], record, frameIndex: 0}), true);
   const dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
-  const print = findClass(dialog, 'image-viewer-print');
-  const imprint = findClass(dialog, 'image-viewer-caption');
   const position = findClass(dialog, 'image-viewer-position');
-  const firstRow = findClass(dialog, 'image-viewer-imprint-primary');
-  const secondRow = findClass(dialog, 'image-viewer-imprint-secondary');
+  const sync = findClass(dialog, 'image-viewer-sync');
+  const previous = findClass(dialog, 'is-previous');
+  const next = findClass(dialog, 'is-next');
+  const close = findClass(dialog, 'image-viewer-close');
+  const handleClick = dialog.listeners.get('click')[0];
 
   assert.equal(dialog.getAttribute('aria-labelledby'), 'imageViewerTitle');
-  assert.equal(findClass(dialog, 'image-viewer-header'), null);
-  assert.equal(print.style.inlineSize, '544px');
-  assert.equal(position.textContent, '1 / 1');
-  assert.equal(firstRow.children.length, 2);
-  assert.equal(secondRow.children.length, 2);
-  assert.ok(Number.parseFloat(mountedImage.style.width) <= mountedImage.naturalWidth);
+  assert.equal(position.textContent, '1 / 2');
+  assert.equal(sync.dataset.syncState, 'local');
+  assert.equal(sync.getAttribute('aria-label'), sync.title);
+  uploading = true;
+  viewer.refreshSyncState();
+  assert.equal(sync.dataset.syncState, 'uploading');
+  assert.equal(previous.hidden || next.hidden, false);
+  assert.equal(Number.parseFloat(mountedImage.style.height), 489.6);
+  const copy = findClass(dialog, 'image-viewer-copy');
+  await copy.listeners.get('click')[0]();
+  assert.deepEqual(copied, ['Stored batch prompt']);
 
-  const handleClick = dialog.listeners.get('click')[0];
-  handleClick({target: position});
-  assert.equal(viewer.isOpen, true);
+  previous.listeners.get('click')[0]();
+  assert.equal(position.textContent, '2 / 2');
+  next.listeners.get('click')[0]();
+  assert.equal(position.textContent, '1 / 2');
+  for (const target of [mountedImage, sync, copy, previous, next,
+    ...['top', 'bottom', 'details-list', 'note', 'download', 'original']
+      .map(part => findClass(dialog, 'image-viewer-' + part))]) {
+    handleClick({target});
+    assert.equal(viewer.isOpen, true);
+  }
+
+  viewer.update([{record: {...record, images: record.images.slice(0, 1)}}]);
+  assert.equal(position.textContent, '1 / 1');
+  assert.ok(previous.hidden && next.hidden);
+
   handleClick({target: findClass(dialog, 'image-viewer-shell')});
   assert.equal(viewer.isOpen, false);
   assert.equal(doc.activeElement, opener);
-  assert.ok(imprint);
+  const other = {...record, id: 'other', images: [image('other')]};
+  assert.equal(viewer.open({frames: [{record}, {record: other}], record, frameIndex: 0}), true);
+  findClass(doc.body, 'is-previous').listeners.get('click')[0]();
+  assert.equal(findClass(doc.body, 'image-viewer-position').textContent, '3 / 3');
+  assert.equal(findClass(doc.body, 'image-viewer-rating').children.length, 1);
+  findClass(doc.body, close.className).listeners.get('click')[0]();
+  assert.equal(viewer.isOpen, false);
+  assert.equal(doc.activeElement, opener);
 });
 
 test('viewer order groups batches in feed order, sorts frames, and deduplicates a completed job batch', () => {
@@ -204,12 +222,13 @@ test('viewer order groups batches in feed order, sorts frames, and deduplicates 
   assert.equal(new Set(order.map(frame => frame.key)).size, order.length);
 });
 
-test('viewer stepping stops at either end of flattened feed order', () => {
-  assert.equal(stepImageViewerIndex(0, -1, 3), 0);
+test('viewer stepping wraps at either end of flattened feed order', () => {
+  assert.equal(stepImageViewerIndex(0, -1, 3), 2);
   assert.equal(stepImageViewerIndex(0, 1, 3), 1);
-  assert.equal(stepImageViewerIndex(2, 1, 3), 2);
+  assert.equal(stepImageViewerIndex(2, 1, 3), 0);
   assert.equal(stepImageViewerIndex(2, -1, 3), 1);
   assert.equal(stepImageViewerIndex(0, 1, 0), -1);
+  assert.equal(stepImageViewerIndex(0, -1, 1), 0);
 });
 
 test('zoom keeps image point under pointer and clamps pan to the rendered image bounds', () => {
@@ -230,46 +249,57 @@ test('zoom keeps image point under pointer and clamps pan to the rendered image 
   });
 });
 
-test('fit stays at or below natural size and portrait print keeps minimum imprint width', () => {
+test('fit stays at or below natural size', () => {
   assert.deepEqual(imageViewerFitSize(300, 200, 800, 600), {width: 300, height: 200, scale: 1});
   const landscape = imageViewerFitSize(1200, 800, 800, 600);
   assert.equal(landscape.width, 800);
   assert.ok(landscape.height < 800);
   assert.ok(landscape.scale < 1);
 
-  const portraitPrint = imageViewerPrintDimensions(400, 900, 1280, 720);
-  assert.equal(portraitPrint.width, 544);
-  assert.ok(portraitPrint.imageWidth < 400);
-  assert.ok(portraitPrint.imageHeight < 900);
+  const {picture} = imageViewerLayout(120, 60, 1280, 720);
+  assert.deepEqual(picture, {left: 580, top: 330, width: 120, height: 60});
+  const {top, bottom, details, download} = imageViewerLayout(120, 60, 1280, 720);
+  assert.equal(top.left + top.width / 2, 640);
+  assert.ok(bottom.left + bottom.width < download.left);
+  assert.ok(details.top + details.height < download.top);
+});
+
+test('portrait, square and wide pictures fit at all desktop sizes with both columns and action rows', () => {
+  const desktopSizes = [
+    {width: 1280, height: 720, fitted: [[326.4, 489.6], [489.6, 489.6], [672, 378]]},
+    {width: 1440, height: 900, fitted: [[408, 612], [612, 612], [784, 441]]},
+    {width: 1920, height: 1080, fitted: [[489.6, 734.4], [734.4, 734.4], [1184, 666]]},
+  ];
+  const images = [[800, 1200], [1024, 1024], [1920, 1080]];
+  const right = box => box.left + box.width;
+  const end = box => box.top + box.height;
+  for (const {width, height, fitted} of desktopSizes) {
+    for (const [index, natural] of images.entries()) {
+      const {picture, top, bottom, details, note, download} = imageViewerLayout(...natural, width, height);
+      assert.deepEqual([picture.width, picture.height].map(value => Math.round(value * 10) / 10), fitted[index]);
+      assert.equal(picture.left + picture.width / 2, width / 2);
+      assert.equal(picture.top + picture.height / 2, height / 2);
+      assert.equal(top.left, picture.left);
+      assert.equal(right(top), right(picture));
+      assert.ok(end(top) < picture.top && end(picture) < bottom.top && end(bottom) < height);
+      assert.equal(bottom.left + bottom.width / 2, width / 2);
+      assert.ok(note.left >= 96 && right(details) <= width - 96);
+      assert.ok(right(note) < picture.left && right(picture) < details.left);
+      assert.ok(Math.abs((picture.left - right(note)) - (details.left - right(picture))) < 1e-9);
+      assert.equal(note.width, details.width);
+      assert.equal(note.top + note.height / 2, height / 2);
+      assert.equal(details.top + details.height / 2, height / 2);
+      assert.equal(download.left, details.left);
+      assert.equal(download.top, bottom.top);
+      assert.ok(right(bottom) < download.left && end(details) < download.top);
+    }
+  }
 });
 
 test('click zoom targets 100% pixels, and doubles an image already shown near its natural size', () => {
   assert.ok(Math.abs(imageViewerPixelScale(1200, 800, 800, 533.3333333333334) - 1.5) < 1e-9);
   assert.equal(imageViewerPixelScale(300, 200, 300, 200), 2);
   assert.equal(imageViewerPixelScale(1100, 1100, 1000, 1000), 2);
-});
-
-test('viewer closes on blurred area clicks but preserves print, imprint, and round controls', () => {
-  const print = fakeElement('div');
-  const photo = fakeElement('img');
-  const imprint = fakeElement('footer');
-  const imprintText = fakeElement('span');
-  imprint.append(imprintText);
-  print.append(photo, imprint);
-  const closeButton = fakeElement('button');
-  const closeIcon = fakeElement('svg');
-  closeButton.append(closeIcon);
-  const previousButton = fakeElement('button');
-  const nextButton = fakeElement('button');
-  const controls = {print, closeButton, previousButton, nextButton};
-
-  assert.equal(shouldCloseImageViewerForClick(fakeElement('div'), controls), true);
-  assert.equal(shouldCloseImageViewerForClick(print, controls), false);
-  assert.equal(shouldCloseImageViewerForClick(photo, controls), false);
-  assert.equal(shouldCloseImageViewerForClick(imprintText, controls), false);
-  assert.equal(shouldCloseImageViewerForClick(closeIcon, controls), false);
-  assert.equal(shouldCloseImageViewerForClick(previousButton, controls), false);
-  assert.equal(shouldCloseImageViewerForClick(nextButton, controls), false);
 });
 
 test('wheel zoom stays between fit and 4x', () => {
@@ -282,11 +312,12 @@ test('wheel zoom stays between fit and 4x', () => {
   assert.equal(imageViewerWheelScale(1, 120), 1);
 });
 
-test('caption fields omit unavailable metrics and include reported metrics with their source wording', () => {
-  const basic = imageViewerCaptionFields({seed: 'seed-4', model: 'model-a'}, {}, 'en');
-  assert.deepEqual(basic, ['Nº seed-4', 'model-a']);
+test('details omit missing batch information and label actual and estimated costs', () => {
+  const basic = imageViewerDetailFields({seed: 'seed-4', model: 'model-a'}, {}, 'en');
+  assert.deepEqual(basic.map(({label, value}) => [label, value]), [['Nº', 'seed-4'], ['Model', 'model-a']]);
+  assert.deepEqual(imageViewerDetailFields({metrics: {cost: {value: 0.02}}}, {}, 'en'), []);
 
-  const complete = imageViewerCaptionFields({
+  const complete = imageViewerDetailFields({
     castNo: 'CAT-004', seed: 'seed-4', model: 'model-a', time: 0,
     metrics: {
       elapsed: 2500,
@@ -296,14 +327,28 @@ test('caption fields omit unavailable metrics and include reported metrics with 
   }, {width: 1200, height: 800}, 'en');
 
   assert.equal(complete.length, 7);
-  assert.equal(complete[0], 'Nº CAT-004');
-  assert.ok(complete.some(value => value.includes('Size 1200 × 800 px')));
-  assert.ok(complete.some(value => value.includes('Time 2.5 s')));
-  assert.ok(complete.some(value => value.includes('Tokens 1,234')));
-  assert.ok(complete.some(value => value.includes('reported by the API')));
+  assert.equal(complete[0].value, 'CAT-004');
+  assert.equal(complete.find(field => field.label === 'Size').value, '1200 × 800 px');
+  assert.equal(complete.find(field => field.label === 'Elapsed').value, '2.5 s');
+  assert.equal(complete.find(field => field.label === 'Tokens').value, '1,234');
+  assert.match(complete.at(-1).description, /reported by the API/i);
+  const [estimated] = imageViewerDetailFields({metrics: {cost: {value: 0.02, currency: 'USD', source: 'catalog'}}}, {}, 'en');
+  assert.match(estimated.value, /^Approx\./);
+});
 
-  const elapsedOnly = imageViewerCaptionFields({metrics: {elapsed: 1000, tokens: {total: null}, cost: null}}, {}, 'en');
-  assert.deepEqual(elapsedOnly, ['Time 1.0 s']);
+test('sync state is frame-specific and a cloud reference takes priority over a pending batch', () => {
+  const cloud = frameIndex => ({version: 1, manifestId: 'manifest-' + frameIndex,
+    imageIndices: [frameIndex], renditions: [{}]});
+  const record = {images: [image('local'), image('cloud'), image('additional')], imageIndices: [2, 5, 8],
+    cloud: {...cloud(5), additional: [cloud(8)]}};
+  assert.equal(imageViewerSyncState(record, 2, false), 'local');
+  assert.equal(imageViewerSyncState(record, 2, true), 'uploading');
+  assert.equal(imageViewerSyncState(record, 5, true), 'synced');
+  assert.equal(imageViewerSyncState(record, 8, false), 'synced');
+  const legacy = {images: [image('cloud'), image('local')],
+    cloud: {version: 1, manifestId: 'legacy', renditions: [{}]}};
+  assert.equal(imageViewerSyncState(legacy, 0, false), 'synced');
+  assert.equal(imageViewerSyncState(legacy, 1, false), 'local');
 });
 
 test('viewer restores focus to opener, then same-record fallback when opener leaves feed', () => {

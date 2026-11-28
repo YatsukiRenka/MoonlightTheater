@@ -1,6 +1,7 @@
 import {glyph, icon} from './icons.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
+import {imageHistoryCloudFrame} from './image-history.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 
 const extensions = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg'};
@@ -30,6 +31,11 @@ export function imageFrameSourceKey(record, frameIndex, image) {
   ]);
 }
 
+export function hasCloudImageFrame(record, frameIndex) {
+  const slot = record.imageIndices?.indexOf(frameIndex) ?? frameIndex;
+  return Boolean(record.images?.[slot] && imageHistoryCloudFrame(record, slot));
+}
+
 export function nextImageRating(previous, rating, time = Date.now()) {
   const cleared = previous?.rating === rating;
   return {
@@ -41,7 +47,7 @@ export function nextImageRating(previous, rating, time = Date.now()) {
 export function mountImageDeck(container, record, {
   compact = false, preview = false, initialIndex = 0, initialRatio = 1, keyboardScope, openPreview, cloud,
   ratingForImage, onRateImage, canRate = () => true, ratingContainer,
-  externalNavigation = false,
+  externalNavigation = false, viewerControls,
 } = {}) {
   let images = [...record.images];
   let imageIndices = record.imageIndices?.length === images.length
@@ -213,6 +219,7 @@ export function mountImageDeck(container, record, {
     progress.textContent = typeof message === 'function' ? message() : message;
     progress.setAttribute('role', error ? 'alert' : 'status');
     progress.setAttribute('aria-live', error ? 'assertive' : 'polite');
+    if (viewerControls) progress.hidden = !progress.textContent;
   }
   let originalButton;
   progress.className = 'note cloud-image-status';
@@ -234,14 +241,28 @@ export function mountImageDeck(container, record, {
         caption.insertBefore(originalButton, cloudLink);
         originalButton.onclick = () => void originalAction(false);
       }
-      originalButton.hidden = !remote;
+      originalButton.hidden = !remote || Boolean(viewerControls && cards[current]?.tier === 3);
     }
     if (remote && focusLocal) cloudLink.focus({preventScroll: true});
     else if (!remote && (focusCloud || focusOriginal)) link.focus({preventScroll: true});
+    else if (viewerControls && focusOriginal && originalButton.hidden) cloudLink.focus({preventScroll: true});
   }
   cloudLink.onclick = () => originalAction(true);
   updateSourceControls();
-  deck.append(stage, caption);
+  if (viewerControls) {
+    originalButton.classList.add('image-viewer-original-action');
+    link.classList.add('image-viewer-download-action', 'pill', 'sm');
+    cloudLink.classList.add('image-viewer-download-action', 'pill', 'sm');
+    viewerControls.original.replaceChildren(originalButton);
+    viewerControls.download.replaceChildren(link, cloudLink);
+    viewerControls.feedback.replaceChildren(ratingStatus);
+    viewerControls.note.replaceChildren(noteForm);
+    viewerControls.note.hidden = true;
+    viewerControls.progress.replaceChildren(progress);
+    deck.append(stage);
+  } else {
+    deck.append(stage, caption);
+  }
   container.append(deck);
 
   function fetchTier(frameIndex, tier) {
@@ -277,10 +298,22 @@ export function mountImageDeck(container, record, {
     return imageIndices[index] ?? index;
   }
 
-  function syncNoteDraftVisibility() {
+  function syncNoteDraftVisibility(feedback = currentImageRating()) {
     const noteHadFocus = noteForm.contains(document.activeElement);
-    const key = noteDraftKey(record.id, recordImageIndex());
-    const draft = noteDrafts.get(key);
+    const frameIndex = recordImageIndex();
+    const key = noteDraftKey(record.id, frameIndex);
+    let draft = noteDrafts.get(key);
+    if (viewerControls) {
+      if (feedback?.rating && !draft) {
+        draft = {recordId: record.id, frameIndex, value: feedback.note || '', dirty: false, suspended: false};
+        noteDrafts.set(key, draft);
+      } else if (!feedback?.rating) {
+        noteDrafts.delete(key);
+        draft = undefined;
+      }
+      if (noteForm.parentNode === viewerControls.note) viewerControls.note.hidden = !draft;
+      noteInput.readOnly = noteSave.disabled = !canRate(record);
+    }
     if (!draft) {
       visibleNoteDraftKey = null;
       noteDirty = false;
@@ -288,7 +321,7 @@ export function mountImageDeck(container, record, {
       return noteHadFocus;
     }
     visibleNoteDraftKey = key;
-    noteInput.value = draft.value;
+    if (noteInput.value !== draft.value) noteInput.value = draft.value;
     noteDirty = draft.dirty;
     noteForm.hidden = false;
     return false;
@@ -311,6 +344,9 @@ export function mountImageDeck(container, record, {
       const selected = feedback?.rating === button.dataset.rate;
       button.disabled = !canRate(record);
       button.setAttribute('aria-pressed', String(selected));
+    }
+    if (viewerControls && syncNoteDraftVisibility(feedback)) {
+      ratingButtons.find(button => !button.disabled)?.focus({preventScroll: true});
     }
     const undo = ratingUndo.get(index);
     if (!undo && !feedback) {
@@ -349,7 +385,7 @@ export function mountImageDeck(container, record, {
       };
       statusChildren.push(withSeparator(revert));
     }
-    if (feedback) {
+    if (feedback && !viewerControls) {
       const note = document.createElement('button');
       note.type = 'button';
       note.className = 'link';
@@ -412,10 +448,10 @@ export function mountImageDeck(container, record, {
     onRateImage(record, index, {...feedback, note: noteInput.value.trim()});
     noteDrafts.delete(key);
     visibleNoteDraftKey = null;
-    noteForm.hidden = true;
+    if (!viewerControls) noteForm.hidden = true;
     noteDirty = false;
     renderImageRating();
-    ratingStatus.querySelector('[data-rate-action="note"]')?.focus({preventScroll: true});
+    if (!viewerControls) ratingStatus.querySelector('[data-rate-action="note"]')?.focus({preventScroll: true});
   };
 
   async function loadPreview() {
@@ -432,7 +468,9 @@ export function mountImageDeck(container, record, {
       if (!deck.parentNode || source !== remote || liveIndex < 0 || cards[liveIndex] !== item
           || item.sourceVersion !== sourceVersion) return;
       displayTier(liveIndex, blob, 2);
-      if (current === liveIndex && cards[liveIndex].tier === 2) setProgress(() => t('预览图'));
+      if (current === liveIndex && cards[liveIndex].tier === 2) {
+        setProgress(viewerControls ? '' : () => t('预览图'));
+      }
     } catch (error) {
       const liveIndex = cards.findIndex(card => card.frameIndex === frameIndex);
       if (source === remote && current === liveIndex && liveIndex >= 0 && cards[liveIndex] === item
@@ -470,7 +508,13 @@ export function mountImageDeck(container, record, {
         originals.set(frameIndex, blob);
         displayTier(liveIndex, blob, 3);
       }
-      if (source && liveIndex === current) setProgress(() => t(download ? '已准备原图下载。' : '原图'));
+      if (source && liveIndex === current) {
+        if (viewerControls && !download) {
+          cloudLink.disabled = false;
+          updateSourceControls();
+          setProgress('');
+        } else setProgress(() => t(download ? '已准备原图下载。' : '原图'));
+      }
     } catch (error) {
       const liveIndex = cards.findIndex(card => card.frameIndex === frameIndex);
       if (source === remote && liveIndex === current && liveIndex >= 0 && cards[liveIndex] === item
@@ -486,6 +530,7 @@ export function mountImageDeck(container, record, {
     const closingNote = !noteForm.hidden && noteForm.contains(document.activeElement);
     const closingStatusAction = ratingStatus.contains(document.activeElement);
     current = ((index % cards.length) + cards.length) % cards.length;
+    if (viewerControls) remote = hasCloudImageFrame(record, recordImageIndex()) && cloud;
     const noteFocusMoved = syncNoteDraftVisibility();
     const next = (current + 1) % cards.length;
     const back = (current + 2) % cards.length;
@@ -508,7 +553,8 @@ export function mountImageDeck(container, record, {
     updateSourceControls();
     if (remote) {
       progress.hidden = false;
-      setProgress(active.tier === 3 ? () => t('原图') : preview && active.tier === 2 ? () => t('预览图') : '');
+      const rendition = active.tier === 3 ? '原图' : preview && active.tier === 2 ? '预览图' : '';
+      setProgress(!viewerControls && rendition ? () => t(rendition) : '');
       if (preview) void loadPreview();
     } else {
       progress.hidden = true;
@@ -574,6 +620,12 @@ export function mountImageDeck(container, record, {
     get selectedFrameIndex() { return recordImageIndex(); },
     get record() { return record; },
     select(index) { show(index); },
+    selectFrame(frameIndex) {
+      const index = imageIndices.indexOf(frameIndex);
+      if (index < 0) return false;
+      show(index);
+      return true;
+    },
     updateRecord(nextRecord) {
       let selectedFrameIndex = recordImageIndex();
       const incomingIndices = nextRecord.imageIndices?.length === nextRecord.images.length
@@ -729,6 +781,10 @@ export function mountImageDeck(container, record, {
       unregisterRatingView();
       keyTarget.removeEventListener('keydown', handleKeys);
       ratingPanel.remove();
+      if (viewerControls) {
+        if (noteForm.parentNode === viewerControls.note) viewerControls.note.hidden = true;
+        for (const control of [originalButton, link, cloudLink, ratingStatus, noteForm, progress]) control.remove();
+      }
       deck.remove();
       urls.forEach(url => URL.revokeObjectURL(url));
       mediaURLs.forEach(url => URL.revokeObjectURL(url));

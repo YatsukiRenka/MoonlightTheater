@@ -1,17 +1,15 @@
 const STUDIO_GUTTER = 24;
-export const STUDIO_ORBIT_GAP = 28;
+export const STUDIO_SETTINGS_INSET = 24;
 
 // Pixel counterpart to the desktop tracks in studio.css, used by the sky pose.
-export function studioZones(width, promptOpen, drawerWidth = 0) {
+export function studioZones(width, promptOpen) {
   const margin = Math.min(72, Math.max(20, width * .04));
   const right = width - margin;
-  const compact = promptOpen || drawerWidth > 0;
-  const gutter = compact ? STUDIO_GUTTER : 0;
+  const gutter = promptOpen ? STUDIO_GUTTER : 0;
   const trackWidth = right - margin - gutter;
-  const moonWidth = trackWidth * (compact ? .2 : .4);
+  const moonWidth = trackWidth * (promptOpen ? .2 : .4);
   const settingsStart = margin + moonWidth;
-  const promptStart = drawerWidth > 0 ? width * (1 - drawerWidth / 100)
-    : promptOpen ? right - trackWidth * .4 : right;
+  const promptStart = promptOpen ? right - trackWidth * .4 : right;
   return {
     margin,
     moon: {x: margin, width: moonWidth},
@@ -20,7 +18,18 @@ export function studioZones(width, promptOpen, drawerWidth = 0) {
   };
 }
 
+export function studioZonesAt(width, progress) {
+  const closed = studioZones(width, false);
+  const open = studioZones(width, true);
+  const blend = (a, b) => a + (b - a) * progress;
+  const track = name => ({
+    x: blend(closed[name].x, open[name].x),
+    width: blend(closed[name].width, open[name].width),
+  });
+  return {margin: closed.margin, moon: track('moon'), settings: track('settings'), prompt: track('prompt')};
+}
+
 export function studioPromptState(promptExists, requested, drawerOpen) {
   const open = promptExists && requested;
-  return {open, exposed: open && !drawerOpen, nextStep: !promptExists};
+  return {open, exposed: open && !drawerOpen};
 }

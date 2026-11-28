@@ -1,7 +1,37 @@
 export const IMAGE_DRAWER_WIDTH_KEY = 'moonlight-image-drawer-width';
-export const IMAGE_DRAWER_MIN_WIDTH = 30;
+export const IMAGE_DRAWER_MIN_WIDTH = 24;
 export const IMAGE_DRAWER_MAX_WIDTH = 60;
-export const IMAGE_DRAWER_DEFAULT_WIDTH = 40;
+export const IMAGE_DRAWER_DEFAULT_WIDTH = 30;
+const activeJobStatuses = new Set(['queued', 'running']);
+const terminalJobStatuses = new Set(['completed', 'partial', 'failed', 'cancelled', 'interrupted']);
+
+export function imageDrawerHandleModel(jobs, finishedSinceOpen = false) {
+  const count = Array.from(jobs || []).filter(job => job?.status === 'running').length;
+  return {
+    state: count ? 'running' : finishedSinceOpen ? 'finished' : 'idle',
+    count,
+    finishedSinceOpen: Boolean(finishedSinceOpen),
+  };
+}
+
+function isWithin(element, target, path) {
+  return Boolean(element && (element === target || path?.includes(element) || element.contains?.(target)));
+}
+
+export function imageDrawerClickRegion(event, {drawer, handle, overlays = []} = {}) {
+  const target = event?.target;
+  const path = event?.composedPath?.() ?? [];
+  if (isWithin(handle, target, path)) return 'handle';
+  if (isWithin(drawer, target, path)) return 'inside';
+  if (Array.from(overlays).some(overlay => isWithin(overlay, target, path))) return 'inside';
+  return 'outside';
+}
+
+export function swallowImageDrawerOutsideEvent(event) {
+  event.preventDefault?.();
+  event.stopPropagation?.();
+  event.stopImmediatePropagation?.();
+}
 
 export function clampImageDrawerWidth(value) {
   const numeric = typeof value === 'number'
@@ -68,21 +98,84 @@ export function initializeImageDrawer({
   openers = [],
   storage = browserStorage(),
   translate = key => key,
+  initialJobs = [],
+  subscribeJobEvents = null,
   onOpen = () => {},
   onClose = () => {},
 }) {
-  if (!drawer || !grip || !handle) throw new TypeError('Image drawer requires drawer, grip, and handle elements.');
+  const layer = drawer?.parentElement;
+  if (!layer || !grip || handle?.parentElement !== layer) {
+    throw new TypeError('Image drawer requires a grip and a shared layer for the drawer and handle.');
+  }
 
   const doc = drawer.ownerDocument;
+  if (doc.body && layer.parentElement !== doc.body) {
+    const footer = doc.querySelector('.site-footer');
+    if (footer?.parentElement === doc.body) footer.before(layer);
+    else doc.body.append(layer);
+  }
   const triggers = Array.from(openers);
+  const activeJobs = new Map(Array.from(initialJobs || [])
+    .filter(job => job?.id != null && activeJobStatuses.has(job.status))
+    .map(job => [String(job.id), job]));
+  const ownedOverlays = new Set();
   let width = readImageDrawerWidth(storage);
   let opener = handle;
   let drag = null;
   let open = !drawer.hidden;
+  let visible = open;
+  let finishedSinceOpen = false;
+  let transitionVersion = 0;
+  let closeTimer = null;
+  let openFrame = null;
+
+  const reducedMotion = () => Boolean(doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
+  const clearCloseTimer = () => {
+    if (closeTimer === null) return;
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  };
+
+  const clearOpenFrame = () => {
+    if (openFrame === null) return;
+    if (openFrame.cancelAnimationFrame) openFrame.cancelAnimationFrame(openFrame.id);
+    else clearTimeout(openFrame.id);
+    openFrame = null;
+  };
+
+  const setDrawerState = state => {
+    layer.dataset.imageDrawerState = state;
+  };
+
+  const handleChildren = {
+    count: handle.querySelector?.('.image-drawer-handle-count'),
+    spinner: handle.querySelector?.('.image-drawer-handle-spinner'),
+    dot: handle.querySelector?.('.image-drawer-handle-dot'),
+  };
+
+  const updateHandle = () => {
+    const model = imageDrawerHandleModel(activeJobs.values(), finishedSinceOpen);
+    const key = model.state === 'running'
+      ? '生图 · {n} 个任务进行中'
+      : model.state === 'finished'
+        ? '生图 · 有任务已完成'
+        : '生图';
+    const label = translate(key, model.state === 'running' ? {n: model.count} : undefined);
+    handle.dataset.state = model.state;
+    handle.setAttribute('aria-label', label);
+    handle.title = label;
+    if (handleChildren.count) {
+      handleChildren.count.textContent = model.state === 'running' ? String(model.count) : '';
+      handleChildren.count.hidden = model.state !== 'running';
+    }
+    if (handleChildren.spinner) handleChildren.spinner.hidden = model.state !== 'running';
+    if (handleChildren.dot) handleChildren.dot.hidden = model.state !== 'finished';
+  };
 
   const setWidth = (value, { persist = true } = {}) => {
     width = clampImageDrawerWidth(value);
-    (stage ?? drawer).style.setProperty('--image-drawer-share', String(width / 100));
+    layer.style.setProperty('--image-drawer-share', String(width / 100));
     grip.setAttribute('aria-valuenow', String(width));
     grip.setAttribute('aria-valuetext', translate('{n}%', {n: width}));
     if (persist) writeImageDrawerWidth(width, storage);
@@ -90,9 +183,7 @@ export function initializeImageDrawer({
   };
 
   const setTriggerState = () => {
-    const label = translate(open ? '收起生图面板' : '展开生图面板');
-    handle.setAttribute('aria-label', label);
-    handle.title = label;
+    updateHandle();
     handle.setAttribute('aria-expanded', String(open));
     for (const trigger of triggers) trigger.setAttribute('aria-expanded', String(open));
     if (stage) stage.dataset.imageDrawer = open ? 'open' : 'closed';
@@ -100,6 +191,7 @@ export function initializeImageDrawer({
 
   const refreshLanguage = () => {
     setTriggerState();
+    drawer.setAttribute('aria-label', translate('生图'));
     grip.setAttribute('aria-label', translate('调整生图面板宽度'));
     grip.setAttribute('aria-valuetext', translate('{n}%', {n: width}));
   };
@@ -108,37 +200,187 @@ export function initializeImageDrawer({
     drawer.focus({preventScroll: true});
   };
 
+  const finishClose = version => {
+    if (version !== transitionVersion || open) return;
+    clearCloseTimer();
+    visible = false;
+    drawer.hidden = true;
+    drawer.inert = true;
+    drawer.setAttribute('aria-hidden', 'true');
+    setDrawerState('closed');
+  };
+
+  const scheduleOpenTransition = version => {
+    const view = doc.defaultView;
+    if (typeof view?.requestAnimationFrame === 'function') {
+      const cancelAnimationFrame = view.cancelAnimationFrame?.bind(view);
+      const openAtNextFrame = () => {
+        openFrame = null;
+        if (version === transitionVersion && open) setDrawerState('open');
+      };
+      openFrame = {id: view.requestAnimationFrame(() => {
+        if (version !== transitionVersion || !open) {
+          openFrame = null;
+          return;
+        }
+        openFrame = {id: view.requestAnimationFrame(openAtNextFrame), cancelAnimationFrame};
+      }), cancelAnimationFrame};
+      return;
+    }
+    openFrame = {id: setTimeout(() => {
+      if (version !== transitionVersion || !open) {
+        openFrame = null;
+        return;
+      }
+      openFrame = {id: setTimeout(() => {
+        openFrame = null;
+        if (version === transitionVersion && open) setDrawerState('open');
+      }, 0)};
+    }, 0)};
+  };
+
   const openDrawer = (source = handle) => {
     if (open) return false;
+    const reversingClose = visible;
     opener = source || handle;
+    transitionVersion += 1;
+    clearCloseTimer();
+    clearOpenFrame();
     drawer.hidden = false;
+    drawer.inert = false;
+    drawer.removeAttribute('aria-hidden');
     open = true;
+    visible = true;
+    finishedSinceOpen = false;
+    if (!reversingClose) setDrawerState('closed');
     setTriggerState();
     focusDrawer();
+    const version = transitionVersion;
+    if (reducedMotion()) setDrawerState('open');
+    else if (!reversingClose) scheduleOpenTransition(version);
+    else setDrawerState('open');
     onOpen();
     return true;
   };
 
   const closeDrawer = ({restoreFocus = true} = {}) => {
     if (!open) return false;
-    drawer.hidden = true;
+    transitionVersion += 1;
+    clearOpenFrame();
+    clearCloseTimer();
     open = false;
     setTriggerState();
+    drawer.inert = true;
+    drawer.setAttribute('aria-hidden', 'true');
+    setDrawerState('closing');
     onClose();
     if (restoreFocus) (canReceiveFocus(opener) ? opener : handle)?.focus({preventScroll: true});
+    const version = transitionVersion;
+    if (reducedMotion()) finishClose(version);
+    else closeTimer = setTimeout(() => finishClose(version), 400);
     return true;
   };
 
   const toggle = source => (open ? closeDrawer() : openDrawer(source));
 
+  const activeOverlays = () => {
+    const candidates = doc.querySelectorAll?.('dialog, [popover]') ?? [];
+    return [...candidates].filter(element => {
+      if (element.open) return true;
+      try { return Boolean(element.matches?.(':popover-open')); }
+      catch { return false; }
+    });
+  };
+
+  const refreshOwnedOverlays = () => {
+    const active = new Set(activeOverlays());
+    for (const overlay of ownedOverlays) {
+      if (!active.has(overlay)) ownedOverlays.delete(overlay);
+    }
+  };
+
+  const registerOverlaysOpenedFromDrawer = beforeClick => {
+    setTimeout(() => {
+      for (const overlay of activeOverlays()) {
+        if (!beforeClick.has(overlay)) ownedOverlays.add(overlay);
+      }
+    }, 0);
+  };
+
+  const handleOutsideInteraction = event => {
+    if (!visible) return;
+    refreshOwnedOverlays();
+    const region = imageDrawerClickRegion(event, {drawer, handle, overlays: ownedOverlays});
+    if (region === 'inside') {
+      if (event.type === 'click') registerOverlaysOpenedFromDrawer(new Set(activeOverlays()));
+      return;
+    }
+    if (region === 'handle') return;
+    if (event.type === 'pointerdown' && event.button !== 0) return;
+    if (event.type === 'pointerdown') {
+      swallowImageDrawerOutsideEvent(event);
+      return;
+    }
+    swallowImageDrawerOutsideEvent(event);
+    if (open) closeDrawer();
+  };
+
+  const trackDrawerKeyboardOverlays = event => {
+    if (!visible) return;
+    refreshOwnedOverlays();
+    const region = imageDrawerClickRegion(event, {drawer, handle, overlays: ownedOverlays});
+    if (region === 'inside') registerOverlaysOpenedFromDrawer(new Set(activeOverlays()));
+  };
+
+  const handleJobEvent = event => {
+    if (event?.type === 'change' || event?.type === 'recovered') {
+      const job = event.job;
+      if (job?.id == null) return;
+      const id = String(job.id);
+      const wasActive = activeJobs.has(id);
+      if (activeJobStatuses.has(job.status)) activeJobs.set(id, job);
+      else {
+        activeJobs.delete(id);
+        if (event.type === 'change' && wasActive && terminalJobStatuses.has(job.status)) {
+          finishedSinceOpen = true;
+        }
+      }
+      setTriggerState();
+      return;
+    }
+    if (event?.type === 'remove' && event.id != null) {
+      activeJobs.delete(String(event.id));
+      setTriggerState();
+    }
+  };
+
+  let unsubscribeJobEvents = null;
+  if (typeof subscribeJobEvents === 'function') {
+    const subscription = subscribeJobEvents(handleJobEvent);
+    if (typeof subscription === 'function') unsubscribeJobEvents = subscription;
+    else if (typeof subscription?.unsubscribe === 'function') {
+      unsubscribeJobEvents = () => subscription.unsubscribe();
+    }
+  }
+
   setWidth(width, {persist: false});
   grip.setAttribute('aria-orientation', 'vertical');
   grip.setAttribute('aria-valuemin', String(IMAGE_DRAWER_MIN_WIDTH));
   grip.setAttribute('aria-valuemax', String(IMAGE_DRAWER_MAX_WIDTH));
+  drawer.inert = !open;
+  if (open) drawer.removeAttribute('aria-hidden');
+  else drawer.setAttribute('aria-hidden', 'true');
+  setDrawerState(open ? 'open' : 'closed');
   refreshLanguage();
 
   for (const trigger of triggers) trigger.addEventListener('click', () => toggle(trigger));
   handle.addEventListener('click', () => toggle(handle));
+  doc.addEventListener('click', handleOutsideInteraction, true);
+  doc.addEventListener('pointerdown', handleOutsideInteraction, true);
+  doc.addEventListener('keydown', trackDrawerKeyboardOverlays, true);
+  layer.addEventListener('transitionend', event => {
+    if (event.target === layer && event.propertyName === 'translate' && !open) finishClose(transitionVersion);
+  });
 
   grip.addEventListener('keydown', event => {
     const resizeKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
@@ -153,7 +395,7 @@ export function initializeImageDrawer({
 
   grip.addEventListener('pointerdown', event => {
     if (event.button !== 0 && event.pointerType === 'mouse') return;
-    const viewportWidth = Math.max(1, stage?.clientWidth || globalThis.innerWidth || 1);
+    const viewportWidth = Math.max(1, doc.defaultView?.innerWidth || globalThis.innerWidth || stage?.clientWidth || 1);
     drag = {pointerId: event.pointerId, startX: event.clientX, startWidth: width, viewportWidth};
     grip.setPointerCapture(event.pointerId);
     grip.focus({preventScroll: true});
@@ -180,6 +422,8 @@ export function initializeImageDrawer({
     if (!open || event.key !== 'Escape' || event.defaultPrevented || event.isComposing
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
       || doc.querySelector('dialog[open]')) return;
+    refreshOwnedOverlays();
+    if (ownedOverlays.size) return;
     event.preventDefault();
     closeDrawer();
   });
@@ -188,6 +432,15 @@ export function initializeImageDrawer({
     open: openDrawer,
     close: closeDrawer,
     refreshLanguage,
+    dispose() {
+      clearCloseTimer();
+      clearOpenFrame();
+      unsubscribeJobEvents?.();
+      doc.removeEventListener('click', handleOutsideInteraction, true);
+      doc.removeEventListener('pointerdown', handleOutsideInteraction, true);
+      doc.removeEventListener('keydown', trackDrawerKeyboardOverlays, true);
+    },
     get isOpen() { return open; },
+    get handleState() { return imageDrawerHandleModel(activeJobs.values(), finishedSinceOpen); },
   };
 }

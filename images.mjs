@@ -255,7 +255,6 @@ export function initializeImages(getPrompt, cloud, {
     const changed = onRateImage(record, index, feedback);
     if (changed !== false) {
       imageRatingSync.refresh(record.id, index);
-      feed.refreshRating(record.id);
       refreshHistoryRating(record.id);
     }
     return changed;
@@ -286,6 +285,7 @@ export function initializeImages(getPrompt, cloud, {
   let historyCriteria = {rating: '', query: ''};
   let uploadQueue = Promise.resolve();
   const queuedCloudUploads = new Set();
+  const cloudUploadCounts = new Map();
   let uploadsPending = 0;
   let statusMessage = '';
   let statusError = false;
@@ -322,13 +322,14 @@ export function initializeImages(getPrompt, cloud, {
   });
   const viewer = createImageViewer({
     document, ...ratingOptions, cloud,
+    isUploading: record => cloudUploadCounts.has(record?.id),
     focusFallback(id) {
       const card = feed.getCard(id);
       return card?.isConnected && !card.disabled && !card.closest('[hidden], [inert]') ? card : drawer;
     },
   });
   const feed = mountImageFeed({
-    container: feedContainer, empty: byId('imageEmpty'), jobView: jobsView, ratingForImage,
+    container: feedContainer, empty: byId('imageEmpty'), jobView: jobsView,
     focusAnchor: () => drawer,
     onOpen: openFeedImage,
   });
@@ -406,6 +407,18 @@ export function initializeImages(getPrompt, cloud, {
     else history.removeAttribute('aria-busy');
   }
 
+  const jobEventListeners = new Set();
+
+  function subscribeJobEvents(listener) {
+    if (typeof listener !== 'function') throw new TypeError('Image job event listener must be a function.');
+    jobEventListeners.add(listener);
+    return () => jobEventListeners.delete(listener);
+  }
+
+  function emitJobEvent(event) {
+    for (const listener of jobEventListeners) listener(event);
+  }
+
   function renderFeed(jobs = jobQueue.jobs) {
     feed.update({jobs, history: feedHistory, records: jobRecords});
     if (viewer.isOpen) viewer.update(feed.frames);
@@ -476,7 +489,9 @@ export function initializeImages(getPrompt, cloud, {
     }
     const queued = {record, staged, upload};
     queuedCloudUploads.add(queued);
+    cloudUploadCounts.set(record.id, (cloudUploadCounts.get(record.id) ?? 0) + 1);
     uploadsPending++;
+    refreshViewerSyncState();
     showCloudStatus(staged?.overLimit ? () => t('本机历史已超过设置上限，新生成的原图已保留。') : '');
     uploadQueue = uploadQueue.then(async () => {
       if (!queuedCloudUploads.delete(queued)) return;
@@ -528,6 +543,8 @@ export function initializeImages(getPrompt, cloud, {
       }
       if (historyOpen) void refreshHistorySnapshot();
       announceFeedHistoryChange();
+      releaseCloudUpload(record.id);
+      refreshViewerSyncState();
       uploadsPending--;
       showCloudStatus(() => messages.map(message => message()).join(' '), warning);
     });
@@ -537,10 +554,12 @@ export function initializeImages(getPrompt, cloud, {
     for (const queued of queuedCloudUploads) {
       if (queued.record.id !== recordId || queued.staged?.saved) continue;
       queuedCloudUploads.delete(queued);
+      releaseCloudUpload(queued.record.id);
       queued.record = queued.staged = queued.upload = null;
       uploadsPending--;
       if (!uploadsPending) showCloudStatus('');
     }
+    refreshViewerSyncState();
   }
 
   cloud.onSettingsChange(() => {
@@ -548,12 +567,24 @@ export function initializeImages(getPrompt, cloud, {
     for (const queued of queuedCloudUploads) {
       const {record, staged} = queued;
       if (staged?.saved) void releaseStagedCloudImageHistory(record.id).catch(() => {});
+      releaseCloudUpload(record.id);
       queued.record = queued.staged = queued.upload = null;
     }
     uploadsPending -= queuedCloudUploads.size;
     queuedCloudUploads.clear();
     showCloudStatus(() => t('自动同步已关闭。'));
+    refreshViewerSyncState();
   });
+
+  function releaseCloudUpload(recordId) {
+    const count = cloudUploadCounts.get(recordId) ?? 0;
+    if (count <= 1) cloudUploadCounts.delete(recordId);
+    else cloudUploadCounts.set(recordId, count - 1);
+  }
+
+  function refreshViewerSyncState() {
+    if (viewer.isOpen) viewer.refreshSyncState();
+  }
 
   function updatePromptAvailability() {
     const resource = availability?.get(resourceSelect.value);
@@ -863,6 +894,7 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   function receiveJobUpdate({type, job, id, batchId: removedBatchId, finalPartial}) {
+    emitJobEvent({type, id, job: job ? {id: job.id, status: job.status} : null});
     if (type === 'remove') {
       const batchId = removedBatchId;
       cancelUnsavedCloudUpload(batchId);
@@ -1216,6 +1248,8 @@ export function initializeImages(getPrompt, cloud, {
     if (location.hash === '#settings') refreshAvailability();
   });
   return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability,
+    getJobs: () => jobQueue.jobs,
+    subscribeJobEvents,
     openFeed, closeViewer: () => viewer.close(), announceFeedHistoryChange};
 }
 

@@ -1,22 +1,39 @@
 @layer pages {
-  #imageDrawer {
-    position: absolute;
-    z-index: 30;
+  /* The tab stays on the layer's leading edge, which reaches the window edge when closed. */
+  #imageDrawerLayer {
+    position: fixed;
+    z-index: 1000;
     inset-block: 0;
     inset-inline-end: 0;
+    inline-size: calc(100vw * var(--image-drawer-share, .3));
+    block-size: 100vh;
+    block-size: 100dvh;
+    pointer-events: none;
+    translate: 100% 0;
+    transition: translate 360ms var(--ease-mech);
+  }
+
+  #imageDrawerLayer[data-image-drawer-state="open"] { translate: 0 0; }
+
+  #imageDrawer {
+    position: absolute;
+    inset: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
-    inline-size: calc(100% * var(--image-drawer-share, .4));
     min-inline-size: 0;
     overflow: visible;
-    pointer-events: none;
     container: image-drawer / size;
+    opacity: 0;
+    transition: opacity 360ms var(--ease);
   }
+
+  #imageDrawerLayer[data-image-drawer-state="open"] > #imageDrawer { opacity: 1; }
 
   #imageDrawer[hidden] { display: none !important; }
 
   #imageStudio.image-studio {
+    --image-drawer-inline-padding: 1rem;
     --image-drawer-paper-share: 52%;
     --image-drawer-feed-quiet-ink: color-mix(in srgb, var(--ink) 85%, var(--ink-2));
     --image-drawer-form-label-ink: color-mix(in srgb, var(--ink-2) 69%, var(--ink-3));
@@ -45,7 +62,8 @@
     --edge: var(--image-drawer-form-label-ink);
     --error: var(--image-drawer-form-error-ink);
     min-inline-size: 0;
-    padding: .75rem 1rem .375rem;
+    padding-block: .75rem .375rem;
+    padding-inline: var(--image-drawer-inline-padding);
     border-block-end: 1px solid var(--line);
     background: color-mix(in srgb, var(--paper-2) 55%, transparent);
   }
@@ -114,8 +132,10 @@
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    scrollbar-gutter: stable;
-    padding: .875rem max(var(--margin), 2.75rem) 1rem 1rem;
+    /* A reserved scrollbar track would offset the tiles from the settings bar. */
+    scrollbar-width: none;
+    padding-block: .875rem 1rem;
+    padding-inline: var(--image-drawer-inline-padding);
   }
 
   .image-feed-scroll .image-feed-rating {
@@ -178,24 +198,87 @@
 
   #imageDrawerHandle {
     position: absolute;
-    z-index: 40;
+    z-index: 2;
     inset-block-start: 50%;
-    inset-inline-end: calc((var(--margin) - var(--h-m)) / 2);
+    inset-inline-end: 100%;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    justify-items: center;
+    align-items: center;
+    gap: .125rem;
+    inline-size: 2.75rem;
+    block-size: 4.5rem;
+    padding: .375rem .25rem;
+    border: 1px solid var(--edge);
+    border-inline-end: 0;
+    border-radius: .75rem 0 0 .75rem;
+    background: color-mix(in srgb, var(--paper-2) 78%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    pointer-events: auto;
     translate: 0 -50%;
+    box-shadow: var(--shadow);
   }
 
   #imageDrawerHandle svg {
+    inline-size: 1rem;
+    block-size: 1rem;
     transition: transform var(--t2) var(--ease);
   }
 
   #imageDrawerHandle[aria-expanded="true"] svg { transform: scaleX(-1); }
 
+  #imageDrawerHandle[data-state="running"] svg { display: none; }
+
+  body:has(#studio[hidden]) #imageDrawerHandle { display: none !important; }
+
+  .image-drawer-handle-spinner {
+    display: block;
+    inline-size: 1rem;
+    block-size: 1rem;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    border-block-start-color: var(--accent);
+    border-radius: 50%;
+    animation: image-drawer-handle-turn 900ms linear infinite;
+  }
+
+  .image-drawer-handle-count {
+    max-inline-size: 2rem;
+    color: var(--ink);
+    font-size: .75rem;
+    line-height: 1;
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+
+  .image-drawer-handle-dot {
+    position: absolute;
+    inset-block-start: .5rem;
+    inset-inline-end: .5rem;
+    inline-size: .375rem;
+    block-size: .375rem;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--paper-2);
+  }
+
+  @keyframes image-drawer-handle-turn {
+    to { rotate: 1turn; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    #imageDrawerLayer,
+    #imageDrawer { transition: none; }
     #imageStudio { scroll-behavior: auto; }
     #imageDrawerHandle svg { transition: none; }
+    .image-drawer-handle-spinner { animation: none; }
   }
 
   @media (forced-colors: active) {
+    #imageDrawerHandle {
+      border-color: ButtonText;
+      background: ButtonFace;
+      color: ButtonText;
+    }
     #imageStudio.image-studio {
       border-inline-start-color: CanvasText;
       background: Canvas;

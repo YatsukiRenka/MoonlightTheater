@@ -15,6 +15,7 @@ import {mountToasts} from './toasts.mjs';
 import {onWebLocksUnavailable} from './storage-locks.mjs';
 import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
+import {createPointerReadingState} from './pointer-reading.mjs';
 import {initializeImageDrawer} from './image-drawer.mjs';
 import {mountSky} from './sky.mjs';
 import {studioPromptState} from './studio-layout.mjs';
@@ -609,17 +610,16 @@ function updateRows(motion='none',changed=[]){
 function setPromptZone(requested){
  const studio=$('studio'),zone=$('promptZone'),button=$('generatePrompt');
  const drawerOpen=studio.dataset.imageDrawer==='open';
- const {open,exposed,nextStep}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerOpen);
+ const {open,exposed}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerOpen);
  const focusInside=zone.contains(document.activeElement);
  const state=open?'open':'closed';
  if(studio.dataset.prompt!==state){
   studio.dataset.prompt=state;
-  if(!drawerOpen&&pageShown&&currentPage==='studio')sky.moveTo('studio',open,'prompt');
+  if(pageShown&&currentPage==='studio')sky.moveTo('studio',open,'prompt');
  }
  zone.inert=!exposed;
  zone.setAttribute('aria-hidden',!exposed);
  button.setAttribute('aria-expanded',exposed);
- button.classList.toggle('primary',nextStep);
  if(!exposed&&focusInside&&!studio.hidden)button.focus({preventScroll:true});
 }
 function resetPromptZone(){
@@ -812,18 +812,35 @@ function updateTitle(){
 }
 function page(key) {
  promptDrafts.flush();
- sky.moveTo(key,$('studio').dataset.prompt==='open',pageShown?'page':'instant');
+ const incoming=$(key);
+ let entrance;
+ if(pageShown){
+  incoming.classList.add('is-sky-clearing');
+  incoming.inert=true;
+  entrance=new Promise(resolve=>sky.moveTo(key,$('studio').dataset.prompt==='open','page',()=>{
+   incoming.classList.remove('is-sky-clearing');
+   incoming.inert=false;
+   resolve();
+  }));
+ }else sky.moveTo(key,$('studio').dataset.prompt==='open','instant');
  pageShown=true;
  currentPage=key;
  updateTitle();
- for (const id of ['studio','library','history','settings']) $(id).hidden=id!==key;
+ for (const id of ['studio','library','history','settings']) {
+  const section=$(id);
+  section.hidden=id!==key;
+  if(section.hidden&&section.classList.contains('is-sky-clearing')){
+   section.classList.remove('is-sky-clearing');
+   section.inert=false;
+  }
+ }
  $('studioFooter').hidden=key!=='studio';
  if(key!=='studio'){
   imageDrawer.close({restoreFocus:false});
   castEditor?.close();
   closeSeedEditor(false);
-  pointerRow=null;
-  syncReading();
+  pointerReading.pageChanged();
+  syncReading(true);
  }
  document.querySelectorAll('[data-page]').forEach(link=>{
   const active=link.dataset.page===key;
@@ -836,6 +853,7 @@ function page(key) {
   updateRows();
   showRestoreStatus(restorePending===cur().id);
   restorePending=undefined;
+  syncReading(true);
  }
  if(key==='library')libraryPage.refresh();
  if(key==='history'){
@@ -843,6 +861,7 @@ function page(key) {
   showHistoryTab(historyIndex);
  }
  else imageViews.hideHistory();
+ return entrance;
 }
 function showRestoreStatus(restored){
  clearTimeout(restoreTimer);
@@ -859,8 +878,8 @@ function attempt(fn,errorOptions){try{fn()}catch(error){showError(()=>localizeAp
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(document.createRange().createContextualFragment(icon(el.dataset.icon))));
 document.querySelectorAll('[data-glyph]').forEach(el=>el.insertAdjacentHTML('afterbegin',glyph(el.dataset.glyph)));
 $('undoKey').textContent=t(undoShortcut(navigator.platform));
-const sky=mountSky($('sky'));
 instrument=mountInstrument($('dial'),{keys:rowKeys,text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
+const sky=mountSky($('sky'));
 document.addEventListener('moonlight:themechange',()=>instrument.themeChanged());
 const roll=()=>{
  const {reason}=currentRollState();
@@ -869,7 +888,10 @@ const roll=()=>{
   renderSeedHint();
   updateRollState();
  }else if(reason)announce(t(reason));
- else attempt(()=>make('new'));
+ else attempt(()=>{
+  resetPointerReading();
+  make('new');
+ });
 };
 $('generate').onclick=roll;
 const generatePrompt=createPromptGeneration({
@@ -970,28 +992,51 @@ $('slots').onclick=e=>{
 };
 // Reading a row sights its star and marks its phrase in the prompt.
 const castTable=$('castTable');
-let pointerRow=null;
-function syncReading(){
- const focused=castTable.querySelector(':focus-visible')?.closest('tr[data-key]');
- const row=$('studio').hidden?null:focused??(castTable.contains(pointerRow)?pointerRow:null);
- if(reading===row)return;
+const pointerReading=createPointerReadingState();
+let appliedPointerMode='rest',appliedPointerKey=null;
+function syncReading(force=false){
+ const {targetKey,readingKey}=pointerReading.current();
+ const rowKey=$('studio').hidden?null:readingKey;
+ const row=rowKey?[...castTable.querySelectorAll('tr[data-key]')].find(candidate=>candidate.dataset.key===rowKey)??null:null;
+ const mode=row?'reading':targetKey!==null?'point':'rest';
+ const key=row?.dataset.key??targetKey;
+ if(!force&&reading===row&&mode===appliedPointerMode&&key===appliedPointerKey)return;
  reading?.classList.remove('is-reading');
  reading=row;
  row?.classList.add('is-reading');
  if(row)instrument.focus(row.dataset.key);
+ else if(targetKey!==null)instrument.point(targetKey);
  else instrument.rest();
  markPhrase(row?.dataset.key);
+ appliedPointerMode=mode;
+ appliedPointerKey=key;
+}
+function resetPointerReading(){
+ pointerReading.reset();
+ reading?.classList.remove('is-reading');
+ reading=null;
+ instrument.rest();
+ markPhrase(null);
+ appliedPointerMode='rest';
+ appliedPointerKey=null;
 }
 castTable.addEventListener('pointerover',event=>{
- pointerRow=event.pointerType==='touch'?null:event.target.closest('tr[data-key]');
+ if(event.pointerType==='touch')return;
+ pointerReading.hover(event.target.closest('tr[data-key]')?.dataset.key??null);
  syncReading();
 });
-function leaveTable(){pointerRow=null;syncReading()}
+function leaveTable(){pointerReading.leave();syncReading()}
 castTable.addEventListener('pointerleave',leaveTable);
 castTable.addEventListener('pointercancel',leaveTable);
-castTable.addEventListener('focusin',syncReading);
-castTable.addEventListener('focusout',()=>queueMicrotask(syncReading));
-castTable.addEventListener('keydown',()=>queueMicrotask(syncReading));
+castTable.addEventListener('focusin',event=>{
+ pointerReading.focus(event.target.closest('tr[data-key]')?.dataset.key??null);
+ syncReading();
+});
+castTable.addEventListener('focusout',()=>queueMicrotask(()=>{
+ const focused=castTable.querySelector(':focus')?.closest('tr[data-key]');
+ pointerReading.focus(focused?.dataset.key??null);
+ syncReading();
+}));
 const recentCasts=$('recentCasts');
 recentCasts.addEventListener('click',event=>{
  const button=event.target.closest('[data-restore-cast]');
@@ -1306,22 +1351,23 @@ onImageHistoryEviction((images,evicted)=>{
 });
 
 const studio=$('studio');
-function syncDrawerPresentation(drawerOpen){
+function syncDrawerPresentation(){
  const promptOpen=studio.dataset.prompt==='open';
  setPromptZone(promptOpen);
- if(!promptOpen&&pageShown&&currentPage==='studio')sky.moveTo('studio',drawerOpen,drawerOpen?'instant':'prompt');
 }
 const imageDrawer=initializeImageDrawer({
  stage:studio,drawer:$('imageDrawer'),grip:$('imageDrawerGrip'),handle:$('imageDrawerHandle'),
  openers:[$('openImageDrawer')],translate:t,
+ initialJobs:imageViews.getJobs(),
+ subscribeJobEvents:listener=>imageViews.subscribeJobEvents(listener),
  onOpen(){
   castEditor?.close({restoreFocus:false});
-  syncDrawerPresentation(true);
+  syncDrawerPresentation();
   imageViews.openFeed();
  },
  onClose(){
   imageViews.closeViewer();
-  syncDrawerPresentation(false);
+  syncDrawerPresentation();
   if(location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
  },
 });

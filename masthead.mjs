@@ -91,6 +91,9 @@ export function setupPageNavigation(render, doc = document, win = window, onFrag
   const initialHash = win.location.hash;
   let shownPage;
   let enteringSection = null;
+  let entrancePending = false;
+  let pageReady;
+  let routeVersion = 0;
   let navigated = false;
   const reducedMotion = win.matchMedia?.('(prefers-reduced-motion: reduce)');
 
@@ -113,16 +116,28 @@ export function setupPageNavigation(render, doc = document, win = window, onFrag
   }
 
   function show({key, anchor}, focus = false) {
-    if (key !== shownPage) {
-      const hasPreviousPage = shownPage !== undefined;
+    const version = ++routeVersion;
+    const changed = key !== shownPage;
+    if (changed) {
+      entrancePending = shownPage !== undefined;
       if (enteringSection) cancelPageEntrance(enteringSection);
       enteringSection = null;
       shownPage = key;
-      render(key);
-      if (hasPreviousPage) enteringSection = animatePageEntrance(doc.getElementById(key), win);
-      if (focus && !anchor) focusPageHeading(doc.getElementById(key));
+      pageReady = render(key);
     }
-    scrollToFragment(anchor, focus);
+    function finish() {
+      if (version !== routeVersion) return;
+      pageReady = undefined;
+      const shouldFocus = changed || entrancePending;
+      if (entrancePending) {
+        enteringSection = animatePageEntrance(doc.getElementById(key), win);
+        entrancePending = false;
+      }
+      if (focus && !anchor && shouldFocus) focusPageHeading(doc.getElementById(key));
+      scrollToFragment(anchor, focus);
+    }
+    if (pageReady?.then) pageReady.then(finish);
+    else finish();
   }
 
   function navigate() {

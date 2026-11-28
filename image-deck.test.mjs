@@ -10,7 +10,7 @@ class Element {
   style = {setProperty() {}};
   className = '';
   classList = {
-    add: name => this.setClass(name, true),
+    add: (...names) => names.forEach(name => this.setClass(name, true)),
     remove: name => this.setClass(name, false),
     toggle: (name, force) => this.setClass(name, force ?? !this.classList.contains(name)),
     contains: name => this.className.split(/\s+/).includes(name),
@@ -109,6 +109,97 @@ function descendants(element) {
 function rateButton(container, rating) {
   return descendants(container).find(element => element.classList.contains('rate') && element.dataset.rate === rating);
 }
+
+function mountViewerDeck(t, record, options) {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, createElement: tag => new Element(tag)},
+  });
+  t.after(() => {
+    deck.dispose();
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  const viewerControls = Object.fromEntries(['original', 'download', 'feedback', 'note', 'progress']
+    .map(part => [part, new Element('div')]));
+  const ratingContainer = new Element('div');
+  const deck = mountImageDeck(new Element('div'), record, {
+    ...options, preview: true, externalNavigation: true, viewerControls, ratingContainer,
+  });
+  return {deck, viewerControls, ratingContainer};
+}
+
+test('viewer offers View original only for a frame displaying a cloud rendition below original', async t => {
+  const record = {id: 'viewer-source', seed: 'seed', images: [new Blob(['thumbnail']), new Blob(['local-original'])],
+    imageIndices: [4, 7], cloud: {version: 1, manifestId: 'manifest', imageIndices: [4], renditions: [{}]}};
+  const requests = [];
+  const {deck, viewerControls} = mountViewerDeck(t, record, {
+    cloud: {async image(_record, slot, tier) { requests.push([slot, tier]); return new Blob([tier]); }},
+  });
+  const [viewOriginal] = viewerControls.original.children;
+  const [localDownload, cloudDownload] = viewerControls.download.children;
+  assert.equal(viewOriginal.hidden, false);
+  assert.equal(localDownload.classList.contains('pill'), true);
+  assert.equal(localDownload.classList.contains('sm'), true);
+  assert.equal(cloudDownload.classList.contains('pill'), true);
+  assert.equal(cloudDownload.classList.contains('sm'), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(viewOriginal.hidden, false);
+  viewOriginal.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(viewOriginal.hidden, true);
+  assert.equal(cloudDownload.hidden, false);
+  assert.equal(deck.selectFrame(7), true);
+  assert.equal(viewOriginal.hidden, true);
+  assert.equal(localDownload.hidden, false);
+  assert.equal(deck.selectFrame(4), true);
+  assert.equal(viewOriginal.hidden, true);
+  assert.deepEqual(requests, [[0, 'preview'], [0, 'original']]);
+});
+
+test('viewer shows the note column only for a rated frame and keeps undo beside the pills', t => {
+  const record = {id: 'viewer-note', seed: 'seed', images: [new Blob(['first']), new Blob(['second'])]};
+  const ratings = new Map([[1, {rating: '一般', note: 'Existing note'}]]);
+  const {deck, viewerControls, ratingContainer} = mountViewerDeck(t, record, {
+    ratingForImage: (_record, index) => ratings.get(index),
+    onRateImage: (_record, index, feedback) => ratings.set(index, feedback),
+  });
+  const [form] = viewerControls.note.children;
+  const [label, saveButton] = form.children;
+  const [labelText, input] = label.children;
+  const [feedback] = viewerControls.feedback.children;
+
+  assert.equal(viewerControls.note.hidden, true);
+  assert.equal(form.tag, 'form');
+  assert.equal(form.classList.contains('note-form'), true);
+  assert.equal(form.children.length, 2);
+  assert.equal(label.tag, 'label');
+  assert.equal(label.classList.contains('field'), true);
+  assert.equal(labelText.tag, 'span');
+  assert.equal(labelText.classList.contains('field-label'), true);
+  assert.equal(input.tag, 'input');
+  assert.equal(saveButton.tag, 'button');
+  assert.equal(saveButton.type, 'submit');
+  rateButton(ratingContainer, '喜欢').click();
+  assert.equal(viewerControls.note.hidden, false);
+  assert.equal(feedback.querySelector('[data-rate-action="note"]'), null);
+  assert.ok(feedback.querySelector('[data-rate-action="undo"]'));
+  input.value = 'New note';
+  input.oninput();
+  form.onsubmit({preventDefault() {}});
+  assert.equal(ratings.get(0).note, 'New note');
+  assert.equal(viewerControls.note.hidden, false);
+
+  deck.select(1);
+  assert.equal(viewerControls.note.hidden, false);
+  assert.equal(input.value, 'Existing note');
+  deck.select(0);
+  assert.equal(input.value, 'New note');
+  feedback.querySelector('[data-rate-action="undo"]').click();
+  assert.equal(viewerControls.note.hidden, true);
+  assert.equal(ratings.get(0), null);
+});
 
 test('Studio, History and preview rating controls follow saved rating and note state', async t => {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');

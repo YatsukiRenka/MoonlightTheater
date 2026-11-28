@@ -1,5 +1,5 @@
 import {imageFrameSourceKey} from './image-deck.mjs';
-import {t} from './i18n.mjs';
+import {lang, t} from './i18n.mjs';
 
 const visibleStackSize = 4;
 
@@ -199,11 +199,20 @@ export function imageFeedStackModel(images, imageIndices) {
   };
 }
 
-export function imageFeedGridSpan(height, rowGap, rowHeight = 1) {
-  if (!Number.isFinite(height) || height <= 0) return 1;
-  const gap = Number.isFinite(rowGap) && rowGap >= 0 ? rowGap : 0;
-  const row = Number.isFinite(rowHeight) && rowHeight > 0 ? rowHeight : 1;
-  return Math.max(1, Math.ceil((height + gap) / (row + gap)));
+export function imageFeedColumnLayout(heights, columnCount) {
+  const columns = Number.isFinite(columnCount) ? Math.max(1, Math.floor(columnCount)) : 1;
+  const bottoms = Array(columns).fill(0);
+  const placements = heights.map(height => {
+    let column = 0;
+    for (let candidate = 1; candidate < columns; candidate++) {
+      if (bottoms[candidate] < bottoms[column]) column = candidate;
+    }
+    const blockSize = Number.isFinite(height) ? Math.max(0, height) : 0;
+    const top = bottoms[column];
+    bottoms[column] = top + blockSize;
+    return {column, top, blockSize};
+  });
+  return {placements, blockSize: Math.max(0, ...bottoms)};
 }
 
 /**
@@ -268,16 +277,18 @@ function dateForRecord(record) {
   return Number.isFinite(date.getTime()) ? date : null;
 }
 
-function createTime(record, language) {
+export function imageFeedTileAccessibleName(record, language) {
   const date = dateForRecord(record);
-  if (!date) return null;
-  const element = document.createElement('time');
-  element.dateTime = date.toISOString();
-  element.textContent = date.toLocaleString(language || document.documentElement.lang || undefined);
-  return element;
+  const currentLanguage = language || lang;
+  const dateLocale = {zh: 'zh-CN', en: 'en', ja: 'ja'}[currentLanguage] || currentLanguage;
+  return t('Nº {seed}，{model}，{time}', {
+    seed: record?.castNo ?? record?.seed ?? '—',
+    model: record?.model || '—',
+    time: date?.toLocaleString(dateLocale) || '—',
+  }, currentLanguage);
 }
 
-function positionImage(image, position, stack) {
+function positionImage(image, position, total) {
   image.className = 'image-feed-image';
   image.alt = '';
   image.draggable = false;
@@ -285,28 +296,9 @@ function positionImage(image, position, stack) {
   image.decoding = 'async';
   image.referrerPolicy = 'no-referrer';
   image.style.setProperty('--image-feed-position', String(position));
-  image.onload = () => {
-    if (position === 0 && image.naturalWidth && image.naturalHeight) {
-      stack.style.setProperty('--image-feed-ratio', `${image.naturalWidth} / ${image.naturalHeight}`);
-    }
-  };
-}
-
-function createCloudMark() {
-  const namespace = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(namespace, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('focusable', 'false');
-  const path = document.createElementNS(namespace, 'path');
-  path.setAttribute('d', 'M4.25 11.8a2.75 2.75 0 0 1 .35-5.48 3.5 3.5 0 0 1 6.65-.72 2.55 2.55 0 0 1 .45 5.07H4.25z');
-  path.setAttribute('fill', 'none');
-  path.setAttribute('stroke', 'currentColor');
-  path.setAttribute('stroke-width', '1.25');
-  path.setAttribute('stroke-linecap', 'round');
-  path.setAttribute('stroke-linejoin', 'round');
-  svg.append(path);
-  return svg;
+  image.style.setProperty('--image-feed-block-offset', `${position * 2}px`);
+  image.style.setProperty('--image-feed-offset', `${position * 10}px`);
+  image.style.setProperty('--image-feed-trailing', `${Math.max(0, total - position - 1) * 10}px`);
 }
 
 function setChildrenInOrder(parent, children) {
@@ -344,7 +336,6 @@ export function mountImageFeed({
   jobView,
   onOpen = () => {},
   focusAnchor = () => null,
-  ratingForImage = () => null,
   createImage,
   createObjectURL,
   revokeObjectURL,
@@ -364,16 +355,59 @@ export function mountImageFeed({
   };
   let resizeObserver;
   let resizeHandler;
+  let layoutFrame = null;
   const observedNodes = new Set();
+  let lastLayout = null;
 
-  function measureGridNode(node) {
-    if (!node?.isConnected || node.parentElement !== container || !container.getClientRects().length) return;
-    const height = node.getBoundingClientRect().height;
-    if (!height) return;
+  function layoutFeed(nodes = [...container.children], savedAnchor) {
+    if (!container.getClientRects().length) return;
+    const width = container.getBoundingClientRect().width;
+    if (!width) return;
+
+    const anchor = savedAnchor === undefined ? visibleScrollAnchor(container) : savedAnchor;
     const styles = getComputedStyle(container);
-    const rowGap = Number.parseFloat(styles.rowGap) || 0;
-    const rowHeight = Number.parseFloat(styles.gridAutoRows) || 1;
-    node.style.gridRowEnd = `span ${imageFeedGridSpan(height, rowGap, rowHeight)}`;
+    const configuredColumns = Number.parseInt(styles.getPropertyValue?.('--image-feed-columns'), 10);
+    const columns = Number.isFinite(configuredColumns) && configuredColumns > 0 ? configuredColumns : 2;
+    const itemWidth = width / columns;
+    const previousNodes = new Set(lastLayout?.nodes || []);
+    for (const node of nodes) {
+      if (lastLayout?.width !== width || lastLayout?.columns !== columns || !previousNodes.has(node)) {
+        node.style.setProperty('--image-feed-card-width', `${itemWidth}px`);
+      }
+    }
+    const heights = nodes.map(node => {
+      const computedHeight = Number.parseFloat(getComputedStyle(node).height);
+      if (Number.isFinite(computedHeight)) return computedHeight;
+      if (Number.isFinite(node.offsetHeight)) return node.offsetHeight;
+      return node.getBoundingClientRect().height;
+    });
+    const unchanged = lastLayout
+      && lastLayout.width === width
+      && lastLayout.columns === columns
+      && lastLayout.nodes.length === nodes.length
+      && lastLayout.nodes.every((node, index) => node === nodes[index] && lastLayout.heights[index] === heights[index]);
+    if (unchanged) return;
+
+    const layout = imageFeedColumnLayout(heights, columns);
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index];
+      const {column, top} = layout.placements[index];
+      node.style.setProperty('--image-feed-x', `${column * itemWidth}px`);
+      node.style.setProperty('--image-feed-y', `${top}px`);
+    }
+    container.style.setProperty('block-size', `${layout.blockSize}px`);
+    lastLayout = {width, columns, nodes: [...nodes], heights};
+
+    if (anchor?.node?.isConnected && anchor.scroll.getClientRects().length) {
+      const viewport = anchor.scroll.getBoundingClientRect();
+      const nextOffset = anchor.node.getBoundingClientRect().top - viewport.top;
+      anchor.scroll.scrollTop += nextOffset - anchor.offset;
+    } else if (anchor?.id && cards.has(anchor.id) && anchor.scroll.getClientRects().length) {
+      const viewport = anchor.scroll.getBoundingClientRect();
+      const replacement = cards.get(anchor.id).button;
+      const nextOffset = replacement.getBoundingClientRect().top - viewport.top;
+      anchor.scroll.scrollTop += nextOffset - anchor.offset;
+    }
   }
 
   function observeNodes(nodes) {
@@ -393,23 +427,20 @@ export function mountImageFeed({
       observedNodes.clear();
       for (const node of nextNodes) observedNodes.add(node);
     }
-    for (const node of nextNodes) measureGridNode(node);
   }
 
   if (typeof ResizeObserver === 'function') {
-    resizeObserver = new ResizeObserver(entries => {
-      for (const entry of entries) measureGridNode(entry.target);
+    resizeObserver = new ResizeObserver(() => {
+      if (layoutFrame !== null) return;
+      layoutFrame = window.requestAnimationFrame(() => {
+        layoutFrame = null;
+        layoutFeed();
+      });
     });
+    resizeObserver.observe(container);
   } else if (typeof window !== 'undefined') {
-    resizeHandler = () => {
-      for (const node of observedNodes) measureGridNode(node);
-    };
+    resizeHandler = () => layoutFeed();
     window.addEventListener('resize', resizeHandler, {passive: true});
-  }
-
-  function ratingFor(record) {
-    const front = recordFrames(record)[0];
-    return front ? ratingForImage(record, front.frameIndex) : null;
   }
 
   function createCard(record, jobEntry) {
@@ -417,6 +448,7 @@ export function mountImageFeed({
     button.type = 'button';
     button.className = 'image-feed-card';
     button.dataset.batchId = asId(record.id);
+    button.setAttribute('aria-label', imageFeedTileAccessibleName(record));
 
     const stack = document.createElement('span');
     stack.className = 'image-feed-stack';
@@ -425,25 +457,7 @@ export function mountImageFeed({
     count.hidden = true;
     stack.append(count);
 
-    const details = document.createElement('span');
-    details.className = 'image-feed-details';
-    const seed = document.createElement('span');
-    seed.className = 'image-feed-seed';
-    const model = document.createElement('span');
-    model.className = 'image-feed-model';
-    const time = document.createElement('span');
-    time.className = 'image-feed-time';
-    const rating = document.createElement('span');
-    rating.className = 'image-feed-rating';
-    rating.hidden = true;
-    const cloud = document.createElement('span');
-    cloud.className = 'image-feed-cloud';
-    cloud.setAttribute('role', 'img');
-    cloud.setAttribute('aria-label', t('云端缩略图'));
-    cloud.append(createCloudMark());
-    cloud.hidden = true;
-    details.append(seed, model, time, rating, cloud);
-    button.append(stack, details);
+    button.append(stack);
     button.addEventListener('click', () => {
       const frames = currentFrames.filter(frame => asId(frame.record.id) === asId(record.id));
       const first = frames[0] ?? recordFrames(record)[0];
@@ -462,11 +476,6 @@ export function mountImageFeed({
       button,
       stack,
       count,
-      seed,
-      model,
-      time,
-      rating,
-      cloud,
       record,
       jobEntry,
       frames: new Map(),
@@ -484,30 +493,21 @@ export function mountImageFeed({
 
     const model = imageFeedStackModel(recordFrames(record).map(frame => frame.image), recordFrames(record).map(frame => frame.frameIndex));
     const visibleFrames = model.visible;
-    card.stack.style.setProperty('--image-feed-fan', `${Math.max(0, visibleFrames.length - 1) * 10}px`);
     const nodes = visibleFrames.map((frame, position) => {
       const mounted = card.frames.get(frame.frameIndex);
       const image = mounted.img;
-      positionImage(image, position, card.stack);
+      positionImage(image, position, visibleFrames.length);
+      image.onload = () => {
+        if (position !== 0 || !image.naturalWidth || !image.naturalHeight) return;
+        card.stack.style.setProperty('--image-feed-ratio', `${image.naturalWidth} / ${image.naturalHeight}`);
+      };
       return image;
     });
-    card.count.textContent = model.count === null ? '' : `×${model.count}`;
+    card.count.textContent = model.count === null ? '' : t('×{n}', {n: model.count});
     card.count.hidden = model.count === null;
     setChildrenInOrder(card.stack, [...nodes, card.count]);
     card.button.dataset.batchId = asId(record.id);
-    card.seed.textContent = t('Nº {seed}', {seed: record.castNo ?? record.seed ?? ''});
-    card.model.textContent = record.model || '';
-    card.model.hidden = !record.model;
-    const date = createTime(record, document.documentElement.lang);
-    card.time.replaceChildren();
-    if (date) card.time.append(date);
-    card.time.hidden = !date;
-    const feedback = ratingFor(record);
-    card.rating.textContent = feedback?.rating ? t(feedback.rating) : '';
-    card.rating.hidden = !feedback?.rating;
-    card.rating.dataset.rating = feedback?.rating || '';
-    card.cloud.hidden = !record.cloud;
-    card.cloud.setAttribute('aria-label', t('云端缩略图'));
+    card.button.setAttribute('aria-label', imageFeedTileAccessibleName(record));
     const first = recordFrames(record)[0];
     if (first) {
       const currentImage = card.frames.get(first.frameIndex)?.img;
@@ -518,7 +518,6 @@ export function mountImageFeed({
     if (previousFront !== first?.frameIndex) card.stack.scrollTop = 0;
     if (jobEntry?.frameImages instanceof Map) jobEntry.frameImages.clear();
     if (jobEntry) jobEntry.focusedOnPromotion = false;
-    measureGridNode(card.button);
   }
 
   function disposeCard(card) {
@@ -600,6 +599,7 @@ export function mountImageFeed({
     for (const [id, card] of nextCards) cards.set(id, card);
     setChildrenInOrder(container, orderedNodes);
     observeNodes(orderedNodes);
+    layoutFeed(orderedNodes, anchor);
     for (const {oldIndex} of focusedRemoved) {
       const start = Math.min(Math.max(0, oldIndex), Math.max(0, orderedNodes.length - 1));
       const candidates = [...orderedNodes.slice(start), ...orderedNodes.slice(0, start).reverse()];
@@ -609,28 +609,7 @@ export function mountImageFeed({
     if (empty) empty.hidden = orderedNodes.length > 0;
     currentEntries = entries;
     currentFrames = getFeedFrames({...currentOptions, seenHistoryIds});
-
-    if (anchor?.node?.isConnected && anchor.scroll.getClientRects().length) {
-      const viewport = anchor.scroll.getBoundingClientRect();
-      const nextOffset = anchor.node.getBoundingClientRect().top - viewport.top;
-      anchor.scroll.scrollTop += nextOffset - anchor.offset;
-    } else if (anchor?.id && cards.has(anchor.id) && anchor.scroll.getClientRects().length) {
-      const viewport = anchor.scroll.getBoundingClientRect();
-      const replacement = cards.get(anchor.id).button;
-      const nextOffset = replacement.getBoundingClientRect().top - viewport.top;
-      anchor.scroll.scrollTop += nextOffset - anchor.offset;
-    }
     return entries;
-  }
-
-  function refreshRating(recordId) {
-    const card = cards.get(asId(recordId));
-    if (!card) return false;
-    const feedback = ratingFor(card.record);
-    card.rating.textContent = feedback?.rating ? t(feedback.rating) : '';
-    card.rating.hidden = !feedback?.rating;
-    card.rating.dataset.rating = feedback?.rating || '';
-    return true;
   }
 
   function refreshLanguage() {
@@ -664,6 +643,8 @@ export function mountImageFeed({
 
   function dispose() {
     resizeObserver?.disconnect();
+    if (layoutFrame !== null) window.cancelAnimationFrame(layoutFrame);
+    layoutFrame = null;
     observedNodes.clear();
     if (resizeHandler && typeof window !== 'undefined') window.removeEventListener('resize', resizeHandler);
     for (const card of cards.values()) disposeCard(card);
@@ -674,7 +655,6 @@ export function mountImageFeed({
 
   return {
     update,
-    refreshRating,
     refreshLanguage,
     getCard,
     dispose,

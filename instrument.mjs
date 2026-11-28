@@ -1,10 +1,10 @@
-// The fixed plate layers three engraved arcs: a graduated dial, the setting-star rete, and a
-// broad sweep. Setting stars and their short pointer belong to the moving moon layer.
+// The moon wheel, three engraved wheels, and outer limb share one viewport-scaled train.
 import {
   illumination, moonInks, oklabToSrgb, phaseIndex, phaseNames,
   WASH_POOL_CORE, WASH_POOL_EDGE, WASH_POOL_OPACITY, WASH_POOL_RADIUS,
 } from './moon-surface.mjs';
 import {mountMoon} from './moon-gl.mjs';
+import {SKY_TUNING} from './sky-poses.mjs';
 
 const D2R = Math.PI / 180;
 const f = value => {
@@ -14,141 +14,191 @@ const f = value => {
 
 const polar = (r, degrees) => [r * Math.sin(degrees * D2R), -r * Math.cos(degrees * D2R)];
 
-const BASE_MOON_RADIUS = 110;
-const referenceMoon = (width, height) => ({x: width * .2, y: height * .4});
+const OLD_PLATE = {limbIn: 440, limbOut: 496, zenith: 230};
+const OBLIQUITY = 23.44;
+const {radii} = SKY_TUNING;
+const T = degrees => Math.tan(degrees * D2R);
+const projectionRadius = OLD_PLATE.limbIn / T((90 + OBLIQUITY) / 2);
+const colatitude = 2 * Math.atan(OLD_PLATE.zenith / projectionRadius);
+const latitude = Math.PI / 2 - colatitude;
+const oldTropicRadius = projectionRadius * T((90 - OBLIQUITY) / 2);
 
-export function plateGeometry(width, height) {
-  const unit = Math.min(width / 1440, height / 900);
-  const moon = referenceMoon(width, height);
-  return {
-    width,
-    height,
-    unit,
-    moon,
-    ringA: {x: moon.x + 467 * unit, y: moon.y + 377 * unit, radius: 707 * unit},
-    ringB: {x: moon.x + 196 * unit, y: moon.y + 488 * unit, radius: 402 * unit},
-    arcC: {x: moon.x + 461 * unit, y: moon.y - 996 * unit, radius: 1310 * unit},
-  };
-}
+const circle = (cx, cy, radius) =>
+  `M${f(cx - radius)} ${f(cy)}a${f(radius)} ${f(radius)} 0 1 0 ${f(2 * radius)} 0a${f(radius)} ${f(radius)} 0 1 0 ${f(-2 * radius)} 0`;
 
-// Sparse, deterministic stars cover the viewport and do not vary with the cast.
-export function catalogue(count = 72, width = 1440, height = 900) {
+export function catalogue(count = 150, width = 1440, height = 900) {
   let state = 20261127;
   const random = () => ((state = Math.imul(state ^ (state >>> 15), 2246822507) + 0x9e3779b9 | 0) >>> 0) / 4294967296;
-  return Array.from({length: count}, () => {
-    const x = random() * width;
-    const y = random() * height;
-    const size = .45 + random() ** 5 * 1.35;
-    const delay = random() * 8;
-    return {x, y, size, delay};
-  });
+  return Array.from({length: count}, () => ({
+    x: random() * width,
+    y: random() * height,
+    size: .55 + random() ** 5 * 2.2,
+    delay: random() * 8,
+  }));
 }
 
 export const starAngle = (index, count) => count <= 1 ? 0 : index * 360 / count;
-export const starRadius = () => BASE_MOON_RADIUS * 1.5;
+export const starRadius = () => radii.orbit;
 
 function backgroundStarMarkup(width, height) {
-  return catalogue(72, width, height).map(({x, y, size, delay}, index) => {
+  return catalogue(150, width, height).map(({x, y, size, delay}, index) => {
     const twinkle = index % 9 === 0 ? ' sky-star-twinkle' : '';
-    return `<circle class="sky-star${twinkle}" cx="${f(x)}" cy="${f(y)}" r="${f(size)}" style="--twinkle-delay:${f(delay)}s"/>`;
+    return `<circle class="sky-star${twinkle}" cx="${f(x / width * 100)}%" cy="${f(y / height * 100)}%" r="${f(size)}px" style="--twinkle-delay:${f(delay)}s"/>`;
   }).join('');
 }
 
-function ringATicks(ring, unit) {
+function eclipticMarkup() {
+  const innerTropic = projectionRadius * T((90 - OBLIQUITY) / 2);
+  const eclipticRadius = (OLD_PLATE.limbIn + innerTropic) / 2;
+  const eclipticY = -(OLD_PLATE.limbIn - innerTropic) / 2;
+  let ticks = '';
+  for (let degrees = 0; degrees < 360; degrees += 5) {
+    const length = degrees % 30 === 0 ? 12 : 5;
+    const [x1, y1] = polar(eclipticRadius - 12, degrees);
+    const [x2, y2] = polar(eclipticRadius - 12 + length, degrees);
+    ticks += `M${f(x1)} ${f(y1 + eclipticY)}L${f(x2)} ${f(y2 + eclipticY)}`;
+  }
+  const scale = radii.w1 / OLD_PLATE.limbIn;
+  return `<g class="sky-gear" data-gear="w1"><g class="gear-spin"><g transform="scale(${scale})">
+    <path class="en en-ecl" d="${circle(0, eclipticY, eclipticRadius)}${circle(0, eclipticY, eclipticRadius - 12)}"/>
+    <path class="en en-ecl-tick" d="${ticks}"/>
+  </g></g></g>`;
+}
+
+function altitudeMarkup() {
+  const zenithY = -projectionRadius * Math.tan(colatitude / 2);
+  const nadirY = projectionRadius * Math.tan((Math.PI / 2 + latitude) / 2);
+  const half = (nadirY - zenithY) / 2;
+  const middle = (nadirY + zenithY) / 2;
+  const horizon = almucantar(0);
+  const rings = altitudes => altitudes.map(altitude => {
+    const ring = almucantar(altitude);
+    return circle(0, ring.cy, ring.radius);
+  }).join('');
+  const azimuths = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165].map(azimuth => {
+    const cx = half / Math.tan(azimuth * D2R);
+    const radius = Math.hypot(cx, half);
+    return circle(cx, middle, radius) + circle(-cx, middle, radius);
+  }).join('');
+  const twilight = almucantar(-18);
+  const scale = radii.w2 / OLD_PLATE.limbIn;
+  return `<defs>
+    <clipPath id="instrument-w2-edge"><circle r="${OLD_PLATE.limbIn}"/></clipPath>
+    <clipPath id="instrument-w2-sky"><path d="${circle(0, horizon.cy, horizon.radius)}"/></clipPath>
+  </defs>
+  <g class="sky-gear" data-gear="w2"><g class="gear-spin"><g transform="scale(${scale})" clip-path="url(#instrument-w2-edge)">
+    <path class="en en-axis" d="M0 -440V440M-440 0H440"/>
+    <g clip-path="url(#instrument-w2-sky)">
+      <path class="en en-fine" d="${rings([5, 15, 25, 35, 45, 55, 65, 75, 85])}"/>
+      <path class="en en-alm" d="${rings([10, 20, 30, 40, 50, 60, 70, 80])}"/>
+      <path class="en en-az" d="${azimuths}"/>
+    </g>
+    <path class="en en-horizon" d="${circle(0, horizon.cy, horizon.radius)}"/>
+    <path class="en en-twilight" d="${circle(0, twilight.cy, twilight.radius)}"/>
+  </g></g></g>`;
+}
+
+function almucantar(altitude) {
+  const zenithDistance = Math.PI / 2 - altitude * D2R;
+  const first = projectionRadius * Math.tan((colatitude + zenithDistance) / 2);
+  const second = projectionRadius * Math.tan((colatitude - zenithDistance) / 2);
+  return {cy: -(first + second) / 2, radius: Math.abs(first - second) / 2};
+}
+
+function tropicMarkup() {
+  const scale = radii.w3 / projectionRadius;
+  return `<g class="sky-gear" data-gear="w3"><g class="gear-spin"><g transform="scale(${scale})">
+    <path class="en en-tropic" d="${circle(0, 0, oldTropicRadius)}${circle(0, 0, projectionRadius)}"/>
+  </g></g></g>`;
+}
+
+function limbMarkup() {
+  const scale = radii.r / OLD_PLATE.limbOut;
+  const innerRadius = OLD_PLATE.limbIn * scale;
   let ticks = '';
   for (let degrees = 0; degrees < 360; degrees++) {
-    const length = (degrees % 10 === 0 ? 16 : degrees % 5 === 0 ? 10 : 5) * unit;
-    const [x1, y1] = polar(ring.radius - length, degrees);
-    const [x2, y2] = polar(ring.radius, degrees);
-    ticks += `M${f(ring.x + x1)} ${f(ring.y + y1)}L${f(ring.x + x2)} ${f(ring.y + y2)}`;
+    // Preserve the limb's original 5/10/16-unit proportions at its current radius.
+    const length = (degrees % 10 === 0 ? 16 : degrees % 5 === 0 ? 10 : 5) * scale;
+    const [x1, y1] = polar(innerRadius, degrees);
+    const [x2, y2] = polar(innerRadius + length, degrees);
+    ticks += `M${f(x1)} ${f(y1)}L${f(x2)} ${f(y2)}`;
   }
-  return ticks;
-}
-
-function ringANumbers(ring, unit) {
-  return Array.from({length: 12}, (_, index) => {
+  let dots = '';
+  for (let degrees = 10; degrees < 360; degrees += 10) {
+    if (degrees % 30 === 0) continue;
+    const [x, y] = polar(innerRadius + 30 * scale, degrees);
+    dots += circle(x, y, 1.1 * scale);
+  }
+  const numbers = Array.from({length: 12}, (_, index) => {
     const degrees = index * 30;
-    const [x, y] = polar(ring.radius + 32 * unit, degrees);
-    return `<text class="limb-num" x="${f(ring.x + x)}" y="${f(ring.y + y)}">${degrees}</text>`;
+    return `<text class="limb-num" transform="rotate(${degrees}) translate(0 ${-(innerRadius + 32 * scale)})">${degrees}</text>`;
   }).join('');
+  return `<g class="sky-gear" data-gear="r"><g class="gear-spin"><path class="en en-ring en-r-ring" d="${circle(0, 0, innerRadius)}${circle(0, 0, radii.r)}"/>
+    <path class="en en-ring-fine" d="${circle(0, 0, innerRadius + 20 * scale)}"/>
+    <path class="en en-tick en-r-tick" d="${ticks}"/><path class="en en-dot" d="${dots}"/>${numbers}
+  </g></g>`;
 }
 
-export function settingOrbitGeometry(width, height) {
-  const unit = Math.min(width / 1440, height / 900);
-  const moonRadius = BASE_MOON_RADIUS * unit;
-  return {
-    width: moonRadius * 2,
-    height: moonRadius * 2,
-    unit,
-    center: {x: moonRadius, y: moonRadius},
-    moonRadius,
-    radius: moonRadius * 1.5,
-    pointerStartRadius: moonRadius * 1.12,
-    pointerEndRadius: moonRadius * 1.42,
-  };
+function plateMarkup() {
+  return `<svg class="plate-svg" width="100%" height="100%" aria-hidden="true" focusable="false">
+    ${eclipticMarkup()}
+    ${altitudeMarkup()}
+    ${tropicMarkup()}
+    ${limbMarkup()}
+  </svg>`;
 }
 
-function starMarkup(keys, orbit) {
+function starMarkup(keys) {
   return keys.map((key, index) => {
     const angle = starAngle(index, keys.length);
-    const [x, y] = polar(orbit.radius, angle);
-    return `<g class="star" data-key="${key}" transform="translate(${f(orbit.center.x + x)} ${f(orbit.center.y + y)}) rotate(${f(angle)})">
-      <path class="star-flame" d="M-2.6 -5Q0 -8 0 -16Q0 -8 2.6 -5Z"/>
-      <circle class="star-ping" r="5"/>
-      <circle class="star-dot" r="4"/>
+    const radius = radii.orbit;
+    return `<g class="star" data-key="${key}" transform="rotate(${f(angle)})">
+      <path class="star-flame" d="M-2.6 ${-(radius - 20)}Q0 ${-(radius - 9)} 0 ${-(radius - 5)}Q0 ${-(radius - 9)} 2.6 ${-(radius - 20)}Z"/>
+      <circle class="star-ping" cy="${-radius}" r="5"/>
+      <circle class="star-dot" cy="${-radius}" r="4"/>
     </g>`;
   }).join('');
 }
 
-function ruleMarkup(orbit) {
-  const {center, pointerStartRadius, pointerEndRadius, radius} = orbit;
-  const bodyWidth = 2.6 * orbit.unit;
-  const startY = center.y - pointerStartRadius;
-  const endY = center.y - pointerEndRadius;
-  const sightY = center.y - radius;
+function ruleMarkup() {
+  const start = radii.face * 1.12;
+  const end = radii.face * 1.42;
+  const radius = radii.orbit;
   return `<g class="rule">
-    <path class="rule-body" d="M${f(center.x - bodyWidth)} ${f(startY)}L${f(center.x)} ${f(endY)}L${f(center.x + bodyWidth)} ${f(startY)}Z"/>
-    <path class="rule-fid" d="M${f(center.x)} ${f(startY)}V${f(endY)}"/>
-    <g class="rule-sight"><circle class="sight-ring" cx="${f(center.x)}" cy="${f(sightY)}" r="9"/><circle class="sight-dot" cx="${f(center.x)}" cy="${f(sightY)}" r="3.5"/></g>
+    <path class="rule-body" d="M-2.6 ${-start}L0 ${-end}L2.6 ${-start}Z"/>
+    <path class="rule-fid" d="M0 ${-start}V${-end}"/>
+    <g class="rule-sight"><circle class="sight-ring" cy="${-radius}" r="9"/><circle class="sight-dot" cy="${-radius}" r="3.5"/></g>
   </g>`;
 }
 
-function orbitMarkup(keys, width, height) {
-  const orbit = settingOrbitGeometry(width, height);
-  return `<svg class="setting-orbit-layer" viewBox="0 0 ${f(orbit.width)} ${f(orbit.height)}" aria-hidden="true" focusable="false">
-    <circle class="setting-orbit" cx="${f(orbit.center.x)}" cy="${f(orbit.center.y)}" r="${f(orbit.radius)}"/>
-    <g class="setting-stars">${starMarkup(keys, orbit)}</g>
-    ${ruleMarkup(orbit)}
+// Rotating the ticks is enough to show the turn. Unrotated rims keep exact screen bounds.
+export function moonMechanismMarkup(keys) {
+  const radius = radii.m;
+  const diameter = 2 * radii.face;
+  let ticks = '';
+  for (let degrees = 0; degrees < 360; degrees++) {
+    const length = degrees % 30 === 0 ? 8 : degrees % 10 === 0 ? 5 : 2.5;
+    const [x1, y1] = polar(radius - length, degrees);
+    const [x2, y2] = polar(radius, degrees);
+    ticks += `M${f(x1)} ${f(y1)}L${f(x2)} ${f(y2)}`;
+  }
+  return `<svg class="moon-mechanism" viewBox="0 0 ${diameter} ${diameter}" aria-hidden="true" focusable="false">
+    <g class="moon-mechanism-center" transform="translate(${radii.face} ${radii.face})">
+      <circle class="moon-bezel en en-ring" r="${radius}"/>
+      <circle class="moon-bezel-fine en en-ring-fine" r="${radius - 4}"/>
+      <g class="moon-bezel-spin gear-spin" data-gear="m">
+        <path class="moon-bezel-tick en en-tick" d="${ticks}"/>
+      </g>
+      <g class="moon-orbit">
+        <circle class="setting-orbit" r="${radii.orbit}"/>
+        <g class="setting-stars">${starMarkup(keys)}</g>
+        ${ruleMarkup()}
+      </g>
+    </g>
   </svg>`;
 }
 
-function plateMarkup(width, height) {
-  const geometry = plateGeometry(width, height);
-  const {ringA, ringB, arcC, unit} = geometry;
-  const viewBox = `0 0 ${f(width)} ${f(height)}`;
-  const ringAStyle = `--ring-a-x:${f(ringA.x)}px;--ring-a-y:${f(ringA.y)}px`;
-  const ringBStyle = `--ring-b-x:${f(ringB.x)}px;--ring-b-y:${f(ringB.y)}px`;
-  return `<svg class="plate-svg" viewBox="${viewBox}" aria-hidden="true" focusable="false">
-    <g class="ring-a-motion" style="${ringAStyle}">
-      <circle class="en en-ring" cx="${f(ringA.x)}" cy="${f(ringA.y)}" r="${f(ringA.radius)}"/>
-      <circle class="en en-ring-fine" cx="${f(ringA.x)}" cy="${f(ringA.y)}" r="${f(ringA.radius - 10 * unit)}"/>
-      <path class="en en-tick" d="${ringATicks(ringA, unit)}"/>
-      ${ringANumbers(ringA, unit)}
-    </g>
-    <circle class="en en-arc-c" cx="${f(arcC.x)}" cy="${f(arcC.y)}" r="${f(arcC.radius)}"/>
-  </svg>
-  <div class="drift" style="${ringBStyle}">
-    <div class="rete" style="${ringBStyle}">
-      <svg class="rete-svg" viewBox="${viewBox}" aria-hidden="true" focusable="false">
-        <circle class="en en-ring-b" cx="${f(ringB.x)}" cy="${f(ringB.y)}" r="${f(ringB.radius)}"/>
-        <circle class="en en-ring-b-fine" cx="${f(ringB.x)}" cy="${f(ringB.y)}" r="${f(ringB.radius - 12 * unit)}"/>
-      </svg>
-    </div>
-  </div>
-`;
-}
-
-// A seed's own sky, in [0, 1): salt 1 the moon's phase, 2 the rete, 3 the rule at rest.
+// A seed fixes the moon phase and terminator tilt.
 export function seedUnit(seed, salt) {
   let h = 2166136261 ^ salt;
   for (const character of String(seed ?? '')) h = Math.imul(h ^ character.charCodeAt(0), 16777619);
@@ -162,22 +212,18 @@ export function seedUnit(seed, salt) {
 export const phaseOf = seed => Math.PI * (.32 + 1.36 * seedUnit(seed, 1));
 // A cast's seed fixes its settled terminator tilt; lunation interpolates toward this value.
 export const tiltOf = seed => -40 + 80 * seedUnit(seed, 4);
-export const reteOf = seed => 360 * seedUnit(seed, 2);
-export const restOf = seed => 360 * seedUnit(seed, 3);
-
-// The rete only ever turns forward, and by more than `minimum` degrees, so a new cast reads as a turn.
-export function forwardTurn(current, target, minimum = 100) {
-  let delta = ((target - current) % 360 + 360) % 360;
-  while (delta < minimum) delta += 360;
-  return current + delta;
-}
-
 // The rule takes the short way round.
 export function nearestTurn(current, target) {
   return current + ((target - current) % 360 + 540) % 360 - 180;
 }
 
 const TAU = Math.PI * 2;
+
+export function terminatorLightDirection(phase, tilt = 0) {
+  const normalized = ((phase % TAU) + TAU) % TAU;
+  // The first quarter lights the right side. The moon renderer's positive tilt is counterclockwise.
+  return (normalized <= Math.PI ? 90 : 270) - tilt;
+}
 
 function renderedRotation(element, fallback) {
   const value = getComputedStyle(element).rotate;
@@ -254,25 +300,16 @@ export function mountInstrument(dial, {
   const reading = readingTarget ?? document.querySelector('#reading') ?? dial.querySelector('.reading');
   const settledReading = settledReadingTarget ?? document.querySelector('#settledReading');
   const lockedKeys = new Set();
-  const angles = {rete: 0, rule: 0};
+  const angles = {rule: 0};
   const turn = (element, angle) => { element.style.rotate = `${f(angle)}deg`; };
   let seed = '';
   let activeKey = null;
+  let retainedKey = null;
   let active = null;
-  let drift;
-  let rete;
   let rule;
   let stars = new Map();
 
-  function viewportSize(width, height) {
-    return {
-      width: width || plate.clientWidth || window.innerWidth,
-      height: height || plate.clientHeight || window.innerHeight,
-    };
-  }
-
-  function buildPlate(width, height) {
-    const size = viewportSize(width, height);
+  function buildScene() {
     const sky = plate.closest('#sky');
     if (sky) {
       let starField = sky.querySelector(':scope > .sky-stars-background');
@@ -280,42 +317,27 @@ export function mountInstrument(dial, {
         sky.insertAdjacentHTML('afterbegin', '<svg class="sky-stars-background" aria-hidden="true" focusable="false"></svg>');
         starField = sky.querySelector(':scope > .sky-stars-background');
       }
-      starField.setAttribute('viewBox', `0 0 ${f(size.width)} ${f(size.height)}`);
       starField.replaceChildren();
-      starField.insertAdjacentHTML('afterbegin', backgroundStarMarkup(size.width, size.height));
+      starField.insertAdjacentHTML('afterbegin', backgroundStarMarkup(window.innerWidth || 1440, window.innerHeight || 900));
     }
-    const previousDrift = drift ? renderedRotation(drift, 0) : 0;
-    const previousRete = (rete ? renderedRotation(rete, angles.rete) : angles.rete) + previousDrift;
-    const previousRule = rule ? renderedRotation(rule, angles.rule) : angles.rule;
     plate.replaceChildren();
-    plate.insertAdjacentHTML('afterbegin', plateMarkup(size.width, size.height));
-    drift = plate.querySelector('.drift');
-    rete = plate.querySelector('.rete');
-    dial.querySelector('.setting-orbit-layer')?.remove();
-    dial.insertAdjacentHTML('beforeend', orbitMarkup(keys, size.width, size.height));
-    const orbitLayer = dial.querySelector('.setting-orbit-layer');
-    rule = orbitLayer.querySelector('.rule');
-    stars = new Map([...orbitLayer.querySelectorAll('.star')].map(star => [star.dataset.key, star]));
+    plate.insertAdjacentHTML('afterbegin', plateMarkup());
+    dial.querySelector('.moon-mechanism')?.remove();
+    dial.insertAdjacentHTML('beforeend', moonMechanismMarkup(keys));
+    const orbit = dial.querySelector('.moon-orbit');
+    rule = orbit.querySelector('.rule');
+    stars = new Map([...orbit.querySelectorAll('.star')].map(star => [star.dataset.key, star]));
     active = activeKey ? stars.get(activeKey) ?? null : null;
     for (const key of lockedKeys) stars.get(key)?.classList.add('is-fixed');
     active?.classList.add('is-active');
     if (active) rule.classList.add('is-sighting');
-    const geometry = plateGeometry(size.width, size.height);
-    for (const element of [drift, rete]) {
-      element.style.transformOrigin = `${f(geometry.ringB.x)}px ${f(geometry.ringB.y)}px`;
-    }
-    rule.style.transformBox = 'view-box';
-    rule.style.transformOrigin = '50% 50%';
-    turn(rete, previousRete);
-    turn(rule, previousRule);
-    angles.rete = previousRete;
-    angles.rule = previousRule;
+    turn(rule, angles.rule);
   }
 
-  if (!aperture || !reading || !settledReading) throw new TypeError('The sky needs an aperture and both moon readouts');
+  if (!aperture || !plate || !reading || !settledReading) throw new TypeError('The sky needs an aperture and both moon readouts');
+  dial.style.width = dial.style.height = `${2 * radii.face}px`;
   aperture.insertAdjacentHTML('beforeend', phaseMoonMarkup());
-  buildPlate();
-  new ResizeObserver(([{contentRect}]) => buildPlate(contentRect.width, contentRect.height)).observe(plate);
+  buildScene();
   const forcedColors = matchMedia('(forced-colors: active)');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let moon = null;
@@ -403,28 +425,45 @@ export function mountInstrument(dial, {
     else renderPhase(state.phase, state.tilt);
   }
 
-  const driftAngle = () => renderedRotation(drift, 0);
+  function turnRuleTo(target) {
+    const current = renderedRotation(rule, angles.rule);
+    angles.rule = nearestTurn(current, target);
+    turn(rule, angles.rule);
+  }
+
+  function restorePhaseReadout() {
+    renderPhase(currentPhase);
+    readSettled();
+  }
 
   function rest() {
     active?.classList.remove('is-active');
     active = null;
     activeKey = null;
+    retainedKey = null;
     rule.classList.remove('is-sighting');
-    const visibleRule = renderedRotation(rule, angles.rule);
-    angles.rule = nearestTurn(visibleRule, restOf(seed));
-    turn(rule, angles.rule);
-    renderPhase(currentPhase);
-    readSettled();
+    turnRuleTo(terminatorLightDirection(moonState.phase, moonState.tilt));
+    restorePhaseReadout();
+  }
+
+  function point(key) {
+    const star = stars.get(key);
+    if (!star) return;
+    retainedKey = key;
+    active?.classList.remove('is-active');
+    active = null;
+    activeKey = null;
+    rule.classList.remove('is-sighting');
+    turnRuleTo(starAngle(keys.indexOf(key), keys.length));
+    restorePhaseReadout();
   }
 
   function focus(key) {
     const star = stars.get(key);
     if (!star) return;
-    const index = keys.indexOf(key);
-    const angle = starAngle(index, keys.length);
-    const visibleRule = renderedRotation(rule, angles.rule);
-    angles.rule = nearestTurn(visibleRule, angle);
-    turn(rule, angles.rule);
+    const angle = starAngle(keys.indexOf(key), keys.length);
+    retainedKey = key;
+    turnRuleTo(angle);
     if (active !== star) {
       active?.classList.remove('is-active');
       star.classList.add('is-active');
@@ -446,45 +485,24 @@ export function mountInstrument(dial, {
     star.classList.add('ping');
   }
 
-  // kind: 'first' places everything at once; 'cast' turns the rete and runs a lunation;
-  // 'edit' re-tints the moon if its palette changes. Restoring a different
-  // seed places its sky directly, without giving the restore a new cast's lunation.
   function cast({seed: next, colors, kind}) {
     const changedSeed = seed !== String(next ?? '');
     seed = String(next ?? '');
     const phase = phaseOf(seed);
     const tilt = tiltOf(seed);
     if (kind === 'first') {
-      currentPhase = phase;
-      angles.rete = reteOf(seed) - driftAngle();
-      angles.rule = restOf(seed);
-      turn(rete, angles.rete);
-      turn(rule, angles.rule);
       renderPhase(phase, tilt);
       showMoon({phase, tilt, seed, colors}, 'instant');
       if (forcedColors.matches) requestAnimationFrame(() => requestAnimationFrame(reportFirstFrame));
-      // Commit the first placement before the transitions are allowed to run.
-      void dial.offsetWidth;
-      plate.classList.add('is-placed');
     } else if (kind === 'cast') {
-      const sidereal = driftAngle();
-      const visibleRete = renderedRotation(rete, angles.rete) + sidereal;
-      angles.rete = forwardTurn(visibleRete, reteOf(seed)) - sidereal;
-      turn(rete, angles.rete);
       showMoon({phase, tilt, seed, colors}, 'lunation');
     } else if (kind === 'restore' && changedSeed) {
-      const sidereal = driftAngle();
-      angles.rete = reteOf(seed) - sidereal;
-      rete.style.transitionProperty = 'none';
-      turn(rete, angles.rete);
-      void rete.getBoundingClientRect();
-      rete.style.removeProperty('transition-property');
       showMoon({phase, tilt, seed, colors}, 'instant');
     } else {
       showMoon({phase, tilt, seed, colors}, 'retint');
     }
-    // A row still being read keeps its star sighted after the rete turns.
-    if (active) focus(active.dataset.key);
+    if (active) focus(activeKey);
+    else if (retainedKey) point(retainedKey);
     else rest();
   }
 
@@ -508,5 +526,5 @@ export function mountInstrument(dial, {
     moon?.themeChanged();
   }
 
-  return {cast, focus, rest, ping, locks, refreshLanguage, themeChanged};
+  return {cast, focus, point, rest, ping, locks, refreshLanguage, themeChanged};
 }

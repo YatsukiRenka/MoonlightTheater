@@ -1,4 +1,4 @@
-/* Fixed observatory sky. Page poses change only the plate and moon transforms. */
+/* Fixed observatory sky. Linked wheels roll across the four page layouts. */
 #sky {
   position: fixed;
   z-index: 0;
@@ -59,7 +59,7 @@
 #settings .settings-content::before {
   display: block;
   z-index: -1;
-  background: color-mix(in srgb, var(--paper) 68%, transparent);
+  background: color-mix(in srgb, var(--paper) 40%, transparent);
   content: "";
   mask-image:
     linear-gradient(to right, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent),
@@ -79,100 +79,56 @@
   }
 }
 
+#sky > :is(.sky-stars-background, #skyPlate, #dial) {
+  position: absolute;
+  margin: 0;
+  translate: var(--sky-parallax-x, 0px) var(--sky-parallax-y, 0px);
+  pointer-events: none;
+}
+
 #sky > .sky-stars-background,
 #skyPlate,
-#dial {
-  position: fixed;
+#skyPlate > .plate-svg {
   inset: 0;
-  margin: 0;
-  pointer-events: none;
+  width: 100%;
+  height: 100%;
 }
 
-#sky > .sky-stars-background {
-  z-index: 0;
-  display: block;
-  width: 100vw;
-  height: 100vh;
-  height: 100dvh;
-  overflow: visible;
-}
+#sky > .sky-stars-background { z-index: 0; }
+#skyPlate { z-index: 1; }
+#skyPlate > .plate-svg { display: block; overflow: visible; }
 
-#skyPlate {
-  z-index: 1;
-  transform: none;
+/* Positioning groups translate each wheel. Rotating children use their local SVG origin. */
+#sky :is(.gear-spin, .moon-orbit, .rule) {
+  transform-box: view-box;
   transform-origin: 0 0;
-  transition: transform var(--sky-motion-duration, 0ms) var(--ease-mech);
-  overflow: visible;
 }
 
-#skyPlate > .plate-svg,
-#skyPlate > .drift,
-#skyPlate .rete,
-#skyPlate .rete-svg {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
+#sky .gear-spin {
+  animation: gear-idle var(--gear-idle-duration) linear infinite var(--gear-idle-direction);
 }
 
-#skyPlate > .plate-svg,
-#skyPlate .rete-svg {
-  pointer-events: none;
+@keyframes gear-idle {
+  from { rotate: 0turn; }
+  to { rotate: 1turn; }
 }
 
-#skyPlate .ring-a-motion {
-  transform-box: view-box;
-  transform-origin: var(--ring-a-x) var(--ring-a-y);
-  animation: ring-a-turn 480s linear infinite;
-}
-
-#skyPlate .drift {
-  transform-origin: var(--ring-b-x) var(--ring-b-y);
-  animation: ring-b-counter 960s linear infinite;
-}
-
-#skyPlate .rete {
-  transform-origin: var(--ring-b-x) var(--ring-b-y);
-}
-
-#skyPlate.is-placed .rete {
-  transition: rotate var(--t4) var(--ease-mech);
-}
-
-#sky .setting-orbit-layer .rule {
-  transform-box: view-box;
-  transform-origin: center;
-  transition: rotate var(--t3) var(--ease-mech);
-}
-
-#sky .plate-svg,
-#sky .rete-svg,
-#sky .setting-orbit-layer {
-  overflow: visible;
-}
-
-#dial > .setting-orbit-layer {
+#dial > .moon-mechanism {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  overflow: visible;
   pointer-events: none;
-  transition: opacity 600ms var(--ease);
 }
 
-#sky:not([data-page="studio"]) #dial > .setting-orbit-layer { opacity: 0; }
+#sky .moon-orbit { transition: opacity var(--t3) var(--ease); }
 
-#sky .setting-orbit {
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 1;
-  stroke-opacity: .3;
-  vector-effect: non-scaling-stroke;
-}
+#sky:not([data-page="studio"]) .moon-orbit { opacity: 0; }
 
-#sky .en {
+#sky .moon-orbit .rule { transition: rotate var(--t3) var(--ease-mech); }
+
+#sky :is(.en, .setting-orbit) {
   fill: none;
   stroke: var(--ink);
   stroke-width: 1;
@@ -180,16 +136,19 @@
   stroke-opacity: .16;
 }
 
-#sky .en-ring { stroke-opacity: .3; }
-
-#sky .en-ring-fine,
-#sky .en-ring-b-fine { stroke-opacity: .14; }
-
-#sky .en-tick { stroke-opacity: .4; }
-
-#sky .en-arc-c { stroke-opacity: .1; }
-
-#sky .en-ring-b { stroke-opacity: .3; }
+#sky :is(.en-ecl, .en-ecl-tick, .setting-orbit, .moon-bezel) { stroke-opacity: .3; }
+#sky .en-axis { stroke-opacity: .1; }
+#sky .en-fine { stroke-opacity: .05; }
+#sky .en-alm { stroke-opacity: .15; }
+#sky .en-az { stroke-opacity: .09; }
+#sky .en-horizon { stroke-opacity: .42; }
+#sky .en-twilight { stroke-dasharray: 1 5; stroke-linecap: round; stroke-opacity: .22; }
+#sky .en-ring { stroke-opacity: .5; }
+#sky :is(.en-ring-fine, .moon-bezel-fine) { stroke-opacity: .18; }
+#sky :is(.en-tick, .moon-bezel-tick) { stroke-opacity: .42; }
+#sky .en-r-ring { stroke-opacity: .34; }
+#sky .en-r-tick { stroke-opacity: .16; }
+#sky .en-dot { fill: var(--ink); stroke: none; opacity: .35; }
 
 #sky .limb-num {
   fill: var(--ink-2);
@@ -248,16 +207,6 @@
 
 #sky .star.ping .star-ping { animation: star-ping var(--t3) var(--ease) both; }
 
-@keyframes ring-a-turn {
-  from { rotate: 0deg; }
-  to { rotate: 1turn; }
-}
-
-@keyframes ring-b-counter {
-  from { rotate: 0deg; }
-  to { rotate: -1turn; }
-}
-
 @keyframes sky-star-twinkle {
   from { opacity: .12; }
   to { opacity: .34; }
@@ -268,14 +217,11 @@
   to { opacity: 0; scale: 3.4; }
 }
 
-#dial {
+#sky > #dial {
   z-index: 2;
   left: 0;
   top: 0;
-  width: 220px;
-  height: 220px;
   transform-origin: 0 0;
-  transition: transform var(--sky-motion-duration, 0ms) var(--ease-mech);
   pointer-events: auto;
 }
 
@@ -299,6 +245,8 @@
   border-radius: 50%;
   pointer-events: none;
 }
+
+#sky .aperture :is(.moon-canvas, .moon-phase-svg) { rotate: var(--moon-face-angle, 0deg); }
 
 #sky .aperture .moon-phase-svg { display: none; }
 
@@ -334,25 +282,6 @@
   content: "";
   pointer-events: none;
 }
-
-#sky[data-page="studio"] {
-  --sky-motion-duration: 0ms;
-}
-
-#sky[data-motion="page"] { --sky-motion-duration: 900ms; }
-
-#sky[data-motion="prompt"] { --sky-motion-duration: 600ms; }
-
-#sky[data-motion="instant"] { --sky-motion-duration: 0ms; }
-
-#sky:not([data-page="studio"]) .setting-stars,
-#sky:not([data-page="studio"]) .rule {
-  opacity: 0;
-  transition: opacity 600ms var(--ease);
-}
-
-#sky .setting-stars,
-#sky .rule { transition: opacity 600ms var(--ease); }
 
 #sky .rule-body {
   fill: var(--paper);
@@ -390,32 +319,15 @@
   transition-delay: var(--t2);
 }
 
-#sky .sky-reading-exit {
-  position: fixed;
-  z-index: 3;
-  display: block;
-  overflow: hidden;
-  color: var(--ink-2);
-  font-size: var(--fs-1);
-  line-height: var(--lh-label);
-  text-align: center;
-  white-space: nowrap;
-  pointer-events: none;
-  animation: sky-reading-away 600ms var(--ease) both;
-}
-
-@keyframes sky-reading-away {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
-
-#sky.is-motion-paused :is(.ring-a-motion, .drift, .sky-star) {
-  animation-play-state: paused !important;
+#sky.is-train-moving .gear-spin,
+#sky.is-motion-paused :is(.gear-spin, .sky-star) {
+  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #sky :is(.ring-a-motion, .drift, .sky-star, .star.ping .star-ping) { animation: none; }
-  #sky :is(#skyPlate, #dial, .setting-orbit-layer, .setting-stars, .rule) { transition: none !important; }
+  #sky :is(.gear-spin, .sky-star) { animation-play-state: paused; }
+  #sky .star.ping .star-ping { animation: none; }
+  #sky :is(.moon-orbit, .rule) { transition: none; }
 }
 
 @media (forced-colors: active) {

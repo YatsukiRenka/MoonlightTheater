@@ -1,7 +1,7 @@
 import {icon} from './icons.mjs';
 import {lang, t} from './i18n.mjs';
 import {money} from './image-usage.mjs';
-import {imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
+import {hasCloudImageFrame, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
 
 const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
 const wheelStep = 1.15;
@@ -76,7 +76,7 @@ export function buildImageViewerOrder(frames = []) {
 
 export function stepImageViewerIndex(index, direction, total) {
   if (total <= 0 || ![-1, 1].includes(direction)) return -1;
-  return Math.max(0, Math.min(total - 1, index + direction));
+  return ((index + direction) % total + total) % total;
 }
 
 export function clampImageViewerPan(offset, scaledSize, viewportSize) {
@@ -93,19 +93,35 @@ export function imageViewerFitSize(naturalWidth, naturalHeight, viewportWidth, v
   return {width: naturalWidth * scale, height: naturalHeight * scale, scale};
 }
 
-export function imageViewerPrintDimensions(naturalWidth, naturalHeight, viewportWidth, viewportHeight, rootFontSize = 16) {
-  if (![viewportWidth, viewportHeight, rootFontSize].every(Number.isFinite) || rootFontSize <= 0) {
-    return {width: 0, imageWidth: 0, imageHeight: 0};
-  }
-  const sideMargin = rootFontSize * 8;
-  const maxWidth = Math.max(0, Math.min(rootFontSize * 92, viewportWidth - sideMargin));
-  const minWidth = Math.max(0, Math.min(rootFontSize * 34, viewportWidth - sideMargin));
-  const fitted = imageViewerFitSize(naturalWidth, naturalHeight,
-    Math.max(0, maxWidth - rootFontSize), Math.max(0, viewportHeight - rootFontSize * 13));
+export function imageViewerLayout(naturalWidth, naturalHeight, width, height, rem = 16) {
+  const centerX = width / 2;
+  const centerY = height / 2;
+  const stripWidth = 6 * rem;
+  const gap = rem;
+  const columnWidth = Math.min(16 * rem, Math.max(12 * rem, width * 0.15));
+  const contentWidth = Math.max(0, width - 2 * (stripWidth + columnWidth + gap));
+  const bottomHeight = 4 * rem;
+  const actionHeight = 2 * rem;
+  const contentHeight = Math.min(height * 0.68, height - 2 * (bottomHeight + 2 * gap));
+  const fitted = imageViewerFitSize(naturalWidth, naturalHeight, contentWidth, contentHeight);
+  const picture = {left: centerX - fitted.width / 2, top: centerY - fitted.height / 2,
+    width: fitted.width, height: fitted.height};
+  const centered = (boxWidth, top, boxHeight) => ({
+    left: centerX - boxWidth / 2, top, width: boxWidth, height: boxHeight,
+  });
+  const topWidth = Math.min(contentWidth, Math.max(fitted.width, 15 * rem));
+  const bottomWidth = Math.min(contentWidth, 27 * rem);
+  const sideOffset = Math.max(fitted.width, bottomWidth) / 2 + gap;
+  const columnHeight = Math.max(fitted.height, Math.min(contentHeight, 14 * rem));
+  const bottomTop = centerY + columnHeight / 2 + gap;
+  const columnTop = centerY - columnHeight / 2;
   return {
-    width: Math.min(maxWidth, Math.max(minWidth, fitted.width + rootFontSize)),
-    imageWidth: fitted.width,
-    imageHeight: fitted.height,
+    picture,
+    top: centered(topWidth, picture.top - gap - actionHeight, actionHeight),
+    bottom: centered(bottomWidth, bottomTop, bottomHeight),
+    details: {left: centerX + sideOffset, top: columnTop, width: columnWidth, height: columnHeight},
+    note: {left: centerX - sideOffset - columnWidth, top: columnTop, width: columnWidth, height: columnHeight},
+    download: {left: centerX + sideOffset, top: bottomTop, width: columnWidth, height: actionHeight},
   };
 }
 
@@ -142,48 +158,42 @@ export function imageViewerWheelScale(scale, deltaY) {
   return Math.max(1, Math.min(maximumWheelScale, scale * (deltaY < 0 ? wheelStep : 1 / wheelStep)));
 }
 
-function imageMetrics(record, language) {
-  const metrics = record.metrics;
-  if (!metrics) return [];
-  const values = [];
-  if (Number.isFinite(metrics.elapsed)) {
-    values.push(t('耗时', undefined, language) + ' '
-      + t('{n} 秒', {n: (metrics.elapsed / 1000).toFixed(1)}, language));
-  }
-  if (metrics.tokens?.total != null) {
-    const tokens = metrics.tokens.total.toLocaleString('zh-HK');
-    values.push(t('Token 合计', undefined, language) + ' ' + tokens);
-  }
-  if (metrics.cost) {
-    const cost = metrics.cost;
-    const subtitle = t(cost?.source === 'reported' ? '接口返回'
-      : cost?.upperBound ? '估算上限' : cost?.source === 'catalog' ? '接口目录估算' : '官方参考价估算',
-    undefined, language);
-    const extra = metrics.extraCharges && cost?.source !== 'reported'
-      ? ' · ' + t('附加费用另计', undefined, language) : '';
-    const value = cost ? money(cost.value, cost.currency) + ' · ' + subtitle + extra
-      : t('暂无可用估算', undefined, language);
-    values.push(t('费用', undefined, language) + ' ' + value);
-  }
-  return values;
-}
-
-export function imageViewerCaptionFields(record, dimensions = {}, language = lang) {
+export function imageViewerDetailFields(record, dimensions = {}, language = lang) {
   const fields = [];
+  const translate = (key, params) => t(key, params, language);
+  const add = (label, value, description) => fields.push({label: translate(label), value, description});
+  const locale = language === 'en' ? 'en' : language === 'ja' ? 'ja-JP' : 'zh-CN';
   const seed = record.castNo ?? record.seed;
-  if (seed !== undefined && seed !== null && String(seed) !== '') fields.push(t('Nº {seed}', {seed}, language));
-  if (record.model) fields.push(String(record.model));
+  if (seed != null && String(seed) !== '') add('Nº', String(seed));
+  if (record.model) add('模型', String(record.model));
   if (Number.isSafeInteger(dimensions.width) && dimensions.width > 0
       && Number.isSafeInteger(dimensions.height) && dimensions.height > 0) {
-    fields.push(t('尺寸 {width} × {height} px', {width: dimensions.width, height: dimensions.height}, language));
+    add('尺寸', translate('{width} × {height} px', dimensions));
   }
   if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
-    const locale = language === 'en' ? 'en' : language === 'ja' ? 'ja-JP' : 'zh-CN';
-    fields.push(t('时间', undefined, language) + ' ' + new Date(record.time).toLocaleString(locale));
+    add('时间', new Date(record.time).toLocaleString(locale));
   }
-  if (record.metrics) fields.push(...imageMetrics(record, language));
+  const metrics = record.metrics;
+  if (Number.isFinite(metrics?.elapsed)) add('耗时', translate('{n} 秒', {n: (metrics.elapsed / 1000).toFixed(1)}));
+  if (Number.isFinite(metrics?.tokens?.total)) add('Token', metrics.tokens.total.toLocaleString(locale));
+  const cost = metrics?.cost;
+  if (Number.isFinite(cost?.value) && /^[A-Z]{3}$/i.test(cost.currency)) {
+    const reported = cost.source === 'reported';
+    const source = translate(reported ? '接口返回'
+      : cost.upperBound ? '估算上限' : cost.source === 'catalog' ? '接口目录估算' : '官方参考价估算');
+    const description = metrics.extraCharges && !reported ? source + ' · ' + translate('附加费用另计') : source;
+    const amount = money(cost.value, cost.currency);
+    add('费用', reported ? amount : translate('约 {amount}', {amount}), description);
+  }
   return fields;
 }
+
+export function imageViewerSyncState(record, frameIndex, isUploading) {
+  if (hasCloudImageFrame(record, frameIndex)) return 'synced';
+  return isUploading ? 'uploading' : 'local';
+}
+
+const syncLabels = {local: '仅存于本地', uploading: '正在上传', synced: '已同步到云端'};
 
 function focusableWithin(root) {
   return [...root.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')]
@@ -203,35 +213,9 @@ export function restoreImageViewerFocus(opener, fallback, recordId) {
   return canReceiveFocus(candidate) ? candidate : null;
 }
 
-export function shouldCloseImageViewerForClick(target, {print, closeButton, previousButton, nextButton}) {
-  const protectedElements = [print, closeButton, previousButton, nextButton];
+function shouldCloseImageViewerForClick(target, ...protectedElements) {
   return !protectedElements.some(element => element
     && (element === target || element.contains?.(target)));
-}
-
-export function createImageViewerImprint(doc) {
-  const caption = doc.createElement('footer');
-  caption.className = 'image-viewer-caption';
-
-  const metadata = doc.createElement('div');
-  metadata.className = 'image-viewer-meta';
-  const position = doc.createElement('span');
-  position.className = 'image-viewer-position';
-  position.setAttribute('aria-live', 'polite');
-  const firstRow = doc.createElement('div');
-  firstRow.className = 'image-viewer-imprint-row image-viewer-imprint-primary';
-  firstRow.append(metadata, position);
-
-  const rating = doc.createElement('div');
-  rating.className = 'image-viewer-rating-slot';
-  const actions = doc.createElement('div');
-  actions.className = 'image-viewer-actions';
-  const secondRow = doc.createElement('div');
-  secondRow.className = 'image-viewer-imprint-row image-viewer-imprint-secondary';
-  secondRow.append(rating, actions);
-
-  caption.append(firstRow, secondRow);
-  return {caption, metadata, position, rating, actions};
 }
 
 function sourceSignature(frame) {
@@ -257,6 +241,19 @@ function makeButton(doc, className, label, glyph) {
   return button;
 }
 
+function viewerElement(doc, tagName, part) {
+  const element = doc.createElement(tagName);
+  element.className = 'image-viewer-' + part;
+  return element;
+}
+
+function placeViewerElement(element, {left, top, width, height}) {
+  element.style.left = left + 'px';
+  element.style.top = top + 'px';
+  element.style.width = width + 'px';
+  element.style.height = height + 'px';
+}
+
 export function createImageViewer({
   document: doc = globalThis.document,
   cloud,
@@ -264,6 +261,7 @@ export function createImageViewer({
   onRateImage,
   canRate = () => true,
   focusFallback,
+  isUploading = () => false,
   mountDeck: mountDeckView = mountImageDeck,
 } = {}) {
   if (!doc?.createElement) throw new TypeError('Image viewer requires a document.');
@@ -274,19 +272,28 @@ export function createImageViewer({
   let previousButton;
   let nextButton;
   let stageRegion;
-  let print;
   let visual;
-  let caption;
-  let metadata;
+  let topRow;
+  let syncMark;
   let position;
+  let original;
+  let bottomRow;
+  let copyButton;
+  let copyState;
+  let copyReset;
   let rating;
-  let actions;
+  let feedback;
+  let download;
+  let details;
+  let detailsTitle;
+  let detailsList;
+  let progress;
+  let note;
   let deck;
   let order = [];
   let currentIndex = -1;
   let opener;
   let openerRecordId;
-  let imageObserver;
   let draggedPointer;
   let imageClickCandidate = false;
   let suppressClick = false;
@@ -305,89 +312,124 @@ export function createImageViewer({
   }
 
   function viewportSize() {
-    return {width: visual?.clientWidth ?? 0, height: visual?.clientHeight ?? 0};
+    return {
+      width: doc.documentElement?.clientWidth || doc.defaultView?.innerWidth || 0,
+      height: doc.documentElement?.clientHeight || doc.defaultView?.innerHeight || 0,
+    };
   }
 
   function handleViewportResize() {
+    const image = activeImage();
+    const {width, height} = viewportSize();
+    const rem = Number.parseFloat(doc.defaultView?.getComputedStyle?.(doc.documentElement)?.fontSize) || 16;
+    const layout = imageViewerLayout(image?.naturalWidth, image?.naturalHeight, width, height, rem);
+    fittedImage = layout.picture;
+    placeViewerElement(topRow, layout.top);
+    placeViewerElement(bottomRow, layout.bottom);
+    placeViewerElement(details, layout.details);
+    placeViewerElement(note, layout.note);
+    placeViewerElement(download, layout.download);
+    if (image) {
+      image.style.width = fittedImage.width + 'px';
+      image.style.height = fittedImage.height + 'px';
+    }
     applyImageTransform();
-  }
-
-  function currentPrintDimensions(image) {
-    const view = doc.defaultView;
-    const rootFontSize = Number.parseFloat(view?.getComputedStyle?.(doc.documentElement)?.fontSize) || 16;
-    const viewportWidth = view?.innerWidth ?? doc.documentElement?.clientWidth ?? 0;
-    const viewportHeight = view?.innerHeight ?? doc.documentElement?.clientHeight ?? 0;
-    return imageViewerPrintDimensions(image?.naturalWidth ?? 0, image?.naturalHeight ?? 0,
-      viewportWidth, viewportHeight, rootFontSize);
   }
 
   function applyImageTransform() {
     const image = activeImage();
     if (!image) return;
-    const layout = currentPrintDimensions(image);
-    if (!layout.imageWidth || !layout.imageHeight) {
-      fittedImage = {width: 0, height: 0};
-      print.style.inlineSize = layout.width + 'px';
-      image.style.width = '';
-      image.style.height = '';
-      image.style.transform = '';
-      visual.classList.remove('is-zoomed');
-      return;
-    }
-    fittedImage = {width: layout.imageWidth, height: layout.imageHeight};
-    print.style.inlineSize = layout.width + 'px';
-    visual.style.inlineSize = layout.imageWidth + 'px';
-    visual.style.blockSize = layout.imageHeight + 'px';
-    const viewport = viewportSize();
-    const width = fittedImage.width;
-    const height = fittedImage.height;
-    image.style.width = width + 'px';
-    image.style.height = height + 'px';
-    image.style.maxWidth = 'none';
-    image.style.maxHeight = 'none';
-    image.style.objectFit = 'contain';
-    image.style.transformOrigin = '50% 50%';
+    const {width, height} = fittedImage;
     zoom = {
       ...zoom,
-      x: clampImageViewerPan(zoom.x, width * zoom.scale, viewport.width),
-      y: clampImageViewerPan(zoom.y, height * zoom.scale, viewport.height),
+      x: clampImageViewerPan(zoom.x, width * zoom.scale, width),
+      y: clampImageViewerPan(zoom.y, height * zoom.scale, height),
     };
     image.style.transform = `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`;
     visual.classList.toggle('is-zoomed', zoom.scale > 1);
   }
 
-  function renderMetadata() {
-    if (!metadata) return;
+  function renderDetails() {
     const frame = currentFrame();
     if (!frame) return;
     const image = activeImage();
-    const fields = imageViewerCaptionFields(frame.record, {
+    const fields = imageViewerDetailFields(frame.record, {
       width: image?.naturalWidth,
       height: image?.naturalHeight,
     });
-    metadata.replaceChildren(...fields.map(value => {
-      const span = doc.createElement('span');
-      span.textContent = value;
-      return span;
+    detailsList.replaceChildren(...fields.flatMap(({label, value, description}) => {
+      const term = doc.createElement('dt');
+      const item = doc.createElement('dd');
+      term.textContent = label;
+      item.textContent = value;
+      if (description) {
+        item.title = description;
+        item.setAttribute('aria-description', description);
+      }
+      return [term, item];
     }));
+  }
+
+  function refreshSyncState() {
+    const frame = currentFrame();
+    if (!dialog || !frame) return;
+    const state = imageViewerSyncState(frame.record, frame.frameIndex, isUploading(frame.record));
+    if (syncMark.dataset.syncState !== state) {
+      syncMark.dataset.syncState = state;
+      syncMark.innerHTML = icon(state === 'local' ? 'cloudOff' : 'cloud');
+    }
+    syncMark.title = t(syncLabels[state]);
+    syncMark.setAttribute('aria-label', syncMark.title);
+  }
+
+  function updateCopyLabel() {
+    const prompt = currentFrame()?.record.prompt;
+    copyButton.disabled = typeof prompt !== 'string' || !prompt;
+    copyButton.textContent = t(copyState ?? '复制提示词');
+  }
+
+  function resetCopyState() {
+    clearTimeout(copyReset);
+    copyState = undefined;
+    updateCopyLabel();
+  }
+
+  async function copyStoredPrompt() {
+    const frame = currentFrame();
+    if (!frame?.record.prompt) return;
+    const openedDialog = dialog;
+    let result;
+    try {
+      await (doc.defaultView?.navigator ?? globalThis.navigator).clipboard.writeText(frame.record.prompt);
+      result = '已复制';
+    } catch {
+      result = '复制失败';
+    }
+    if (dialog !== openedDialog || !dialog.open || currentFrame()?.key !== frame.key) return;
+    clearTimeout(copyReset);
+    copyState = result;
+    updateCopyLabel();
+    copyReset = setTimeout(resetCopyState, 1600);
   }
 
   function updatePosition() {
     const frame = currentFrame();
     if (!frame) return;
-    const seed = frame.record.castNo ?? frame.record.seed ?? '';
+    const seed = frame.record.castNo ?? frame.record.seed;
     const positionParams = {n: currentIndex + 1, total: order.length};
     const positionLabel = t('第 {n} / {total} 张', positionParams);
-    title.textContent = t('Nº {seed}', {seed}) + ' · ' + positionLabel;
+    title.textContent = (seed == null ? t('角色图预览') : t('Nº {seed}', {seed})) + ' · ' + positionLabel;
     position.textContent = t('{n} / {total}', positionParams);
-    previousButton.disabled = currentIndex <= 0;
-    nextButton.disabled = currentIndex >= order.length - 1;
-    renderMetadata();
+    previousButton.hidden = nextButton.hidden = order.length <= 1;
+    if (previousButton.hidden && [previousButton, nextButton].includes(doc.activeElement)) {
+      title.focus({preventScroll: true});
+    }
+    refreshSyncState();
+    updateCopyLabel();
+    renderDetails();
   }
 
   function disposeDeck() {
-    imageObserver?.disconnect();
-    imageObserver = undefined;
     deck?.dispose();
     deck = undefined;
   }
@@ -395,8 +437,6 @@ export function createImageViewer({
   function retireDeckForTransition() {
     if (!deck) return null;
     const retired = deck;
-    imageObserver?.disconnect();
-    imageObserver = undefined;
     retired.element.hidden = true;
     deck = undefined;
     retiringDecks.add(retired);
@@ -418,36 +458,23 @@ export function createImageViewer({
     retiringDecks.clear();
   }
 
-  function observeImageSize() {
-    imageObserver?.disconnect();
-    imageObserver = undefined;
-    if (typeof ResizeObserver === 'function' && visual) {
-      imageObserver = new ResizeObserver(() => applyImageTransform());
-      imageObserver.observe(visual);
-    }
-    applyImageTransform();
-  }
-
   function installDeck(frame) {
     disposeDeck();
     zoom = {scale: 1, x: 0, y: 0};
-    const ratingContainer = doc.createElement('div');
-    ratingContainer.className = 'image-viewer-rating';
-    rating.replaceChildren(ratingContainer);
+    rating.replaceChildren();
     deck = mountDeckView(visual, frame.record, {
       preview: true,
       externalNavigation: true,
       initialIndex: selectedSlot(frame.record, frame.frameIndex),
       cloud,
-      ratingContainer,
+      ratingContainer: rating,
+      viewerControls: {original, download, feedback, note, progress},
       ratingForImage,
       onRateImage,
       canRate,
     });
     deck.stage.classList.add('image-viewer-deck-stage');
     deck.element.classList.add('image-viewer-deck');
-    actions.replaceChildren(deck.caption);
-    observeImageSize();
   }
 
   function prepareDialog() {
@@ -457,30 +484,55 @@ export function createImageViewer({
     dialog.setAttribute('aria-labelledby', 'imageViewerTitle');
     dialog.setAttribute('aria-modal', 'true');
 
-    const shell = doc.createElement('div');
-    shell.className = 'image-viewer-shell';
-    title = doc.createElement('h2');
-    title.className = 'image-viewer-title';
+    const shell = viewerElement(doc, 'div', 'shell');
+    title = viewerElement(doc, 'h2', 'title');
     title.id = 'imageViewerTitle';
     title.tabIndex = -1;
-    closeButton = makeButton(doc, 'icon-btn image-viewer-close', '关闭预览', 'x');
-
-    stageRegion = doc.createElement('section');
-    stageRegion.className = 'image-viewer-stage';
+    closeButton = makeButton(doc, 'image-viewer-close', '关闭预览', 'x');
+    stageRegion = viewerElement(doc, 'section', 'stage');
     stageRegion.setAttribute('aria-label', t('角色图预览'));
-    previousButton = makeButton(doc, 'icon-btn image-viewer-nav left', '上一张', 'left');
-    print = doc.createElement('div');
-    print.className = 'image-viewer-print';
-    visual = doc.createElement('div');
-    visual.className = 'image-viewer-visual';
-    nextButton = makeButton(doc, 'icon-btn image-viewer-nav right', '下一张', 'right');
-    stageRegion.append(previousButton, print, nextButton);
+    visual = viewerElement(doc, 'div', 'visual');
+    stageRegion.append(visual);
+    previousButton = makeButton(doc, 'image-viewer-step is-previous', '上一张', 'left');
+    nextButton = makeButton(doc, 'image-viewer-step is-next', '下一张', 'right');
 
-    ({caption, metadata, position, rating, actions} = createImageViewerImprint(doc));
-    print.append(visual, caption);
-    shell.append(title, stageRegion, closeButton);
+    topRow = viewerElement(doc, 'div', 'top');
+    syncMark = viewerElement(doc, 'span', 'sync');
+    syncMark.setAttribute('role', 'img');
+    position = viewerElement(doc, 'span', 'position');
+    position.setAttribute('aria-live', 'polite');
+    original = viewerElement(doc, 'div', 'original');
+    topRow.append(syncMark, position, original);
+
+    bottomRow = viewerElement(doc, 'div', 'bottom');
+    const ratingLine = viewerElement(doc, 'div', 'rating-line');
+    copyButton = viewerElement(doc, 'button', 'copy');
+    copyButton.classList.add('pill', 'sm');
+    copyButton.type = 'button';
+    copyButton.setAttribute('aria-live', 'polite');
+    rating = viewerElement(doc, 'div', 'rating');
+    ratingLine.append(copyButton, rating);
+    feedback = viewerElement(doc, 'div', 'feedback');
+    bottomRow.append(ratingLine, feedback);
+    download = viewerElement(doc, 'div', 'download');
+
+    details = viewerElement(doc, 'section', 'details');
+    details.setAttribute('aria-labelledby', 'imageViewerDetailsTitle');
+    const detailsBody = viewerElement(doc, 'div', 'details-body');
+    detailsTitle = viewerElement(doc, 'h3', 'details-title');
+    detailsTitle.id = 'imageViewerDetailsTitle';
+    detailsTitle.textContent = t('图像信息');
+    detailsList = viewerElement(doc, 'dl', 'details-list');
+    progress = viewerElement(doc, 'div', 'progress');
+    detailsBody.append(detailsTitle, detailsList, progress);
+    details.append(detailsBody);
+    note = viewerElement(doc, 'div', 'note');
+    note.hidden = true;
+
+    shell.append(title, stageRegion, topRow, details, note, bottomRow, download, previousButton, nextButton, closeButton);
     dialog.append(shell);
 
+    copyButton.addEventListener('click', copyStoredPrompt);
     closeButton.addEventListener('click', close);
     previousButton.addEventListener('click', () => step(-1));
     nextButton.addEventListener('click', () => step(1));
@@ -501,25 +553,25 @@ export function createImageViewer({
   }
 
   function handleDialogClick(event) {
-    if (shouldCloseImageViewerForClick(event.target, {print, closeButton, previousButton, nextButton})) close();
+    if (shouldCloseImageViewerForClick(event.target, activeImage(), topRow, bottomRow, download,
+      details, note, closeButton, previousButton, nextButton)) close();
   }
 
   function handleImageLoad(event) {
     if (event.target !== activeImage()) return;
     zoom = {scale: 1, x: 0, y: 0};
-    applyImageTransform();
-    renderMetadata();
+    handleViewportResize();
+    renderDetails();
   }
 
   function pointerPoint(event) {
     const rect = visual.getBoundingClientRect();
-    return {x: event.clientX - rect.left, y: event.clientY - rect.top};
+    return {x: event.clientX - rect.left - fittedImage.left, y: event.clientY - rect.top - fittedImage.top};
   }
 
   function applyZoomAt(nextScale, point) {
-    const viewport = viewportSize();
-    if (!fittedImage.width || !fittedImage.height || !viewport.width || !viewport.height) return;
-    zoom = zoomImageViewerAt(zoom, nextScale, point, viewport, fittedImage);
+    if (!fittedImage.width || !fittedImage.height) return;
+    zoom = zoomImageViewerAt(zoom, nextScale, point, fittedImage, fittedImage);
     applyImageTransform();
   }
 
@@ -562,11 +614,10 @@ export function createImageViewer({
 
   function handlePointerMove(event) {
     if (draggedPointer?.id !== event.pointerId) return;
-    const viewport = viewportSize();
     zoom = panImageViewer({scale: zoom.scale, x: draggedPointer.zoomX, y: draggedPointer.zoomY}, {
       x: event.clientX - draggedPointer.x,
       y: event.clientY - draggedPointer.y,
-    }, viewport, fittedImage);
+    }, fittedImage, fittedImage);
     applyImageTransform();
   }
 
@@ -627,28 +678,26 @@ export function createImageViewer({
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       if (zoom.scale > 1) {
-        const viewport = viewportSize();
-        zoom = panImageViewer(zoom, {x: event.key === 'ArrowLeft' ? 56 : -56, y: 0}, viewport, fittedImage);
+        zoom = panImageViewer(zoom, {x: event.key === 'ArrowLeft' ? 56 : -56, y: 0}, fittedImage, fittedImage);
         applyImageTransform();
       } else step(event.key === 'ArrowLeft' ? -1 : 1);
       return;
     }
     if (zoom.scale > 1 && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
-      const viewport = viewportSize();
-      zoom = panImageViewer(zoom, {x: 0, y: event.key === 'ArrowUp' ? 56 : -56}, viewport, fittedImage);
+      zoom = panImageViewer(zoom, {x: 0, y: event.key === 'ArrowUp' ? 56 : -56}, fittedImage, fittedImage);
       applyImageTransform();
       return;
     }
     if (event.key === '+' || event.key === '=') {
       event.preventDefault();
       applyZoomAt(Math.max(zoom.scale, Math.min(maximumWheelScale, zoom.scale * wheelStep)), {
-        x: viewportSize().width / 2, y: viewportSize().height / 2,
+        x: fittedImage.width / 2, y: fittedImage.height / 2,
       });
     } else if (event.key === '-' || event.key === '_') {
       event.preventDefault();
       applyZoomAt(Math.max(1, zoom.scale / wheelStep), {
-        x: viewportSize().width / 2, y: viewportSize().height / 2,
+        x: fittedImage.width / 2, y: fittedImage.height / 2,
       });
     } else if (event.key === '0') {
       event.preventDefault();
@@ -704,32 +753,32 @@ export function createImageViewer({
   }
 
   function showFrame(index, direction = 0, animate = false, previousOverride) {
-    clearTransitions();
     const next = order[index];
     if (!next) return false;
     const previous = previousOverride ?? currentFrame();
+    const sameFrame = identityMatches(previous, next);
+    const sourceChanged = previous && sourceSignature(previous) !== sourceSignature(next);
+    if (!sameFrame || sourceChanged) clearTransitions();
     const sameBatch = previous?.batchKey === next.batchKey && deck;
     const oldCard = animate && deck
       ? deck.stage.querySelector('.image-deck-card[data-position="front"]') : null;
     const outgoingCard = cloneExitCard(oldCard);
+    if (!sameFrame) handlePointerCancel();
     let retiredDeck;
     if (sameBatch) {
-      const signature = sourceSignature(previous);
-      deck.updateRecord(next.record);
-      const slot = selectedSlot(next.record, next.frameIndex);
-      if (slot < 0) return false;
-      deck.select(slot);
-      if (signature !== sourceSignature(next)) zoom = {scale: 1, x: 0, y: 0};
-      applyImageTransform();
+      if (previous.record !== next.record) deck.updateRecord(next.record);
+      if (!deck.selectFrame(next.frameIndex)) return false;
+      if (sourceChanged) zoom = {scale: 1, x: 0, y: 0};
     } else {
       if (outgoingCard) retiredDeck = retireDeckForTransition();
       installDeck(next);
     }
     currentIndex = index;
+    if (!sameFrame || previous?.record.prompt !== next.record.prompt) resetCopyState();
     updatePosition();
+    handleViewportResize();
     if (animate && outgoingCard) animateStep(outgoingCard, direction, retiredDeck);
     else disposeRetiredDeck(retiredDeck);
-    if (!sameBatch) applyImageTransform();
     return true;
   }
 
@@ -751,7 +800,6 @@ export function createImageViewer({
     currentIndex = findStartIndex(record, frameIndex);
     showFrame(currentIndex);
     if (!dialog.open) dialog.showModal();
-    observeImageSize();
     title.focus({preventScroll: true});
     return true;
   }
@@ -779,7 +827,9 @@ export function createImageViewer({
     if (!dialog) return false;
     const recordId = openerRecordId;
     clearTransitions();
-    clearTimeout(clickCandidateTimer);
+    handlePointerCancel();
+    clearTimeout(copyReset);
+    copyState = undefined;
     disposeDeck();
     if (dialog.open) dialog.close();
     doc.defaultView?.removeEventListener('resize', handleViewportResize);
@@ -800,6 +850,7 @@ export function createImageViewer({
     previousButton.setAttribute('aria-label', t('上一张'));
     nextButton.setAttribute('aria-label', t('下一张'));
     stageRegion.setAttribute('aria-label', t('角色图预览'));
+    detailsTitle.textContent = t('图像信息');
     deck?.refreshLanguage();
     updatePosition();
   }
@@ -809,6 +860,7 @@ export function createImageViewer({
     update,
     close,
     refreshLanguage,
+    refreshSyncState,
     get isOpen() { return Boolean(dialog?.open); },
   };
 }
