@@ -3,6 +3,7 @@ import {localizeAppError} from './app-errors.mjs';
 import {imageUpstreamErrorMessage} from './image-client.mjs';
 import {imageFrameSourceKey} from './image-deck.mjs';
 import {imageFeedTileAccessibleName} from './image-feed.mjs';
+import {imageOptionRatio} from './image-options.mjs';
 
 export function localizeImageJobError(job, message = job.error) {
   return imageUpstreamErrorMessage(job.result?.warningStatus) ?? localizeAppError(message);
@@ -106,13 +107,13 @@ export function mountImageJobView({
     if (!frameImage.transferred && frameImage.url) URL.revokeObjectURL(frameImage.url);
   }
 
+  // The tile takes the shape that was asked for until a picture arrives with its own.
   function updateStackLayout(view) {
     const front = view.stack.children[0] || view.previewHost.children[0];
-    if (front?.naturalWidth > 0 && front.naturalHeight > 0) {
-      view.node.style.setProperty('--job-aspect-ratio', front.naturalWidth + ' / ' + front.naturalHeight);
-    } else {
-      view.node.style.removeProperty('--job-aspect-ratio');
-    }
+    const ratio = front?.naturalWidth > 0 && front.naturalHeight > 0
+      ? front.naturalWidth + ' / ' + front.naturalHeight
+      : String(imageOptionRatio(null, view.job.snapshot?.options, 1));
+    view.node.style.setProperty('--job-aspect-ratio', ratio);
   }
 
   function renderTopWarning(view) {
@@ -235,8 +236,6 @@ export function mountImageJobView({
     view.plate.hidden = false;
     view.plate.dataset.state = status;
     view.mark.hidden = status !== 'running';
-    view.plateLabel.hidden = status !== 'queued';
-    setText(view.plateLabel, status === 'queued' ? t('排队中') : '');
     view.node.classList.toggle('is-running', status === 'running');
   }
 
@@ -347,8 +346,6 @@ export function mountImageJobView({
     });
     const previewHost = document.createElement('div');
     previewHost.className = 'image-job-preview';
-    const plateLabel = document.createElement('span');
-    plateLabel.className = 'image-job-plate-label';
     const mark = document.createElement('span');
     mark.className = 'image-job-mark';
     mark.setAttribute('aria-hidden', 'true');
@@ -363,7 +360,7 @@ export function mountImageJobView({
     progress.setAttribute('role', 'progressbar');
     progress.setAttribute('aria-label', t('生图进度'));
     progress.hidden = true;
-    plate.append(stack, previewHost, count, plateLabel, progress, header);
+    plate.append(stack, previewHost, count, progress, header);
 
     const detail = document.createElement('p');
     detail.className = 'image-job-detail note';
@@ -405,7 +402,7 @@ export function mountImageJobView({
     }
     const buttons = ['取消', '重试', '移除', '丢弃', '保留'].map(label => {
       const button = document.createElement('button');
-      button.className = 'link';
+      button.className = 'pill sm';
       button.type = 'button';
       button.textContent = t(label);
       actions.append(button);
@@ -455,7 +452,7 @@ export function mountImageJobView({
     feed.append(node);
     view = {
       node, status, time, buttons, stack, openButton: stack, previewHost, plate,
-      plateLabel, mark, count, frames, detail, warning, progress, removeNotice,
+      mark, count, frames, detail, warning, progress, removeNotice,
       frameImages: new Map(), waiting: false, job, record: null, promoted: false, focusedOnPromotion: false,
       endpointConfirmation, removeConfirmation, removalHandoff: false,
       message: '', error: false, warningMessage: '', retryPending: false,

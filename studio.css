@@ -194,10 +194,13 @@
 
   .recent-cast[data-tip-dismissed] .recent-cast-tip { display: none; }
 
+  /* 抽取, 生成 and 生图 are one button in three places. */
+  #studio { --step-button-width: 8.5rem; }
+
   .roll-pin {
     display: grid;
     place-items: center;
-    inline-size: min(136px, 100%);
+    inline-size: min(var(--step-button-width), 100%);
     block-size: var(--h-l);
   }
 
@@ -306,6 +309,7 @@
   #generatePrompt {
     display: inline-grid;
     flex: none;
+    inline-size: var(--step-button-width);
     block-size: var(--h-l);
     min-height: var(--h-l);
     padding-inline: .875rem;
@@ -352,7 +356,7 @@
     background: none;
     color: var(--ink);
     font-family: var(--f-latin);
-    font-size: clamp(var(--fs-1), calc(15cqi - 1.125rem), var(--fs-5));
+    font-size: clamp(var(--fs-1), calc(13.5cqi - 1.5rem), var(--fs-5)); /* eight wide capitals clear the 生成 button */
     font-weight: 500;
     line-height: 1;
     letter-spacing: 0;
@@ -842,6 +846,9 @@
   }
 
   .image-studio-action {
+    flex: none;
+    inline-size: var(--step-button-width);
+    block-size: var(--h-l);
     margin-inline-start: auto;
   }
 

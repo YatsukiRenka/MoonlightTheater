@@ -305,7 +305,8 @@ test('at rest only the bezel and the rete turn, at their tuned periods', () => {
     assert.equal(bezel.style.values.get('--gear-idle-duration'), `${SKY_TUNING.idle.bezel}ms`);
     assert.equal(rete.style.values.get('--gear-idle-duration'), `${SKY_TUNING.idle.rete}ms`);
     assert.notEqual(bezel.style.values.get('--gear-idle-direction'), rete.style.values.get('--gear-idle-direction'));
-    assert.equal(SKY_TUNING.idle.bezel, 240_000);
+    assert.equal(SKY_TUNING.idle.bezel, 300_000);
+    assert.equal(SKY_TUNING.idle.rete, 300_000);
   } finally {
     controller.destroy();
   }

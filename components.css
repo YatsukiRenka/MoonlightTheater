@@ -177,7 +177,8 @@
   .skip:focus-visible { translate: 0 0; }
 
   /* ---------- Controls ---------- */
-  :where(button, a[href], input, select, textarea, summary, [role="option"]):active:not(:disabled, [aria-disabled="true"]) {
+  /* Things you press give a little; things you type in do not. */
+  :where(button, a[href], input:is([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), select, summary, [role="option"]):active:not(:disabled, [aria-disabled="true"]) {
     scale: var(--press);
   }
 

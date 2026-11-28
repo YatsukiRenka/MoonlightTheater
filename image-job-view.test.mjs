@@ -11,7 +11,7 @@ class TestElement {
   children = [];
   dataset = {};
   classList = {toggle() {}};
-  style = {setProperty() {}, removeProperty() {}};
+  style = (values => ({values, setProperty: (name, value) => values.set(name, value), removeProperty: name => values.delete(name)}))(new Map());
   attributes = new Map();
   listeners = new Map();
   hidden = false;
@@ -697,4 +697,31 @@ test('retry rejection preserves partial count and frame reason', async t => {
   view.refreshLanguage();
   assert.equal(byClass(row, 'image-job-detail').textContent, 'Completed 1 of 2 images. Image 2 was not returned.');
   setLanguage('zh');
+});
+
+test('a waiting tile takes the shape that was asked for, a square when the model chooses, and offers pills', t => {
+  installDom(t);
+  const list = new TestElement();
+  const view = mountImageJobView({
+    plate: new TestElement(), container: list,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
+  });
+  const job = (id, options, status = 'running') => ({
+    id, snapshot: {context: {seed: '1234'}, model: 'gpt-image-2', options},
+    status, startedAt: status === 'running' ? Date.now() : null, frames: [{status}], progress: null,
+  });
+  view.update(job('tall', {size: '1024x1536'}));
+  view.update(job('wide', {aspectRatio: '16:9'}, 'queued'));
+  view.update(job('default', {}));
+  view.update(job('failed', {size: '1536x1024'}, 'failed'));
+  const ratio = index => Number(list.children[index].style.values.get('--job-aspect-ratio'));
+  assert.equal(ratio(0), 1024 / 1536);
+  assert.equal(ratio(1), 16 / 9);
+  assert.equal(ratio(2), 1);
+  assert.equal(ratio(3), 1536 / 1024);
+  for (const row of list.children) {
+    const buttons = byClass(row, 'image-job-actions').children.filter(child => child.tagName === 'button');
+    assert.equal(buttons.length, 5);
+    assert.ok(buttons.every(button => button.className === 'pill sm'));
+  }
 });

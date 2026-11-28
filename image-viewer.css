@@ -3,7 +3,6 @@ dialog.image-viewer {
   --viewer-muted: #d9d2e4;
   --viewer-accent: #d2c1ff;
   --viewer-rule: rgb(217 210 228 / 42%);
-  --viewer-chrome-scrim: rgb(9 7 16 / 84%);
   --viewer-edge-scrim: rgb(5 3 10 / 86%);
   --viewer-edge-scrim-mid: rgb(5 3 10 / 42%);
   --viewer-edge-scrim-active: rgb(5 3 10 / 98%);
@@ -41,7 +40,6 @@ dialog.image-viewer {
   --viewer-muted: #ece3f2;
   --viewer-accent: #dfceff;
   --viewer-rule: rgb(236 227 242 / 46%);
-  --viewer-chrome-scrim: rgb(25 17 34 / 86%);
   --viewer-edge-scrim: rgb(18 10 24 / 86%);
   --viewer-edge-scrim-mid: rgb(18 10 24 / 42%);
   --viewer-edge-scrim-active: rgb(18 10 24 / 98%);
@@ -339,6 +337,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   min-inline-size: 0;
   margin: 0;
   padding: 0;
+  border: 0;
 }
 
 .image-viewer-feedback {
@@ -390,7 +389,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 
 .image-viewer-download-action:hover {
   border-color: var(--viewer-muted);
-  background-color: var(--viewer-chrome-scrim);
+  background-color: rgb(255 255 255 / 10%);
 }
 
 .image-viewer-details,
@@ -536,6 +535,9 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   transition: opacity 280ms cubic-bezier(.2,.7,.1,1), color 280ms cubic-bezier(.2,.7,.1,1);
 }
 
+/* A full-height strip that shrinks when pressed looks broken, and any `scale` re-anchors its fixed arrow. */
+.image-viewer .image-viewer-step:active { scale: none; }
+
 .image-viewer-step.is-previous {
   inset-inline-start: 0;
   background: linear-gradient(90deg, var(--viewer-edge-scrim), var(--viewer-edge-scrim-mid) 58%, transparent);
@@ -559,7 +561,11 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   inline-size: var(--viewer-step-icon-size);
   block-size: var(--viewer-step-icon-size);
   transform: translateY(-50%);
+  transition: translate 160ms cubic-bezier(.2,.7,.1,1);
 }
+
+.image-viewer-step.is-previous:active svg { translate: -.5rem 0; }
+.image-viewer-step.is-next:active svg { translate: .5rem 0; }
 
 .image-viewer-step.is-previous svg {
   inset-inline-start: 1.75rem;
@@ -603,15 +609,9 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   background: var(--viewer-accent);
 }
 
-.image-viewer-shell:has(.image-viewer-visual.is-zoomed) :is(
-  .image-viewer-top,
-  .image-viewer-bottom,
-  .image-viewer-details,
-  .image-viewer-note,
-  .image-viewer-download
-) {
-  background: var(--viewer-chrome-scrim);
-}
+/* A magnified picture lies over the text and buttons around it; only the edge strips and ✕ stay above. */
+.image-viewer-shell:has(.image-viewer-visual.is-zoomed) .image-viewer-stage { z-index: 20; }
+.image-viewer-shell:has(.image-viewer-visual.is-zoomed) .image-viewer-step { z-index: 22; }
 
 @media (prefers-reduced-motion: reduce) {
   .image-viewer-sync[data-sync-state="uploading"] svg {
@@ -621,6 +621,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   }
 
   .image-viewer-step,
+  .image-viewer-step svg,
   .image-viewer :where(button, a) {
     transition-duration: 0ms;
   }

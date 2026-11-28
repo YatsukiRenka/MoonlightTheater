@@ -44,7 +44,6 @@
     aspect-ratio: var(--image-feed-ratio, 1 / 1);
     overflow: hidden;
     isolation: isolate;
-    background: var(--paper-2);
   }
 
   .image-feed-image {
@@ -55,9 +54,11 @@
     inline-size: calc(100% - var(--image-feed-offset) - var(--image-feed-trailing));
     block-size: calc(100% - var(--image-feed-block-offset));
     border: 0;
-    background: var(--paper-2);
     object-fit: cover;
   }
+
+  /* Only the strip that shows past the picture in front, so a see-through picture stays see-through. */
+  .image-feed-image:not(:first-child) { clip-path: inset(0 0 0 calc(100% - 10px)); }
 
   .image-feed-count {
     position: absolute;

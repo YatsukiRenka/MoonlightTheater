@@ -20,9 +20,9 @@ export const SKY_TUNING = {
     history: {scale: .5, corner: 'ne'},
     settings: {scale: .5, corner: 'se'},
   },
-  // The rete turns against the plate, and once on its own in this many milliseconds at idle.
+  // The rete turns against the plate. At idle the bezel and the rete each turn once in five minutes.
   reteGearing: -1.6,
-  idle: {bezel: 240_000, rete: 1_500_000},
+  idle: {bezel: 300_000, rete: 300_000},
   parallax: {ease: .16, stop: .025},
   duration: {page: 900, prompt: 600, instant: 0},
   ease: [.62, 0, .22, 1], // --ease-mech

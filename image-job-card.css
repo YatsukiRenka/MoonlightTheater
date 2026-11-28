@@ -1,27 +1,67 @@
 @layer pages {
+  /* A job holds the place its pictures will take: a tile in the shape that was asked for. */
   .image-job-card {
-    display: block;
+    display: grid;
     min-inline-size: 0;
-    min-block-size: 12rem;
-    aspect-ratio: var(--job-aspect-ratio, 4 / 3);
-    overflow: hidden;
-    background: var(--paper-3);
+    aspect-ratio: var(--job-aspect-ratio, 1);
     color: var(--ink);
   }
 
-  .image-job-card-header {
+  .image-job-plate {
+    position: relative;
+    grid-area: 1 / 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: .625rem;
+    min-inline-size: 0;
+    padding: .75rem;
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+    color: var(--ink);
+    text-align: center;
+  }
+
+  .image-job-plate[data-state="queued"] {
+    outline: 1px dashed var(--edge);
+    outline-offset: -1px;
+    background: transparent;
+  }
+
+  .image-job-plate[data-state="running"] {
+    background: var(--accent);
+    color: var(--paper);
+  }
+
+  /* Text over pictures needs a ground; text on the bare tile does not. */
+  .image-job-plate:has(> :is(.image-job-stack, .image-job-preview):not([hidden])) {
+    background: none;
+    color: #fff;
+  }
+
+  .image-job-plate:has(> :is(.image-job-stack, .image-job-preview):not([hidden]))::before {
     position: absolute;
-    z-index: 5;
-    inset-block-start: 0;
-    inset-inline: 0;
+    z-index: 2;
+    inset: 0;
+    content: "";
+    background: rgb(13 11 19 / .62);
+    pointer-events: none;
+  }
+
+  .image-job-card-header,
+  .image-job-overlay {
+    position: relative;
+    z-index: 3;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .image-job-card-header {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: .2rem .5rem;
-    min-inline-size: 0;
-    padding: .5rem;
-    background: rgb(13 11 19 / .94);
-    color: #fff;
+    align-items: center;
+    justify-content: center;
+    gap: .25rem .5rem;
   }
 
   .image-job-status,
@@ -30,36 +70,23 @@
     font-variant-numeric: lining-nums tabular-nums;
   }
 
+  .image-job-mark { order: 0; }
+
   .image-job-status {
+    order: 1;
     min-inline-size: 0;
-    margin-inline-start: auto;
     overflow-wrap: anywhere;
-    font-size: .9375rem;
+    font-size: var(--fs-2);
+    font-weight: 600;
+    line-height: 1.25;
   }
 
   .image-job-time {
-    font-size: .75rem;
-    white-space: nowrap;
-  }
-
-  .image-job-plate {
-    position: absolute;
-    inset: 0;
-    display: block;
-    min-inline-size: 0;
-    overflow: hidden;
-    background: var(--paper-2);
-    color: var(--ink);
-  }
-
-  .image-job-plate[data-state="queued"] {
-    border: 1px dashed var(--edge);
-    background: var(--paper-2);
-  }
-
-  .image-job-plate[data-state="running"] {
-    background: var(--accent);
-    color: var(--paper);
+    order: 2;
+    flex: 0 0 100%;
+    font-size: var(--fs-0, .75rem);
+    line-height: 1.25;
+    opacity: .82;
   }
 
   .image-job-stack {
@@ -75,7 +102,6 @@
     background: transparent;
     color: inherit;
     cursor: zoom-in;
-    transition: transform var(--t1) var(--ease);
   }
 
   .image-job-stack > img {
@@ -86,22 +112,15 @@
     inline-size: calc(100% - var(--job-image-offset, 0px) - var(--job-image-trailing, 0px));
     block-size: calc(100% - var(--job-image-block-offset, 0px));
     border: 0;
-    background: var(--paper-2);
     object-fit: cover;
   }
 
-  .image-job-stack:hover > img:first-child {
-    outline: 1px solid var(--accent);
-    outline-offset: -1px;
-  }
+  /* Only the strip that shows past the picture in front, so a see-through picture stays see-through. */
+  .image-job-stack > img:not(:first-child) { clip-path: inset(0 0 0 calc(100% - 10px)); }
 
   .image-job-stack:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -3px;
-  }
-
-  .image-job-stack:active {
-    transform: scale(.97);
   }
 
   .image-job-preview {
@@ -121,38 +140,23 @@
   .image-job-count {
     position: absolute;
     z-index: 4;
-    inset-block-start: 50%;
+    inset-block-start: .5rem;
     inset-inline-end: .5rem;
-    translate: 0 -50%;
     padding: .15rem .35rem;
     border-radius: .15rem;
     background: rgb(13 11 19 / .72);
     color: #fff;
     font-size: var(--fs-1);
     line-height: 1.25;
-    font-variant-numeric: lining-nums tabular-nums;
     -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
   }
 
-  .image-job-plate-label {
-    position: absolute;
-    z-index: 3;
-    inset-block-start: 50%;
-    inset-inline: .5rem;
-    translate: 0 -50%;
-    padding: .45rem .6rem;
-    background: rgb(13 11 19 / .94);
-    color: #fff;
-    font-size: 1.25rem;
-    text-align: center;
-  }
-
   .image-job-mark {
-    inline-size: 1.25rem;
-    block-size: 1.25rem;
+    inline-size: 1rem;
+    block-size: 1rem;
     flex: 0 0 auto;
-    border: 2px solid currentColor;
+    border: 1.5px solid currentColor;
     border-inline-end-color: transparent;
     border-radius: 50%;
   }
@@ -168,11 +172,11 @@
 
   .image-job-progress {
     position: absolute;
-    z-index: 8;
+    z-index: 4;
     inset-inline: 0;
     inset-block-end: 0;
     block-size: 2px;
-    background: rgb(255 255 255 / .4);
+    background: color-mix(in srgb, currentColor 30%, transparent);
   }
 
   .image-job-progress::before {
@@ -180,23 +184,15 @@
     inline-size: 100%;
     block-size: 100%;
     content: "";
-    background: #fff;
+    background: currentColor;
     transform: scaleX(var(--job-progress, 0));
     transform-origin: left center;
   }
 
   .image-job-overlay {
-    position: absolute;
-    z-index: 6;
-    inset-inline: 0;
-    inset-block-end: 0;
     display: grid;
-    gap: .35rem;
-    max-block-size: 68%;
-    overflow: auto;
-    padding: .5rem;
-    background: rgb(13 11 19 / .94);
-    color: #fff;
+    justify-items: center;
+    gap: .5rem;
   }
 
   .image-job-detail,
@@ -204,14 +200,13 @@
   .image-job-warning,
   .image-job-discard-note {
     margin: 0;
-    color: #fff;
-    font-size: .75rem;
+    color: inherit;
+    font-size: var(--fs-0, .75rem);
     line-height: 1.4;
     overflow-wrap: anywhere;
   }
 
-  .image-job-warning,
-  .image-job-detail.image-error {
+  .image-job-plate:has(> :is(.image-job-stack, .image-job-preview):not([hidden])) :is(.image-job-warning, .image-job-detail.image-error) {
     color: #ffc0b8;
   }
 
@@ -219,18 +214,25 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: .35rem .75rem;
-    min-block-size: 2rem;
+    justify-content: center;
+    gap: .375rem;
   }
 
-  .image-job-actions .link {
-    color: #fff;
-    text-decoration: underline;
-    text-underline-offset: .18em;
+  .image-job-discard-note { flex: 0 0 100%; }
+
+  /* The same pill as everywhere else, in the tile's own ink. */
+  .image-job-actions .pill {
+    border-color: color-mix(in srgb, currentColor 55%, transparent);
+    color: inherit;
   }
 
-  .image-job-actions .link:focus-visible {
-    outline: 2px solid var(--accent);
+  .image-job-actions .pill:hover {
+    border-color: currentColor;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+  }
+
+  .image-job-actions .pill:focus-visible {
+    outline: 2px solid currentColor;
     outline-offset: 2px;
   }
 
@@ -239,25 +241,21 @@
       animation: none;
       will-change: auto;
     }
-    .image-job-stack { transition: none; }
   }
 
   @media (forced-colors: active) {
-    .image-job-card,
-    .image-job-plate,
-    .image-job-stack > img,
-    .image-job-overlay,
-    .image-job-card-header {
-      border-color: CanvasText;
+    .image-job-plate {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
       background: Canvas;
       color: CanvasText;
     }
     .image-job-plate[data-state="running"] {
-      border-color: Highlight;
+      outline-color: Highlight;
       background: Highlight;
       color: HighlightText;
     }
+    .image-job-plate:has(> :is(.image-job-stack, .image-job-preview):not([hidden]))::before { background: Canvas; }
     .image-job-mark { border-color: currentColor; }
-    .image-job-actions .link { color: LinkText; }
   }
 }

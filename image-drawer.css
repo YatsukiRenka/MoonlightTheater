@@ -34,7 +34,6 @@
 
   #imageStudio.image-studio {
     --image-drawer-inline-padding: 1rem;
-    --image-drawer-paper-share: 52%;
     --image-drawer-feed-quiet-ink: color-mix(in srgb, var(--ink) 85%, var(--ink-2));
     --image-drawer-form-label-ink: color-mix(in srgb, var(--ink-2) 69%, var(--ink-3));
     --image-drawer-form-error-ink: color-mix(in srgb, var(--ink) 40%, var(--error));
@@ -48,14 +47,21 @@
     overflow: hidden;
     border: 0;
     border-inline-start: 1px solid var(--edge);
-    background: color-mix(in srgb, var(--paper-2) var(--image-drawer-paper-share), transparent);
-    -webkit-backdrop-filter: blur(18px) saturate(1.2);
-    backdrop-filter: blur(18px) saturate(1.2);
+    background: var(--image-drawer-glass);
+    -webkit-backdrop-filter: var(--image-drawer-frost);
+    backdrop-filter: var(--image-drawer-frost);
     box-shadow: var(--shadow);
     pointer-events: auto;
   }
 
-  :root[data-theme="light"] #imageStudio { --image-drawer-paper-share: 44%; }
+  /* Glass, not paper: the page stays readable as shapes behind the drawer and its tab. */
+  #imageDrawerLayer {
+    --image-drawer-paper-share: 30%;
+    --image-drawer-glass: color-mix(in srgb, var(--paper-2) var(--image-drawer-paper-share), transparent);
+    --image-drawer-frost: blur(6px) saturate(1.1);
+  }
+
+  :root[data-theme="light"] #imageDrawerLayer { --image-drawer-paper-share: 22%; }
 
   .image-form {
     --ink-3: var(--image-drawer-form-label-ink);
@@ -65,7 +71,7 @@
     padding-block: .75rem .375rem;
     padding-inline: var(--image-drawer-inline-padding);
     border-block-end: 1px solid var(--line);
-    background: color-mix(in srgb, var(--paper-2) 55%, transparent);
+    background: color-mix(in srgb, var(--paper-2) 40%, transparent);
   }
 
   .image-control-row {
@@ -178,47 +184,48 @@
     opacity: .8;
   }
 
-  #imageDrawerGrip::after {
-    position: absolute;
-    inset-block-start: 50%;
-    inset-inline-start: 50%;
-    inline-size: .25rem;
-    block-size: 2rem;
-    content: "";
-    border: 1px solid var(--edge);
-    border-radius: 1rem;
-    background: var(--paper-2);
-    translate: -50% -50%;
+  #imageDrawerGrip:focus-visible::before {
+    inline-size: 2px;
+    background: var(--accent);
+    opacity: 1;
   }
 
-  #imageDrawerGrip:focus-visible::after {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
-  }
-
+  /* The drawer's own edge, pulled out into a half pill: the same glass and the same hairline. */
   #imageDrawerHandle {
     position: absolute;
     z-index: 2;
     inset-block-start: 50%;
     inset-inline-end: 100%;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-auto-rows: auto;
+    place-content: center;
     justify-items: center;
-    align-items: center;
-    gap: .125rem;
-    inline-size: 2.75rem;
-    block-size: 4.5rem;
-    padding: .375rem .25rem;
+    gap: .375rem;
+    inline-size: 2rem;
+    min-inline-size: 0;
+    block-size: 5.5rem;
+    padding: 0;
     border: 1px solid var(--edge);
     border-inline-end: 0;
-    border-radius: .75rem 0 0 .75rem;
-    background: color-mix(in srgb, var(--paper-2) 78%, transparent);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
+    border-radius: var(--r-pill) 0 0 var(--r-pill);
+    background: var(--image-drawer-glass);
+    -webkit-backdrop-filter: var(--image-drawer-frost);
+    backdrop-filter: var(--image-drawer-frost);
+    box-shadow: none;
+    color: var(--ink-2);
     pointer-events: auto;
     translate: 0 -50%;
-    box-shadow: var(--shadow);
+    transition: color var(--t1) var(--ease), inline-size var(--t2) var(--ease);
   }
+
+  #imageDrawerHandle:is(:hover, :focus-visible) {
+    inline-size: 2.5rem;
+    border-color: var(--edge);
+    color: var(--ink);
+  }
+
+  /* Pressing the tab does not shrink a thing that is fixed to the window edge. */
+  #imageDrawerHandle:active { scale: none; }
 
   #imageDrawerHandle svg {
     inline-size: 1rem;
@@ -252,23 +259,24 @@
 
   .image-drawer-handle-dot {
     position: absolute;
-    inset-block-start: .5rem;
-    inset-inline-end: .5rem;
+    inset-block-start: 1rem;
+    inset-inline-start: 50%;
+    translate: -50% 0;
     inline-size: .375rem;
     block-size: .375rem;
     border-radius: 50%;
     background: var(--accent);
-    box-shadow: 0 0 0 2px var(--paper-2);
   }
 
   @keyframes image-drawer-handle-turn {
-    to { rotate: 1turn; }
+    to { transform: rotate(1turn); }
   }
 
   @media (prefers-reduced-motion: reduce) {
     #imageDrawerLayer,
     #imageDrawer { transition: none; }
     #imageStudio { scroll-behavior: auto; }
+    #imageDrawerHandle,
     #imageDrawerHandle svg { transition: none; }
     .image-drawer-handle-spinner { animation: none; }
   }
@@ -286,7 +294,6 @@
       backdrop-filter: none;
     }
     .image-form { background: Canvas; }
-    #imageDrawerGrip::before,
-    #imageDrawerGrip::after { border-color: CanvasText; background: Canvas; }
+    #imageDrawerGrip::before { background: CanvasText; }
   }
 }
