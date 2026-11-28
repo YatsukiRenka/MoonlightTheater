@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
+import {lang, setLanguage, t as translate} from './i18n.mjs';
 
 class Element {
   children = [];
@@ -40,6 +41,9 @@ class Element {
   }
 
   replaceChildren(...children) {
+    for (const child of this.children) {
+      if (child instanceof Element) child.parentNode = undefined;
+    }
     this.children = [];
     this.append(...children);
   }
@@ -110,24 +114,25 @@ function rateButton(container, rating) {
   return descendants(container).find(element => element.classList.contains('rate') && element.dataset.rate === rating);
 }
 
-function mountViewerDeck(t, record, options) {
+function mountViewerDeck(t, record, options = {}, container = new Element('div'), disposeAfterTest = true) {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', {
+  const installedDocument = !previousDocument;
+  if (installedDocument) Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: {activeElement: null, createElement: tag => new Element(tag)},
-  });
-  t.after(() => {
-    deck.dispose();
-    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
-    else Reflect.deleteProperty(globalThis, 'document');
   });
   const viewerControls = Object.fromEntries(['original', 'download', 'feedback', 'note', 'progress']
     .map(part => [part, new Element('div')]));
   const ratingContainer = new Element('div');
-  const deck = mountImageDeck(new Element('div'), record, {
-    ...options, preview: true, externalNavigation: true, viewerControls, ratingContainer,
+  container.append(ratingContainer, ...Object.values(viewerControls));
+  const deck = mountImageDeck(container, record, {
+    ...options, viewerControls, ratingContainer,
   });
-  return {deck, viewerControls, ratingContainer};
+  t.after(() => {
+    if (disposeAfterTest) deck.dispose();
+    if (installedDocument) Reflect.deleteProperty(globalThis, 'document');
+  });
+  return {deck, container, viewerControls, ratingContainer};
 }
 
 test('viewer offers View original only for a frame displaying a cloud rendition below original', async t => {
@@ -139,11 +144,14 @@ test('viewer offers View original only for a frame displaying a cloud rendition 
   });
   const [viewOriginal] = viewerControls.original.children;
   const [localDownload, cloudDownload] = viewerControls.download.children;
+  assert.equal(viewOriginal.className, 'secondary cloud-image-action image-viewer-original-action');
   assert.equal(viewOriginal.hidden, false);
   assert.equal(localDownload.classList.contains('pill'), true);
   assert.equal(localDownload.classList.contains('sm'), true);
   assert.equal(cloudDownload.classList.contains('pill'), true);
   assert.equal(cloudDownload.classList.contains('sm'), true);
+  assert.equal(cloudDownload.className,
+    'secondary cloud-image-action image-viewer-download-action pill sm');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(viewOriginal.hidden, false);
   viewOriginal.click();
@@ -191,10 +199,10 @@ test('viewer shows the note column only for a rated frame and keeps undo beside 
   assert.equal(ratings.get(0).note, 'New note');
   assert.equal(viewerControls.note.hidden, false);
 
-  deck.select(1);
+  deck.selectFrame(1);
   assert.equal(viewerControls.note.hidden, false);
   assert.equal(input.value, 'Existing note');
-  deck.select(0);
+  deck.selectFrame(0);
   assert.equal(input.value, 'New note');
   feedback.querySelector('[data-rate-action="undo"]').click();
   assert.equal(viewerControls.note.hidden, true);
@@ -251,17 +259,16 @@ test('an unchanged deck update preserves an open note draft and its focus', asyn
     id: 'batch', model: 'model', language: 'en', seed: 'seed',
     images: [new Blob(['original'], {type: 'image/png'})], imageIndices: [0],
   };
-  const container = new Element('div');
-  const deck = mountImageDeck(container, record, {
+  const {deck, container} = mountViewerDeck(t, record, {
     ratingForImage: () => ({rating: '喜欢', note: 'saved note'}),
     onRateImage() {},
   });
-  t.after(() => deck.dispose());
   const image = descendants(container).find(element => element.tag === 'img');
-  descendants(container).find(element => element.dataset.rateAction === 'note').onclick();
   const input = descendants(container).find(element => element.tag === 'input');
+  assert.equal(descendants(container).find(element => element.tag === 'form').hidden, false);
   input.value = 'draft in progress';
   input.oninput();
+  input.focus();
 
   deck.updateRecord({...record, metrics: {totalTokens: 3}});
 
@@ -271,7 +278,7 @@ test('an unchanged deck update preserves an open note draft and its focus', asyn
   assert.equal(descendants(container).find(element => element.tag === 'form').hidden, false);
 });
 
-test('an explicit rating closes its note draft across later snapshots', async t => {
+test('an explicit rating discards its unsaved note draft across later snapshots', t => {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
@@ -286,23 +293,24 @@ test('an explicit rating closes its note draft across later snapshots', async t 
     id: 'batch', model: 'model', language: 'en', seed: 'seed',
     images: [new Blob(['image'], {type: 'image/png'})], imageIndices: [0],
   };
-  const container = new Element('div');
-  const deck = mountImageDeck(container, record, {
-    ratingForImage: () => ({rating: 'like', note: 'saved note'}),
-    onRateImage() {},
+  const ratings = new Map([[0, {rating: '一般', note: 'saved note'}]]);
+  const {deck, container} = mountViewerDeck(t, record, {
+    ratingForImage: (_record, index) => ratings.get(index),
+    onRateImage(_record, index, feedback) { ratings.set(index, feedback); },
   });
-  t.after(() => deck.dispose());
 
-  descendants(container).find(element => element.dataset.rateAction === 'note').onclick();
   const noteForm = descendants(container).find(element => element.tag === 'form');
   const input = descendants(container).find(element => element.tag === 'input');
+  assert.equal(noteForm.hidden, false);
   input.value = 'unfinished note';
   input.oninput();
-  descendants(container).find(element => element.classList.contains('rate')).onclick();
+  rateButton(container, '喜欢').click();
 
-  assert.equal(noteForm.hidden, true);
+  assert.equal(noteForm.hidden, false);
+  assert.equal(input.value, 'saved note');
   deck.updateRecord({...record, metrics: {totalTokens: 3}});
-  assert.equal(noteForm.hidden, true);
+  assert.equal(noteForm.hidden, false);
+  assert.equal(input.value, 'saved note');
 });
 
 test('Download follows local and cloud source changes by frame index', async t => {
@@ -330,19 +338,18 @@ test('Download follows local and cloud source changes by frame index', async t =
   const cloud = {
     image(record, slot, tier) {
       requests.push({frameIndex: record.imageIndices[slot], slot, tier});
-      return new Promise(resolve => { finishCloudRead = resolve; });
+      return tier === 'preview' ? Promise.resolve(cloudThumbnail)
+        : new Promise(resolve => { finishCloudRead = resolve; });
     },
   };
   const localRecord = {
     id: 'batch', model: 'model', language: 'en', seed: 'seed',
     images: [localFrame], imageIndices: [2], partialIndices: [],
   };
-  const container = new Element('div');
-  const deck = mountImageDeck(container, localRecord, {cloud});
-  t.after(() => deck.dispose());
+  const {deck, container} = mountViewerDeck(t, localRecord, {cloud});
   const link = descendants(container).find(element => element.tag === 'a');
   const cloudLink = descendants(container).find(element => element.tag === 'button'
-    && element.classList.contains('cloud-image-action'));
+    && element.classList.contains('image-viewer-download-action'));
   assert.ok(link);
   assert.ok(cloudLink);
   assert.equal(cloudLink.hidden, true);
@@ -351,7 +358,7 @@ test('Download follows local and cloud source changes by frame index', async t =
   const cloudRecord = {
     ...localRecord,
     images: [cloudThumbnail],
-    cloud: {imageIndices: [2]},
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [2], renditions: [{}]},
   };
   deck.updateRecord(cloudRecord);
   assert.equal(link.hidden, true);
@@ -365,11 +372,11 @@ test('Download follows local and cloud source changes by frame index', async t =
     images: [localFrameZero, cloudThumbnail],
     imageIndices: [0, 2],
   });
-  assert.equal(deck.currentIndex, 1);
   finishCloudRead(cloudOriginal);
   await download;
 
-  assert.deepEqual(requests, [{frameIndex: 2, slot: 0, tier: 'original'}]);
+  assert.equal(requests.filter(request => request.tier === 'original').length, 1);
+  assert.ok(requests.some(request => request.tier === 'preview'));
   assert.equal(body.downloadLog.length, 1);
   assert.equal(body.downloadLog[0].download, 'moonlight-seed-2.png');
 
@@ -383,7 +390,7 @@ test('Download follows local and cloud source changes by frame index', async t =
   assert.equal(cloudLink.hidden, true);
   assert.equal(document.activeElement, link);
 
-  assert.equal(requests.length, 1);
+  assert.equal(requests.filter(request => request.tier === 'original').length, 1);
   assert.equal(body.downloadLog.length, 1);
   assert.equal(link.download, 'moonlight-seed-2.png');
   assert.ok(link.href.startsWith('blob:'));
@@ -406,22 +413,25 @@ test('a note draft stays bound to its frame while that frame leaves and returns'
   ];
   const record = {
     id: 'batch', model: 'model', language: 'en', seed: 'seed',
-    images: frames, imageIndices: [0, 1], partialIndices: [1],
+    images: frames, imageIndices: [0, 1],
   };
   const writes = [];
-  const container = new Element('div');
-  const deck = mountImageDeck(container, record, {
+  const ratings = new Map([[1, {rating: '喜欢', note: 'saved note'}]]);
+  const {deck, container} = mountViewerDeck(t, record, {
     initialIndex: 1,
-    ratingForImage: () => ({rating: 'like', note: 'saved note'}),
-    onRateImage(nextRecord, index, feedback) { writes.push({recordId: nextRecord.id, index, feedback}); },
+    ratingForImage: (nextRecord, index) => nextRecord.id === 'batch' ? ratings.get(index) : null,
+    onRateImage(nextRecord, index, feedback) {
+      writes.push({recordId: nextRecord.id, index, feedback});
+      if (nextRecord.id === 'batch') ratings.set(index, feedback);
+    },
   });
-  t.after(() => deck.dispose());
 
-  descendants(container).find(element => element.dataset.rateAction === 'note').onclick();
   const noteForm = descendants(container).find(element => element.tag === 'form');
   const noteInput = descendants(container).find(element => element.tag === 'input');
+  assert.equal(noteForm.hidden, false);
   noteInput.value = 'draft for frame one';
   noteInput.oninput();
+  noteInput.focus();
 
   deck.updateRecord({...record, images: [frames[0]], imageIndices: [0]});
   assert.equal(noteForm.hidden, true);
@@ -435,7 +445,6 @@ test('a note draft stays bound to its frame while that frame leaves and returns'
   assert.equal(writes.length, 0);
 
   deck.updateRecord(record);
-  assert.equal(deck.currentIndex, 1);
   assert.equal(noteForm.hidden, false);
   assert.equal(noteInput.value, 'draft for frame one');
   noteForm.onsubmit({preventDefault() {}});
@@ -472,7 +481,6 @@ test('unchanged frame snapshots reuse mounted URL, changed source identity revok
 
   let deck;
   t.after(() => {
-    deck?.dispose();
     if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
     else Reflect.deleteProperty(globalThis, 'document');
     if (previousCreateObjectURL) Object.defineProperty(URL, 'createObjectURL', previousCreateObjectURL);
@@ -483,8 +491,8 @@ test('unchanged frame snapshots reuse mounted URL, changed source identity revok
 
   const firstBlob = new Blob(['same bytes'], {type: 'image/png'});
   const record = {id: 'batch', model: 'model', language: 'en', seed: 'seed', images: [firstBlob], imageIndices: [5]};
-  const container = new Element('div');
-  deck = mountImageDeck(container, record);
+  const {container, deck: mountedDeck} = mountViewerDeck(t, record, {}, undefined, false);
+  deck = mountedDeck;
   let image = descendants(container).find(element => element.tag === 'img');
   const originalURL = image.src;
 
@@ -537,9 +545,13 @@ test('unchanged frame snapshots reuse mounted URL, changed source identity revok
   assert.notEqual(image.src, currentURL);
   assert.ok(revoked.includes(currentURL));
   assert.equal(created.length, 7);
+
+  deck.dispose();
+  assert.ok(created.every(({url}) => revoked.includes(url)));
+  assert.equal(deck.element.parentNode, undefined);
 });
 
-test('viewer deck exposes frame refs and selection without adding local navigation', async t => {
+test('viewer deck requires controls and selects feed frames without local navigation', async t => {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
@@ -555,20 +567,79 @@ test('viewer deck exposes frame refs and selection without adding local navigati
     images: [new Blob(['first'], {type: 'image/png'}), new Blob(['second'], {type: 'image/png'})],
     imageIndices: [3, 7],
   };
-  const container = new Element('div');
-  const deck = mountImageDeck(container, record, {preview: true, externalNavigation: true});
-  t.after(() => deck.dispose());
+  assert.throws(() => mountImageDeck(new Element('div'), record), {
+    name: 'TypeError',
+    message: 'Image deck requires viewer controls.',
+  });
+  const {deck, container} = mountViewerDeck(t, record);
 
-  assert.equal(deck.element, container.children[0]);
+  assert.equal(deck.element.parentNode, container);
   assert.equal(deck.stage.parentNode, deck.element);
-  assert.equal(deck.caption.parentNode, deck.element);
-  assert.equal(deck.record.id, 'batch');
-  assert.equal(deck.selectedFrameIndex, 3);
+  assert.equal(deck.element.classList.contains('image-deck-preview'), true);
+  assert.equal('caption' in deck, false);
   assert.equal(descendants(container).some(element => element.classList.contains('image-deck-nav')), false);
 
-  deck.select(1);
-  assert.equal(deck.currentIndex, 1);
-  assert.equal(deck.selectedFrameIndex, 7);
+  const cards = descendants(deck.stage).filter(element => element.classList.contains('image-deck-card'));
+  assert.equal(cards[0].hidden, false);
+  assert.equal(cards[1].hidden, true);
+  assert.equal(deck.selectFrame(7), true);
+  assert.equal(cards[0].hidden, true);
+  assert.equal(cards[1].hidden, false);
+  assert.equal(deck.selectFrame(99), false);
+});
+
+test('a retiring deck refresh cannot hide the next deck’s note control', t => {
+  const record = {id: 'retiring', seed: 'seed', images: [new Blob(['old'])]};
+  const oldDeck = mountViewerDeck(t, record, {
+    ratingForImage: () => null,
+    onRateImage() {},
+  });
+  const nextFeedback = {rating: '喜欢', note: 'Next deck note'};
+  oldDeck.ratingContainer.replaceChildren();
+  const nextDeck = mountImageDeck(oldDeck.container, {...record, id: 'next'}, {
+    viewerControls: oldDeck.viewerControls,
+    ratingContainer: oldDeck.ratingContainer,
+    ratingForImage: () => nextFeedback,
+    onRateImage() {},
+  });
+  t.after(() => nextDeck.dispose());
+
+  const nextNoteForm = oldDeck.viewerControls.note.children[0];
+  assert.equal(oldDeck.viewerControls.note.hidden, false);
+  assert.equal(nextNoteForm.tag, 'form');
+  oldDeck.deck.refreshRating(0);
+
+  assert.equal(oldDeck.viewerControls.note.hidden, false);
+  assert.equal(oldDeck.viewerControls.note.children[0], nextNoteForm);
+});
+
+test('refreshLanguage updates viewer labels and image alt text', t => {
+  const originalLanguage = lang;
+  const record = {id: 'language', seed: 'seed', images: [new Blob(['image'])]};
+  const {deck, viewerControls, ratingContainer} = mountViewerDeck(t, record, {
+    ratingForImage: () => ({rating: '喜欢', note: 'saved'}),
+    onRateImage() {},
+  });
+  const [image] = descendants(deck.stage).filter(element => element.tag === 'img');
+  const [originalButton] = viewerControls.original.children;
+  const [downloadLink] = viewerControls.download.children;
+  const [noteForm] = viewerControls.note.children;
+  const [, noteInput] = noteForm.children[0].children;
+  const ratingPanel = ratingContainer.children[0];
+  try {
+    setLanguage('en');
+    deck.refreshLanguage();
+    assert.equal(deck.stage.getAttribute('aria-label'), translate('本批生成图片'));
+    assert.equal(image.alt, translate('第 {n} 张生成的角色图', {n: 1}));
+    assert.equal(image.alt.includes('生成'), false);
+    assert.equal(originalButton.textContent, translate('查看原图'));
+    assert.equal(downloadLink.textContent, translate('下载原图'));
+    assert.equal(noteInput.placeholder, translate('哪些细节合你的口味？'));
+    assert.equal(ratingPanel.getAttribute('aria-label'), translate('评价'));
+  } finally {
+    setLanguage(originalLanguage);
+    deck.refreshLanguage();
+  }
 });
 
 test('image frame source key includes record, index, blob shape and cloud state', () => {

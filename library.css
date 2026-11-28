@@ -195,8 +195,6 @@
 
   .library-row-actions > [data-row-error] { flex: 1 0 100%; }
 
-  .library-edit-row > td { padding-block: .875rem; }
-
   .library-material-form {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr)) auto;

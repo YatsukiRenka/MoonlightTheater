@@ -108,7 +108,6 @@
 .image-deck {
   --image-max-height: min(640px, 70dvh);
   --image-width: calc(var(--image-max-height) * var(--image-ratio, 1));
-  --deck-offset: 6px;
   position: relative;
   margin: 0;
 }
@@ -122,11 +121,6 @@
   margin-block-start: .375rem;
   padding-block-start: .5rem;
   border-block-start: 1px solid var(--line);
-}
-
-.image-deck-partial {
-  color: var(--ink-2);
-  font-size: var(--fs-1);
 }
 
 .image-rating .rate-group {
@@ -165,11 +159,6 @@
   min-inline-size: 0;
 }
 
-.image-rating .image-rate-note-preview {
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-
 .image-rating .note-form {
   display: flex;
   flex: 1 0 100%;
@@ -182,12 +171,6 @@
 .image-rating .note-form .field { flex: 1 1 12rem; min-inline-size: 0; }
 
 .image-rating .note-form .pill { max-inline-size: 100%; white-space: normal; }
-
-.image-deck:has(.has-stack):not(.image-deck-preview) {
-  padding-inline-end: calc(2 * var(--deck-offset));
-}
-
-.image-deck:not(.image-deck-preview) .has-stack { margin-block-end: calc(2 * var(--deck-offset)); }
 
 .image-deck-stage {
   position: relative;
@@ -220,18 +203,6 @@
   opacity: 0;
 }
 
-.image-deck:not(.image-deck-preview) .image-deck-card[data-position="next"] {
-  z-index: 2;
-  opacity: 0.8;
-  transform: translate(var(--deck-offset), var(--deck-offset));
-}
-
-.image-deck:not(.image-deck-preview) .image-deck-card[data-position="back"] {
-  z-index: 1;
-  opacity: 0.55;
-  transform: translate(calc(2 * var(--deck-offset)), calc(2 * var(--deck-offset)));
-}
-
 .image-deck-card img {
   display: block;
   width: 100%;
@@ -243,85 +214,11 @@
 
 
 
-.image-deck-nav {
-  position: absolute;
-  z-index: 4;
-  top: 4px;
-  display: grid;
-  place-items: center;
-  width: var(--h-m);
-  height: var(--h-m);
-  min-height: var(--h-m);
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent);
-  border-radius: var(--r-disc);
-  background: color-mix(in srgb, var(--paper) 70%, transparent);
-  color: var(--ink);
-  opacity: 0;
-}
-
-.image-deck-nav.left { left: 4px; }
-
-.image-deck-nav.right { right: 4px; }
-
-.image-deck:has(.has-stack) .image-deck-nav.right { right: calc(4px + 2 * var(--deck-offset)); }
-
-.image-deck-nav svg {
-  width: 1.375rem;
-  height: 1.375rem;
-}
-
-.image-deck:hover .image-deck-nav,
-.image-deck:focus-within .image-deck-nav {
-  opacity: 1;
-}
-
-.image-deck figcaption {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.375rem 0.75rem;
-  padding: 0.625rem 0.8125rem;
-  color: var(--ink-3);
-  font-size: var(--fs-1);
-  overflow-wrap: anywhere;
-}
-
-.image-deck figcaption {
-  width: min(100%, max(180px, var(--image-width)));
-  margin-inline: auto;
-  padding-inline: 0;
-}
-
-.image-deck figcaption span:empty { display: none; }
-
-.image-deck-count {
-  font-family: var(--f-latin);
-  font-style: italic;
-  font-variant-numeric: lining-nums tabular-nums;
-}
-
-.image-deck a {
-  color: var(--accent);
-  margin-left: auto;
-  text-decoration: underline;
-  text-underline-offset: 0.1875rem;
-}
-
 .image-deck-preview { --image-max-height: min(780px, max(1px, calc(100dvh - 132px))); }
 
 .image-deck-preview .image-deck-stage { width: min(900px, calc(100vw - 58px), var(--image-width)); }
 
 .image-deck-preview .image-deck-card { cursor: default; }
-
-.image-deck .cloud-image-status {
-  margin: 0;
-  flex: 1 0 100%;
-  color: var(--ink-2);
-}
-
-.image-deck .cloud-image-status:empty { display: none; }
 
 @media (max-width: 15.9999em) {
   .image-edit-layer input[type="file"] { display: block; width: 100%; }
@@ -333,12 +230,7 @@
   .image-deck a { margin-inline-start: 0; }
 }
 
-@media (hover: none) {
-  .image-deck .image-deck-nav { opacity: 1; }
-}
-
 @media (pointer: coarse) {
-  .image-deck-nav { width: var(--h-l); height: var(--h-l); min-height: var(--h-l); }
   .image-remove-reference { width: var(--h-m); height: var(--h-m); min-height: var(--h-m); }
 }
 
@@ -349,7 +241,6 @@
 
   .image-deck-card[data-position="front"] { transition: var(--press-transition); }
 
-  .image-deck-nav { transition: opacity var(--t2) var(--ease), var(--press-transition); }
 }
 
 @media (forced-colors: active) {
@@ -357,7 +248,6 @@
   .image-reference-list img,
   .image-advanced { border-color: CanvasText; }
 
-  .image-deck-nav,
   .image-remove-reference {
     border-color: ButtonText;
     background: Canvas;

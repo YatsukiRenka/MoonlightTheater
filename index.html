@@ -44,8 +44,8 @@
 <main id="main" tabindex="-1"><section id="studio" data-prompt="closed" data-image-drawer="closed" aria-label="创作台">
   <div class="studio-grid">
     <div class="moon-zone">
-      <div class="moon-controls" id="moonControls">
-        <div class="roll-pin" id="rollPin"><button type="button" class="pill primary roll" id="generate" aria-describedby="rollHint" aria-keyshortcuts="R" data-i18n="抽取">抽取</button></div>
+      <div class="moon-controls">
+        <div class="roll-pin"><button type="button" class="pill primary roll" id="generate" aria-describedby="rollHint" aria-keyshortcuts="R" data-i18n="抽取">抽取</button></div>
         <span class="vh" id="rollHint" data-i18n="抽取所有未锁定的设定">抽取所有未锁定的设定</span>
         <p class="reading" id="reading" aria-hidden="true"></p>
         <p class="vh" id="settledReading"></p>
@@ -71,18 +71,18 @@
           <p class="class-line" id="classLine"></p>
           <p class="note seed-restore-status" id="restoreStatus" role="status"></p>
         </div>
-        <div class="cast-foot" id="castFoot"><button type="button" class="link" id="unlock" hidden>全部解锁</button><a class="link legend-link" href="#libraryRules"><span>生成规则</span><span data-glyph="arrowRight"></span></a></div>
+        <div class="cast-foot"><button type="button" class="link" id="unlock" hidden>全部解锁</button><a class="link legend-link" href="#libraryRules"><span>生成规则</span><span data-glyph="arrowRight"></span></a></div>
       </div>
       <div id="slots" class="settings-scroll">
         <table class="cast-table" id="castTable" role="table">
-          <thead role="rowgroup"><tr role="row"><th id="castHeadLabel" scope="col" role="columnheader" class="c-lbl">设定</th><th id="castHeadValue" scope="col" role="columnheader" class="c-val">当前取值</th><th id="castHeadTools" scope="col" role="columnheader" class="c-tools"><span class="vh">工具</span></th><th id="castHeadOdds" scope="col" role="columnheader" class="c-odds"><span>权重占比</span></th></tr></thead>
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" class="c-lbl">设定</th><th id="castHeadValue" scope="col" role="columnheader" class="c-val">当前取值</th><th id="castHeadTools" scope="col" role="columnheader" class="c-tools"><span class="vh">工具</span></th><th id="castHeadOdds" scope="col" role="columnheader" class="c-odds"><span>权重占比</span></th></tr></thead>
           <tbody id="castRows" role="rowgroup"></tbody>
         </table>
       </div>
     </div>
     <section class="script" id="promptZone" aria-labelledby="scriptTitle" inert aria-hidden="true">
       <div class="script-head"><h2 class="label" id="scriptTitle">完整提示词</h2><span class="editable-caption" id="promptEditableLabel" data-i18n="可编辑">可编辑</span><span class="count" id="counter"></span><button type="button" class="pill copy-pill" id="copy" aria-keyshortcuts="C"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text">复制提示词</span><span class="copy-done">已复制</span></span></button><button type="button" class="icon-btn prompt-close" id="closePrompt" aria-label="收起提示词" title="收起提示词"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 4 4 4-4 4m5-8 4 4-4 4"/></svg></button></div>
-      <div class="script-body" id="scriptBody"><div class="mirror" id="mirror" aria-hidden="true"></div><textarea id="output" aria-labelledby="scriptTitle" aria-describedby="promptEditableLabel" spellcheck="false"></textarea></div>
+      <div class="script-body"><div class="mirror" id="mirror" aria-hidden="true"></div><textarea id="output" aria-labelledby="scriptTitle" aria-describedby="promptEditableLabel" spellcheck="false"></textarea></div>
       <p class="prompt-undo" id="promptUndo" role="status" aria-live="polite" hidden><span id="promptUndoMessage">提示词已按新设定重写</span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" id="undoPrompt">撤销</button></p>
       <div class="script-foot">
         <div class="rating-stack">
@@ -216,7 +216,7 @@
   <div id="promptHistory" role="tabpanel" aria-labelledby="promptHistoryTab">
     <p class="note history-note" id="promptHistoryLimit"></p>
     <p id="ratingFilterStatus" class="vh" role="status"></p>
-    <table class="history-ledger" id="promptLedger" role="table" aria-labelledby="promptHistoryTab">
+    <table class="history-ledger" role="table" aria-labelledby="promptHistoryTab">
       <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Nº</th><th scope="col" role="columnheader">角色</th><th scope="col" role="columnheader">绘制画风</th><th scope="col" role="columnheader">时间</th><th scope="col" role="columnheader">评价</th><th scope="col" role="columnheader">恢复</th></tr></thead>
       <tbody id="records" role="rowgroup"></tbody>
     </table>

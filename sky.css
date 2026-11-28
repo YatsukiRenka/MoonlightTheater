@@ -186,8 +186,6 @@
 #sky .en-ring { stroke-opacity: .5; }
 #sky :is(.en-ring-fine, .moon-bezel-fine) { stroke-opacity: .18; }
 #sky :is(.en-tick, .moon-bezel-tick) { stroke-opacity: .42; }
-#sky .en-r-ring { stroke-opacity: .34; }
-#sky .en-r-tick { stroke-opacity: .16; }
 #sky .en-dot { fill: var(--ink); stroke: none; opacity: .35; }
 
 #sky .limb-num {

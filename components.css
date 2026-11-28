@@ -1,7 +1,7 @@
 /* Components shared by every page. Three control shapes: pills to act, underline fields to type
    into, text with a growing underline to choose. Icon buttons are discs. No boxed cards. */
 @layer components {
-  :is(.primary, .copy, .ghost, .secondary) {
+  :is(.primary, .copy, .secondary) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -35,12 +35,12 @@
     background: var(--ink-hover);
   }
 
-  :is(.ghost, .secondary):hover:not(:disabled) {
+  .secondary:hover:not(:disabled) {
     border-color: var(--ink-2);
     color: var(--ink);
   }
 
-  :is(.ghost, .secondary, .copy, .primary):disabled { box-shadow: none; }
+  :is(.secondary, .copy, .primary):disabled { box-shadow: none; }
 
   .subtle {
     display: inline-flex;
@@ -217,8 +217,6 @@
 
   .image-studio #imageGenerate { min-height: var(--h-m); }
 
-  .pill.ghost { border-color: var(--line); }
-
   .pill.sm { min-height: var(--h-s); padding-inline: .875rem; gap: .375rem; }
 
   .pill[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
@@ -348,8 +346,6 @@
     .menu-btn path { transition: none; }
   }
 
-  .image-deck .cloud-image-action { min-height: var(--h-m); padding-inline: .5rem; font-size: var(--fs-1); }
-
   .fs-menu {
     position: fixed;
     inset: auto;
@@ -461,14 +457,6 @@
     margin: 0;
     font-size: var(--fs-3);
     font-weight: 600;
-    line-height: 1.2;
-  }
-
-  .section-heading .aside {
-    color: var(--ink-3);
-    font-family: var(--f-latin);
-    font-size: var(--fs-2);
-    font-style: italic;
     line-height: 1.2;
   }
 

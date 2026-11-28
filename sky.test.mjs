@@ -4,7 +4,7 @@ import test from 'node:test';
 import {moonMechanismMarkup, starAngle} from './instrument.mjs';
 import {mountSky} from './sky.mjs';
 import {
-  SKY_TUNING, chromeTextRegions, moonClearsText, pageTextRegions, poseFor,
+  SKY_TUNING, moonClearsText, pageTextRegions, poseFor,
   restingSky, sampleSky, skyMotion, skyParts, zenithDistance,
 } from './sky-poses.mjs';
 import {studioZones} from './studio-layout.mjs';
@@ -65,7 +65,11 @@ function assertGeometry(state, context, moving = false) {
     close(outside[0] - plate.radius, SKY_TUNING.sliver * unit, `${context}: depth of the clipped corner`);
   }
   assert.ok(moon.center.x >= moon.radius + parallax && width - moon.center.x >= moon.radius + parallax, context);
-  assertClear(moon, chromeTextRegions(state), context);
+  const bar = SKY_TUNING.viewport.shellBar;
+  assertClear(moon, [
+    {x: 0, y: 0, width, height: bar},
+    {x: 0, y: height - bar, width, height: bar},
+  ], context);
   return moon;
 }
 

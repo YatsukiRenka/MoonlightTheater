@@ -498,8 +498,6 @@ export function createImageViewer({
     zoom = {scale: 1, x: 0, y: 0};
     rating.replaceChildren();
     deck = mountDeckView(visual, frame.record, {
-      preview: true,
-      externalNavigation: true,
       initialIndex: selectedSlot(frame.record, frame.frameIndex),
       cloud,
       ratingContainer: rating,

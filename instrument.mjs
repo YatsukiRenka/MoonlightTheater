@@ -38,7 +38,6 @@ export function catalogue(count = 150, width = 1440, height = 900) {
 }
 
 export const starAngle = (index, count) => count <= 1 ? 0 : index * 360 / count;
-export const starRadius = () => radii.orbit;
 
 const twinkles = (_, index) => index % 9 === 0;
 

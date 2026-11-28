@@ -144,10 +144,6 @@
     padding-inline: var(--image-drawer-inline-padding);
   }
 
-  .image-feed-scroll .image-feed-rating {
-    color: color-mix(in srgb, var(--ink) 85%, var(--accent));
-  }
-
   .image-feed-scroll :is(.image-job-warning, .image-job-detail.image-error) {
     color: color-mix(in srgb, var(--ink) 88%, var(--error));
   }

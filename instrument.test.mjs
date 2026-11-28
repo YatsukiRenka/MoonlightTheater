@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  catalogue, instrumentReadingText, nearestTurn, phaseLitPath, phaseOf, seedUnit, starAngle, starRadius,
+  catalogue, instrumentReadingText, nearestTurn, phaseLitPath, phaseOf, seedUnit, starAngle,
   terminatorLightDirection, tiltOf
 } from './instrument.mjs';
 import {t} from './i18n.mjs';
@@ -30,7 +30,6 @@ test('the seventeen setting stars fill one moon-concentric orbit clockwise from 
   assert.equal(angles[0], 0);
   assert.ok(angles.at(-1) < 360);
   assert.ok(angles.every(angle => angle >= 0 && angle < 360));
-  assert.equal(starRadius(), 165);
 });
 
 test('a seed fixes a phase between a young and an old crescent', () => {

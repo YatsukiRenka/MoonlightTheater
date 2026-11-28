@@ -121,7 +121,7 @@
     #historyBackup .fs-trigger:hover { border-block-end-color: var(--ink-2); }
   }
 
-  #historyBackup :is(.resource-actions, .history-file-actions) {
+  #historyBackup .resource-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;

@@ -854,8 +854,6 @@
 
   .rating-label { align-self: center; }
 
-  .rating-targets { align-self: center; flex: none; }
-
   .rate-group { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 0; }
 
   .prompt-undo {
@@ -904,8 +902,6 @@
 
   .rate-status .dot { color: var(--ink-3); }
 
-  .plate-toggle { margin-inline-start: auto; }
-
   .note-form {
     display: flex;
     flex-wrap: wrap;
@@ -917,7 +913,7 @@
   .note-form .field { flex: 1 1 12rem; min-inline-size: 0; }
 
   .copy-icon svg,
-  :is(.rate, .plate-toggle, .tool, .copy-pill) svg {
+  :is(.rate, .tool, .copy-pill) svg {
     width: 1rem;
     height: 1rem;
     fill: none;
@@ -926,8 +922,6 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-
-  .plate-toggle > span:first-child { display: inline-grid; }
 
   :root[data-boot-page] {
     --boot-flight-duration: 900ms;

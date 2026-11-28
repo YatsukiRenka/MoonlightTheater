@@ -279,15 +279,6 @@ async function writeRetainedImageHistory(incoming, limits, policy) {
   }
 }
 
-export async function saveImageHistory(record, limits = readHistoryLimits()) {
-  if (!limits.imageCount) return {saved: false, disabled: true};
-  const id = record.id === null || record.id === undefined || record.id === '' ? crypto.randomUUID() : record.id;
-  const entry = historyRecord({...record, id});
-  if (entry.size > imageHistoryByteLimit(limits)) throw new Error(t('图片超过生图记录的存储上限。'));
-  const result = await writeImageHistory([entry], limits);
-  return {saved: result.added === 1, disabled: false};
-}
-
 function jobFrameIndices(record) {
   const {images} = record;
   if (!Array.isArray(images) || images.some(image => !(image instanceof Blob))) {
@@ -632,43 +623,6 @@ async function sameImages(expected, actual) {
     }
   }
   return true;
-}
-
-export async function imageHistoryContainsOriginals(record, candidate) {
-  if (!Array.isArray(record?.images) || !Array.isArray(candidate?.images)
-    || recordId(record) !== recordId(candidate)) return false;
-  const expectedIndices = record.imageIndices;
-  const storedIndices = candidate.imageIndices;
-  if (!Array.isArray(expectedIndices) || !Array.isArray(storedIndices)
-    || expectedIndices.length !== storedIndices.length
-    || expectedIndices.some((index, position) => index !== storedIndices[position])) return false;
-  return sameImages(record.images, candidate.images);
-}
-
-export async function withCurrentImageHistoryOriginals(record, useOriginals = () => {}) {
-  const db = await openHistory();
-  try {
-    const id = recordId(record);
-    const candidate = await findImageRecord(db, id);
-    if (!await imageHistoryContainsOriginals(record, candidate?.record)) return false;
-    return await new Promise((resolve, reject) => {
-      // Comparing blobs can outlast a transaction. Verify the same row again before releasing the download.
-      const request = db.transaction(storeName).objectStore(storeName).get(candidate.key);
-      request.onsuccess = () => {
-        try {
-          const current = request.result;
-          if (!current || current.storageVersion !== candidate.storageVersion || recordId(current) !== id) return resolve(false);
-          useOriginals();
-          resolve(true);
-        } catch (error) {
-          reject(error);
-        }
-      };
-      request.onerror = () => reject(request.error);
-    });
-  } finally {
-    db.close();
-  }
 }
 
 export async function replaceImageHistoryWithCloud(originalRecord, thinRecord, limits = readHistoryLimits(),

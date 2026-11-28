@@ -3,10 +3,9 @@ import test from 'node:test';
 import {ImageJobQueue, migrateImageJobResultId} from './image-jobs.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {createImageJobHistorySaver} from './images.mjs';
-import {historyRecord, imageHistoryCloudFrame, imageHistoryContainsOriginals, imageHistoryIsCloudCache,
+import {historyRecord, imageHistoryCloudFrame, imageHistoryIsCloudCache,
   mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, readImageHistoryRecord, releaseStagedCloudImageHistory,
-  replaceImageHistoryWithCloud, retainImageHistory, saveImageHistory, saveImageJobHistory, stageCloudImageHistory,
-  withCurrentImageHistoryOriginals} from './image-history.mjs';
+  replaceImageHistoryWithCloud, retainImageHistory, saveImageJobHistory, stageCloudImageHistory} from './image-history.mjs';
 import {withWriteLock} from './storage-locks.mjs';
 
 const cloud = {version: 1, manifestId: 'manifest', renditions: [{}]};
@@ -33,50 +32,7 @@ test('image history keeps cast owner and sparse original image indices', () => {
   assert.equal(Object.hasOwn(old, 'imageIndices'), false);
 });
 
-test('counts stable history ID as durable only when original bytes and frame indices match', async () => {
-  const original = {id: 'image-job:job-1:2', images: [new Blob(['complete original'])], imageIndices: [1]};
-  const fullCopy = {id: original.id, images: [new Blob(['complete original'])], imageIndices: [1]};
-  const thumbnailOnly = {id: original.id, images: [new Blob(['thumb'])], imageIndices: [1]};
-  const wrongFrame = {id: original.id, images: [new Blob(['complete original'])], imageIndices: [0]};
-
-  assert.equal(await imageHistoryContainsOriginals(original, fullCopy), true);
-  assert.equal(await imageHistoryContainsOriginals(original, thumbnailOnly), false);
-  assert.equal(await imageHistoryContainsOriginals(original, wrongFrame), false);
-  assert.equal(await imageHistoryContainsOriginals(original, {...fullCopy, id: 'other-record'}), false);
-});
-
-test('does not release an original if its History row is evicted or replaced during the byte comparison', async t => {
-  const original = {id: 'batch', images: [new Blob(['original'])], imageIndices: [1]};
-  const before = {...original, images: [new Blob(['original'])], storageVersion: 'original-version'};
-  let after = before;
-  function request(result) {
-    const read = {};
-    queueMicrotask(() => {
-      read.result = result;
-      read.onsuccess();
-    });
-    return read;
-  }
-  const objectStore = () => ({
-    openCursor: () => request({primaryKey: 1, value: before}),
-    get(key) {
-      assert.equal(key, 1);
-      return request(after);
-    },
-  });
-  replaceGlobal(t, 'indexedDB', {open: () => request({close() {}, transaction: () => ({objectStore})})});
-
-  let releases = 0;
-  const release = () => { releases++; };
-  assert.equal(await withCurrentImageHistoryOriginals(original, release), true);
-  after = undefined;
-  assert.equal(await withCurrentImageHistoryOriginals(original, release), false);
-  after = {...before, storageVersion: 'new-version', images: [new Blob(['preview'])]};
-  assert.equal(await withCurrentImageHistoryOriginals(original, release), false);
-  assert.equal(releases, 1);
-});
-
-test('reads legacy image-job IDs as gallery-safe batch IDs and matches the old local record', async () => {
+test('reads legacy image-job IDs as gallery-safe batch IDs', () => {
   const legacy = {id: 'image-job:job-1:2', images: [new Blob(['original'])], imageIndices: [1]};
   const migrated = historyRecord(legacy);
   const migratedId = migrateImageJobResultId(legacy.id);
@@ -84,7 +40,6 @@ test('reads legacy image-job IDs as gallery-safe batch IDs and matches the old l
   assert.equal(migrated.id, migratedId);
   assert.match(migrated.id, /-2$/);
   assert.match(migrated.id, /^[A-Za-z0-9_-]{1,256}$/);
-  assert.equal(await imageHistoryContainsOriginals({...legacy, id: migratedId}, legacy), true);
 });
 
 function keptIds(existing, result) {
@@ -168,11 +123,6 @@ test('skips an import that cannot fit by itself without evicting existing histor
   const result = retainImageHistory([cache], [record('oversized', 11, 3)], limits);
   assert.deepEqual(keptIds([cache], result), ['cache']);
   assert.equal(result.summary.skipped, 1);
-});
-
-test('ordinary save rejects a batch that cannot fit by itself', async () => {
-  await assert.rejects(saveImageHistory({id: 'oversized', images: [new Blob(['12345678901'])]}, limits),
-    {message: '图片超过生图记录的存储上限。'});
 });
 
 test('job History upserts retry frames by index under the same ID and preserves row metadata', async t => {
@@ -718,11 +668,11 @@ test('without Web Locks, retention serializes within the tab and respects its up
   const capacity = {imageCount: 1, imageBytes: 8};
   const original = backupRecord('local-upload', 8, 1);
   assert.equal((await stageCloudImageHistory(original, capacity)).saved, true);
-  const [saved, pruned] = await Promise.all([
-    saveImageHistory(backupRecord('another-job', 8, 2), capacity),
+  const [imported, pruned] = await Promise.all([
+    mergeImageHistory([backupRecord('another-job', 8, 2)], capacity),
     pruneImageHistory({...capacity, imageCount: 0}),
   ]);
-  assert.equal(saved.saved, false);
+  assert.equal(imported.skipped, 1);
   assert.equal(pruned.removed, 0);
   assert.deepEqual([...rows.values()].map(row => row.id), ['local-upload']);
   await releaseStagedCloudImageHistory(original.id);

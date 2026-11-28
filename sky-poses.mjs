@@ -161,14 +161,6 @@ export function moonControlsTop(state) {
   return state.center.y + radii.m * state.scale * state.unit + clearance.controls;
 }
 
-export function chromeTextRegions({width, height}) {
-  const bar = viewport.shellBar;
-  return [
-    {x: 0, y: 0, width, height: bar},
-    {x: 0, y: height - bar, width, height: bar},
-  ];
-}
-
 export function pageTextRegions(state, page = state.page) {
   const {width, height, unit} = state;
   const y = viewport.shellBar;
