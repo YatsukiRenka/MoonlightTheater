@@ -18,7 +18,9 @@ function webLocks() {
 
 export function withWriteLock(name, action) {
   const locks = webLocks();
-  if (locks) return locks.request(name, action);
+  // An async wrapper turns a synchronous throw into a rejection. Node 24's lock manager never
+  // releases a lock whose callback throws synchronously, which hangs the next request for it.
+  if (locks) return locks.request(name, async () => action());
   const write = (pendingWrites.get(name) ?? Promise.resolve()).then(action);
   const tail = write.catch(() => {});
   pendingWrites.set(name, tail);
