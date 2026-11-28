@@ -475,3 +475,50 @@ test('viewer restores focus to opener, then same-record fallback when opener lea
     ['opener', {preventScroll: true}], ['card', {preventScroll: true}],
   ]);
 });
+
+test('compact: the picture fits its area, clear of the step strips, and is centred', async () => {
+  const {imageViewerCompactPicture} = await import('./image-viewer.mjs');
+  // 390 x 844: the area is the window width by 46% of its height. 844 x 390: half the width, the height under the bar.
+  for (const [areaWidth, areaHeight] of [[360, 294.4], [390, 388.24], [422, 342], [768, 471]]) {
+    for (const [naturalWidth, naturalHeight] of [[512, 768], [768, 512], [640, 640], [512, 896], [2400, 300], [80, 60]]) {
+      const picture = imageViewerCompactPicture(naturalWidth, naturalHeight, areaWidth, areaHeight, 16);
+      const context = `${naturalWidth}x${naturalHeight} in ${areaWidth}x${areaHeight}`;
+      assert.ok(picture.width > 0 && picture.height > 0, context);
+      assert.ok(picture.width <= areaWidth - 80 + 1e-9, context);
+      assert.ok(picture.height <= areaHeight - 16 + 1e-9, context);
+      assert.ok(picture.width <= naturalWidth && picture.height <= naturalHeight, context);
+      assert.ok(Math.abs(picture.width / picture.height - naturalWidth / naturalHeight) < 1e-9, context);
+      assert.ok(Math.abs(picture.left * 2 + picture.width - areaWidth) < 1e-9, context);
+      assert.ok(Math.abs(picture.top * 2 + picture.height - areaHeight) < 1e-9, context);
+    }
+  }
+  // Before the picture has loaded, and in an area too small for anything, nothing is negative.
+  for (const picture of [imageViewerCompactPicture(undefined, undefined, 390, 388, 16), imageViewerCompactPicture(512, 768, 60, 10, 16)]) {
+    assert.equal(picture.width, 0);
+    assert.equal(picture.height, 0);
+    assert.ok(Number.isFinite(picture.left) && Number.isFinite(picture.top));
+  }
+});
+
+test('a swipe steps only when it is long enough and more across than down', async () => {
+  const {imageViewerSwipeStep} = await import('./image-viewer.mjs');
+  assert.equal(imageViewerSwipeStep(-48, 0), 1);
+  assert.equal(imageViewerSwipeStep(-120, 40), 1);
+  assert.equal(imageViewerSwipeStep(48, 0), -1);
+  assert.equal(imageViewerSwipeStep(90, -80), -1);
+  assert.equal(imageViewerSwipeStep(-47, 0), 0);
+  assert.equal(imageViewerSwipeStep(0, 0), 0);
+  assert.equal(imageViewerSwipeStep(60, 60), 0);
+  assert.equal(imageViewerSwipeStep(-60, 200), 0);
+});
+
+test('a pinch scales from where it began and stays between fit and 4x', async () => {
+  const {imageViewerPinchScale} = await import('./image-viewer.mjs');
+  assert.equal(imageViewerPinchScale(1, 100, 200), 2);
+  assert.equal(imageViewerPinchScale(2, 100, 150), 3);
+  assert.equal(imageViewerPinchScale(2, 200, 100), 1);
+  assert.equal(imageViewerPinchScale(1, 100, 50), 1);
+  assert.equal(imageViewerPinchScale(3, 100, 400), 4);
+  assert.equal(imageViewerPinchScale(2, 0, 100), 2);
+  assert.equal(imageViewerPinchScale(2, 100, 0), 2);
+});

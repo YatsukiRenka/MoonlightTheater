@@ -314,8 +314,21 @@ function setChildrenInOrder(parent, children) {
   }
 }
 
+// The element that scrolls the feed: its own scroller on wide windows, the page section when the
+// compact layout lets the whole page scroll as one.
+export function feedScroller(container) {
+  const view = container.ownerDocument?.defaultView;
+  let node = container.closest?.('.image-feed-scroll') || container.parentElement;
+  while (node?.parentElement) {
+    const overflow = view?.getComputedStyle?.(node)?.overflowY;
+    if (!overflow || overflow === 'auto' || overflow === 'scroll') break;
+    node = node.parentElement;
+  }
+  return node ?? null;
+}
+
 function visibleScrollAnchor(container, preferred = []) {
-  const scroll = container.closest('.image-feed-scroll') || container.parentElement;
+  const scroll = feedScroller(container);
   if (!scroll || !scroll.clientHeight || !scroll.getClientRects().length) return null;
   const viewport = scroll.getBoundingClientRect();
   const candidates = [...preferred.map(value => value.node ? value : {node: value}), ...container.children];

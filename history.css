@@ -271,6 +271,15 @@
 
   @media (max-width: 59.999em) {
     #history { --history-copy-inset: .875rem; }
+
+    /* Two tiles across a phone, three across a tablet. */
+    #imageRecords { --image-feed-columns: 2; }
+
+    @container history-image-feed (min-width: 45rem) {
+      #imageRecords { --image-feed-columns: 3; }
+    }
+
+    #history > :is(#promptHistory, #imageHistory) { padding-block-end: var(--margin); }
     .history-frontispiece { block-size: auto; min-block-size: 18svh; padding-block: .375rem; }
     .history-copy { inline-size: 66%; }
     .history-copy h1 { font-size: var(--fs-4); }

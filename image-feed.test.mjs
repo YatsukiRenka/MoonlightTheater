@@ -643,3 +643,32 @@ test('History opens only matching feed frames and holds their order until a rati
   assert.deepEqual(tileIds(), [older.id]);
   history.hide();
 });
+
+test('the feed anchors its scroll on the nearest ancestor that really scrolls', async () => {
+  const {feedScroller} = await import('./image-feed.mjs');
+  const styles = new Map();
+  const view = {getComputedStyle: node => ({overflowY: styles.get(node) ?? 'visible'})};
+  const element = (parentElement, overflowY) => {
+    const node = {parentElement, ownerDocument: {defaultView: view}, closest: () => null};
+    if (overflowY) styles.set(node, overflowY);
+    return node;
+  };
+  const root = element(null);
+  const page = element(root, 'auto');
+  const panel = element(page, 'auto');
+  const feed = element(panel);
+  // Wide: the panel around the feed scrolls.
+  assert.equal(feedScroller(feed), panel);
+  // Compact: the panel no longer scrolls, the page does.
+  styles.set(panel, 'visible');
+  assert.equal(feedScroller(feed), page);
+  // Nothing scrolls: the root.
+  styles.set(page, 'hidden');
+  assert.equal(feedScroller(feed), root);
+  // The drawer's own scroller wins when the feed sits in one.
+  const drawerScroll = element(page, 'auto');
+  const drawerFeed = {...element(drawerScroll), closest: selector => selector === '.image-feed-scroll' ? drawerScroll : null};
+  assert.equal(feedScroller(drawerFeed), drawerScroll);
+  // Without computed styles the parent is used, as before.
+  assert.equal(feedScroller({parentElement: panel, ownerDocument: {}, closest: () => null}), panel);
+});

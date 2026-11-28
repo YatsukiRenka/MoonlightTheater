@@ -2,10 +2,12 @@ import {icon} from './icons.mjs';
 import {lang, t} from './i18n.mjs';
 import {money} from './image-usage.mjs';
 import {hasCloudImageFrame, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
+import {COMPACT_QUERY} from './studio-layout.mjs';
 
 const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
 const wheelStep = 1.15;
 const maximumWheelScale = 4;
+const swipeDistance = 48;
 
 function recordForFrame(frame) {
   return frame?.record ?? frame?.batch ?? frame;
@@ -123,6 +125,26 @@ export function imageViewerLayout(naturalWidth, naturalHeight, width, height, re
     note: {left: centerX - sideOffset - columnWidth, top: columnTop, width: columnWidth, height: columnHeight},
     download: {left: centerX + sideOffset, top: bottomTop, width: columnWidth, height: actionHeight},
   };
+}
+
+// Compact layout: CSS lays out the bar and the sheet; the script only fits the picture inside its
+// area, clear of the two step strips (2.5rem each) and with half a rem to spare above and below.
+export function imageViewerCompactPicture(naturalWidth, naturalHeight, areaWidth, areaHeight, rem = 16) {
+  const fitted = imageViewerFitSize(naturalWidth, naturalHeight,
+    Math.max(0, areaWidth - 5 * rem), Math.max(0, areaHeight - rem));
+  return {left: (areaWidth - fitted.width) / 2, top: (areaHeight - fitted.height) / 2,
+    width: fitted.width, height: fitted.height};
+}
+
+// A touch that travelled this far, more across than down: 1 is the next picture, -1 the previous.
+export function imageViewerSwipeStep(dx, dy) {
+  if (Math.abs(dx) < swipeDistance || Math.abs(dx) <= Math.abs(dy)) return 0;
+  return dx < 0 ? 1 : -1;
+}
+
+export function imageViewerPinchScale(startScale, startDistance, distance) {
+  if (!(startDistance > 0) || !(distance > 0)) return startScale;
+  return Math.max(1, Math.min(maximumWheelScale, startScale * distance / startDistance));
 }
 
 export function zoomImageViewerAt(state, nextScale, point, viewport, fittedImage) {
@@ -291,6 +313,7 @@ export function createImageViewer({
   let detailsList;
   let progress;
   let side;
+  let sheet;
   let prompt;
   let promptTitle;
   let promptText;
@@ -301,6 +324,8 @@ export function createImageViewer({
   let opener;
   let openerRecordId;
   let draggedPointer;
+  const touches = new Map();
+  let pinch = null;
   let imageClickCandidate = false;
   let suppressClick = false;
   let clickCandidateTimer;
@@ -328,13 +353,22 @@ export function createImageViewer({
     const image = activeImage();
     const {width, height} = viewportSize();
     const rem = Number.parseFloat(doc.defaultView?.getComputedStyle?.(doc.documentElement)?.fontSize) || 16;
-    const layout = imageViewerLayout(image?.naturalWidth, image?.naturalHeight, width, height, rem);
-    fittedImage = layout.picture;
-    placeViewerElement(topRow, layout.top);
-    placeViewerElement(bottomRow, layout.bottom);
-    placeViewerElement(details, layout.details);
-    placeViewerElement(side, layout.note);
-    placeViewerElement(download, layout.download);
+    if (doc.defaultView?.matchMedia?.(COMPACT_QUERY).matches) {
+      // The stylesheet places everything but the picture.
+      for (const element of [topRow, bottomRow, details, side, download]) {
+        for (const property of ['left', 'top', 'width', 'height']) element.style[property] = '';
+      }
+      const area = stageRegion.getBoundingClientRect();
+      fittedImage = imageViewerCompactPicture(image?.naturalWidth, image?.naturalHeight, area.width, area.height, rem);
+    } else {
+      const layout = imageViewerLayout(image?.naturalWidth, image?.naturalHeight, width, height, rem);
+      fittedImage = layout.picture;
+      placeViewerElement(topRow, layout.top);
+      placeViewerElement(bottomRow, layout.bottom);
+      placeViewerElement(details, layout.details);
+      placeViewerElement(side, layout.note);
+      placeViewerElement(download, layout.download);
+    }
     if (image) {
       image.style.width = fittedImage.width + 'px';
       image.style.height = fittedImage.height + 'px';
@@ -566,8 +600,11 @@ export function createImageViewer({
     note = viewerElement(doc, 'div', 'note');
     note.hidden = true;
     side.append(note);
+    // One scroller for the compact layout; on wide windows it has no box of its own.
+    sheet = viewerElement(doc, 'div', 'sheet');
+    sheet.append(details, side, bottomRow, download);
 
-    shell.append(title, stageRegion, topRow, details, side, bottomRow, download, previousButton, nextButton, closeButton);
+    shell.append(title, stageRegion, topRow, sheet, previousButton, nextButton, closeButton);
     dialog.append(shell);
 
     copyButton.addEventListener('click', copyStoredPrompt);
@@ -591,8 +628,8 @@ export function createImageViewer({
   }
 
   function handleDialogClick(event) {
-    if (shouldCloseImageViewerForClick(event.target, activeImage(), topRow, bottomRow, download,
-      details, side, closeButton, previousButton, nextButton)) close();
+    if (shouldCloseImageViewerForClick(event.target, activeImage(), topRow, sheet, closeButton,
+      previousButton, nextButton)) close();
   }
 
   function handleImageLoad(event) {
@@ -641,8 +678,37 @@ export function createImageViewer({
     applyZoomAt(scale, pointerPoint(event));
   }
 
+  function pinchPoint() {
+    const [first, second] = [...touches.values()];
+    const rect = visual.getBoundingClientRect();
+    return {
+      distance: Math.hypot(first.x - second.x, first.y - second.y),
+      x: (first.x + second.x) / 2 - rect.left - fittedImage.left,
+      y: (first.y + second.y) / 2 - rect.top - fittedImage.top,
+    };
+  }
+
+  function releaseClickSoon() {
+    clearTimeout(clickCandidateTimer);
+    clickCandidateTimer = setTimeout(() => {
+      imageClickCandidate = false;
+      suppressClick = false;
+    }, 0);
+  }
+
   function handlePointerDown(event) {
-    if (event.target !== activeImage() || zoom.scale <= 1 || !event.isPrimary || event.button !== 0) return;
+    if (event.target !== activeImage()) return;
+    if (event.pointerType === 'touch') {
+      touches.set(event.pointerId, {x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY});
+      if (touches.size === 2) {
+        pinch = {distance: pinchPoint().distance, scale: zoom.scale};
+        draggedPointer = null;
+        visual.classList.remove('is-dragging');
+        event.preventDefault();
+        return;
+      }
+    }
+    if (zoom.scale <= 1 || !event.isPrimary || event.button !== 0) return;
     draggedPointer = {id: event.pointerId, x: event.clientX, y: event.clientY, zoomX: zoom.x, zoomY: zoom.y};
     imageClickCandidate = true;
     event.target.setPointerCapture(event.pointerId);
@@ -651,6 +717,18 @@ export function createImageViewer({
   }
 
   function handlePointerMove(event) {
+    const touch = touches.get(event.pointerId);
+    if (touch) {
+      touch.x = event.clientX;
+      touch.y = event.clientY;
+    }
+    if (pinch) {
+      if (touches.size === 2) {
+        const {distance, x, y} = pinchPoint();
+        applyZoomAt(imageViewerPinchScale(pinch.scale, pinch.distance, distance), {x, y});
+      }
+      return;
+    }
     if (draggedPointer?.id !== event.pointerId) return;
     zoom = panImageViewer({scale: zoom.scale, x: draggedPointer.zoomX, y: draggedPointer.zoomY}, {
       x: event.clientX - draggedPointer.x,
@@ -660,20 +738,38 @@ export function createImageViewer({
   }
 
   function handlePointerUp(event) {
+    const touch = touches.get(event.pointerId);
+    touches.delete(event.pointerId);
+    if (pinch) {
+      // The pinch ends when the last finger lifts; neither finger taps or swipes.
+      if (!touches.size) {
+        pinch = null;
+        suppressClick = true;
+        releaseClickSoon();
+      }
+      return;
+    }
+    if (touch && zoom.scale <= 1) {
+      const direction = imageViewerSwipeStep(event.clientX - touch.startX, event.clientY - touch.startY);
+      if (direction) {
+        suppressClick = true;
+        releaseClickSoon();
+        step(direction);
+      }
+      return;
+    }
     if (draggedPointer?.id !== event.pointerId) return;
     const dx = event.clientX - draggedPointer.x;
     const dy = event.clientY - draggedPointer.y;
     suppressClick = Math.hypot(dx, dy) > 3;
     draggedPointer = null;
     visual.classList.remove('is-dragging');
-    clearTimeout(clickCandidateTimer);
-    clickCandidateTimer = setTimeout(() => {
-      imageClickCandidate = false;
-      suppressClick = false;
-    }, 0);
+    releaseClickSoon();
   }
 
-  function handlePointerCancel() {
+  function handlePointerCancel(event) {
+    touches.delete(event?.pointerId);
+    if (!touches.size) pinch = null;
     draggedPointer = null;
     visual.classList.remove('is-dragging');
     clearTimeout(clickCandidateTimer);

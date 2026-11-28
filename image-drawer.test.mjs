@@ -340,3 +340,49 @@ test('either opener focuses the sheet and Escape returns focus to a visible open
   assert.equal(active, handle);
   assert.equal(stage.dataset.imageDrawer, 'closed');
 });
+
+test('the close button in the drawer closes it as the handle does', () => {
+  let active;
+  const doc = Object.assign(new EventTarget(), {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    defaultView: {matchMedia: () => ({matches: true})},
+  });
+  function element() {
+    const attributes = new Map();
+    return Object.assign(new EventTarget(), {
+      ownerDocument: doc, attributes, dataset: {}, style: {setProperty() {}}, isConnected: true,
+      setAttribute: (key, value) => attributes.set(key, value),
+      removeAttribute: key => attributes.delete(key),
+      focus() { active = this; },
+      closest() { return this.inert ? this : null; },
+    });
+  }
+  const layer = element();
+  const drawer = Object.assign(element(), {hidden: true, parentElement: layer});
+  const grip = element(), handle = Object.assign(element(), {parentElement: layer});
+  const closeButton = element(), promptButton = element();
+  const stage = {dataset: {}, style: {setProperty() {}}};
+  let closed = 0;
+  const controller = initializeImageDrawer({drawer, grip, handle, closeButton, stage, openers: [promptButton],
+    storage: null, onClose() { closed += 1; }});
+
+  // Closed: the button does nothing.
+  closeButton.dispatchEvent(new Event('click'));
+  assert.equal(controller.isOpen, false);
+  assert.equal(closed, 0);
+
+  promptButton.dispatchEvent(new Event('click'));
+  assert.equal(controller.isOpen, true);
+  closeButton.dispatchEvent(new Event('click'));
+  assert.equal(controller.isOpen, false);
+  assert.equal(drawer.hidden, true);
+  assert.equal(closed, 1);
+  assert.equal(active, promptButton);
+  assert.equal(stage.dataset.imageDrawer, 'closed');
+  assert.equal(handle.attributes.get('aria-expanded'), 'false');
+
+  handle.dispatchEvent(new Event('click'));
+  closeButton.dispatchEvent(new Event('click'));
+  assert.equal(active, handle);
+});

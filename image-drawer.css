@@ -268,6 +268,64 @@
     to { transform: rotate(1turn); }
   }
 
+  .image-drawer-bar { display: none; }
+
+  /* Compact: the drawer is the whole window, with a bar of its own to close it. */
+  @media (max-width: 59.999em) {
+    /* All of the page is behind it, so more paper and more blur than beside a desktop page. */
+    #imageDrawerLayer,
+    :root[data-theme="light"] #imageDrawerLayer {
+      --image-drawer-paper-share: 82%;
+      --image-drawer-frost: blur(1rem) saturate(1.1);
+      inline-size: 100vw;
+    }
+
+    #imageStudio.image-studio {
+      --image-drawer-inline-padding: var(--margin);
+      grid-template-rows: auto auto minmax(0, 1fr);
+      border-inline-start: 0;
+      box-shadow: none;
+    }
+
+    .image-drawer-bar {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      min-block-size: var(--head);
+      padding-inline: calc(var(--image-drawer-inline-padding) - .5rem) var(--image-drawer-inline-padding);
+      border-block-end: 1px solid var(--line);
+    }
+
+    .image-drawer-bar .icon-btn {
+      inline-size: var(--h-m);
+      block-size: var(--h-m);
+      min-block-size: var(--h-m);
+    }
+
+    .image-drawer-bar h2 { font-size: var(--fs-2); }
+
+    #imageDrawerGrip { display: none; }
+
+    .image-drawer-messages,
+    .image-advanced-scroll { margin-inline-end: 0; }
+
+    /* The tab sits beside the moon band, clear of the list's row tools. */
+    #imageDrawerHandle {
+      inset-block-start: calc(var(--head) + 5.25rem);
+      block-size: 4.5rem;
+    }
+
+    #imageDrawerHandle:is(:hover, :focus-visible) { inline-size: 2rem; }
+
+    /* An open drawer covers the window, and the prompt page has its own 生图 button. */
+    #imageDrawerLayer[data-image-drawer-state="open"] #imageDrawerHandle,
+    body:has(#studio[data-prompt="open"]) #imageDrawerLayer:not([data-image-drawer-state="closing"]) #imageDrawerHandle { visibility: hidden; }
+  }
+
+  @media (max-width: 59.999em) and (orientation: landscape) and (max-height: 29.999em) {
+    #imageDrawerHandle { inset-block-start: 50%; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     #imageDrawerLayer,
     #imageDrawer { transition: none; }

@@ -94,6 +94,7 @@ export function initializeImageDrawer({
   drawer,
   grip,
   handle,
+  closeButton,
   stage,
   openers = [],
   storage = browserStorage(),
@@ -375,6 +376,7 @@ export function initializeImageDrawer({
 
   for (const trigger of triggers) trigger.addEventListener('click', () => toggle(trigger));
   handle.addEventListener('click', () => toggle(handle));
+  closeButton?.addEventListener('click', () => closeDrawer());
   doc.addEventListener('click', handleOutsideInteraction, true);
   doc.addEventListener('pointerdown', handleOutsideInteraction, true);
   doc.addEventListener('keydown', trackDrawerKeyboardOverlays, true);

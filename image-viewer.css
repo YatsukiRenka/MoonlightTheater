@@ -708,3 +708,127 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
     outline-color: Highlight;
   }
 }
+
+/* The sheet is the compact layout's scroller. On wide windows its parts are placed by the script. */
+.image-viewer-sheet { display: contents; }
+
+/* Compact: a bar, the picture area, and one scrolling sheet under it. */
+@media (max-width: 59.999em) {
+  dialog.image-viewer {
+    --viewer-step-width: 2.5rem;
+    --viewer-step-icon-size: 1.5rem;
+    --viewer-bar: 3rem;
+    --viewer-picture-area: max(12rem, 46dvh);
+  }
+
+  .image-viewer-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--viewer-bar) var(--viewer-picture-area) minmax(0, 1fr);
+  }
+
+  .image-viewer-top {
+    position: static;
+    display: flex;
+    grid-area: 1 / 1;
+    gap: .75rem;
+    padding-inline: 1rem 3.5rem;
+  }
+
+  .image-viewer-original { margin-inline-start: auto; }
+
+  .image-viewer-close {
+    inset-block-start: 0;
+    inset-inline-end: .25rem;
+  }
+
+  .image-viewer-stage {
+    position: relative;
+    inset: auto;
+    grid-area: 2 / 1;
+  }
+
+  .image-viewer .image-deck-card img { max-block-size: 100%; }
+
+  .image-viewer-step {
+    inset-block: var(--viewer-bar) auto;
+    block-size: var(--viewer-picture-area);
+  }
+
+  .image-viewer-step svg {
+    position: static;
+    transform: none;
+  }
+
+  /* Its rows: the rating, the status, then 复制提示词 beside 下载原图, the details, the note, the prompt. */
+  .image-viewer-sheet {
+    display: grid;
+    grid-area: 3 / 1;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-content: start;
+    gap: .75rem .5rem;
+    min-block-size: 0;
+    padding: .75rem 1rem 1.5rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-block-start: 1px solid var(--line);
+    pointer-events: auto;
+  }
+
+  .image-viewer-bottom,
+  .image-viewer-rating-line { display: contents; }
+
+  .image-viewer-download,
+  .image-viewer-details,
+  .image-viewer-side { position: static; }
+
+  .image-viewer .image-viewer-rating { grid-column: 1 / -1; order: 1; }
+  .image-viewer-feedback { grid-column: 1 / -1; order: 2; justify-content: flex-start; white-space: normal; }
+  .image-viewer-feedback:empty { display: none; }
+  .image-viewer-copy { order: 3; }
+  .image-viewer-download { order: 3; }
+  .image-viewer-details { grid-column: 1 / -1; order: 4; margin-block-start: .5rem; }
+  .image-viewer-side { grid-column: 1 / -1; order: 5; }
+
+  .image-viewer-download-action {
+    block-size: var(--h-m, 2.5rem);
+    min-block-size: var(--h-m, 2.5rem);
+  }
+
+  .image-viewer-details-body,
+  .image-viewer-prompt,
+  .image-viewer-prompt-text,
+  .image-viewer-note,
+  .image-viewer-side.has-prompt .image-viewer-note {
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  .image-viewer-side { pointer-events: auto; }
+  .image-viewer-note { order: -1; margin-block-start: 0; justify-content: flex-start; }
+  .image-viewer-prompt-text { font-size: var(--fs-2, .9375rem); line-height: 1.6; }
+}
+
+/* A phone on its side: the picture beside the sheet. */
+@media (max-width: 59.999em) and (orientation: landscape) and (max-height: 29.999em) {
+  .image-viewer-shell {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: var(--viewer-bar) minmax(0, 1fr);
+  }
+
+  .image-viewer-top { grid-area: 1 / 1 / 2 / -1; }
+  .image-viewer-stage { grid-area: 2 / 1; }
+
+  .image-viewer-sheet {
+    grid-area: 2 / 2;
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--line);
+  }
+
+  .image-viewer-step {
+    inset-block: var(--viewer-bar) 0;
+    block-size: auto;
+  }
+
+  .image-viewer-step.is-next { inset-inline-end: 50%; }
+}

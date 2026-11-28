@@ -1364,7 +1364,7 @@ function syncDrawerPresentation(){
  setPromptZone(promptOpen);
 }
 const imageDrawer=initializeImageDrawer({
- stage:studio,drawer:$('imageDrawer'),grip:$('imageDrawerGrip'),handle:$('imageDrawerHandle'),
+ stage:studio,drawer:$('imageDrawer'),grip:$('imageDrawerGrip'),handle:$('imageDrawerHandle'),closeButton:$('imageDrawerClose'),
  openers:[$('openImageDrawer')],translate:t,
  initialJobs:imageViews.getJobs(),
  subscribeJobEvents:listener=>imageViews.subscribeJobEvents(listener),
