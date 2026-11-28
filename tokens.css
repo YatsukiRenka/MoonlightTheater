@@ -184,8 +184,15 @@
 
   :root { --ink-hover: color-mix(in srgb, var(--ink) 88%, var(--accent)); }
 
-  @media (max-width: 56.249em) {
-    :root { --head: 3.5rem; }
+  @media (max-width: 59.999em) {
+    :root {
+      --margin: max(1rem, (100vw - 40rem) / 2);
+      --head: 3.5rem;
+    }
+  }
+
+  @media (max-width: 59.999em) and (orientation: landscape) and (max-height: 29.999em) {
+    :root { --margin: 1rem; }
   }
 
   /* Instant swaps: every state is still shown, nothing travels. */

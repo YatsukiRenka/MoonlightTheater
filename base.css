@@ -9,11 +9,6 @@
   [hidden] { display: none !important; }
 
   html {
-    /* Below the 1440 × 900 reference the page shrinks in proportion instead of crowding: every rem
-       length follows this. The bounds stay in rem, so the reader's own text size still counts. */
-    font-size: max(.75rem, min(1rem,
-      100vw / 90 * env(preferred-text-scale, 1),
-      100vh / 56.25 * env(preferred-text-scale, 1)));
     --anchor-offset: calc(var(--masthead-height, var(--head)) + 1rem);
     min-width: 0;
     background-color: var(--paper);
@@ -23,6 +18,16 @@
     scrollbar-gutter: stable;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+  }
+
+  @media (min-width: 60em) {
+    html {
+      /* Below the 1440 × 900 reference the wide page shrinks in proportion. The bounds
+         stay in rem, so the reader's own text size still counts. */
+      font-size: max(.75rem, min(1rem,
+        100vw / 90 * env(preferred-text-scale, 1),
+        100vh / 56.25 * env(preferred-text-scale, 1)));
+    }
   }
 
   ::-webkit-scrollbar-track { background: transparent; }
@@ -67,6 +72,19 @@
   }
 
   :root[data-boot-page] { scrollbar-gutter: auto; }
+
+  @media (max-width: 59.999em) {
+    html { font-size: 100%; }
+
+    :root[data-boot-page] { overflow: hidden; }
+
+    :root[data-boot-page] body {
+      --shell-bar: var(--head);
+      grid-template-rows: var(--shell-bar) minmax(0, 1fr);
+      min-inline-size: 0;
+      min-block-size: 0;
+    }
+  }
 
   /* Paper grain over the whole sheet; it never takes the pointer. */
   body::before {

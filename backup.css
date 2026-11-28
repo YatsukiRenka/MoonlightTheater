@@ -246,7 +246,7 @@
     #historyBackup .resource-actions > :is(button, a) { min-height: var(--h-l); }
   }
 
-  @media (max-width: 56.249em) {
+  @media (max-width: 59.999em) {
     #historyBackup .drawer-head {
       padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
     }

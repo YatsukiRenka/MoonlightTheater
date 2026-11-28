@@ -1065,7 +1065,7 @@
   :root:lang(en) .boot-copy [data-boot-lang="en"],
   :root:lang(ja) .boot-copy [data-boot-lang="ja"] { display: inline; }
 
-  @media (max-width: 56.249em) {
+  @media (max-width: 59.999em) {
     .boot-curtain { --boot-diameter: min(68vw, 18rem); }
   }
 
@@ -1195,27 +1195,255 @@
     .seed-form .hint { grid-column: 1; }
     .seed-form .link { justify-self: start; }
     .cast-foot { gap: .375rem .75rem; }
-    .cast-table,
-    .cast-table thead,
-    .cast-table tbody { display: block; inline-size: 100%; }
-    .cast-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    .cast-table tbody tr[data-key] {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) max-content;
-      grid-template-areas: "label tools" "value value" "odds odds";
-      align-items: center;
-      gap: .125rem .25rem;
-      padding-block: .375rem;
+  }
+
+  @media (max-width: 59.999em) {
+    #studio {
+      --step-button-width: clamp(6rem, 33vw, 8.5rem);
     }
-    .cast-table tbody tr[data-key] > th { grid-area: label; inline-size: auto; min-inline-size: 0; padding: 0; }
-    .cast-table tbody tr[data-key] > .c-val { grid-area: value; inline-size: 100%; min-inline-size: 0; padding: 0; }
-    .cast-table tbody tr[data-key] > .c-tools { grid-area: tools; display: flex; width: auto; padding: 0; }
-    .cast-table tbody tr[data-key] > .c-odds { grid-area: odds; padding: 0; text-align: end; }
-    .cast-table .row-head { gap: .25rem; }
-    .cast-table .row-head > .lbl { overflow-wrap: anywhere; }
-    .cast-table .val { display: block; inline-size: 100%; max-inline-size: none; }
-    .cast-table tr.group { display: block; position: sticky; inset-block-start: 0; z-index: 3; background: var(--paper); }
-    .cast-table tr.group th { display: block; padding: .5rem 0; }
+
+    #studio .studio-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(10.5rem, auto) minmax(0, 1fr);
+      gap: 0;
+      inline-size: calc(100% - 2 * var(--margin));
+      block-size: 100%;
+      margin-inline: var(--margin);
+    }
+
+    #studio .moon-zone {
+      display: grid;
+      grid-template-columns: 10.5rem minmax(0, 1fr);
+      grid-column: 1;
+      grid-row: 1;
+      min-block-size: 10.5rem;
+    }
+
+    #studio .moon-controls {
+      position: static;
+      grid-column: 2;
+      grid-row: 1;
+      align-content: center;
+      justify-items: center;
+      row-gap: .25rem;
+      inline-size: auto;
+      max-inline-size: none;
+      padding-inline: .25rem;
+      transform: none;
+    }
+
+    #studio .recent-cast-trigger {
+      min-inline-size: var(--h-m);
+      min-block-size: var(--h-m);
+    }
+
+    #studio .recent-cast-tip {
+      position: fixed;
+      inset-inline: var(--margin);
+      inset-block: auto var(--margin);
+      width: auto;
+      max-width: none;
+      max-block-size: calc(100dvh - var(--shell-bar, 3.5rem) - 2 * var(--margin));
+      overflow: auto;
+      translate: none;
+    }
+
+    #studio[data-prompt="closed"] .recent-cast:has(.recent-cast-trigger:focus) .recent-cast-tip {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+
+    #studio[data-prompt="open"] .recent-cast-tip {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    #studio .settings-zone {
+      grid-column: 1;
+      grid-row: 2;
+      block-size: 100%;
+    }
+
+    #studio .settings-head {
+      flex: 0 0 auto;
+      max-block-size: 60%;
+      padding: .5rem calc(var(--focus-w) + var(--focus-gap)) .375rem;
+    }
+
+    #studio .settings-scroll {
+      padding-inline: calc(var(--focus-w) + var(--focus-gap));
+      padding-block-end: var(--margin);
+      overflow-x: hidden;
+    }
+
+    #studio .designation { margin-block-end: .5rem; }
+
+    #studio .designation-row { gap: .5rem; }
+
+    #studio #generatePrompt { padding-inline: .5rem; }
+
+    #studio .settings-head .legend-link { display: none; }
+
+    #studio .cast-foot { min-height: 0; }
+
+    #studio :is(.moon-zone, .settings-zone) { transition: opacity 160ms var(--ease); }
+
+    #studio[data-prompt="open"] :is(.moon-zone, .settings-zone) {
+      visibility: hidden;
+      opacity: 0;
+    }
+
+    #studio .script {
+      position: absolute;
+      z-index: 10;
+      inset: 0;
+      grid-column: auto;
+      inline-size: 100%;
+      block-size: 100%;
+      padding-block: .5rem;
+      padding-inline: var(--margin);
+      box-sizing: border-box;
+      overflow: hidden;
+      transform: translateX(100%);
+      transition: transform 360ms var(--ease-mech), visibility 0s linear 360ms;
+    }
+
+    #studio[data-prompt="open"] #promptZone {
+      visibility: visible;
+      opacity: 1;
+      transform: translateX(0);
+      transition: transform 360ms var(--ease-mech), visibility 0s;
+    }
+
+    #studio[data-prompt="closed"] #promptZone {
+      visibility: hidden;
+      opacity: 1;
+      pointer-events: none;
+      transition: transform 360ms var(--ease-mech), visibility 0s linear 360ms;
+    }
+
+    #studio .script-head { gap: .5rem; }
+
+    #studio #closePrompt { order: -1; }
+
+    /* The caption stays for assistive technology; a text field needs no such label to the eye. */
+    #studio .editable-caption {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    #studio .script-foot {
+      align-items: stretch;
+      gap: .5rem;
+      padding-block-start: .5rem;
+    }
+
+    #studio .rating-stack {
+      display: grid;
+      flex: 1 1 16rem;
+      grid-template-columns: max-content minmax(0, 1fr);
+      align-items: center;
+      gap: .5rem;
+      min-inline-size: 0;
+    }
+
+    #studio .rating-label { grid-column: 1; }
+
+    #studio .rate-group { grid-column: 2; gap: .25rem; }
+
+    #studio .rate-status,
+    #studio .note-form { grid-column: 1 / -1; }
+
+    #studio .image-studio-action { margin-inline-start: auto; }
+    #studio .cast-table tr.group {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 3;
+      background: var(--paper);
+    }
+
+    @container settings-zone (width < 24rem) {
+      .cast-table,
+      .cast-table thead,
+      .cast-table tbody { display: block; inline-size: 100%; }
+
+      .cast-table thead {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      .cast-table tbody tr[data-key] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max-content max-content;
+        grid-template-areas: "label odds tools" "value value tools";
+        align-items: center;
+        gap: .125rem .25rem;
+        padding-block: .375rem;
+      }
+
+      .cast-table tbody tr[data-key] > th { grid-area: label; inline-size: auto; min-inline-size: 0; padding: 0; }
+      .cast-table tbody tr[data-key] > .c-val { grid-area: value; inline-size: 100%; min-inline-size: 0; padding: 0; }
+      .cast-table tbody tr[data-key] > .c-tools {
+        grid-area: tools;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        width: auto;
+        padding: 0;
+      }
+      .cast-table tbody tr[data-key] > .c-odds { grid-area: odds; padding: 0; text-align: end; }
+      .cast-table .row-head { gap: .25rem; }
+      .cast-table .row-head > .lbl { overflow-wrap: anywhere; }
+      .cast-table .val { display: block; inline-size: 100%; max-inline-size: none; font-size: 1.125rem; }
+      .cast-table tr.group { display: block; }
+      .cast-table tr.group th { display: block; padding: .5rem 0; }
+    }
+  }
+
+  @media (max-width: 59.999em) and (orientation: landscape) and (max-height: 29.999em) {
+    #studio .studio-grid {
+      grid-template-columns: 12rem minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      column-gap: 1rem;
+    }
+
+    #studio .moon-zone {
+      display: block;
+      grid-column: 1;
+      grid-row: 1;
+      min-block-size: 0;
+      padding-block-start: calc(.25rem + 8.5rem);
+    }
+
+    #studio .moon-controls {
+      position: static;
+      inline-size: 100%;
+      padding-inline: .25rem;
+      transform: none;
+    }
+
+    #studio .settings-zone {
+      grid-column: 2;
+      grid-row: 1;
+    }
+  }
+
+  @media (max-width: 59.999em) and (prefers-reduced-motion: reduce) {
+    #studio[data-prompt="open"] #promptZone,
+    #studio[data-prompt="closed"] #promptZone { transition: none; }
+
+    #studio :is(.moon-zone, .settings-zone) { transition: none; }
   }
 
   @media (pointer: coarse) {
@@ -1226,6 +1454,18 @@
     }
 
     #studio .cast-table td.c-odds .edit-feedback .link { min-block-size: 1.5rem; }
+  }
+
+  @media (max-width: 59.999em) {
+    #studio .cast-table td.c-odds .edit-feedback { position: static; }
+
+    /* Above the coarse-pointer floor: the label line over a value already makes the row tall enough to hit. */
+    #studio #castTable tbody .val { min-block-size: var(--h-m); }
+
+    #studio .cast-table td.c-odds .edit-feedback .link {
+      min-inline-size: var(--h-m);
+      min-block-size: var(--h-m);
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

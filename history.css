@@ -269,8 +269,9 @@
     #imageRecords { --image-feed-columns: 7; }
   }
 
-  @media (max-width: 56.249em) {
+  @media (max-width: 59.999em) {
     #history { --history-copy-inset: .875rem; }
+    .history-frontispiece { block-size: auto; min-block-size: 18svh; padding-block: .375rem; }
     .history-copy { inline-size: 66%; }
     .history-copy h1 { font-size: var(--fs-4); }
     .history-frontispiece img { object-position: 50% center; }

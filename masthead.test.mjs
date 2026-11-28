@@ -1,12 +1,88 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {focusPageHeading, navigationNeedsMenu, setupMenu, setupPageNavigation, setupResponsiveNavigation} from './masthead.mjs';
+import {focusPageHeading, navigationNeedsMenu, setupAboutDialog, setupMenu, setupPageNavigation, setupResponsiveNavigation} from './masthead.mjs';
 import {lang, setLanguage} from './i18n.mjs';
 import {placeIndicator} from './moving-indicator.mjs';
 
 const activeStates = {'aria-current': 'page', 'aria-pressed': 'true', 'aria-selected': 'true', 'aria-checked': 'true'};
 
-test('desktop shell measures masthead overflow even below the viewport floor', () => {
+test('compact masthead uses menu without measuring navigation overflow', () => {
+  for (const scrollWidth of [390, 460]) {
+    let resized;
+    let layoutChanged;
+    let navigationMeasurements = 0;
+    let styleMeasurements = 0;
+    const attributes = new Set(['data-nav-overflow']);
+    const properties = new Map();
+    const style = {setProperty: (key, value) => properties.set(key, value), getPropertyValue: key => properties.get(key)};
+    const nav = {
+      querySelectorAll: () => [],
+      get clientWidth() { navigationMeasurements++; return 400; },
+      get scrollWidth() { navigationMeasurements++; return scrollWidth; },
+    };
+    const languages = {getBoundingClientRect() { styleMeasurements++; return {width: 84}; }};
+    const theme = {getBoundingClientRect() { styleMeasurements++; return {width: 40}; }};
+    const controls = {querySelector: selector => selector === '.langs' ? languages : theme};
+    const masthead = {style, offsetHeight: 57, querySelector: selector => selector === '.nav' ? nav : controls,
+      toggleAttribute: (key, value) => value ? attributes.add(key) : attributes.delete(key),
+      removeAttribute: key => attributes.delete(key)};
+    const win = {
+      ResizeObserver: class { constructor(update) { resized = update; } observe() {} },
+      matchMedia: query => {
+        assert.equal(query, '(max-width: 59.999em)');
+        return {matches: true, addEventListener(name, callback) { layoutChanged = callback; }};
+      },
+      getComputedStyle() { styleMeasurements++; return {columnGap: '12px'}; },
+    };
+    setupResponsiveNavigation({querySelector: () => masthead, documentElement: {style}}, win);
+    assert.equal(properties.get('--masthead-height'), '57px');
+    assert.equal(attributes.has('data-nav-overflow'), false);
+    assert.equal(navigationMeasurements, 0);
+    assert.equal(styleMeasurements, 0);
+    masthead.offsetHeight = 61;
+    resized();
+    assert.equal(properties.get('--masthead-height'), '61px');
+    assert.equal(navigationMeasurements, 0);
+    assert.equal(styleMeasurements, 0);
+    assert.equal(typeof layoutChanged, 'function');
+  }
+  assert.equal(navigationNeedsMenu({clientWidth: 400, scrollWidth: 400}), false);
+});
+
+test('leaving compact closes the sheet after wide navigation is measured', () => {
+  let resized;
+  let layoutChanged;
+  let sheetOpen = true;
+  const attributes = new Set();
+  const properties = new Map();
+  const style = {setProperty: (key, value) => properties.set(key, value), getPropertyValue: key => properties.get(key)};
+  const nav = {clientWidth: 400, scrollWidth: 420, querySelectorAll: () => []};
+  const languages = {getBoundingClientRect: () => ({width: 84})};
+  const theme = {getBoundingClientRect: () => ({width: 40})};
+  const controls = {querySelector: selector => selector === '.langs' ? languages : theme};
+  const masthead = {style, offsetHeight: 57, querySelector: selector => selector === '.nav' ? nav : controls,
+    toggleAttribute: (key, value) => value ? attributes.add(key) : attributes.delete(key),
+    removeAttribute: key => attributes.delete(key)};
+  const win = {
+    ResizeObserver: class { constructor(update) { resized = update; } observe() {} },
+    matchMedia: () => compact,
+    getComputedStyle: () => ({columnGap: '12px'}),
+  };
+  const compact = {matches: true, addEventListener(name, callback) { layoutChanged = callback; }};
+  setupResponsiveNavigation({querySelector: () => masthead, documentElement: {style}}, win, () => {
+    assert.equal(attributes.has('data-nav-overflow'), true);
+    sheetOpen = false;
+  });
+  assert.equal(sheetOpen, true);
+  compact.matches = false;
+  layoutChanged({matches: false});
+  assert.equal(sheetOpen, false);
+  assert.equal(attributes.has('data-nav-overflow'), true);
+  assert.equal(properties.get('--masthead-height'), '57px');
+  assert.equal(typeof resized, 'function');
+});
+
+test('wide masthead keeps measuring navigation overflow', () => {
   assert.equal(navigationNeedsMenu({clientWidth: 400, scrollWidth: 400}), false);
   const attributes = new Set();
   const properties = new Map();
@@ -21,12 +97,10 @@ test('desktop shell measures masthead overflow even below the viewport floor', (
   let resized;
   const win = {
     ResizeObserver: class { constructor(update) { resized = update; } observe() {} },
-    matchMedia: () => ({matches: true, addEventListener() { assert.fail('desktop shell should not subscribe to compact layout'); }}),
+    matchMedia: () => ({matches: false, addEventListener() {}}),
     getComputedStyle: () => ({columnGap: '12px'}),
   };
-  setupResponsiveNavigation({querySelector: () => masthead, documentElement: {
-    style, hasAttribute: name => name === 'data-boot-page',
-  }}, win);
+  setupResponsiveNavigation({querySelector: () => masthead, documentElement: {style}}, win);
   assert.equal(properties.get('--masthead-height'), '57px');
   assert.equal(properties.get('--masthead-controls-width'), '136px');
   assert.equal(attributes.has('data-nav-overflow'), false);
@@ -164,9 +238,11 @@ function menuFixture(hash) {
   const focus = node => { doc.activeElement = node; };
   const main = {focus() { assert.equal(this.inert, false); focus(this); }, inert: false};
   const footer = {inert: false};
-  const toggle = listeners({attributes: {}, setAttribute(name, value) { this.attributes[name] = value; }, focus() { focus(this); }});
+  const toggle = listeners({attributes: {}, setAttribute(name, value) { this.attributes[name] = value; },
+    closest: () => null, getClientRects: () => [{}], focus() { focus(this); }});
   const skip = listeners();
-  const navLink = {attributes: {'aria-current': 'page'}, focus(options) { this.focusOptions = options; focus(this); }};
+  const navLink = {attributes: {'aria-current': 'page'}, closest: () => null, getClientRects: () => [{}],
+    focus(options) { this.focusOptions = options; focus(this); }};
   const link = {href: hash, getAttribute: name => name === 'href' ? link.href : null,
     closest: selector => selector === 'a[href]' ? link : null};
   const sheet = listeners({hidden: true, contains: node => node === link});
@@ -175,12 +251,74 @@ function menuFixture(hash) {
     getElementById: id => ({menuToggle: toggle, siteMenu: sheet, main})[id],
     querySelectorAll: () => [main, footer],
     querySelector: selector => selector === '.skip[href="#main"]' ? skip
-      : selector === '.masthead .nav [aria-current="page"]' ? navLink : null,
+      : selector === '.masthead .nav [aria-current="page"]' ? navLink
+        : selector === 'dialog[open]' ? doc.modalOpen : null,
   });
-  const win = listeners({location: {hash}, matchMedia: () => listeners()});
+  const win = listeners({location: {hash}, matchMedia: () => listeners(), getComputedStyle: () => ({visibility: 'visible'})});
   const closeForNavigation = setupMenu(doc, win);
   return {doc, win, main, toggle, skip, link, sheet, navLink, closeForNavigation};
 }
+
+test('About dialog returns focus to its opener or a visible replacement after resize', () => {
+  const focus = [];
+  const makeOpener = () => ({
+    rendered: true,
+    events: new Map(),
+    addEventListener(name, callback) { this.events.set(name, callback); },
+    fire(name) { this.events.get(name)(); },
+    closest: () => null,
+    getClientRects() { return this.rendered ? [{}] : []; },
+    focus(options) { focus.push({element: this, options}); },
+  });
+  const sheetOpener = makeOpener();
+  const footerOpener = makeOpener();
+  const menuToggle = makeOpener();
+  const dialog = {
+    events: new Map(),
+    showCount: 0,
+    addEventListener(name, callback) { this.events.set(name, callback); },
+    fire(name) { this.events.get(name)(); },
+    showModal() { this.showCount++; },
+  };
+  const doc = {
+    querySelectorAll: selector => selector === '[data-open-about]' ? [sheetOpener, footerOpener] : [],
+    getElementById: id => id === 'menuToggle' ? menuToggle : null,
+  };
+  const win = {getComputedStyle: () => ({visibility: 'visible'})};
+  setupAboutDialog(dialog, doc, win);
+
+  sheetOpener.fire('click');
+  dialog.fire('close');
+  assert.equal(focus.at(-1).element, sheetOpener);
+  assert.deepEqual(focus.at(-1).options, {preventScroll: true});
+
+  sheetOpener.fire('click');
+  sheetOpener.rendered = false;
+  dialog.fire('close');
+  assert.equal(focus.at(-1).element, footerOpener);
+
+  footerOpener.fire('click');
+  footerOpener.rendered = false;
+  menuToggle.rendered = true;
+  dialog.fire('close');
+  assert.equal(focus.at(-1).element, menuToggle);
+  assert.equal(dialog.showCount, 3);
+});
+
+test('Escape closes About while sheet remains open, then closes sheet on the next press', () => {
+  const {doc, toggle, sheet} = menuFixture('#history');
+  toggle.fire('click');
+  doc.modalOpen = {};
+  let prevented = false;
+  doc.fire('keydown', {key: 'Escape', preventDefault() { prevented = true; }});
+  assert.equal(prevented, false);
+  assert.equal(sheet.hidden, false);
+
+  doc.modalOpen = null;
+  doc.fire('keydown', {key: 'Escape', preventDefault() { prevented = true; }});
+  assert.equal(prevented, true);
+  assert.equal(sheet.hidden, true);
+});
 
 test('skip focuses main without following its fragment on each routed page', () => {
   for (const hash of ['#studio', '#library', '#history', '#settings']) {

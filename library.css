@@ -351,11 +351,12 @@
   .library-rule-explanation { margin: 0; color: var(--ink-2); font-size: var(--fs-2); line-height: 1.55; }
   .library-rule-row > :is(.library-field-feedback, .library-inline-error) { grid-column: 1 / -1; margin-inline-start: 0; }
 
-  @media (max-width: 56.249em) {
+  @media (max-width: 59.999em) {
     #library .library-content {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto auto auto;
       row-gap: .75rem;
+      block-size: auto;
     }
 
     #library .library-heading { grid-column: 1; grid-row: 1; }
@@ -373,6 +374,7 @@
       overflow-y: hidden;
       max-block-size: none;
       overscroll-behavior-inline: contain;
+      overscroll-behavior-block: auto;
       padding: .375rem 0;
       scroll-padding-inline: 0;
       scroll-padding-block-end: 0;
@@ -417,7 +419,7 @@
       height: 1px;
     }
 
-    .library-view { grid-column: 1; grid-row: 3; min-width: 0; }
+    .library-view { grid-column: 1; grid-row: 3; min-width: 0; overflow: visible; }
 
     .library-table,
     .library-table tbody,

@@ -9,7 +9,7 @@ import {importManualMaterials, resolveManualMaterial} from './manual-materials.m
 import {catalogPrice, modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {importDesignLibrary} from './design-library.mjs';
 import {imageCapabilities, imageOptionFields, prepareImageOptions} from './image-options.mjs';
-import {studioPromptState, studioZones, studioZonesAt} from './studio-layout.mjs';
+import {compactStudioLayout, promptFocusDestination, studioPromptState, studioZones, studioZonesAt} from './studio-layout.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
 const savedSeed = 'TESTSEED';
@@ -361,4 +361,42 @@ test('studio tracks shrink with the root font size', () => {
   closeTo(studioZonesAt(1280, .5, .8).prompt.x, studioZonesAt(1600, .5).prompt.x * .8);
   // The margin's rem bounds follow the root font size: 4.5rem caps it on a wide, short window.
   closeTo(studioZones(1920, false, .75).margin, 54);
+});
+
+test('compact studio mirrors the centered 40rem column and both moon seats', () => {
+  for (const [width, margin] of [[360, 16], [390, 16], [768, 64]]) {
+    const layout = compactStudioLayout(width);
+    closeTo(layout.margin, margin);
+    closeTo(layout.seat.x, margin);
+    closeTo(layout.seat.y, 56);
+    closeTo(layout.seat.size, 168);
+  }
+  const tablet = compactStudioLayout(768);
+  closeTo(768 - 2 * tablet.margin, 640);
+
+  const short = compactStudioLayout(844, 1, 'compact-short');
+  closeTo(short.margin, 16);
+  closeTo(short.seat.x, 44);
+  closeTo(short.seat.y, 60);
+  closeTo(short.seat.size, 136);
+});
+
+test('compact studio layout scales every rem length with the root font size', () => {
+  for (const [layout, width] of [['compact', 520], ['compact-short', 844]]) {
+    const full = compactStudioLayout(width / .75, 1, layout);
+    const small = compactStudioLayout(width, .75, layout);
+    closeTo(small.margin, full.margin * .75);
+    closeTo(small.seat.x, full.seat.x * .75);
+    closeTo(small.seat.y, full.seat.y * .75);
+    closeTo(small.seat.size, full.seat.size * .75);
+  }
+});
+
+test('prompt focus moves only when compact visibility removes the current control', () => {
+  assert.equal(promptFocusDestination({open: true, compact: true, focusInControls: true, focusInPrompt: false}), 'close');
+  assert.equal(promptFocusDestination({open: true, compact: false, focusInControls: true, focusInPrompt: false}), null);
+  assert.equal(promptFocusDestination({open: true, compact: true, focusInControls: false, focusInPrompt: true}), null);
+  assert.equal(promptFocusDestination({open: false, compact: true, focusInControls: false, focusInPrompt: true}), 'generate');
+  assert.equal(promptFocusDestination({open: false, compact: false, focusInControls: false, focusInPrompt: true}), 'generate');
+  assert.equal(promptFocusDestination({open: false, compact: true, focusInControls: true, focusInPrompt: false}), null);
 });

@@ -289,11 +289,40 @@
   @keyframes toast-in { from { translate: 0 -.375rem; opacity: 0; } }
   @keyframes toast-out { to { translate: 0 -.375rem; opacity: 0; } }
 
-  @media (max-width: 56.249em) {
-    :root:not([data-boot-page]) .pagehead { grid-template-columns: minmax(0, 1fr); }
-    :root:not([data-boot-page]) .pagehead > :first-child,
-    :root:not([data-boot-page]) .pagehead > :is(.page-actions, .actions) { grid-column: 1 / -1; justify-content: flex-start; }
-    :root:not([data-boot-page]) .pagehead h1 { font-size: var(--fs-4); }
+  @media (max-width: 59.999em) {
+    :root[data-boot-page] {
+      --page-moon-gutter: 0px;
+      --page-moon-inset: 0px;
+    }
+
+    :root[data-boot-page] .site-footer { display: none; }
+
+    /* The compact pages own their vertical scroll; the studio keeps its list scroller. */
+    :root[data-boot-page] #main > :is(#library, #history, #settings):not([hidden]) {
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+    }
+
+    :is(#history, #settings) {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+    }
+
+    #history { grid-template-rows: auto auto auto auto; }
+    #history > :is(header, .history-tabs, .history-controls, #promptHistory, #imageHistory),
+    #settings .settings-content { grid-column: 1; }
+
+    #settings .settings-content { grid-template-rows: auto auto auto; block-size: auto; }
+
+    #history :is(#promptHistory, #imageHistory),
+    #settings .settings-resource-list { overflow: visible; }
+
+    .pagehead { grid-template-columns: minmax(0, 1fr); }
+    .pagehead > :first-child,
+    .pagehead > :is(.page-actions, .actions) { grid-column: 1 / -1; justify-content: flex-start; }
+    .pagehead h1 { font-size: var(--fs-4); }
+
     dialog.drawer {
       --drawer-x: 0%;
       --drawer-y: 100%;
@@ -399,7 +428,7 @@
 
   .legal-copy .note { margin: 0 0 1.5rem; }
 
-  @media (min-width: 56.25em) {
+  @media (min-width: 60em) {
     .legal-page:not([hidden]) {
       display: grid;
       grid-template-columns: repeat(12, minmax(0, 1fr));

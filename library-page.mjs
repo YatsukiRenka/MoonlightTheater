@@ -4,6 +4,7 @@ import {lang, materialText, t} from './i18n.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {placeIndicator, watchIndicator} from './moving-indicator.mjs';
 import {maximumLibraryWeight} from './design-library.mjs';
+import {COMPACT_QUERY} from './studio-layout.mjs';
 
 const unweightedCategories = new Set(['style', 'presentation']);
 const ruleKeys = ['exploration', 'accessoryProbability', 'nonhumanProbability', 'propProbability', 'similarityThreshold'];
@@ -701,6 +702,7 @@ export function mountLibraryPage({
   saveExploration,
 }) {
   const doc = index.ownerDocument;
+  const compact = doc.defaultView.matchMedia(COMPACT_QUERY);
   let activeCategory = 'branch';
   let editId = null;
   let adding = false;
@@ -731,8 +733,7 @@ export function mountLibraryPage({
   index.append(indicator);
   watchIndicator(index);
   const updateIndexScrollState = () => {
-    const horizontal = doc.defaultView.matchMedia('(max-width: 56.249em)').matches;
-    const overflows = horizontal
+    const overflows = compact.matches
       ? index.scrollWidth > index.clientWidth
       : index.scrollHeight > index.clientHeight;
     if (overflows) index.dataset.scrollable = 'true';
@@ -757,7 +758,7 @@ export function mountLibraryPage({
     const heading = activeCategory === 'rules'
       ? rulesHeading
       : materials.querySelector('.library-material-section > h2');
-    const view = materials.parentElement;
+    const view = compact.matches ? materials.closest('#library') : materials.parentElement;
     if (!heading || !view?.getBoundingClientRect || !heading.getBoundingClientRect) return;
     const viewRect = view.getBoundingClientRect();
     const headingRect = heading.getBoundingClientRect();

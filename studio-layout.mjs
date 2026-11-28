@@ -1,5 +1,33 @@
 const STUDIO_GUTTER = 24;
 export const STUDIO_SETTINGS_INSET = 24;
+export const COMPACT_QUERY = '(max-width: 59.999em)';
+export const COMPACT_SHORT_QUERY = '(max-width: 59.999em) and (orientation: landscape) and (max-height: 29.999em)';
+
+// Pixel counterpart to the compact shell and moon seat in the mobile amendment.
+// `rem` is the root font size over 16, matching the wide studio mirror below.
+export function compactStudioLayout(width, rem = 1, layout = 'compact') {
+  const compactShort = layout === 'compact-short';
+  const margin = compactShort
+    ? 16 * rem
+    : Math.max(16 * rem, (width - 640 * rem) / 2);
+  const bar = 56 * rem;
+  return {
+    layout: compactShort ? 'compact-short' : 'compact',
+    margin,
+    seat: {
+      x: compactShort ? 44 * rem : margin,
+      y: bar + (compactShort ? 4 * rem : 0),
+      size: (compactShort ? 136 : 168) * rem,
+    },
+    bar,
+  };
+}
+
+export function promptFocusDestination({open, compact, focusInControls, focusInPrompt}) {
+  if (open && compact && focusInControls) return 'close';
+  if (!open && focusInPrompt) return 'generate';
+  return null;
+}
 
 // Pixel counterpart to the desktop tracks in studio.css, used by the sky pose.
 // `rem` is the root font size over 16: the page's rem lengths shrink with it on small windows.

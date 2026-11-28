@@ -1,5 +1,5 @@
 const activeItem = ':scope > :is([aria-current="page"], [aria-pressed="true"], [aria-selected="true"], [aria-checked="true"])';
-const desktop = '(min-width: 56.25em)';
+const desktop = '(min-width: 60em)';
 
 export function placeIndicator(container, {instant = false} = {}) {
   const indicator = container?.querySelector(':scope > .indicator');

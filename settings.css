@@ -174,7 +174,7 @@
 
   #apiResourceEditorFeedback.image-error { color: var(--error); }
 
-  @media (max-width: 56.249em) {
+  @media (max-width: 59.999em) {
     #apiResourceTable thead {
       position: absolute;
       inline-size: 1px;

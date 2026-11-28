@@ -1,4 +1,4 @@
-/* Fixed observatory sky. Linked wheels roll across the four page layouts. */
+/* Fixed astrolabe sky. The plate turns around the moon across the four page layouts. */
 #sky {
   position: fixed;
   z-index: 0;

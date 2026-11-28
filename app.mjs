@@ -18,9 +18,9 @@ import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
 import {createPointerReadingState} from './pointer-reading.mjs';
 import {initializeImageDrawer} from './image-drawer.mjs';
 import {mountSky} from './sky.mjs';
-import {studioPromptState} from './studio-layout.mjs';
+import {COMPACT_QUERY, promptFocusDestination, studioPromptState} from './studio-layout.mjs';
 import {tritone} from './moon-surface.mjs';
-import {setupPageNavigation} from './masthead.mjs';
+import {setupAboutDialog, setupPageNavigation} from './masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, hasRerollCandidate, matchesBuiltInText, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {archiveLockedLibraryValues,canRollCast,captureCast,castChange,castLocksChanged,createCastSession,createPromptGeneration,isArchivedLockedValue,isCastSlotLocked,missingLockedValues,restoreCapturedCast,restoreHistoricalStyle,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
@@ -611,7 +611,15 @@ function setPromptZone(requested){
  const studio=$('studio'),zone=$('promptZone'),button=$('generatePrompt');
  const drawerOpen=studio.dataset.imageDrawer==='open';
  const {open,exposed}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerOpen);
- const focusInside=zone.contains(document.activeElement);
+ const compact=window.matchMedia(COMPACT_QUERY).matches;
+ const activeElement=document.activeElement;
+ const focusInside=zone.contains(activeElement);
+ const focusDestination=promptFocusDestination({
+  open:compact?open:exposed,
+  compact,
+  focusInControls:studio.querySelector('.moon-zone').contains(activeElement)||studio.querySelector('.settings-zone').contains(activeElement),
+  focusInPrompt:focusInside,
+ });
  const state=open?'open':'closed';
  if(studio.dataset.prompt!==state){
   studio.dataset.prompt=state;
@@ -620,7 +628,8 @@ function setPromptZone(requested){
  zone.inert=!exposed;
  zone.setAttribute('aria-hidden',!exposed);
  button.setAttribute('aria-expanded',exposed);
- if(!exposed&&focusInside&&!studio.hidden)button.focus({preventScroll:true});
+ if(!studio.hidden&&!drawerOpen&&focusDestination==='close')$('closePrompt').focus({preventScroll:true});
+ if(!studio.hidden&&(!compact||!drawerOpen)&&focusDestination==='generate')button.focus({preventScroll:true});
 }
 function resetPromptZone(){
  showPromptGenerationError(null);
@@ -1370,9 +1379,7 @@ const imageDrawer=initializeImageDrawer({
   if(location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
  },
 });
-const aboutDialog=$('aboutDialog'),aboutOpener=$('openAbout');
-aboutOpener.onclick=()=>aboutDialog.showModal();
-aboutDialog.addEventListener('close',()=>aboutOpener.focus({preventScroll:true}));
+setupAboutDialog($('aboutDialog'));
 onLanguageChange(()=>{
  promptDrafts.flush();
  updateTitle();
@@ -1407,7 +1414,7 @@ setupPageNavigation(page,document,window,(anchor,{focus})=>{
  if(anchor==='libraryRules'){
   libraryPage.show('rules');
   const rules=$('libraryRules');
-  rules.parentElement.scrollTop=0;
+  (window.matchMedia(COMPACT_QUERY).matches?$('library'):rules.parentElement).scrollTop=0;
   if(focus)rules.querySelector('h2')?.focus({preventScroll:true});
   return true;
  }
@@ -1419,6 +1426,8 @@ setupPageNavigation(page,document,window,(anchor,{focus})=>{
 });
 bootCurtain.milestone('app');
 const initialEyepiece=document.querySelector('#sky .aperture').getBoundingClientRect();
-if(!initialEyepiece.width||initialEyepiece.bottom<=0||initialEyepiece.top>=innerHeight){
+const compactEyepieceOutside=window.matchMedia(COMPACT_QUERY).matches
+ &&(initialEyepiece.right<=0||initialEyepiece.left>=innerWidth);
+if(!initialEyepiece.width||initialEyepiece.bottom<=0||initialEyepiece.top>=innerHeight||compactEyepieceOutside){
  requestAnimationFrame(()=>requestAnimationFrame(()=>bootCurtain.milestone('moon')));
 }

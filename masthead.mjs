@@ -4,6 +4,7 @@ import {onLanguageChange, t} from './i18n.mjs';
 import {watchIndicator} from './moving-indicator.mjs';
 
 const plainClick = event => !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+const compactQuery = '(max-width: 59.999em)';
 
 export function focusPageHeading(section) {
   const heading = section.querySelector('h1');
@@ -22,6 +23,32 @@ function pageFragment(hash) {
 
 export function navigationNeedsMenu(nav) {
   return nav.scrollWidth > nav.clientWidth;
+}
+
+function visibleOpener(element, win) {
+  if (!element || element.isConnected === false || element.closest('[hidden], [inert]')) return false;
+  if (element.getClientRects().length === 0) return false;
+  return win.getComputedStyle(element).visibility !== 'hidden';
+}
+
+export function setupAboutDialog(dialog, doc = document, win = window) {
+  const openers = [...doc.querySelectorAll('[data-open-about]')];
+  let lastOpener = null;
+
+  for (const opener of openers) {
+    opener.addEventListener('click', () => {
+      lastOpener = opener;
+      dialog.showModal();
+    });
+  }
+
+  dialog.addEventListener('close', () => {
+    const target = visibleOpener(lastOpener, win)
+      ? lastOpener
+      : openers.find(opener => visibleOpener(opener, win)) ?? doc.getElementById('menuToggle');
+    lastOpener = null;
+    if (visibleOpener(target, win)) target.focus({preventScroll: true});
+  });
 }
 
 const pageEntranceEndings = new WeakMap();
@@ -60,12 +87,11 @@ export function setupResponsiveNavigation(doc = document, win = window, closeMen
   const controls = masthead.querySelector('.utils');
   const languages = controls.querySelector('.langs');
   const theme = controls.querySelector('.theme-btn');
-  const compact = win.matchMedia('(max-width: 56.249em)');
-  const desktopShell = doc.documentElement.hasAttribute?.('data-boot-page');
+  const compact = win.matchMedia(compactQuery);
 
   function update() {
     doc.documentElement.style.setProperty('--masthead-height', `${masthead.offsetHeight}px`);
-    if (!desktopShell && compact.matches) {
+    if (compact.matches) {
       masthead.removeAttribute('data-nav-overflow');
       return;
     }
@@ -81,7 +107,10 @@ export function setupResponsiveNavigation(doc = document, win = window, closeMen
 
   const observer = new win.ResizeObserver(update);
   for (const element of [masthead, nav, languages, theme, ...nav.querySelectorAll('a')]) observer.observe(element);
-  if (!desktopShell) compact.addEventListener('change', update);
+  compact.addEventListener('change', event => {
+    update();
+    if (!event.matches) closeMenu();
+  });
   onLanguageChange(update);
   doc.fonts?.ready.then(update);
   update();
@@ -200,7 +229,7 @@ export function setupMenu(doc = document, win = window) {
     main.focus();
   });
   doc.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || sheet.hidden) return;
+    if (event.key !== 'Escape' || sheet.hidden || doc.querySelector('dialog[open]')) return;
     event.preventDefault();
     setOpen(false);
   });
@@ -208,7 +237,9 @@ export function setupMenu(doc = document, win = window) {
   return () => {
     if (sheet.hidden) return;
     setOpen(false, false);
-    doc.querySelector('.masthead .nav [aria-current="page"]')?.focus({preventScroll: true});
+    const currentLink = doc.querySelector('.masthead .nav [aria-current="page"]');
+    const target = visibleOpener(currentLink, win) ? currentLink : toggle;
+    target?.focus({preventScroll: true});
   };
 }
 

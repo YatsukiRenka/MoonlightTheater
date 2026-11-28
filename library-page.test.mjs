@@ -70,6 +70,10 @@ class TestElement {
   get offsetWidth() { return 0; }
   get offsetTop() { return 0; }
   get offsetLeft() { return 0; }
+  getBoundingClientRect() {
+    const headingBounds = this.tagName === 'h2' ? this.ownerDocument.headingBounds : undefined;
+    return headingBounds ?? {top: 0, bottom: 0};
+  }
 
   append(...elements) {
     this._text = '';
@@ -106,6 +110,8 @@ class TestElement {
   setSelectionRange() {}
 
   matches(selector) {
+    const id = selector.match(/^#([\w-]+)/u)?.[1];
+    if (id && this.id !== id) return false;
     const tag = selector.match(/^[a-z][\w-]*/iu)?.[0]?.toLowerCase();
     if (tag && this.tagName !== tag) return false;
     for (const [, className] of selector.matchAll(/\.([\w-]+)/gu)) {
@@ -119,7 +125,7 @@ class TestElement {
       } else actual = name in this ? this[name] : this.getAttribute(name);
       if (actual === undefined || actual === null || (expected !== undefined && actual !== expected)) return false;
     }
-    return Boolean(tag || selector.startsWith('.') || selector.startsWith('[') || selector.includes('['));
+    return Boolean(id || tag || selector.startsWith('.') || selector.startsWith('[') || selector.includes('['));
   }
 
   closest(selector) {
@@ -144,6 +150,10 @@ class TestElement {
 
   querySelector(selector) {
     if (selector === ':scope > .indicator') return this.children.find(child => child.classList.contains('indicator')) || null;
+    if (selector === '.library-material-section > h2') {
+      const section = this.querySelector('.library-material-section');
+      return section?.children.find(child => child.matches('h2')) || null;
+    }
     if (selector.startsWith(':scope > :is(')) {
       return this.children.find(child => ['aria-current', 'aria-pressed', 'aria-selected', 'aria-checked']
         .some(name => child.getAttribute(name) === (name === 'aria-current' ? 'page' : 'true'))) || null;
@@ -183,6 +193,68 @@ class TestFormData {
 
   get(name) { return this.form.querySelector(`[name="${name}"]`)?.value ?? null; }
 }
+
+test('category changes scroll the outer Library in compact and the material view in wide', () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    for (const compact of [true, false]) {
+      const doc = new TestDocument();
+      doc.defaultView.matchMedia = () => ({matches: compact});
+      doc.headingBounds = {top: 420, bottom: 440};
+
+      const library = doc.createElement('section');
+      library.id = 'library';
+      const index = doc.createElement('nav');
+      const view = doc.createElement('div');
+      const materials = doc.createElement('div');
+      const rules = doc.createElement('section');
+      library.append(index, view);
+      view.append(materials, rules);
+
+      const bounds = (element, top, height) => {
+        Object.defineProperty(element, 'clientHeight', {value: height});
+        element.getBoundingClientRect = () => ({top, bottom: top + height});
+      };
+      bounds(library, 100, 300);
+      bounds(view, 100, 200);
+      library.scrollTop = 11;
+      view.scrollTop = 17;
+
+      const profile = cloneProfile();
+      mountLibraryPage({
+        index,
+        materials,
+        rules,
+        getProfile: () => profile,
+        getManual: () => ({}),
+        getSelection: () => ({palette: profile.palettes[0].id}),
+        getExploration: () => profile.settings.exploration,
+        saveProfile: () => true,
+        saveManual: () => true,
+        saveExploration: () => true,
+      });
+
+      const nextCategory = index.querySelectorAll('[data-library-category]')[1];
+      index.dispatch('click', nextCategory);
+
+      assert.equal(library.scrollTop, compact ? 59 : 11);
+      assert.equal(view.scrollTop, compact ? 17 : 165);
+    }
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
 
 test('library opens localized forms and waits for storage before reporting a saved weight', async () => {
   const savedGlobals = {

@@ -4,10 +4,10 @@ import test from 'node:test';
 import {moonMechanismMarkup, starAngle} from './instrument.mjs';
 import {mountSky} from './sky.mjs';
 import {
-  SKY_TUNING, moonClearsText, pageTextRegions, poseFor,
+  SKY_TUNING, moonClearsText, moonControlsTop, pageMoonInset, pageTextRegions, poseFor,
   restingSky, sampleSky, skyMotion, skyParts, zenithDistance,
 } from './sky-poses.mjs';
-import {studioZones} from './studio-layout.mjs';
+import {COMPACT_QUERY, COMPACT_SHORT_QUERY, compactStudioLayout, studioZones} from './studio-layout.mjs';
 
 const sizes = [[1280, 720], [1440, 900], [1920, 1080]];
 const poses = [['studio', false], ['studio', true], ['library', false], ['history', false], ['settings', false]];
@@ -318,7 +318,11 @@ test('at rest only the bezel and the rete turn, at their tuned periods', () => {
 
 function fakeElement() {
   return {
-    style: {values: new Map(), setProperty(name, value) { this.values.set(name, value); }},
+    style: {
+      values: new Map(),
+      setProperty(name, value) { this.values.set(name, value); },
+      removeProperty(name) { this.values.delete(name); },
+    },
     nodes: new Map(),
     attributes: new Map(),
     classList: new Set(),
@@ -332,12 +336,18 @@ function fakeEnvironment(width = 1440, height = 900) {
   let nextFrame = 1;
   const frames = new Map();
   const reduced = Object.assign(new EventTarget(), {matches: false});
+  const compact = Object.assign(new EventTarget(), {matches: width < 960});
+  const compactShort = Object.assign(new EventTarget(), {matches: width < 960 && width > height && height < 480});
   const documentRef = Object.assign(new EventTarget(), {hidden: false, documentElement: fakeElement()});
   const windowRef = Object.assign(new EventTarget(), {
     innerWidth: width,
     innerHeight: height,
     performance: {now: () => time},
-    matchMedia: () => reduced,
+    matchMedia(query) {
+      if (query === COMPACT_QUERY) return compact;
+      if (query === COMPACT_SHORT_QUERY) return compactShort;
+      return reduced;
+    },
     requestAnimationFrame(callback) { const id = nextFrame++; frames.set(id, callback); return id; },
     cancelAnimationFrame(id) { frames.delete(id); },
   });
@@ -358,7 +368,7 @@ function fakeEnvironment(width = 1440, height = 900) {
     for (const callback of callbacks) callback(time);
   }
   const controller = mountSky(sky, {studio, documentRef, windowRef, reduced, ResizeObserverRef: null});
-  return {sky, moon, studio, controller, frames, step, reduced, documentRef, windowRef};
+  return {sky, moon, studio, controller, frames, step, reduced, compact, compactShort, documentRef, windowRef};
 }
 
 test('the moving sky retargets without snapping and drops superseded page reveals', () => {
@@ -457,5 +467,134 @@ test('a smaller window with a smaller root font shows the same sky, smaller', ()
         pageTextRegions(full).map(region => Object.values(region).map(value => Math.round(value * rem * 1e6))), context);
       assert.ok(moonClearsText(small, regions), context);
     }
+  }
+});
+
+const compactSizes = [
+  [320, 568, 'compact'],
+  [360, 640, 'compact'], [390, 844, 'compact'], [430, 932, 'compact'],
+  [768, 1024, 'compact'], [844, 390, 'compact-short'],
+];
+
+function assertCompactPlate(pose, context) {
+  const {moon, plate} = skyParts(pose);
+  close(distance(moon.center, plate.center), zenithDistance(pose.unit), `${context}: zenith`);
+  const corners = windowCorners(pose);
+  const reach = corners.map(corner => distance(plate.center, corner));
+  const outside = reach.filter(length => length > plate.radius);
+  assert.equal(outside.length, 1, `${context}: the plate clips one corner`);
+  close(outside[0] - plate.radius, pose.clipDepth, `${context}: clipped corner depth`);
+  return moon;
+}
+
+test('compact poses mirror their moon seat, clear page text, and keep the plate over the window', () => {
+  for (const [width, height, layout] of compactSizes) {
+    const mirror = compactStudioLayout(width, 1, layout);
+    const closed = restingSky(poseFor('studio', false, width, height, 1, layout));
+    const studioMoon = assertCompactPlate(closed, `${width}×${height} studio`);
+    close(studioMoon.center.x, mirror.seat.x + mirror.seat.size / 2, 'seat center x');
+    close(studioMoon.center.y, mirror.seat.y + mirror.seat.size / 2, 'seat center y');
+    close(studioMoon.radius, mirror.seat.size / 2 - 8, 'bezel inset from seat edge');
+    assert.ok(studioMoon.orbitRadius < studioMoon.radius, 'setting markers fit inside the bezel');
+    assert.ok(studioMoon.faceRadius * 1.42 < studioMoon.radius, 'pointer fits inside the bezel');
+    assert.deepEqual(pageTextRegions(closed), []);
+    assert.equal(moonControlsTop(closed), mirror.seat.y + mirror.seat.size);
+    assert.equal(pageMoonInset(closed.unit, closed.rem, closed.layout), 0);
+    assert.ok(moonClearsText(closed, pageTextRegions(closed)), `${width}×${height} studio clearance`);
+
+    for (const [page, promptOpen] of [['studio', true], ['library', false], ['history', false], ['settings', false]]) {
+      const state = restingSky(poseFor(page, promptOpen, width, height, 1, layout));
+      const context = `${width}×${height} ${page} ${promptOpen}`;
+      const moon = assertCompactPlate(state, context);
+      const clearance = (SKY_TUNING.clearance.parallax + SKY_TUNING.clearance.text) * state.rem;
+      const expectedX = page === 'studio' || page === 'history' ? -clearance : width + clearance;
+      close(moon.center.x + (expectedX < 0 ? moon.radius : -moon.radius), expectedX,
+        `${context}: bezel beyond window edge`);
+      assert.ok(moonClearsText(state, pageTextRegions(state)), `${context}: text clearance`);
+      assertClear(moon, pageTextRegions(state), context);
+    }
+  }
+});
+
+test('compact page glides clear incoming text before their 600 ms motion ends', () => {
+  for (const [width, height, layout] of compactSizes) {
+    const start = restingSky(poseFor('studio', false, width, height, 1, layout));
+    const target = poseFor('library', false, width, height, 1, layout);
+    const route = skyMotion(start, target, 600);
+    let clearAt = Infinity;
+    for (let elapsed = 0; elapsed <= 600; elapsed += 30) {
+      const state = sampleSky(route, elapsed);
+      if (moonClearsText(state, pageTextRegions(state, target.page))) {
+        clearAt = elapsed;
+        break;
+      }
+    }
+    assert.ok(clearAt < 600, `${width}×${height}: target text clears early`);
+    const arrived = sampleSky(route, clearAt);
+    assert.ok(Math.abs(distance(arrived.center, target.center)) < 1e-6, `${width}×${height}: moon reaches seat before plate turn ends`);
+    const {moon, plate} = skyParts(arrived);
+    close(distance(moon.center, plate.center), zenithDistance(arrived.unit), `${width}×${height}: zenith during late turn`);
+  }
+});
+
+test('compact poses remain finite when the on-screen keyboard leaves a short viewport', () => {
+  for (const [width, height, layout] of [[320, 180, 'compact-short'], [360, 240, 'compact']]) {
+    for (const [page, promptOpen] of poses) {
+      const pose = poseFor(page, promptOpen, width, height, 1, layout);
+      const {moon, plate} = skyParts(pose);
+      assert.ok(Number.isFinite(pose.plateAngle), `${width}×${height} ${page} angle`);
+      assert.ok(Number.isFinite(pose.clipDepth), `${width}×${height} ${page} clip depth`);
+      for (const point of [pose.center, moon.center, plate.center]) {
+        assert.ok(Number.isFinite(point.x) && Number.isFinite(point.y), `${width}×${height} ${page} position`);
+      }
+    }
+  }
+});
+
+test('sky follows both compact media queries, removes compact inline studio geometry, and restores wide styles', () => {
+  const {sky, studio, controller, frames, step, compact, compactShort, documentRef, windowRef} = fakeEnvironment();
+  try {
+    assert.equal(studio.style.values.get('--studio-settings-inset'), '1.5rem');
+    windowRef.innerWidth = sky.clientWidth = 360;
+    windowRef.innerHeight = sky.clientHeight = 640;
+    compact.matches = true;
+    compact.dispatchEvent(new Event('change'));
+    assert.equal(documentRef.documentElement.style.values.get('--page-moon-inset'), '0px');
+    assert.equal(studio.style.values.has('--studio-settings-inset'), false);
+    assert.equal(studio.style.values.has('--moon-controls-top'), false);
+    assert.equal(studio.style.values.has('--studio-moon-track'), false);
+    assert.equal(studio.style.values.has('--studio-track-gutter'), false);
+    assert.equal(studio.style.values.has('--studio-prompt-track'), false);
+
+    let revealed = false;
+    controller.moveTo('library', false, 'page', () => { revealed = true; });
+    step(540);
+    assert.equal(revealed, true);
+    assert.equal(sky.classList.has('is-train-moving'), true);
+    step(60);
+    assert.equal(sky.classList.has('is-train-moving'), false);
+    controller.moveTo('studio', false, 'instant');
+    assert.equal(frames.size, 0);
+
+    windowRef.innerWidth = sky.clientWidth = 844;
+    windowRef.innerHeight = sky.clientHeight = 390;
+    compactShort.matches = true;
+    compactShort.dispatchEvent(new Event('change'));
+    assert.equal(frames.size, 0);
+    const short = poseFor('studio', false, 844, 390, 1, 'compact-short');
+    close(skyParts(short).moon.center.x, 112, 'compact-short seat center');
+    close(skyParts(short).moon.center.y, 128, 'compact-short seat center');
+
+    compact.matches = false;
+    compactShort.matches = false;
+    compact.dispatchEvent(new Event('change'));
+    assert.equal(documentRef.documentElement.style.values.get('--page-moon-inset'),
+      `${pageMoonInset(poseFor('studio', false, 844, 390).unit)}px`);
+    assert.equal(studio.style.values.get('--studio-settings-inset'), '1.5rem');
+    for (const property of ['--moon-controls-top', '--studio-moon-track', '--studio-track-gutter', '--studio-prompt-track']) {
+      assert.equal(studio.style.values.has(property), true, `${property} restored in wide`);
+    }
+  } finally {
+    controller.destroy();
   }
 });

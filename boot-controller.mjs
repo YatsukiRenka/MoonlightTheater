@@ -1,4 +1,5 @@
 import {advanceBootState, bootMilestones, bootProgress, bootTimings, createBootState, nextBootDeadline} from './boot-state.mjs';
+import {COMPACT_QUERY} from './studio-layout.mjs';
 
 const otherPages = new Set(['library', 'history', 'settings', 'libraryRules', 'historyBackup']);
 
@@ -18,6 +19,11 @@ export function bootFlip(source, target) {
     scaleX: target.width / source.width,
     scaleY: target.height / source.height,
   };
+}
+
+export function bootTargetVisible(target, width, height, compact) {
+  if (!target || target.bottom <= 0 || target.top >= height) return false;
+  return !compact || (target.right > 0 && target.left < width);
 }
 
 export function startBootCurtain() {
@@ -84,7 +90,7 @@ export function startBootCurtain() {
     if (state.readyAt === null || reducedMotion.matches || otherPages.has(location.hash.slice(1))) return false;
     const eyepiece = document.querySelector('#sky .aperture');
     const targetRect = eyepiece?.getBoundingClientRect();
-    if (!targetRect || targetRect.bottom <= 0 || targetRect.top >= innerHeight) return false;
+    if (!bootTargetVisible(targetRect, innerWidth, innerHeight, matchMedia(COMPACT_QUERY).matches)) return false;
 
     const flip = bootFlip(aperture?.getBoundingClientRect(), targetRect);
     if (!flip) return false;

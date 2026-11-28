@@ -1,4 +1,6 @@
-import {STUDIO_SETTINGS_INSET, studioZonesAt} from './studio-layout.mjs';
+import {
+  COMPACT_QUERY, COMPACT_SHORT_QUERY, STUDIO_SETTINGS_INSET, studioZonesAt,
+} from './studio-layout.mjs';
 import {
   SKY_TUNING, moonClearsText, moonControlsTop, pageMoonInset,
   pageTextRegions, poseFor, restingSky, sampleSky, skyMotion, skyParts,
@@ -20,14 +22,14 @@ export function mountSky(sky, {
   const plate = sky.querySelector('[data-gear="plate"]');
   const rete = plate.querySelector('.rete');
   const bezel = dial.querySelector('.moon-bezel-spin');
+  const compactQuery = windowRef.matchMedia(COMPACT_QUERY);
+  const compactShortQuery = windowRef.matchMedia(COMPACT_SHORT_QUERY);
   // The CSS idle turn animates transform; the travel angle goes on the rotate property, so pausing
   // the idle turn keeps its phase while a glide adds to it.
   bezel.style.setProperty('--gear-idle-duration', `${SKY_TUNING.idle.bezel}ms`);
   bezel.style.setProperty('--gear-idle-direction', 'normal');
   rete.style.setProperty('--gear-idle-duration', `${SKY_TUNING.idle.rete}ms`);
   rete.style.setProperty('--gear-idle-direction', 'reverse');
-  studio?.style.setProperty('--studio-settings-inset', `${STUDIO_SETTINGS_INSET / 16}rem`);
-
   let frame = 0;
   let previousTime = null;
   let elapsed = 0;
@@ -42,6 +44,28 @@ export function mountSky(sky, {
   let layoutMix;
   let layoutWidth;
   let layoutRem;
+  let studioIsCompact;
+
+  function currentLayout() {
+    if (compactShortQuery.matches) return 'compact-short';
+    return compactQuery.matches ? 'compact' : undefined;
+  }
+
+  function syncStudioLayoutStyles(layout) {
+    if (!studio) return;
+    const compact = Boolean(layout);
+    if (studioIsCompact === compact) return;
+    studioIsCompact = compact;
+    if (compact) {
+      for (const property of [
+        '--studio-settings-inset', '--moon-controls-top', '--studio-moon-track',
+        '--studio-track-gutter', '--studio-prompt-track',
+      ]) studio.style.removeProperty?.(property);
+    } else {
+      studio.style.setProperty('--studio-settings-inset', `${STUDIO_SETTINGS_INSET / 16}rem`);
+    }
+    layoutMix = layoutWidth = layoutRem = undefined;
+  }
 
   // The root font size shrinks on windows smaller than the reference; the pose follows it.
   function rootScale() {
@@ -50,7 +74,7 @@ export function mountSky(sky, {
 
   function getPose() {
     return poseFor(page, promptOpen, sky.clientWidth || windowRef.innerWidth,
-      sky.clientHeight || windowRef.innerHeight, rootScale());
+      sky.clientHeight || windowRef.innerHeight, rootScale(), currentLayout());
   }
 
   function render() {
@@ -70,7 +94,7 @@ export function mountSky(sky, {
       + `scale(${state.unit}) rotate(${state.plateAngle}deg)`;
     rete.style.rotate = `${state.reteAngle}deg`;
     bezel.style.rotate = `${state.bezelAngle}deg`;
-    if (page === 'studio' && studio) {
+    if (!state.layout && page === 'studio' && studio) {
       studio.style.setProperty('--moon-controls-top', px(moonControlsTop(state) - viewport.shellBar * state.rem));
       if (layoutMix !== state.studioMix || layoutWidth !== state.width || layoutRem !== state.rem) {
         layoutMix = state.studioMix;
@@ -131,14 +155,18 @@ export function mountSky(sky, {
     const target = getPose();
     sky.dataset.page = target.page;
     sky.dataset.prompt = target.promptOpen ? 'open' : 'closed';
+    syncStudioLayoutStyles(target.layout);
     const previousTarget = motion?.to ?? state;
     if (previousTarget?.page === target.page && previousTarget.promptOpen === target.promptOpen
-      && previousTarget.width === target.width && previousTarget.height === target.height) {
+      && previousTarget.width === target.width && previousTarget.height === target.height
+      && previousTarget.layout === target.layout && (!target.layout || previousTarget.rem === target.rem)) {
       render();
       return;
     }
 
-    const duration = reduced.matches ? 0 : SKY_TUNING.duration[kind];
+    const duration = reduced.matches ? 0
+      : target.layout && kind === 'page' ? 600
+        : SKY_TUNING.duration[kind];
     if (!state) state = restingSky(target);
     else if (!duration) state = sampleSky(skyMotion(state, target, 0), 0);
     else motion = skyMotion(state, target, duration);
@@ -153,7 +181,8 @@ export function mountSky(sky, {
 
   function resize() {
     const target = getPose();
-    documentRef.documentElement.style.setProperty('--page-moon-inset', px(pageMoonInset(target.unit, target.rem)));
+    documentRef.documentElement.style.setProperty('--page-moon-inset',
+      px(pageMoonInset(target.unit, target.rem, target.layout)));
     moveTo(page, promptOpen, 'instant');
   }
 
@@ -190,6 +219,11 @@ export function mountSky(sky, {
   resize();
   const observer = typeof ResizeObserverRef === 'function' ? new ResizeObserverRef(resize) : null;
   observer?.observe(sky);
+  const layoutChange = () => resize();
+  if (typeof compactQuery.addEventListener === 'function') compactQuery.addEventListener('change', layoutChange);
+  else compactQuery.addListener?.(layoutChange);
+  if (typeof compactShortQuery.addEventListener === 'function') compactShortQuery.addEventListener('change', layoutChange);
+  else compactShortQuery.addListener?.(layoutChange);
   windowRef.addEventListener('pointermove', pointerMove, {passive: true});
   documentRef.addEventListener('visibilitychange', visibilityChange);
   if (typeof reduced.addEventListener === 'function') reduced.addEventListener('change', visibilityChange);
@@ -201,6 +235,10 @@ export function mountSky(sky, {
     destroy() {
       observer?.disconnect();
       if (frame) windowRef.cancelAnimationFrame(frame);
+      if (typeof compactQuery.removeEventListener === 'function') compactQuery.removeEventListener('change', layoutChange);
+      else compactQuery.removeListener?.(layoutChange);
+      if (typeof compactShortQuery.removeEventListener === 'function') compactShortQuery.removeEventListener('change', layoutChange);
+      else compactShortQuery.removeListener?.(layoutChange);
       windowRef.removeEventListener('pointermove', pointerMove);
       documentRef.removeEventListener('visibilitychange', visibilityChange);
       if (typeof reduced.removeEventListener === 'function') reduced.removeEventListener('change', visibilityChange);

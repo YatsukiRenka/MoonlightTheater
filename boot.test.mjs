@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {bootArcOffset, bootFlip, bootLiftTimeout, startBootCurtain} from './boot-controller.mjs';
+import {bootArcOffset, bootFlip, bootLiftTimeout, bootTargetVisible, startBootCurtain} from './boot-controller.mjs';
 import {advanceBootState, bootMilestones, bootProgress, bootTimings, createBootState, nextBootDeadline} from './boot-state.mjs';
 import {dictionary} from './i18n-dict.mjs';
 
@@ -319,6 +319,15 @@ test('FLIP has no destination when either aperture has no painted area', () => {
   assert.equal(bootFlip({...square, width: 0}, square), null);
   assert.equal(bootFlip(square, {...square, height: 0}), null);
   assert.equal(bootFlip(square, null), null);
+});
+
+test('compact boot flight skips an eyepiece outside the window while wide keeps vertical bounds', () => {
+  const offscreen = {left: -120, right: -20, top: 72, bottom: 172};
+  const seat = {left: 24, right: 176, top: 64, bottom: 216};
+  assert.equal(bootTargetVisible(offscreen, 360, 640, true), false);
+  assert.equal(bootTargetVisible(offscreen, 360, 640, false), true);
+  assert.equal(bootTargetVisible(seat, 360, 640, true), true);
+  assert.equal(bootTargetVisible({...seat, top: 641, bottom: 793}, 360, 640, true), false);
 });
 
 test('the curtain timeout allows either exit motion within the remaining time', () => {
