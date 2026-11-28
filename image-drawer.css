@@ -1,0 +1,103 @@
+@layer pages {
+  #imageDrawer {
+    position: absolute;
+    z-index: 30;
+    inset-block: 0;
+    inset-inline-end: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    inline-size: calc(100% * var(--image-drawer-share, .4));
+    min-inline-size: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  #imageDrawer[hidden] { display: none !important; }
+
+  #imageStudio.image-studio {
+    position: relative;
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+    margin: 0;
+    padding: .875rem var(--margin) 1.25rem 1rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 0;
+    border-inline-start: 1px solid var(--edge);
+    background: color-mix(in srgb, var(--paper-2) 78%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(1.2);
+    backdrop-filter: blur(20px) saturate(1.2);
+    box-shadow: var(--shadow);
+    pointer-events: auto;
+    container-name: image-drawer;
+    container-type: inline-size;
+  }
+
+  #imageDrawerGrip {
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 1.5rem;
+    min-block-size: 3rem;
+    translate: -50% 0;
+    cursor: ew-resize;
+    touch-action: none;
+    pointer-events: auto;
+  }
+
+  #imageDrawerGrip::before {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 50%;
+    inline-size: 1px;
+    content: "";
+    background: var(--edge);
+    opacity: .8;
+  }
+
+  #imageDrawerGrip::after {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 50%;
+    inline-size: .25rem;
+    block-size: 2rem;
+    content: "";
+    border: 1px solid var(--edge);
+    border-radius: 1rem;
+    background: var(--paper-2);
+    translate: -50% -50%;
+  }
+
+  #imageDrawerGrip:focus-visible::after {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+
+  #imageDrawerHandle {
+    position: absolute;
+    z-index: 40;
+    inset-block-start: 50%;
+    inset-inline-end: calc((var(--margin) - var(--h-m)) / 2);
+    translate: 0 -50%;
+  }
+
+  #imageDrawerHandle svg {
+    transition: transform var(--t2) var(--ease);
+  }
+
+  #imageDrawerHandle[aria-expanded="true"] svg { transform: scaleX(-1); }
+
+  @media (prefers-reduced-motion: reduce) {
+    #imageStudio { scroll-behavior: auto; }
+    #imageDrawerHandle svg { transition: none; }
+  }
+
+  @media (forced-colors: active) {
+    #imageStudio { border-inline-start-color: CanvasText; background: Canvas; }
+    #imageDrawerGrip::before,
+    #imageDrawerGrip::after { border-color: CanvasText; background: Canvas; }
+  }
+}

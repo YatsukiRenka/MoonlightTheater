@@ -1,0 +1,442 @@
+/* Fixed observatory sky. Page poses change only the plate and moon transforms. */
+#sky {
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  color: var(--ink);
+  pointer-events: none;
+}
+
+/* Feathered paper washes keep plate lines quiet behind reading areas without adding card surfaces. */
+#main #studio .settings-zone,
+#library .library-content,
+#history,
+#settings .settings-content {
+  position: relative;
+}
+
+#main #studio .script-body,
+#library .library-content,
+#history,
+#settings .settings-content {
+  isolation: isolate;
+}
+
+#main :is(#studio .settings-zone, #studio .script-body)::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+}
+
+#library .library-content::before {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+#history::before {
+  grid-column: 2;
+  grid-row: 4;
+}
+
+#settings .settings-content::before {
+  grid-column: 1;
+  grid-row: 3;
+}
+
+#library .library-content::after {
+  grid-column: 1;
+  grid-row: 1 / -1;
+}
+
+#main :is(#studio .settings-zone, #studio .script-body)::before,
+#library .library-content::before,
+#library .library-content::after,
+#history::before,
+#settings .settings-content::before {
+  display: block;
+  z-index: -1;
+  background: color-mix(in srgb, var(--paper) 68%, transparent);
+  content: "";
+  mask-image:
+    linear-gradient(to right, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent),
+    linear-gradient(to bottom, transparent, #000 1.5rem, #000 calc(100% - 1.5rem), transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+
+@supports not (mask-composite: intersect) {
+  #main :is(#studio .settings-zone, #studio .script-body)::before,
+  #library .library-content::before,
+  #library .library-content::after,
+  #history::before,
+  #settings .settings-content::before {
+    mask-image: radial-gradient(ellipse farthest-corner at center, #000 0 70%, transparent 100%);
+    mask-composite: add;
+  }
+}
+
+#sky > .sky-stars-background,
+#skyPlate,
+#dial {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  pointer-events: none;
+}
+
+#sky > .sky-stars-background {
+  z-index: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: visible;
+}
+
+#skyPlate {
+  z-index: 1;
+  transform: none;
+  transform-origin: 0 0;
+  transition: transform var(--sky-motion-duration, 0ms) var(--ease-mech);
+  overflow: visible;
+}
+
+#skyPlate > .plate-svg,
+#skyPlate > .drift,
+#skyPlate .rete,
+#skyPlate .rete-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+#skyPlate > .plate-svg,
+#skyPlate .rete-svg {
+  pointer-events: none;
+}
+
+#skyPlate .ring-a-motion {
+  transform-box: view-box;
+  transform-origin: var(--ring-a-x) var(--ring-a-y);
+  animation: ring-a-turn 480s linear infinite;
+}
+
+#skyPlate .drift {
+  transform-origin: var(--ring-b-x) var(--ring-b-y);
+  animation: ring-b-counter 960s linear infinite;
+}
+
+#skyPlate .rete {
+  transform-origin: var(--ring-b-x) var(--ring-b-y);
+}
+
+#skyPlate.is-placed .rete {
+  transition: rotate var(--t4) var(--ease-mech);
+}
+
+#sky .setting-orbit-layer .rule {
+  transform-box: view-box;
+  transform-origin: center;
+  transition: rotate var(--t3) var(--ease-mech);
+}
+
+#sky .plate-svg,
+#sky .rete-svg,
+#sky .setting-orbit-layer {
+  overflow: visible;
+}
+
+#dial > .setting-orbit-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 600ms var(--ease);
+}
+
+#sky:not([data-page="studio"]) #dial > .setting-orbit-layer { opacity: 0; }
+
+#sky .setting-orbit {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-opacity: .3;
+  vector-effect: non-scaling-stroke;
+}
+
+#sky .en {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  stroke-opacity: .16;
+}
+
+#sky .en-ring { stroke-opacity: .3; }
+
+#sky .en-ring-fine,
+#sky .en-ring-b-fine { stroke-opacity: .14; }
+
+#sky .en-tick { stroke-opacity: .4; }
+
+#sky .en-arc-c { stroke-opacity: .1; }
+
+#sky .en-ring-b { stroke-opacity: .3; }
+
+#sky .limb-num {
+  fill: var(--ink-2);
+  font-family: var(--f-serif);
+  font-size: 12px;
+  font-variant-numeric: lining-nums tabular-nums;
+  opacity: .8;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+#sky .sky-stars-background .sky-star {
+  fill: var(--ink);
+  opacity: .24;
+}
+
+#sky .sky-stars-background .sky-star-twinkle {
+  animation: sky-star-twinkle 8s ease-in-out var(--twinkle-delay, 0s) infinite alternate;
+  will-change: opacity;
+}
+
+#sky .star-dot {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: fill var(--t2) var(--ease), stroke var(--t2) var(--ease), scale var(--t2) var(--ease);
+}
+
+#sky .star.is-fixed .star-dot { fill: var(--ink); }
+
+#sky .star.is-active .star-dot {
+  fill: var(--accent);
+  stroke: var(--accent);
+  scale: 1.35;
+}
+
+#sky .star-flame {
+  fill: var(--accent);
+  opacity: 0;
+  transition: opacity var(--t2) var(--ease);
+}
+
+#sky .star.is-active .star-flame { opacity: 1; }
+
+#sky .star-ping {
+  fill: none;
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+#sky .star.ping .star-ping { animation: star-ping var(--t3) var(--ease) both; }
+
+@keyframes ring-a-turn {
+  from { rotate: 0deg; }
+  to { rotate: 1turn; }
+}
+
+@keyframes ring-b-counter {
+  from { rotate: 0deg; }
+  to { rotate: -1turn; }
+}
+
+@keyframes sky-star-twinkle {
+  from { opacity: .12; }
+  to { opacity: .34; }
+}
+
+@keyframes star-ping {
+  from { opacity: .9; scale: 1; }
+  to { opacity: 0; scale: 3.4; }
+}
+
+#dial {
+  z-index: 2;
+  left: 0;
+  top: 0;
+  width: 220px;
+  height: 220px;
+  transform-origin: 0 0;
+  transition: transform var(--sky-motion-duration, 0ms) var(--ease-mech);
+  pointer-events: auto;
+}
+
+#sky .aperture {
+  --moon-night: var(--night);
+  --moon-paper: var(--night);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 50%;
+  background: var(--moon-paper, var(--night));
+  transform: none;
+}
+
+#sky .moon-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+#sky .aperture .moon-phase-svg { display: none; }
+
+#sky .moon-phase-dark { fill: var(--moon-night, var(--night)); }
+
+#sky .moon-phase-lit { fill: var(--ink); }
+
+#sky .moon-phase-limb {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+#sky .aperture.is-phase-fallback .moon-phase-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+:root[data-theme="light"] #sky .aperture {
+  --moon-night: var(--paper);
+  --moon-paper: var(--paper);
+}
+
+:root[data-theme="light"] #sky .aperture:not(.is-phase-fallback)::after {
+  position: absolute;
+  inset: 5.3%;
+  border: 1px solid var(--ink);
+  border-radius: 50%;
+  content: "";
+  pointer-events: none;
+}
+
+#sky[data-page="studio"] {
+  --sky-motion-duration: 0ms;
+}
+
+#sky[data-motion="page"] { --sky-motion-duration: 900ms; }
+
+#sky[data-motion="prompt"] { --sky-motion-duration: 600ms; }
+
+#sky[data-motion="instant"] { --sky-motion-duration: 0ms; }
+
+#sky:not([data-page="studio"]) .setting-stars,
+#sky:not([data-page="studio"]) .rule {
+  opacity: 0;
+  transition: opacity 600ms var(--ease);
+}
+
+#sky .setting-stars,
+#sky .rule { transition: opacity 600ms var(--ease); }
+
+#sky .rule-body {
+  fill: var(--paper);
+  fill-opacity: .1;
+  stroke: var(--ink);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+#sky .rule-fid {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  stroke-opacity: .38;
+}
+
+#sky .rule-sight circle {
+  fill: var(--paper);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+#sky .rule-sight .sight-dot { fill: var(--accent); }
+
+#sky .rule-sight {
+  opacity: 0;
+  transform-box: view-box;
+  transition: opacity var(--t2) var(--ease);
+}
+
+#sky .rule.is-sighting .rule-sight {
+  opacity: 1;
+  transition-delay: var(--t2);
+}
+
+#sky .sky-reading-exit {
+  position: fixed;
+  z-index: 3;
+  display: block;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--fs-1);
+  line-height: var(--lh-label);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: sky-reading-away 600ms var(--ease) both;
+}
+
+@keyframes sky-reading-away {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+#sky.is-motion-paused :is(.ring-a-motion, .drift, .sky-star) {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #sky :is(.ring-a-motion, .drift, .sky-star, .star.ping .star-ping) { animation: none; }
+  #sky :is(#skyPlate, #dial, .setting-orbit-layer, .setting-stars, .rule) { transition: none !important; }
+}
+
+@media (forced-colors: active) {
+  #sky .moon-canvas { display: none; }
+  :root[data-theme="light"] #sky .aperture:not(.is-phase-fallback)::after { display: none; }
+  #sky .aperture {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    forced-color-adjust: none;
+  }
+  #sky .aperture .moon-phase-svg { display: block; forced-color-adjust: none; }
+  #sky .moon-phase-dark { fill: Canvas; }
+  #sky .moon-phase-lit { fill: CanvasText; }
+  #sky :is(.en, .setting-orbit, .rule-body, .rule-fid, .moon-phase-limb) {
+    stroke: CanvasText;
+    stroke-opacity: 1;
+  }
+  #sky .limb-num { fill: CanvasText; opacity: 1; }
+  #sky .rule-body { fill: Canvas; }
+  #sky .rule-fid { stroke: Highlight; }
+  #sky .star-dot { fill: Canvas; stroke: CanvasText; }
+  #sky .star.is-fixed .star-dot { fill: CanvasText; }
+  #sky .star.is-active .star-dot { fill: Highlight; stroke: Highlight; }
+}

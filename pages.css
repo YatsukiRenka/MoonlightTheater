@@ -1,5 +1,153 @@
 /* Page layouts on the twelve-column grid, and the motion between pages and printings. */
 @layer pages {
+  :root[data-boot-page] {
+    --sky-margin: min(9.7222vw, 15.5556svh);
+    --page-moon-gutter: max(0px, calc(var(--sky-margin) - var(--margin)));
+  }
+
+  :root[data-boot-page] #main {
+    z-index: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  :root[data-boot-page] .site-footer { z-index: 1; }
+
+  :root[data-boot-page] #main > section:not([hidden]) {
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+    overflow: hidden;
+  }
+
+  #history {
+    display: grid;
+    grid-template-columns: var(--page-moon-gutter) minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    min-block-size: 0;
+    padding-inline: var(--margin);
+  }
+
+  #history > header,
+  #history > .history-tabs,
+  #history > .history-controls,
+  #history > #promptHistory,
+  #history > #imageHistory {
+    grid-column: 2;
+    min-inline-size: 0;
+  }
+
+  #history > header { grid-row: 1; }
+  #history > .history-tabs { grid-row: 2; }
+  #history > .history-controls { grid-row: 3; }
+  #history > :is(#promptHistory, #imageHistory) { grid-row: 4; }
+
+  #history .history-file-feedback:empty { display: none; }
+
+  #history :is(#promptHistory, #imageHistory) {
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  #history #promptHistory .history-ledger thead tr {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+  }
+
+  #history #promptHistory .history-ledger thead th {
+    background: color-mix(in srgb, var(--paper) 92%, transparent);
+  }
+
+  #settings {
+    display: grid;
+    grid-template-columns: var(--page-moon-gutter) minmax(0, 1fr);
+    padding-inline: var(--margin);
+  }
+
+  #settings .settings-content {
+    grid-column: 2;
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+  }
+
+  #settings .settings-statuses { min-inline-size: 0; }
+  #settings .settings-statuses > :empty { display: none; }
+
+  #settings .settings-resource-list {
+    min-inline-size: 0;
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  #settings #apiResourceTable thead { position: sticky; inset-block-start: 0; z-index: 1; }
+
+  #settings #apiResourceTable thead th { background: color-mix(in srgb, var(--paper) 92%, transparent); }
+
+  #studioFooter .legend {
+    grid-template-columns: repeat(4, max-content);
+    grid-template-rows: repeat(2, 1.25rem);
+    justify-content: start;
+    gap: .25rem 1rem;
+  }
+
+  #studioFooter .legend > div:nth-child(1) { grid-area: 1 / 1; }
+  #studioFooter .legend > div:nth-child(2) { grid-area: 1 / 2; }
+  #studioFooter .legend > div:nth-child(3) { grid-area: 2 / 1; }
+  #studioFooter .legend > div:nth-child(4) { grid-area: 2 / 2; }
+  #studioFooter .legend > div:nth-child(5) { grid-area: 2 / 3; }
+  #studioFooter .legend > div:nth-child(6) { grid-area: 2 / 4; }
+  #studioFooter .legend .undo-key { display: flex; }
+
+  #aboutDialog {
+    position: fixed;
+    inset: 0;
+    inline-size: min(36rem, calc(100vw - 2rem));
+    max-inline-size: calc(100vw - 2rem);
+    max-block-size: min(90dvh, calc(100dvh - 2rem));
+    margin: auto;
+    padding: 1.5rem;
+    overflow: auto;
+    border: 1px solid var(--line-2);
+    border-radius: 0;
+    background: var(--paper-2);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+    opacity: 1;
+    scale: 1;
+    transition: opacity var(--t2) var(--ease), scale var(--t2) var(--ease), display var(--t2) allow-discrete;
+  }
+
+  #aboutDialog:not([open]) { opacity: 0; scale: .98; }
+
+  @starting-style {
+    #aboutDialog[open] { opacity: 0; scale: .98; }
+  }
+
+  #aboutDialog::backdrop { background: var(--scrim); }
+  #aboutDialog .dialoghead form { margin: 0; }
+  #aboutDialog .about-content p { margin: 0 0 .75rem; color: var(--ink-2); }
+  #aboutDialog .about-project { display: flex; flex-wrap: wrap; gap: .75rem 1rem; }
+  #aboutDialog .about-content h3 { margin: 1.5rem 0 .5rem; font-size: var(--fs-2); }
+  #aboutDialog .about-fonts { display: grid; gap: .375rem; margin: 0; padding: 0; list-style: none; }
+  #aboutDialog .about-fonts li { overflow-wrap: anywhere; }
+
+  @media (prefers-reduced-motion: reduce) {
+    #aboutDialog { transition: none; }
+  }
+
   main {
     min-width: 0;
     padding-inline: var(--margin);
@@ -7,7 +155,7 @@
 
   main:focus { outline: none; }
 
-  :where(#main, #studio, #imageStudio, #toggleImageStudio, #library, #libraryMaterials,
+  :where(#main, #studio, #imageStudio, #library, #libraryMaterials,
     .library-material-section, .library-material-section > h2, #libraryRules, .library-rule-section, #libraryRulesHeading,
     #history, #promptHistory, #imageHistory, #settings, .legal-copy[id]) {
     scroll-margin-block-start: var(--anchor-offset);
@@ -143,9 +291,10 @@
   @keyframes toast-out { to { translate: 0 -.375rem; opacity: 0; } }
 
   @media (max-width: 56.249em) {
-    .pagehead { grid-template-columns: minmax(0, 1fr); }
-    .pagehead > :first-child, .pagehead > :is(.page-actions, .actions) { grid-column: 1 / -1; justify-content: flex-start; }
-    .pagehead h1 { font-size: var(--fs-4); }
+    :root:not([data-boot-page]) .pagehead { grid-template-columns: minmax(0, 1fr); }
+    :root:not([data-boot-page]) .pagehead > :first-child,
+    :root:not([data-boot-page]) .pagehead > :is(.page-actions, .actions) { grid-column: 1 / -1; justify-content: flex-start; }
+    :root:not([data-boot-page]) .pagehead h1 { font-size: var(--fs-4); }
     dialog.drawer {
       --drawer-x: 0%;
       --drawer-y: 100%;

@@ -61,10 +61,11 @@ export function setupResponsiveNavigation(doc = document, win = window, closeMen
   const languages = controls.querySelector('.langs');
   const theme = controls.querySelector('.theme-btn');
   const compact = win.matchMedia('(max-width: 56.249em)');
+  const desktopShell = doc.documentElement.hasAttribute?.('data-boot-page');
 
   function update() {
     doc.documentElement.style.setProperty('--masthead-height', `${masthead.offsetHeight}px`);
-    if (compact.matches) {
+    if (!desktopShell && compact.matches) {
       masthead.removeAttribute('data-nav-overflow');
       return;
     }
@@ -80,7 +81,7 @@ export function setupResponsiveNavigation(doc = document, win = window, closeMen
 
   const observer = new win.ResizeObserver(update);
   for (const element of [masthead, nav, languages, theme, ...nav.querySelectorAll('a')]) observer.observe(element);
-  compact.addEventListener('change', update);
+  if (!desktopShell) compact.addEventListener('change', update);
   onLanguageChange(update);
   doc.fonts?.ready.then(update);
   update();
@@ -108,14 +109,7 @@ export function setupPageNavigation(render, doc = document, win = window, onFrag
       win.scrollTo({top: 0, left: 0, behavior: 'instant'});
       return;
     }
-    const target = doc.getElementById(anchor);
-    if (anchor === 'imageStudio' && target.hidden) {
-      const toggle = doc.getElementById('toggleImageStudio');
-      toggle.scrollIntoView({block: 'start', behavior: 'instant'});
-      if (focus) toggle.focus({preventScroll: true});
-      return;
-    }
-    target?.scrollIntoView({block: 'start', behavior: 'instant'});
+    doc.getElementById(anchor)?.scrollIntoView({block: 'start', behavior: 'instant'});
   }
 
   function show({key, anchor}, focus = false) {

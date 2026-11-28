@@ -39,6 +39,15 @@ class RequiredLegwearWeightError extends Error {
 
 export const libraryCategories = [...Object.keys(labels), 'rules'];
 
+export function containedScrollTop(currentScrollTop, containerTop, containerHeight, elementTop, elementBottom, inset = 8) {
+  const visibleTop = containerTop + inset;
+  const visibleBottom = containerTop + containerHeight - inset;
+  if (visibleBottom <= visibleTop) return currentScrollTop;
+  if (elementTop < visibleTop) return Math.max(0, currentScrollTop + elementTop - visibleTop);
+  if (elementBottom > visibleBottom) return currentScrollTop + elementBottom - visibleBottom;
+  return currentScrollTop;
+}
+
 export const libraryRuleDescriptors = [
   {
     key: 'exploration',
@@ -745,18 +754,20 @@ export function mountLibraryPage({
   }
 
   function scrollSelectedHeadingIntoView() {
-    const win = doc.defaultView;
-    const pageHeading = doc.querySelector('.library-heading');
-    if (win.scrollY <= 0 || pageHeading?.getBoundingClientRect().top >= 0) return;
     const heading = activeCategory === 'rules'
       ? rulesHeading
       : materials.querySelector('.library-material-section > h2');
-    if (!heading) return;
-    const rect = heading.getBoundingClientRect();
-    const mastheadHeight = Number.parseFloat(win.getComputedStyle(doc.documentElement).getPropertyValue('--masthead-height')) || 0;
-    if (rect.top < mastheadHeight + 16 || rect.bottom > win.innerHeight) {
-      heading.scrollIntoView({block: 'start', inline: 'nearest'});
-    }
+    const view = materials.parentElement;
+    if (!heading || !view?.getBoundingClientRect || !heading.getBoundingClientRect) return;
+    const viewRect = view.getBoundingClientRect();
+    const headingRect = heading.getBoundingClientRect();
+    view.scrollTop = containedScrollTop(
+      view.scrollTop,
+      viewRect.top,
+      view.clientHeight,
+      headingRect.top,
+      headingRect.bottom,
+    );
   }
 
   function findFeedbackHost() {

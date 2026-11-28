@@ -49,6 +49,20 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  /* The application shell owns the viewport. Its pages scroll inside #main, while legal pages
+     keep their document flow. */
+  :root[data-boot-page] body {
+    --shell-bar: 72px;
+    display: grid;
+    grid-template-rows: var(--shell-bar) minmax(0, 1fr) var(--shell-bar);
+    min-inline-size: 1280px;
+    min-block-size: 720px;
+    block-size: 100vh;
+    block-size: 100dvh;
+  }
+
+  :root[data-boot-page] { scrollbar-gutter: auto; }
+
   /* Paper grain over the whole sheet; it never takes the pointer. */
   body::before {
     position: fixed;

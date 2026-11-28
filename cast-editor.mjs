@@ -84,6 +84,19 @@ function selectedChoice(choice, current, isAuto) {
   return choice.id === current?.id;
 }
 
+export function castPopoverViewport(viewportHeight, mainBounds) {
+  return {
+    top: Math.max(0, mainBounds?.top ?? 0),
+    bottom: Math.min(viewportHeight, mainBounds?.bottom ?? viewportHeight),
+  };
+}
+
+export function castPopoverHorizontalBounds(viewportWidth, settingsBounds) {
+  const left = Math.max(8, settingsBounds?.left ?? 0);
+  const right = Math.min(viewportWidth - 8, settingsBounds?.right ?? viewportWidth);
+  return {left, right, width: Math.max(0, right - left)};
+}
+
 export function mountCastEditor({
   trigger,
   row,
@@ -100,6 +113,7 @@ export function mountCastEditor({
   englishText = choice => choice?.en || '',
   weightLabel = choice => choice.weightLabel || '',
   manualTextLimit = 240,
+  getHorizontalBoundary = () => null,
   onChoose = () => {},
   onManual = () => {},
   onError = error => error?.message || String(error),
@@ -111,6 +125,8 @@ export function mountCastEditor({
   const manualOption = {manualAction: true};
   const coarse = isCoarsePointer();
   const panel = makeElement(coarse ? 'dialog' : 'section', 'cast-editor');
+  const usePopover = !coarse && typeof panel.showPopover === 'function';
+  if (usePopover) panel.popover = 'manual';
   panel.id = panelId;
   let activeLanguage = getLanguage();
   const title = t('设置{label}', {label: getLabel()});
@@ -184,6 +200,7 @@ export function mountCastEditor({
 
   const listeners = new AbortController();
   let rowObserver;
+  const main = row.closest('main');
   const anchor = coarse ? document.body : trigger.closest('.c-val') || trigger.parentElement || row;
   anchor.append(panel);
   trigger.setAttribute('aria-haspopup', coarse ? 'dialog' : 'listbox');
@@ -263,29 +280,26 @@ export function mountCastEditor({
       close();
       return;
     }
-    const viewportHeight = window.innerHeight;
     const viewportWidth = window.innerWidth;
     const rowBounds = row.getBoundingClientRect();
-    const masthead = document.querySelector('.masthead');
-    const mastheadStyle = masthead ? window.getComputedStyle(masthead) : null;
-    const stickyTop = mastheadStyle && ['sticky', 'fixed'].includes(mastheadStyle.position)
-      ? masthead.getBoundingClientRect().height
-      : 0;
-    if (rowBounds.bottom <= stickyTop || rowBounds.top >= viewportHeight
-      || rowBounds.right <= 0 || rowBounds.left >= viewportWidth) {
+    const viewport = castPopoverViewport(window.innerHeight, main?.getBoundingClientRect());
+    const horizontal = castPopoverHorizontalBounds(viewportWidth, getHorizontalBoundary());
+    if (rowBounds.bottom <= viewport.top || rowBounds.top >= viewport.bottom
+      || rowBounds.right <= 0 || rowBounds.left >= viewportWidth || horizontal.width === 0) {
       closeForHiddenRow();
       return;
     }
     const bounds = trigger.getBoundingClientRect();
-    const below = Math.max(0, viewportHeight - bounds.bottom - 8);
-    const above = Math.max(0, bounds.top - stickyTop - 8);
+    const below = Math.max(0, viewport.bottom - bounds.bottom - 8);
+    const above = Math.max(0, bounds.top - viewport.top - 8);
     const available = Math.min(520, Math.max(below, above));
     panel.style.maxHeight = `${available}px`;
+    panel.style.maxWidth = `${horizontal.width}px`;
     const panelBounds = panel.getBoundingClientRect();
     const placeAbove = below < panelBounds.height && above > below;
     const top = placeAbove ? bounds.top - panelBounds.height : bounds.bottom;
-    const left = Math.max(8, Math.min(bounds.left, viewportWidth - panelBounds.width - 8));
-    panel.style.top = `${Math.max(stickyTop + 8, top)}px`;
+    const left = Math.max(horizontal.left, Math.min(bounds.left, horizontal.right - panelBounds.width));
+    panel.style.top = `${Math.max(viewport.top + 8, top)}px`;
     panel.style.left = `${left}px`;
   };
 
@@ -308,7 +322,7 @@ export function mountCastEditor({
   const closeForHiddenRow = () => {
     const hadFocus = panel.contains(document.activeElement);
     close();
-    if (hadFocus) row.closest('main')?.focus({preventScroll: true});
+    if (hadFocus) main?.focus({preventScroll: true});
   };
 
   const openManual = choice => {
@@ -512,17 +526,13 @@ export function mountCastEditor({
   document.addEventListener('click', onDocumentClick, {capture: true, signal});
   document.addEventListener('scroll', positionPanel, {capture: true, passive: true, signal});
   if (typeof IntersectionObserver === 'function') {
-    const masthead = document.querySelector('.masthead');
-    const mastheadStyle = masthead ? window.getComputedStyle(masthead) : null;
-    const topInset = mastheadStyle && ['sticky', 'fixed'].includes(mastheadStyle.position)
-      ? Math.ceil(masthead.getBoundingClientRect().height)
-      : 0;
     rowObserver = new IntersectionObserver(entries => {
       if (entries.some(entry => !entry.isIntersecting)) closeForHiddenRow();
-    }, {rootMargin: `-${topInset}px 0px 0px 0px`});
+    });
     rowObserver.observe(row);
   }
 
+  if (usePopover) panel.showPopover();
   refreshChoices();
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const showPanel = () => {

@@ -15,6 +15,9 @@ import {mountToasts} from './toasts.mjs';
 import {onWebLocksUnavailable} from './storage-locks.mjs';
 import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
+import {initializeImageDrawer} from './image-drawer.mjs';
+import {mountSky} from './sky.mjs';
+import {studioPromptState} from './studio-layout.mjs';
 import {tritone} from './moon-surface.mjs';
 import {setupPageNavigation} from './masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, hasRerollCandidate, matchesBuiltInText, phraseRange, releaseCastLocks, replaySavedCast,
@@ -57,7 +60,7 @@ const modelWriter=createModelRevisionWriter(scheduledModel,(base,local)=>writeMo
 let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
 let modelChannel;
 try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
-let expanded=false,dialogOpener,dialogRender,dialogError,imageViews,restorePending,restoreTimer,currentPage='studio';
+let dialogOpener,dialogRender,dialogError,imageViews,restorePending,restoreTimer,currentPage='studio',pageShown=false;
 const rowKeys=['palette','hair','expression','outfit','pose','silhouette','face','hairColor','eyeColor','headAccessory','nonhuman','legwear','footwear','prop','branch','style','presentation'];
 const leadKeys=rowKeys.slice(0,5);
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
@@ -172,8 +175,7 @@ function receiveStoredModel(incoming,previousValue){
   if(!sameStoredModel(saved,latest))modelChannel?.postMessage(saved);
   const currentChanged=!sameStoredModel(beforeCurrent,externalCurrent);
   const instrumentChanged=beforeCurrent?.seed!==externalCurrent?.seed
-   ||beforeCurrent?.selection?.palette!==externalCurrent?.selection?.palette
-   ||beforeCurrent?.selection?.style!==externalCurrent?.selection?.style;
+   ||beforeCurrent?.selection?.palette!==externalCurrent?.selection?.palette;
   const libraryChanged=beforeLibrary!==model.library||!sameStoredModel(beforeProfile,model.profiles?.[model.library])
    ||!sameStoredModel(local.manualMaterials,model.manualMaterials)||!sameStoredModel(local.prefs,model.prefs);
   const locksChanged=castLocksChanged(rowKeys,local,model);
@@ -183,7 +185,7 @@ function receiveStoredModel(incoming,previousValue){
    if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;rateUndo=null;clearEditReceipt()}
    if(castChanged||hasGeneratedPrompt(beforeCurrent)!==hasGeneratedPrompt(cur()))resetPromptZone();
    draw(castChanged?'restore':'none');
-   if(!castChanged&&instrumentChanged)instrument.cast({seed:cur().seed,colors:named(colors,sel().palette)||[],style:sel().style,kind:'restore'});
+   if(!castChanged&&instrumentChanged)instrument.cast({seed:cur().seed,colors:named(colors,sel().palette)||[],kind:'restore'});
   }else if(libraryChanged||locksChanged){
    syncLockControls();
   }
@@ -472,7 +474,7 @@ function draw(kind,editedKeys=[]){
  renderRecentCasts();
  $('similarNote').hidden=!similar;
  renderCurrentPrompt(motion);
- if(motion!=='none')instrument.cast({seed:cur().seed,colors:named(colors,s.palette)||[],style:s.style,kind:motion});
+ if(motion!=='none')instrument.cast({seed:cur().seed,colors:named(colors,s.palette)||[],kind:motion});
  instrument.locks(lockedKeys());
  if(motion==='edit'||motion==='restore')changed.forEach(key=>instrument.ping(key));
  shownSelection={...s};
@@ -517,9 +519,11 @@ function renderRecentCasts(){
 }
 function renderSeed(animate){
  const box=$('seedDigits'),record=cur(),text=formatSeed(record.seed,record.variant);
- if(box.dataset.value===text&&!animate)return;
+ const standard=/^[0-9A-Za-z]{8}$/.test(record.seed);
+ if(box.dataset.value===text&&box.hasAttribute('data-standard')===standard&&!animate)return;
  box.dataset.value=text;
- if(/^[0-9A-Za-z]{8}$/.test(record.seed)){
+ box.toggleAttribute('data-standard',standard);
+ if(standard){
   const chars=[...text];
   while(box.children.length>chars.length)box.lastElementChild.remove();
   if(!box.children.length)box.replaceChildren();
@@ -542,23 +546,15 @@ function rowFor(k){
   +'<div class="edit-feedback" hidden><span></span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" data-undo-edit="'+k+'"></button></div></td>';
  return row;
 }
-// The lead rows always exist; the other twelve join under a group rule when the table is expanded.
+// The settings list remains complete; group rows divide today's lead attributes from later additions.
 function syncRows(){
  const body=$('castRows');
- if(!body.querySelector('tr[data-key]'))body.append(...leadKeys.map(rowFor));
- const group=body.querySelector('tr.group');
- if(expanded&&!group){
-  const rule=document.createElement('tr');rule.className='group';rule.setAttribute('role','row');rule.innerHTML='<th colspan="4" scope="colgroup" role="rowheader"></th>';
-  const extra=rowKeys.slice(leadKeys.length).map(rowFor);
-  if(!reduced())[rule,...extra].forEach((row,index)=>{
-   row.style.setProperty('--i',index);
-   row.classList.add('enter');
-  });
-  body.append(rule,...extra);
- }else if(!expanded&&group){
-  group.remove();
-  for(const row of body.querySelectorAll('tr[data-key]'))if(!leadKeys.includes(row.dataset.key))row.remove();
- }
+ if(body.querySelector('tr[data-key]'))return;
+ const group=document.createElement('tr');
+ group.className='group';
+ group.setAttribute('role','row');
+ group.innerHTML='<th colspan="4" scope="colgroup" role="rowheader"></th>';
+ body.append(...leadKeys.map(rowFor),group,...rowKeys.slice(leadKeys.length).map(rowFor));
 }
 function updateRows(motion='none',changed=[]){
  const s=sel(),profile=characterProfile(),library=libraryProfile(),manual=manualFor(s);
@@ -605,24 +601,26 @@ function updateRows(motion='none',changed=[]){
  animated.forEach(({text,from},index)=>develop(text,motion==='cast'?360+45*index:0,from));
  const group=$('castRows').querySelector('tr.group th');
  if(group)group.textContent=t('其余设定');
- $('expand').textContent=expanded?t('收起其余设定'):t('展开全部设定（{n}）',{n:rowKeys.length});
- $('expand').setAttribute('aria-expanded',expanded);
- $('studio').classList.toggle('is-expanded',expanded);
  $('unlock').hidden=!castLockedKeys().length;
  $('unlock').title=t(isLocked('style')?'解锁角色设定，保留画风锁定':'全部解锁');
  updateRollState();
 }
 // The prompt develops with the new cast and keeps the current row's phrase in view.
-const promptNeedsSizingFallback=!CSS.supports('field-sizing','content');
-function setPromptZone(open){
+function setPromptZone(requested){
  const studio=$('studio'),zone=$('promptZone'),button=$('generatePrompt');
- const visible=open&&hasGeneratedPrompt(cur());
+ const drawerOpen=studio.dataset.imageDrawer==='open';
+ const {open,exposed,nextStep}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerOpen);
  const focusInside=zone.contains(document.activeElement);
- studio.dataset.prompt=visible?'open':'closed';
- zone.inert=!visible;
- zone.setAttribute('aria-hidden',!visible);
- button.setAttribute('aria-expanded',visible);
- if(!visible&&focusInside&&!studio.hidden)button.focus({preventScroll:true});
+ const state=open?'open':'closed';
+ if(studio.dataset.prompt!==state){
+  studio.dataset.prompt=state;
+  if(!drawerOpen&&pageShown&&currentPage==='studio')sky.moveTo('studio',open,'prompt');
+ }
+ zone.inert=!exposed;
+ zone.setAttribute('aria-hidden',!exposed);
+ button.setAttribute('aria-expanded',exposed);
+ button.classList.toggle('primary',nextStep);
+ if(!exposed&&focusInside&&!studio.hidden)button.focus({preventScroll:true});
 }
 function resetPromptZone(){
  showPromptGenerationError(null);
@@ -647,7 +645,6 @@ function renderScript(motion){
  const animate=changed&&motion==='cast'&&!reduced();
  const from=animate?developmentStart(output):undefined;
  if(changed)output.value=value;
- if(promptNeedsSizingFallback)$('scriptBody').dataset.promptMeasure=value;
  count();
  if(animate)develop(output,520,from);
  markPhrase(reading?.dataset.key);
@@ -658,7 +655,6 @@ function renderScript(motion){
 function count(){
  const output=$('output');
  $('counter').textContent=t('{n} 字符',{n:output.value.length});
- $('scriptBody').classList.toggle('has-more',output.scrollTop+output.clientHeight<output.scrollHeight-2);
 }
 // The phrase of an attribute in the prompt language, as renderPrompt writes it.
 function phraseFor(k){
@@ -679,8 +675,8 @@ function markPhrase(k){
  mirror.scrollTop=output.scrollTop;
  mirror.classList.add('is-marked');
  // A phrase scrolled out of the prompt's window is brought into view, unless the prompt is being edited.
- const top=mark.offsetTop,bottom=top+mark.offsetHeight,fade=32;
- if(document.activeElement!==output&&(top<output.scrollTop||bottom>output.scrollTop+output.clientHeight-fade)){
+ const top=mark.offsetTop,bottom=top+mark.offsetHeight;
+ if(document.activeElement!==output&&(top<output.scrollTop||bottom>output.scrollTop+output.clientHeight)){
   output.scrollTo({top:Math.max(0,top-output.clientHeight/3),behavior:reduced()?'auto':'smooth'});
  }
 }
@@ -756,6 +752,7 @@ function choose(key,opener) {
  const editor=mountCastEditor({trigger:opener,row:opener.closest('tr'),key,label:label(key),choices,current,
   language:lang,getLanguage:()=>lang,getLabel:()=>label(key),
   isAuto:key==='branch'&&!isLocked(key),t,englishText,manualTextLimit,
+  getHorizontalBoundary:()=>$('studio').dataset.imageDrawer==='open'?opener.closest('.settings-zone').getBoundingClientRect():null,
   displayText:(choice,language=lang)=>choice?.id===null?t(choice.zh,undefined,language):materialText(choice,language),
   weightLabel:choice=>choice.auto?'':formatShare(weightShare(profile,key,{...selection,[key]:choice.id},manual))??t('固定'),
   onChoose(choice){
@@ -815,10 +812,14 @@ function updateTitle(){
 }
 function page(key) {
  promptDrafts.flush();
+ sky.moveTo(key,$('studio').dataset.prompt==='open',pageShown?'page':'instant');
+ pageShown=true;
  currentPage=key;
  updateTitle();
  for (const id of ['studio','library','history','settings']) $(id).hidden=id!==key;
+ $('studioFooter').hidden=key!=='studio';
  if(key!=='studio'){
+  imageDrawer.close({restoreFocus:false});
   castEditor?.close();
   closeSeedEditor(false);
   pointerRow=null;
@@ -836,7 +837,6 @@ function page(key) {
   showRestoreStatus(restorePending===cur().id);
   restorePending=undefined;
  }
- measureFooterSpace();
  if(key==='library')libraryPage.refresh();
  if(key==='history'){
   $('historyBanner').loading='eager';
@@ -859,6 +859,7 @@ function attempt(fn,errorOptions){try{fn()}catch(error){showError(()=>localizeAp
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(document.createRange().createContextualFragment(icon(el.dataset.icon))));
 document.querySelectorAll('[data-glyph]').forEach(el=>el.insertAdjacentHTML('afterbegin',glyph(el.dataset.glyph)));
 $('undoKey').textContent=t(undoShortcut(navigator.platform));
+const sky=mountSky($('sky'));
 instrument=mountInstrument($('dial'),{keys:rowKeys,text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
 document.addEventListener('moonlight:themechange',()=>instrument.themeChanged());
 const roll=()=>{
@@ -947,7 +948,7 @@ $('unlock').onclick=()=>{
  rememberCast('unlock-all');
  releaseCastLocks(model);
  persist();draw();
- $('expand').focus({preventScroll:true});
+ $('generatePrompt').focus({preventScroll:true});
  announce(t(isLocked('style')?'已解锁全部角色设定，画风保持锁定':'已解锁全部角色设定'));
 };
 $('slots').onclick=e=>{
@@ -991,7 +992,6 @@ castTable.addEventListener('pointercancel',leaveTable);
 castTable.addEventListener('focusin',syncReading);
 castTable.addEventListener('focusout',()=>queueMicrotask(syncReading));
 castTable.addEventListener('keydown',()=>queueMicrotask(syncReading));
-$('expand').onclick=()=>{castEditor?.close();expanded=!expanded;syncRows();updateRows();syncReading()};
 const recentCasts=$('recentCasts');
 recentCasts.addEventListener('click',event=>{
  const button=event.target.closest('[data-restore-cast]');
@@ -1023,14 +1023,15 @@ $('undoPrompt').onclick=()=>{
  renderScript();
  $('output').focus({preventScroll:true});
 };
-$('output').onscroll=()=>{$('mirror').scrollTop=$('output').scrollTop;count()};
-new ResizeObserver(()=>{count();if($('mirror').classList.contains('is-marked'))markPhrase(reading?.dataset.key)}).observe($('output'));
+$('output').onscroll=()=>{$('mirror').scrollTop=$('output').scrollTop};
+new ResizeObserver(()=>{if($('mirror').classList.contains('is-marked'))markPhrase(reading?.dataset.key)}).observe($('output'));
 async function copyPrompt(){
  if(!hasGeneratedPrompt(cur()))return;
  const output=$('output'),castId=cur().id;
  try{await navigator.clipboard.writeText(output.value)}
  catch{
   if(cur()?.id!==castId||$('studio').hidden)return;
+  imageDrawer.close({restoreFocus:false});
   if($('studio').dataset.prompt==='closed'){setPromptZone(true);renderScript()}
   output.focus();output.select();
   let copied=false;
@@ -1079,7 +1080,7 @@ document.addEventListener('keydown',event=>{
  if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.repeat||event.altKey||event.shiftKey)return;
  if($('studio').hidden||document.querySelector('dialog[open]')||!$('siteMenu').hidden)return;
  if(event.key==='Escape'&&!event.ctrlKey&&!event.metaKey){
-  if(!seedForm.hidden){event.preventDefault();closeSeedEditor();return}
+  if(!seedForm.hidden&&(!imageDrawer.isOpen||seedForm.contains(event.target))){event.preventDefault();closeSeedEditor();return}
   for(const item of recentCasts.querySelectorAll('.recent-cast:hover, .recent-cast:focus-within'))item.dataset.tipDismissed='';
  }
  if(event.target.isContentEditable||event.target.closest?.('input, textarea, select, [role="listbox"], [role="option"]'))return;
@@ -1092,23 +1093,6 @@ document.addEventListener('keydown',event=>{
  else if(key==='g'){event.preventDefault();generatePrompt()}
  else if(key==='c'&&hasGeneratedPrompt(cur())){event.preventDefault();copyPrompt()}
 });
-const rootStyles=document.documentElement.style;
-const studioFooter=document.querySelector('#main > .site-footer');
-function measureFooterSpace(){
- const style=getComputedStyle(studioFooter);
- const margins=(parseFloat(style.marginBlockStart)||0)+(parseFloat(style.marginBlockEnd)||0);
- rootStyles.setProperty('--site-footer-space',studioFooter.offsetHeight+margins+'px');
-}
-function measureWrappedValues(){
- const studio=$('studio');
- if(studio.hidden)return;
- const wrapped=[...$('castRows').querySelectorAll('.val-text')].some(text=>
-  text.offsetHeight>parseFloat(getComputedStyle(text).lineHeight)+1);
- studio.toggleAttribute('data-wrapped-values',wrapped);
-}
-new ResizeObserver(measureWrappedValues).observe($('slots'));
-const studioSpaceObserver=new ResizeObserver(measureFooterSpace);
-studioSpaceObserver.observe(studioFooter);
 $('exportConfig').onclick=()=>{
  dl('moonlight-theater-design-library.json',exportDesignLibrary(libraryProfile(),model.manualMaterials,pref.exploration));
 };
@@ -1315,22 +1299,24 @@ onImageHistoryEviction((images,evicted)=>transactStoredModel(latest=>{
  return {model:{...latest,imageRatingOwners},commit:!sameStoredModel(imageRatingOwners,latest.imageRatingOwners)};
 }).catch(storageFailure));
 
-const visibilityKey='moonlight-image-studio-hidden';
-function setImageVisibility(visible) {
- $('imageStudio').hidden=!visible;
- $('toggleImageStudio').querySelector('span:last-child').textContent=t(visible?'隐藏生图':'显示生图');
- $('toggleImageStudio').setAttribute('aria-expanded',visible);
+const studio=$('studio');
+function syncDrawerPresentation(drawerOpen){
+ const promptOpen=studio.dataset.prompt==='open';
+ setPromptZone(promptOpen);
+ if(!promptOpen&&pageShown&&currentPage==='studio')sky.moveTo('studio',drawerOpen,drawerOpen?'instant':'prompt');
 }
-// The image studio stays hidden until the visitor asks for it.
-try{setImageVisibility(localStorage.getItem(visibilityKey)==='false')}catch{}
-$('toggleImageStudio').onclick=()=>{
- const visible=$('imageStudio').hidden;
- setImageVisibility(visible);
- try{localStorage.setItem(visibilityKey,String(!visible))}catch{}
- if(visible&&hasGeneratedPrompt(cur())&&imageViews.openSetup($('toggleImageStudio'),{onlyWhenEmpty:true}))return;
- if(visible)$('imageStudio').scrollIntoView({behavior:reduced()?'auto':'smooth',block:'nearest'});
- if(!visible&&location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
-};
+const imageDrawer=initializeImageDrawer({
+ stage:studio,drawer:$('imageDrawer'),grip:$('imageDrawerGrip'),handle:$('imageDrawerHandle'),
+ openers:[$('openImageDrawer')],translate:t,
+ onOpen(){castEditor?.close({restoreFocus:false});syncDrawerPresentation(true)},
+ onClose(){
+  syncDrawerPresentation(false);
+  if(location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
+ },
+});
+const aboutDialog=$('aboutDialog'),aboutOpener=$('openAbout');
+aboutOpener.onclick=()=>aboutDialog.showModal();
+aboutDialog.addEventListener('close',()=>aboutOpener.focus({preventScroll:true}));
 onLanguageChange(()=>{
  promptDrafts.flush();
  updateTitle();
@@ -1342,6 +1328,7 @@ onLanguageChange(()=>{
  instrument.refreshLanguage();
  libraryPage.refreshLanguage();
  imageViews.refreshLanguage();
+ imageDrawer.refreshLanguage();
  backupView?.refreshLanguage?.();
  notify.refreshLanguage();
  if(dialog.open&&dialogRender){
@@ -1352,8 +1339,6 @@ onLanguageChange(()=>{
  }
  if($('restoreStatus').textContent)setLiveRegionText($('restoreStatus'),t('已恢复角色设定和编辑文本'));
  if(currentPage==='history'&&historyIndex===0)records();
- setImageVisibility(!$('imageStudio').hidden);
- measureFooterSpace();
 });
 setupPageNavigation(page,document,window,(anchor,{focus})=>{
  promptDrafts.flush();
@@ -1366,14 +1351,18 @@ setupPageNavigation(page,document,window,(anchor,{focus})=>{
  if(anchor==='libraryRules'){
   libraryPage.show('rules');
   const rules=$('libraryRules');
-  rules.scrollIntoView({block:'start',behavior:'instant'});
+  rules.parentElement.scrollTop=0;
   if(focus)rules.querySelector('h2')?.focus({preventScroll:true});
+  return true;
+ }
+ if(anchor==='imageStudio'){
+  imageDrawer.open();
   return true;
  }
  return false;
 });
 bootCurtain.milestone('app');
-const initialEyepiece=document.querySelector('#studio .aperture').getBoundingClientRect();
-if($('studio').hidden||!initialEyepiece.width||initialEyepiece.bottom<=0||initialEyepiece.top>=innerHeight){
+const initialEyepiece=document.querySelector('#sky .aperture').getBoundingClientRect();
+if(!initialEyepiece.width||initialEyepiece.bottom<=0||initialEyepiece.top>=innerHeight){
  requestAnimationFrame(()=>requestAnimationFrame(()=>bootCurtain.milestone('moon')));
 }

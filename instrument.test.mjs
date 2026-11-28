@@ -1,48 +1,61 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {
-  G, LATITUDE, RETE_TICK_DEGREES, RETE_TICK_DURATION,
-  almucantar, catalogue, forwardTurn, instrumentReadingText, nearestTurn, phaseLitPath, phaseOf, restOf,
-  mountSiderealMotion, reteOf, seedUnit, starAngle, starRadius, tiltOf
+  catalogue, forwardTurn, instrumentReadingText, nearestTurn, phaseLitPath, phaseOf, plateGeometry, restOf,
+  reteOf, seedUnit, settingOrbitGeometry, starAngle, starRadius, tiltOf
 } from './instrument.mjs';
 import {t} from './i18n.mjs';
 
 const close = (actual, expected, tolerance = 1e-6) => assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`);
 const congruent = (first, second) => close(((first - second) % 360 + 360) % 360 % 360, 0, 1e-9);
 
-test('the plate is a stereographic projection whose zenith is the eyepiece', () => {
-  // Altitude 90° shrinks to a point at the zenith, where the moon sits.
-  const zenith = almucantar(90);
-  close(zenith.r, 0);
-  close(zenith.cy, -G.zenith);
-  // Circles of equal altitude nest toward the zenith; the horizon is the widest.
-  const radii = [0, 10, 30, 50, 70, 89].map(altitude => almucantar(altitude).r);
-  for (let index = 1; index < radii.length; index++) assert.ok(radii[index] < radii[index - 1]);
-  // A low latitude, so the horizon reaches across most of the plate.
-  assert.ok(LATITUDE > 0 && LATITUDE < 45, `latitude ${LATITUDE}`);
-  assert.ok(almucantar(0).r > G.limbIn / 2);
-});
-
-test('the catalogue is a fixed field of about 150 stars inside the rete', () => {
-  const stars = catalogue();
-  assert.equal(stars.length, 150);
-  assert.deepEqual(catalogue(), stars);
-  for (const {x, y, size} of stars) {
-    const r = Math.hypot(x, y);
-    assert.ok(r >= 120 - 1e-9 && r <= 432 + 1e-9, `radius ${r}`);
-    assert.ok(size > 0 && size < 3);
+test('the plate starts at the three-zone reference composition and scales from its moon anchor', () => {
+  const reference = plateGeometry(1440, 900);
+  assert.deepEqual(reference.ringA, {x: 755, y: 737, radius: 707});
+  assert.deepEqual(reference.ringB, {x: 484, y: 848, radius: 402});
+  assert.deepEqual(reference.arcC, {x: 749, y: -636, radius: 1310});
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    const geometry = plateGeometry(width, height);
+    const unit = Math.min(width / 1440, height / 900);
+    close(geometry.ringA.radius, 707 * unit);
+    close(geometry.ringB.radius, 402 * unit);
+    close(geometry.arcC.radius, 1310 * unit);
+    close(geometry.ringA.x - geometry.moon.x, 467 * unit);
+    close(geometry.ringA.y - geometry.moon.y, 377 * unit);
   }
 });
 
-test('the seventeen attribute stars are evenly spaced and alternate between two radii', () => {
+test('the sparse background catalogue is deterministic and fills the viewport', () => {
+  const width = 1280;
+  const height = 720;
+  const stars = catalogue(72, width, height);
+  assert.equal(stars.length, 72);
+  assert.deepEqual(catalogue(72, width, height), stars);
+  for (const {x, y, size, delay} of stars) {
+    assert.ok(x >= 0 && x < width, `x ${x}`);
+    assert.ok(y >= 0 && y < height, `y ${y}`);
+    assert.ok(size >= .45 && size < 1.8);
+    assert.ok(delay >= 0 && delay < 8);
+  }
+});
+
+test('the seventeen setting stars fill one moon-concentric orbit clockwise from the top', () => {
   const angles = Array.from({length: 17}, (_, index) => starAngle(index, 17));
   assert.equal(new Set(angles).size, 17);
   for (let index = 1; index < angles.length; index++) close(angles[index] - angles[index - 1], 360 / 17);
+  assert.equal(angles[0], 0);
+  assert.ok(angles.at(-1) < 360);
   assert.ok(angles.every(angle => angle >= 0 && angle < 360));
-  assert.notEqual(starRadius(0), starRadius(1));
-  assert.equal(starRadius(0), starRadius(2));
-  assert.ok(starRadius(0) < G.limbIn && starRadius(1) < G.limbIn);
+  assert.ok(angles.every((_, index) => starRadius(index) === 165));
+
+  for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080]]) {
+    const orbit = settingOrbitGeometry(width, height);
+    close(orbit.radius / orbit.moonRadius, 1.5);
+    close(orbit.pointerStartRadius / orbit.moonRadius, 1.12);
+    close(orbit.pointerEndRadius / orbit.moonRadius, 1.42);
+    close(orbit.center.x, orbit.width / 2);
+    close(orbit.center.y, orbit.height / 2);
+  }
 });
 
 test('a seed fixes its own sky: phase, rete and rule at rest', () => {
@@ -59,7 +72,7 @@ test('a seed fixes its own sky: phase, rete and rule at rest', () => {
   for (const seed of seeds) {
     assert.ok(phaseOf(seed) >= Math.PI * .32 && phaseOf(seed) <= Math.PI * 1.68);
     assert.ok(reteOf(seed) >= 0 && reteOf(seed) < 360);
-    assert.ok(restOf(seed) >= 140 && restOf(seed) <= 220);
+    assert.ok(restOf(seed) >= 0 && restOf(seed) < 360);
   }
   assert.ok(new Set(seeds.map(phaseOf)).size > 150);
   assert.ok(new Set(seeds.map(reteOf)).size > 150);
@@ -89,13 +102,7 @@ test('the forced-colours moon path distinguishes dark, quarter and full phases',
   assert.match(lastQuarter, /A48 48 0 0 0 50 98A0 48 0 0 0 50 2Z$/);
 });
 
-test('settled instrument text exposes phase, illumination and sighting without a live region', () => {
-  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-  const settled = html.match(/<p\b[^>]*\bid="settledReading"[^>]*>/)?.[0];
-  assert.ok(settled);
-  assert.doesNotMatch(settled, /aria-hidden|aria-live|role=/);
-  assert.match(html, /id="reading" aria-hidden="true"/);
-
+test('settled instrument text combines phase, illumination and optional sighting', () => {
   const translate = (key, params) => t(key, params, 'en');
   const sighting = translate('{label} · {deg}°', {label: translate('发型'), deg: '42.5'});
   assert.equal(instrumentReadingText(Math.PI, translate), 'Full moon · 100% lit · tilt 0°');
@@ -114,151 +121,13 @@ test('moon readout localizes signed tilt in Chinese, English and Japanese', () =
   }
 });
 
-test('the rete holds between mechanical ticks and pauses outside active conditions', t => {
-  let now = 0;
-  let intersect;
-  const animations = [];
-  const scheduled = [];
-  const document = Object.assign(new EventTarget(), {
-    hidden: false,
-    documentElement: {},
-  });
-  const reduced = Object.assign(new EventTarget(), {matches: false});
-  class Observer {
-    constructor(callback) { intersect = callback; }
-    observe() {}
-    disconnect() {}
+test('a seeded pointer rest angle covers the full orbit', () => {
+  const angles = Array.from({length: 1000}, (_, index) => restOf(`seed-${index}`));
+  assert.ok(angles.every(angle => angle >= 0 && angle < 360));
+  for (let quadrant = 0; quadrant < 4; quadrant++) {
+    const start = quadrant * 90;
+    assert.ok(angles.filter(angle => angle >= start && angle < start + 90).length > 220);
   }
-  const keyframeEffect = Object.getOwnPropertyDescriptor(globalThis, 'KeyframeEffect');
-  const computedStyle = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle');
-  Object.defineProperty(globalThis, 'KeyframeEffect', {
-    value: class { }, configurable: true,
-  });
-  Object.defineProperty(globalThis.KeyframeEffect.prototype, 'iterationComposite', {
-    value: 'replace', configurable: true,
-  });
-  Object.defineProperty(globalThis, 'getComputedStyle', {
-    value: () => ({getPropertyValue: () => 'cubic-bezier(.62, 0, .22, 1)'}), configurable: true,
-  });
-  t.after(() => {
-    if (keyframeEffect) Object.defineProperty(globalThis, 'KeyframeEffect', keyframeEffect);
-    else Reflect.deleteProperty(globalThis, 'KeyframeEffect');
-    if (computedStyle) Object.defineProperty(globalThis, 'getComputedStyle', computedStyle);
-    else Reflect.deleteProperty(globalThis, 'getComputedStyle');
-  });
-
-  const drift = {
-    style: {},
-    animate(keyframes, options) {
-      let elapsed = 0;
-      let started = now;
-      let playing = true;
-      const animation = {
-        effect: {iterationComposite: options.iterationComposite},
-        keyframes,
-        options,
-        play() {
-          if (playing) return;
-          started = now;
-          playing = true;
-        },
-        pause() {
-          if (!playing) return;
-          elapsed += now - started;
-          playing = false;
-        },
-        cancel() { playing = false; },
-        get playState() { return playing ? 'running' : 'paused'; },
-        get currentTime() { return playing ? elapsed + now - started : elapsed; },
-      };
-      animations.push(animation);
-      return animation;
-    },
-  };
-  const motion = mountSiderealMotion(drift, {
-    documentRef: document,
-    reduced,
-    IntersectionObserverRef: Observer,
-    now: () => now,
-    setTimer(callback) { scheduled.push(callback); return scheduled.length; },
-    clearTimer() {},
-  });
-  t.after(() => motion.destroy());
-
-  assert.equal(animations.length, 0, 'offscreen instrument starts no animation');
-  intersect([{isIntersecting: true, intersectionRatio: 1}]);
-  assert.equal(animations.length, 1, 'visible instrument starts one compositor animation');
-  assert.equal(animations[0].effect.iterationComposite, 'accumulate');
-  assert.equal(scheduled.length, 0, 'compositor path schedules no recurring timers');
-  const [moving, held, final] = animations[0].keyframes;
-  assert.equal(moving.offset, 0);
-  assert.ok(held.offset > 0 && held.offset < 1);
-  assert.equal(held.rotate, final.rotate, 'end of each movement holds until next tick');
-
-  now = animations[0].options.duration * .8;
-  close(motion.angle(), RETE_TICK_DEGREES);
-  assert.equal(animations.length, 1, 'drift stays idle between ticks');
-
-  document.hidden = true;
-  document.dispatchEvent(new Event('visibilitychange'));
-  const hiddenAngle = motion.angle();
-  now += animations[0].options.duration * 2;
-  close(motion.angle(), hiddenAngle);
-  assert.equal(animations[0].playState, 'paused', 'hidden tab pauses compositor animation');
-
-  document.hidden = false;
-  document.dispatchEvent(new Event('visibilitychange'));
-  assert.equal(animations[0].playState, 'running');
-  intersect([{isIntersecting: false, intersectionRatio: 0}]);
-  assert.equal(animations[0].playState, 'paused', 'offscreen instrument pauses compositor animation');
-  intersect([{isIntersecting: true, intersectionRatio: 1}]);
-  reduced.matches = true;
-  reduced.dispatchEvent(new Event('change'));
-  assert.equal(animations[0].playState, 'paused', 'reduced motion pauses compositor animation');
-  reduced.matches = false;
-  reduced.dispatchEvent(new Event('change'));
-  assert.equal(animations[0].playState, 'running');
-});
-
-test('the rete keeps a timed tick fallback when accumulated iterations are unavailable', t => {
-  let intersect;
-  const scheduled = [];
-  const document = Object.assign(new EventTarget(), {hidden: false, documentElement: {}});
-  const reduced = Object.assign(new EventTarget(), {matches: false});
-  class Observer {
-    constructor(callback) { intersect = callback; }
-    observe() {}
-    disconnect() {}
-  }
-  const keyframeEffect = Object.getOwnPropertyDescriptor(globalThis, 'KeyframeEffect');
-  const computedStyle = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle');
-  Object.defineProperty(globalThis, 'KeyframeEffect', {value: undefined, configurable: true});
-  Object.defineProperty(globalThis, 'getComputedStyle', {
-    value: () => ({getPropertyValue: () => ''}), configurable: true,
-  });
-  t.after(() => {
-    if (keyframeEffect) Object.defineProperty(globalThis, 'KeyframeEffect', keyframeEffect);
-    else Reflect.deleteProperty(globalThis, 'KeyframeEffect');
-    if (computedStyle) Object.defineProperty(globalThis, 'getComputedStyle', computedStyle);
-    else Reflect.deleteProperty(globalThis, 'getComputedStyle');
-  });
-  const drift = {style: {}, animate: () => { throw new Error('timer waits for its tick'); }};
-  const motion = mountSiderealMotion(drift, {
-    documentRef: document,
-    reduced,
-    IntersectionObserverRef: Observer,
-    now: () => 0,
-    setTimer(callback, delay) { scheduled.push({callback, delay}); return scheduled.length; },
-    clearTimer() {},
-  });
-  t.after(() => motion.destroy());
-
-  intersect([{isIntersecting: true, intersectionRatio: 1}]);
-  assert.equal(scheduled.length, 1, 'timer fallback waits for its next visible tick');
-  assert.ok(scheduled[0].delay > 0);
-  document.hidden = true;
-  document.dispatchEvent(new Event('visibilitychange'));
-  assert.equal(motion.angle(), 0, 'hidden state remains still');
 });
 
 test('a new cast turns the rete forward by more than 100°, landing on the target', () => {

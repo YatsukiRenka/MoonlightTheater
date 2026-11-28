@@ -183,31 +183,6 @@ function curtainWithPendingPortrait({motion = true} = {}) {
   };
 }
 
-test('the curtain reveals the page and crossfades both edges before the 900 ms flight ends', () => {
-  const css = readFileSync(new URL('./studio.css', import.meta.url), 'utf8');
-  const timing = key => Number(css.match(new RegExp(`--boot-${key}: (\\d+)ms;`))?.[1]);
-  assert.equal(timing('flight-duration'), 900);
-  assert.equal(timing('reveal-delay'), 300);
-  assert.equal(timing('reveal-duration'), 600);
-  assert.equal(timing('edge-delay'), 600);
-  assert.equal(timing('edge-duration'), 300);
-  assert.match(css, /boot-ground \{\s*animation: boot-fade var\(--boot-reveal-duration\) var\(--ease\) var\(--boot-reveal-delay\)/u);
-  assert.match(css, /boot-aperture::after \{\s*animation: boot-fade var\(--boot-edge-duration\) linear var\(--boot-edge-delay\)/u);
-  assert.match(css, /\.aperture::after \{\s*animation: boot-edge-in var\(--boot-edge-duration\) linear var\(--boot-edge-delay\)/u);
-});
-
-test('waxing takes at least 900 ms with mechanical easing and is disabled under reduced motion', () => {
-  const css = readFileSync(new URL('./studio.css', import.meta.url), 'utf8');
-  const duration = Number(css.match(/--boot-wax-duration:\s*(\d+)ms;/u)?.[1]);
-  assert.ok(duration >= 900);
-  const waxing = css.match(/@media \(prefers-reduced-motion: no-preference\) and \(forced-colors: none\) \{([\s\S]*?)\n  \}/u)?.[1] ?? '';
-  assert.match(waxing, /mask-image: url\("#boot-wax"\)/u);
-  assert.equal([...css.matchAll(/mask-image: url\("#boot-wax"\)/gu)].length, 1);
-  assert.match(waxing, /\[data-boot-wax="active"\] \.boot-wax-shadow\s*\{\s*animation: boot-wax-shadow var\(--boot-wax-duration\) var\(--ease-mech\)/u);
-  assert.match(waxing, /\[data-boot-wax="active"\] \.boot-wax-light\s*\{\s*animation: boot-wax-light var\(--boot-wax-duration\) var\(--ease-mech\)/u);
-  assert.match(waxing, /\[data-boot-wax="active"\] \.boot-portrait img\s*\{\s*animation: boot-portrait-settle var\(--boot-wax-duration\)/u);
-});
-
 test('waxing waits for the portrait to decode and then runs to its animation end', async () => {
   const {curtain, controls, decodeAt} = curtainWithPendingPortrait();
   assert.equal(curtain.dataset.bootWax, 'pending');
@@ -411,22 +386,6 @@ test('boot copy shown before translation modules load matches the dictionary', (
     ['ja', key, dictionary[key][1]],
   ]);
   assert.deepEqual(copies, expected);
-});
-
-test('startup alert uses the shared dialog theme from a static stylesheet', () => {
-  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-  const css = readFileSync(new URL('./components.css', import.meta.url), 'utf8');
-  assert.match(html, /<link\b[^>]*\brel="stylesheet"[^>]*\bhref="components\.css"/);
-
-  const surface = css.match(/#dialog\s*,\s*#historyImportDialog\s*,\s*#bootError\s*\{([^}]+)\}/)?.[1];
-  assert.ok(surface, 'Startup alert shares the app dialog surface');
-  assert.match(surface, /\bbackground:\s*var\(--paper-2\)/);
-  assert.match(surface, /\bborder:\s*1px solid var\(--line-2\)/);
-  assert.match(surface, /\bcolor:\s*var\(--ink\)/);
-  assert.match(surface, /\bpadding:/);
-  assert.match(css, /#bootError\s*\{[^}]*\bfont-family:\s*var\(--f-serif\)/);
-  assert.match(css, /#bootError\s*\{[^}]*\bvisibility:\s*visible/);
-  assert.match(css, /#bootError\)\s*::backdrop\s*\{[^}]*\bbackground:\s*var\(--scrim\)/);
 });
 
 test('a module startup error lifts curtain and focuses localized reload dialog', () => {

@@ -1,11 +1,8 @@
-/* Image plate, result decks and image previews. Shared controls live in components.css. */
-@layer legacy {
-.image-studio {
-  min-inline-size: 0;
-  margin-block: 2.5rem 1rem;
-  border-block-start: 1px solid var(--line-2);
-}
+@import "./sky.css";
+@import "./image-drawer.css";
 
+/* The image form, result decks and image previews. Shared controls live in components.css. */
+@layer legacy {
 .image-plate-head {
   display: flex;
   flex-wrap: wrap;
@@ -61,10 +58,6 @@
 }
 
 .image-control-row .fs-trigger { white-space: nowrap; }
-
-@media (max-width: 20rem) {
-  .image-control-row > .image-count-actions { flex-wrap: wrap; }
-}
 
 .image-form .note {
   margin: .5rem 0 0;
@@ -265,12 +258,12 @@
   pointer-events: none;
 }
 
-@container ephemeris (max-width: 31rem) {
+@container image-drawer (max-width: 31rem) {
   .image-job-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .image-job-actions { grid-column: 1 / -1; margin-inline-start: 0; }
 }
 
-@container ephemeris (max-width: 18rem) {
+@container image-drawer (max-width: 18rem) {
   .image-advanced fieldset,
   .image-edit-layer,
   .image-presets { grid-template-columns: minmax(0, 1fr); }

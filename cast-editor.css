@@ -31,6 +31,8 @@
     transform: translateY(0);
   }
 
+  .cast-editor[popover] { inset: auto; margin: 0; }
+
   .cast-editor__search-label { display: block; min-width: 0; }
 
   .cast-editor__search {

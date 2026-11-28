@@ -6,7 +6,7 @@ import {placeIndicator} from './moving-indicator.mjs';
 
 const activeStates = {'aria-current': 'page', 'aria-pressed': 'true', 'aria-selected': 'true', 'aria-checked': 'true'};
 
-test('desktop masthead only switches to the menu on rendered overflow and measures its sticky offset', () => {
+test('desktop shell measures masthead overflow even below the viewport floor', () => {
   assert.equal(navigationNeedsMenu({clientWidth: 400, scrollWidth: 400}), false);
   const attributes = new Set();
   const properties = new Map();
@@ -21,10 +21,12 @@ test('desktop masthead only switches to the menu on rendered overflow and measur
   let resized;
   const win = {
     ResizeObserver: class { constructor(update) { resized = update; } observe() {} },
-    matchMedia: () => ({matches: false, addEventListener() {}}),
+    matchMedia: () => ({matches: true, addEventListener() { assert.fail('desktop shell should not subscribe to compact layout'); }}),
     getComputedStyle: () => ({columnGap: '12px'}),
   };
-  setupResponsiveNavigation({querySelector: () => masthead, documentElement: {style}}, win);
+  setupResponsiveNavigation({querySelector: () => masthead, documentElement: {
+    style, hasAttribute: name => name === 'data-boot-page',
+  }}, win);
   assert.equal(properties.get('--masthead-height'), '57px');
   assert.equal(properties.get('--masthead-controls-width'), '136px');
   assert.equal(attributes.has('data-nav-overflow'), false);
@@ -98,7 +100,6 @@ test('the indicator collapses when nothing is current', () => {
 });
 
 test('the indicator collapses while the active item is not rendered', () => {
-  // Below 900px the masthead nav is display: none, so its links measure zero.
   const nav = row([element({attributes: {'aria-current': 'page'}, width: 0, left: 0})]);
   placeIndicator(nav);
   assert.equal(nav.indicator.style.width, '0px');
@@ -238,7 +239,7 @@ test('language changes refresh an open menu name without closing it or moving fo
   setLanguage(previousLanguage);
 });
 
-function navigationFixture(hash, {imageHidden = true, onFragment, reducedMotion = false} = {}) {
+function navigationFixture(hash, {onFragment, reducedMotion = false} = {}) {
   const rendered = [];
   const frames = [];
   const positions = [];
@@ -268,12 +269,11 @@ function navigationFixture(hash, {imageHidden = true, onFragment, reducedMotion 
       focus(options) { focused.push({id, ...options}); },
     };
   };
-  const elementIds = ['studio', 'library', 'libraryRules', 'history', 'settings', 'historyBackup', 'imageStudio', 'toggleImageStudio'];
+  const elementIds = ['studio', 'library', 'libraryRules', 'history', 'settings', 'historyBackup'];
   const elements = Object.fromEntries(elementIds.map(id => [id, target(id)]));
   for (const id of ['studio', 'library', 'history', 'settings']) {
     elements[id].querySelector = () => target(`${id} heading`);
   }
-  elements.imageStudio.hidden = imageHidden;
   const reducedPreference = {
     matches: reducedMotion,
     handlers: new Set(),
@@ -393,18 +393,17 @@ test('old backup links open the drawer on History', () => {
   assert.deepEqual(nav.positions, [atTop]);
 });
 
-test('the image fragment sends visitors to the toggle until they show the studio', () => {
-  const nav = navigationFixture('#imageStudio');
-  assert.equal(nav.elements.imageStudio.hidden, true);
-  assert.deepEqual(nav.positions, [atAnchor('toggleImageStudio')]);
-  nav.visit('#settings');
+test('old image studio links can open the sheet on the Studio page', () => {
+  const opened = [];
+  const nav = navigationFixture('#settings', {onFragment(anchor, {focus}) {
+    if (anchor !== 'imageStudio') return false;
+    opened.push({anchor, focus});
+    return true;
+  }});
   nav.visit('#imageStudio');
-  assert.equal(nav.elements.imageStudio.hidden, true);
-  assert.deepEqual(nav.positions.at(-1), atAnchor('toggleImageStudio'));
-  assert.deepEqual(nav.focused.at(-1), {id: 'toggleImageStudio', preventScroll: true});
-
-  const open = navigationFixture('#imageStudio', {imageHidden: false});
-  assert.deepEqual(open.positions, [atAnchor('imageStudio')]);
+  assert.deepEqual(nav.rendered, ['settings', 'studio']);
+  assert.deepEqual(opened, [{anchor: 'imageStudio', focus: true}]);
+  assert.deepEqual(nav.positions, [atTop]);
 });
 
 test('a menu link to another page can navigate and the destination heading can receive focus', () => {

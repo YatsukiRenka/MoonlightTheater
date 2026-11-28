@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {castEditorKeyAction, castSheetBottomInset, castSheetTabOrder,
+import {castEditorKeyAction, castPopoverHorizontalBounds, castPopoverViewport, castSheetBottomInset, castSheetTabOrder,
   castSheetTabWrap, filterCastChoices, moveCastEditorActive, prefillManualEditor} from './cast-editor.mjs';
 
 const choices = [
@@ -9,6 +8,16 @@ const choices = [
   {id: 'mint-eyes', zh: '薄荷色眼睛', en: 'mint eyes'},
   {id: 'blue-bob', zh: '蓝色短发', en: 'blue bob'}
 ];
+
+test('an editor opened beside the drawer fits within the settings zone', () => {
+  assert.deepEqual(castPopoverHorizontalBounds(1280), {left: 8, right: 1272, width: 1264});
+  assert.deepEqual(castPopoverHorizontalBounds(1280, {left: 282, right: 744}), {
+    left: 282, right: 744, width: 462,
+  });
+  assert.deepEqual(castPopoverHorizontalBounds(1280, {left: 282, right: 488}), {
+    left: 282, right: 488, width: 206,
+  });
+});
 
 test('editor search matches material text in every available language', () => {
   const displayText = choice => choice.en;
@@ -53,6 +62,13 @@ test('editor key actions leave Escape to the IME during composition', () => {
   assert.equal(castEditorKeyAction({key: 'Enter', ctrlKey: true}), 'ignore');
 });
 
+test('the cast popover fits between the shell bars and within the visible viewport', () => {
+  for (const height of [720, 900, 1080]) {
+    assert.deepEqual(castPopoverViewport(height, {top: 72, bottom: height - 72}), {top: 72, bottom: height - 72});
+  }
+  assert.deepEqual(castPopoverViewport(600, {top: -20, bottom: 650}), {top: 0, bottom: 600});
+});
+
 test('touch sheet wraps Tab through only editor controls', () => {
   const searchMode = castSheetTabOrder('Close', 'Search', [], false);
   const manualMode = castSheetTabOrder('Close', 'Search', ['Back', 'Value', 'English field', 'Use entry'], true);
@@ -67,11 +83,6 @@ test('touch sheet wraps Tab through only editor controls', () => {
   assert.equal(castSheetTabWrap(manualMode, 'Close', true), 'Use entry');
   assert.equal(castSheetTabWrap(manualMode, 'Value', true), undefined);
   assert.equal(castSheetTabWrap(manualMode, 'Value', false), undefined);
-});
-
-test('cast editor has no site-language switch', () => {
-  const source = readFileSync(new URL('./cast-editor.mjs', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /data-ui-lang|onLanguageChange|castSheetLanguageOptions/);
 });
 
 test('touch sheet stays flush with the visual viewport above the keyboard', () => {

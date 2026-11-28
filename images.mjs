@@ -395,12 +395,10 @@ export function initializeImages(getPrompt, cloud, {
     google: changeGoogle,
   });
   const studioResource = byId('openStudioResource');
-  studioResource.onclick = () => openSetup(studioResource);
-
-  function openSetup(opener, {onlyWhenEmpty = false} = {}) {
-    if (!availability || (onlyWhenEmpty && availability.size)) return false;
+  studioResource.onclick = () => {
+    if (!availability) return;
     showStatus('');
-    imageSettings.openAdd(opener, (message, error) => showStatus(message, error), {
+    imageSettings.openAdd(studioResource, (message, error) => showStatus(message, error), {
       provider: availability.get(resourceSelect.value)?.provider ?? 'custom',
       onSaved({id, model: savedModel}) {
         selection.resourceId = id;
@@ -408,11 +406,9 @@ export function initializeImages(getPrompt, cloud, {
         saveImageSelection(selection);
         resourceSelect.value = id;
         refreshControls();
-        if (onlyWhenEmpty) plate.scrollIntoView({block: 'nearest'});
       },
     });
-    return true;
-  }
+  };
 
   function showStatus(message, error = false) {
     statusMessage = message;
@@ -1263,7 +1259,7 @@ export function initializeImages(getPrompt, cloud, {
   window.addEventListener('hashchange', () => {
     if (location.hash === '#settings') refreshAvailability();
   });
-  return {showHistory, hideHistory, openSetup, refreshLanguage, updatePromptAvailability};
+  return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability};
 }
 
 export function canGenerateImage(promptContext, resourceReady, modelId) {

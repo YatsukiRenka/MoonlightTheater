@@ -614,7 +614,7 @@
     min-height: var(--head);
     padding-inline: var(--margin);
     padding-block: .375rem;
-    background: var(--paper);
+    background: transparent;
   }
 
   .mark {
@@ -920,11 +920,11 @@
   .mark { grid-column: 1 / 7; }
 
   @media (max-width: 75em) {
-    .mark-sub { display: none; }
+    :root:not([data-boot-page]) .mark-sub { display: none; }
   }
 
   @media (max-width: 56.249em) {
-    .masthead {
+    :root:not([data-boot-page]) .masthead {
       grid-template-columns: minmax(0, 1fr) auto;
       column-gap: clamp(.25rem, 2vw, .75rem);
       row-gap: 0;
@@ -932,19 +932,17 @@
       border-bottom: 1px solid var(--line);
     }
 
-    .mark {
+    :root:not([data-boot-page]) .mark {
       grid-column: 1;
       align-items: center;
       min-height: var(--h-m);
     }
 
-    .mark-name { line-height: 1; }
+    :root:not([data-boot-page]) .mark-name { line-height: 1; }
 
-    .nav,
-    .utils > .langs,
-    .ruler { display: none; }
+    :root:not([data-boot-page]) :is(.nav, .utils > .langs, .ruler) { display: none; }
 
-    .utils {
+    :root:not([data-boot-page]) .utils {
       grid-column: 2;
       align-self: center;
       flex-wrap: nowrap;
@@ -952,27 +950,27 @@
       width: auto;
     }
 
-    .menu-btn { display: inline-grid; }
+    :root:not([data-boot-page]) .menu-btn { display: inline-grid; }
   }
 
   @media (max-width: 23.4374em) {
-    .masthead {
+    :root:not([data-boot-page]) .masthead {
       padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right));
     }
 
-    .mark {
+    :root:not([data-boot-page]) .mark {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
       align-content: center;
       gap: 0;
     }
 
-    .mark-name {
+    :root:not([data-boot-page]) .mark-name {
       font-size: var(--fs-2);
       letter-spacing: 0;
     }
 
-    :root:lang(en) .mark-name {
+    :root:not([data-boot-page]):lang(en) .mark-name {
       font-size: var(--fs-2);
       letter-spacing: 0;
     }
@@ -1031,7 +1029,7 @@
     input[type="checkbox"]::before { content: none; }
 
     .legal-copy a,
-    .site-footer-links a { color: LinkText; }
+    .site-footer-links :is(a, button) { color: LinkText; }
 
     .masthead,
     .sheet-nav a { border-color: CanvasText; }
@@ -1094,6 +1092,76 @@
     font-style: italic;
     line-height: var(--lh-body);
     overflow-wrap: anywhere;
+  }
+
+  :root[data-boot-page] .masthead {
+    position: relative;
+    inset-block-start: auto;
+    min-block-size: var(--shell-bar);
+    block-size: var(--shell-bar);
+    background: transparent;
+  }
+
+  :root[data-boot-page] .site-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-inline-size: 0;
+    block-size: var(--shell-bar);
+    margin: 0;
+    padding: 0 var(--margin);
+    border-block-start: 1px solid var(--line);
+    font-size: var(--fs-1);
+  }
+
+  :root[data-boot-page] .footer-legend,
+  :root[data-boot-page] .site-footer-links {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    min-inline-size: 0;
+    margin: 0;
+  }
+
+  :root[data-boot-page] .footer-legend { gap: .5rem 1rem; }
+  :root[data-boot-page] .site-footer-links { justify-content: flex-end; gap: 1rem; margin-inline-start: auto; }
+
+  :root[data-boot-page] .site-footer-links :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--h-s);
+    color: var(--ink-2);
+    font-size: var(--fs-1);
+    line-height: var(--lh-label);
+    white-space: nowrap;
+    text-decoration: underline;
+    text-underline-offset: .2em;
+  }
+
+  :root[data-boot-page] .site-footer-links :is(a, button):hover { color: var(--ink); }
+
+  :root[data-boot-page] .site-footer-links :is(a, button),
+  #studioFooter .legend > div {
+    position: relative;
+    isolation: isolate;
+  }
+
+  /* Clear the engravings only where a footer label is printed. */
+  :root[data-boot-page] .site-footer-links :is(a, button)::before,
+  #studioFooter .legend > div::before {
+    position: absolute;
+    z-index: -1;
+    inset-block-start: 50%;
+    inset-inline: -.25rem;
+    block-size: calc(var(--fs-1) + .5rem);
+    background: var(--paper);
+    content: "";
+    mask-image: linear-gradient(to right, transparent, black .2rem, black calc(100% - .2rem), transparent),
+      linear-gradient(to bottom, transparent, black .2rem, black calc(100% - .2rem), transparent);
+    mask-composite: intersect;
+    translate: 0 -50%;
+    pointer-events: none;
   }
 
   @media (max-width: 56.249em) {

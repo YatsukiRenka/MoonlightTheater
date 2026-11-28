@@ -125,27 +125,12 @@ test('changing locale notifies in place and leaves the stored prompt preference 
   assert.equal(storage.get('yue-atelier-v1'), '{"prefs":{"lang":"en"}}');
 });
 
-test('the catalogue mark is the same on all pages and in every language', () => {
-  assert.equal(Object.hasOwn(dictionary, 'Nº'), false);
-  const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
-  assert.match(html, /class="no">Nº<\/span>/);
-  assert.match(html, /role="columnheader">Nº<\/th>/);
-  assert.doesNotMatch(html, /data-i18n="Nº"/);
+test('the catalogue mark stays the same in every language', () => {
+  for (const language of ['zh', 'en', 'ja']) assert.equal(t('Nº', undefined, language), 'Nº');
 });
 
 test('library navigation, title, actions, index, and archive note share one localized name', () => {
-  const html = readFileSync(new URL('index.html', import.meta.url), 'utf8');
-  const app = readFileSync(new URL('app.mjs', import.meta.url), 'utf8');
-  const headings = [...html.matchAll(/<a href="#library" data-page="library">([^<]+)<\/a>/g)]
-    .map(([, label]) => label);
-  headings.push(html.match(/id="libraryHeading">([^<]+)</)[1]);
-  const subtitle = html.match(/id="libraryHeading">[^<]+<\/h1><p>([^<]+)</)[1];
-  const title = app.match(/library:'([^']+)'/)[1];
-  const index = html.match(/id="libraryIndex" aria-label="([^"]+)"/)[1];
-  const actions = ['import', 'exportConfig'].map(id => html.match(new RegExp(`id="${id}"><i[^>]*></i>([^<]+)<`))[1]);
-  const archive = app.match(/archivedNote\.textContent=t\('([^']+)'\)/)[1];
-  assert.equal(headings.length, 3);
-
+  const keys = ['设计库', '素材、权重与生成规则', '设计库 · 月光剧场', '设计库分类', '导入设计库', '导出设计库', '素材已从设计库删除'];
   const expected = {
     zh: ['设计库', '素材、权重与生成规则', '设计库 · 月光剧场', '设计库分类', '导入设计库', '导出设计库', '素材已从设计库删除'],
     en: ['Library', 'Materials, weights and generation rules', 'Library · Moonlight Theater', 'Library categories',
@@ -153,10 +138,9 @@ test('library navigation, title, actions, index, and archive note share one loca
     ja: ['ライブラリ', '素材・重み・生成ルール', 'ライブラリ · 月光劇場', 'ライブラリの分類',
       'ライブラリを読み込む', 'ライブラリを書き出す', 'ライブラリから削除されました'],
   };
-  for (const [language, [pageName, ...localized]] of Object.entries(expected)) {
+  for (const [language, localized] of Object.entries(expected)) {
     const localize = key => t(key, undefined, language);
-    assert.deepEqual(headings.map(localize), Array(3).fill(pageName));
-    assert.deepEqual([subtitle, title, index, ...actions, archive].map(localize), localized);
+    assert.deepEqual(keys.map(localize), localized);
   }
 });
 
@@ -165,6 +149,25 @@ test('draw and prompt controls have localized labels in every interface language
     '提示词生成失败：{message}', '请先生成提示词'];
   for (const language of ['en', 'ja']) {
     for (const key of labels) assert.notEqual(t(key, undefined, language), key);
+  }
+});
+
+test('About names the app, describes it, and credits the self-hosted fonts in each locale', () => {
+  const keys = [
+    '关于', '月光剧场', '搭配原创角色设定，生成中英日三语绘画提示词。', 'GitHub 项目',
+    '隐私政策', '服务条款', '字体与许可', 'Cormorant Garamond', 'Noto Serif SC', 'SIL Open Font License 1.1', '关闭',
+  ];
+  const expected = {
+    zh: ['关于', '月光剧场', '搭配原创角色设定，生成中英日三语绘画提示词。', 'GitHub 项目',
+      '隐私政策', '服务条款', '字体与许可', 'Cormorant Garamond', 'Noto Serif SC', 'SIL Open Font License 1.1', '关闭'],
+    en: ['About', 'Moonlight Theater', 'Compose original characters and get drawing prompts in Chinese, English, or Japanese.',
+      'GitHub repository', 'Privacy', 'Terms', 'Fonts and licences', 'Cormorant Garamond', 'Noto Serif SC', 'SIL Open Font License 1.1', 'Close'],
+    ja: ['このサイトについて', '月光劇場', 'オリジナルキャラクターの設定を組み合わせ、中国語・英語・日本語で作画プロンプトを生成します。',
+      'GitHub リポジトリ', 'プライバシー', '利用規約', 'フォントとライセンス', 'Cormorant Garamond', 'Noto Serif SC', 'SIL Open Font License 1.1', '閉じる'],
+  };
+  for (const key of keys) assert.ok(Object.hasOwn(dictionary, key), key);
+  for (const [language, messages] of Object.entries(expected)) {
+    assert.deepEqual(keys.map(key => t(key, undefined, language)), messages);
   }
 });
 

@@ -82,7 +82,7 @@ export function startBootCurtain() {
 
   function aimAtEyepiece() {
     if (state.readyAt === null || reducedMotion.matches || otherPages.has(location.hash.slice(1))) return false;
-    const eyepiece = document.querySelector('#studio .aperture');
+    const eyepiece = document.querySelector('#sky .aperture');
     const targetRect = eyepiece?.getBoundingClientRect();
     if (!targetRect || targetRect.bottom <= 0 || targetRect.top >= innerHeight) return false;
 

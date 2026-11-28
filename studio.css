@@ -1,53 +1,138 @@
-/* The studio. Columns 1–6 hold the instrument, sticky; columns 7–12 hold the ephemeris. */
+/* Desktop studio: the moon, fixed settings head, scrollable settings, and prompt. */
 @import "./cast-editor.css";
 
 @layer pages {
   #studio {
-    --studio-legend-space: 3.25rem;
-    --instrument-space: max(0px, 100svh - var(--masthead-height, var(--head)) - var(--site-footer-space, 10rem) - var(--studio-legend-space));
     --row-tool-size: var(--h-s);
     --row-tools-space: calc(2 * var(--row-tool-size));
+    position: relative;
     display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 0;
     padding: 0;
+    overflow: hidden;
   }
 
-  #main:has(#studio:not([hidden])) > .site-footer { margin-block-start: 1.5rem; }
+  .studio-grid {
+    display: grid;
+    grid-template-columns: 40% minmax(0, 1fr) 0px 0px;
+    inline-size: calc(100% - 2 * var(--margin));
+    block-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 0;
+    margin-inline: var(--margin);
+    transition: grid-template-columns var(--t3) var(--ease-mech);
+  }
 
-  /* ---------- The instrument ---------- */
-  .instrument {
+  #studio[data-prompt="open"] .studio-grid {
+    grid-template-columns: calc((100% - var(--gutter)) / 5) minmax(0, 1fr) var(--gutter) calc((100% - var(--gutter)) * .4);
+  }
+
+  #studio[data-image-drawer="open"] .studio-grid {
+    grid-template-columns: calc((100% - var(--gutter)) / 5) minmax(0, 1fr) var(--gutter)
+      calc((100% + 2 * var(--margin)) * var(--image-drawer-share, .4) - var(--margin));
+    transition: none;
+  }
+
+  .moon-zone,
+  .settings-zone,
+  .script { min-inline-size: 0; min-block-size: 0; }
+
+  .moon-zone {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 1.25rem;
-    min-width: 0;
+    row-gap: 28px;
   }
 
-  .dial-wrap {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 100%;
-    --dial: min(100%, 86vh, 60rem, var(--instrument-space));
+  #moonTrack {
+    flex: none;
+    inline-size: var(--moon-orbit-diameter, 0px);
+    block-size: var(--moon-orbit-diameter, 0px);
+    transition: inline-size var(--t3) var(--ease-mech), block-size var(--t3) var(--ease-mech);
   }
 
-  .dial-viewport {
+  #studio[data-image-drawer="open"] #moonTrack { transition: none; }
+
+  .moon-controls {
     display: grid;
-    place-items: center;
-    width: 100%;
+    flex: none;
+    justify-items: center;
+    row-gap: .5rem;
+    inline-size: min(100%, 24rem);
   }
+
+  .settings-zone {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+    overflow: hidden;
+    isolation: isolate;
+    container: settings-zone / inline-size;
+  }
+
+  .settings-head {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-block-size: min(16rem, max(253.5px, calc(44dvh - 63.36px)));
+    padding: .875rem 0 .5rem clamp(.5rem, 1.25vw, 1.25rem);
+    box-sizing: border-box;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-2) transparent;
+  }
+
+  .settings-scroll {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-2) transparent;
+  }
+
+  #slots { inline-size: 100%; min-inline-size: 0; }
+
+  .settings-scroll::-webkit-scrollbar { inline-size: 6px; }
+  .settings-scroll::-webkit-scrollbar-thumb { background: var(--line-2); }
+  .settings-head::-webkit-scrollbar { inline-size: 5px; }
+  .settings-head::-webkit-scrollbar-thumb { background: var(--line-2); }
+
+  #studio[data-prompt="open"] #promptZone {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity var(--t3) var(--ease);
+  }
+
+  #promptZone { transition: opacity var(--t3) var(--ease), visibility var(--t3) var(--ease); }
+
+  #studio[data-prompt="closed"] #promptZone,
+  #studio[data-image-drawer="open"] #promptZone {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  #studio[data-image-drawer="open"] #promptZone { transition: none; }
 
   .recent-casts {
-    position: absolute;
-    z-index: 4;
-    inset-block-start: calc(50% + 4.5rem);
-    inset-inline: 0;
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
     gap: .5rem;
-    min-width: 0;
+    inline-size: 100%;
+    min-inline-size: 0;
   }
 
   .recent-cast {
@@ -99,7 +184,7 @@
   .recent-cast-tip {
     position: absolute;
     z-index: 5;
-    inset-block-end: calc(100% - .0625rem);
+    inset-block-start: calc(100% - .0625rem);
     inset-inline-start: 50%;
     width: max-content;
     max-width: min(18rem, calc(100vw - 2 * var(--margin)));
@@ -128,227 +213,11 @@
 
   .recent-cast[data-tip-dismissed] .recent-cast-tip { display: none; }
 
-  .dial {
-    position: relative;
-    width: var(--dial);
-    aspect-ratio: 1;
-    color: var(--ink);
-  }
-
-  .dial-art,
-  .dial-art > svg,
-  .drift,
-  .rete,
-  .rule {
-    position: absolute;
-    inset: 0;
-  }
-
-  /* The drawing never takes the pointer: rotated, its square layers reach past the dial into the table. */
-  .dial-art { pointer-events: none; }
-
-  .dial-art svg {
-    display: block;
-    width: 100%;
-    height: 100%;
-    overflow: visible;
-  }
-
-  /* The ambient drift runs on the compositor (instrument.mjs); the turn and the sighting are transitions. */
-  .drift { will-change: transform; }
-
-  .dial.is-placed .rete { transition: rotate var(--t4) var(--ease-mech); }
-
-  .dial.is-placed .rule { transition: rotate var(--t3) var(--ease-mech); }
-
-  /* Engraving: 1px non-scaling hairlines in the ink of the printing. */
-  .en {
-    fill: none;
-    stroke: var(--ink);
-    stroke-width: 1;
-    vector-effect: non-scaling-stroke;
-  }
-
-  .en-tropic { stroke-opacity: .16; }
-
-  .en-axis { stroke-opacity: .1; }
-
-  .en-fine { stroke-opacity: .05; }
-
-  .en-alm { stroke-opacity: .15; }
-
-  .en-az { stroke-opacity: .09; }
-
-  .en-horizon { stroke-opacity: .42; }
-
-  .en-twilight { stroke-dasharray: 1 5; stroke-linecap: round; stroke-opacity: .22; }
-
-  .en-ring { stroke-opacity: .5; }
-
-  .en-ring-fine { stroke-opacity: .18; }
-
-  .en-tick { stroke-opacity: .42; }
-
-  .en-dot { fill: var(--ink); opacity: .35; }
-
-  .en-cat { fill: var(--ink); opacity: .42; }
-
-  .en-ecl,
-  .en-ecl-tick { stroke-opacity: .28; }
-
-  .en-bar { stroke-opacity: .14; }
-
-  .limb-num {
-    fill: var(--ink-2);
-    font-family: var(--f-latin);
-    font-size: calc(var(--fs-1) * var(--dial-unit-scale, 1));
-    font-weight: 500;
-    font-variant-numeric: lining-nums;
-    text-anchor: middle;
-    dominant-baseline: central;
-  }
-
-  .rule-body {
-    fill: var(--paper);
-    fill-opacity: .82;
-    stroke: var(--ink);
-    stroke-opacity: .5;
-    vector-effect: non-scaling-stroke;
-  }
-
-  .rule-fid { stroke: var(--accent); vector-effect: non-scaling-stroke; }
-
-  .rule-tick { stroke: var(--ink); stroke-opacity: .5; vector-effect: non-scaling-stroke; }
-
-  .rule-sight {
-    opacity: 0;
-    transform-box: view-box;
-    transition: opacity var(--t2) var(--ease);
-  }
-
-  .rule.is-sighting .rule-sight { opacity: 1; transition-delay: var(--t2); }
-
-  .sight-ring { fill: var(--paper); stroke: var(--accent); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-
-  .sight-dot { fill: var(--accent); }
-
-  .field-stop {
-    fill: none;
-    stroke: var(--ink);
-    stroke-opacity: .45;
-    vector-effect: non-scaling-stroke;
-  }
-
-  .field-stop.fine { stroke-opacity: .2; }
-
-  .pin { fill: var(--ink); }
-
-  /* The attribute stars: open when free, filled when locked, the accent while read. */
-  .star-flame {
-    fill: var(--ink);
-    opacity: .55;
-    transition: opacity var(--t2) var(--ease), fill var(--t2) var(--ease);
-  }
-
-  .star-dot {
-    fill: var(--paper);
-    stroke: var(--ink);
-    stroke-width: 1.2;
-    vector-effect: non-scaling-stroke;
-    transform-box: fill-box;
-    transform-origin: center;
-    transition: fill var(--t2) var(--ease), stroke var(--t2) var(--ease), scale var(--t2) var(--ease);
-  }
-
-  .star.is-fixed .star-dot { fill: var(--ink); }
-
-  .star.is-active .star-dot { fill: var(--accent); stroke: var(--accent); scale: 1.35; }
-
-  .star.is-active .star-flame { fill: var(--accent); opacity: 1; }
-
-  .star-ping {
-    fill: none;
-    stroke: var(--accent);
-    vector-effect: non-scaling-stroke;
-    opacity: 0;
-    transform-box: fill-box;
-    transform-origin: center;
-  }
-
-  .star.ping .star-ping { animation: star-ping var(--t3) var(--ease) both; }
-
-  @keyframes star-ping {
-    from { opacity: .9; scale: 1; }
-    to { opacity: 0; scale: 3.4; }
-  }
-
-  /* The eyepiece: centre at 27% of the dial, 34% across. */
-  .aperture {
-    position: absolute;
-    inset-block-start: 27%;
-    inset-inline-start: 50%;
-    width: 34%;
-    aspect-ratio: 1;
-    border-radius: 50%;
-    --moon-night: var(--night);
-    --moon-paper: var(--night);
-    border: 0;
-    background: var(--moon-paper);
-    transform: translate(-50%, -50%);
-  }
-
-  :root[data-theme="light"] .aperture {
-    --moon-night: var(--paper);
-    --moon-paper: var(--paper);
-  }
-
-  :root[data-theme="light"] .aperture:not(.is-phase-fallback)::after {
-    position: absolute;
-    inset: 5.3%;
-    border: 1px solid var(--ink);
-    border-radius: 50%;
-    content: "";
-    pointer-events: none;
-  }
-
-  .moon-canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-  }
-
-  .aperture .moon-phase-svg { display: none; }
-
-  .moon-phase-dark { fill: var(--moon-night); }
-
-  .moon-phase-lit { fill: var(--ink); }
-
-  .moon-phase-limb {
-    fill: none;
-    stroke: var(--ink);
-    stroke-width: 1;
-    vector-effect: non-scaling-stroke;
-  }
-
-  .aperture.is-phase-fallback .moon-phase-svg {
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-
   .roll-pin {
-    position: absolute;
-    z-index: 5;
-    inset-block-start: max(50%, calc(44% + 2rem));
-    inset-inline-start: 50%;
     display: grid;
     place-items: center;
-    width: min(136px, calc(var(--dial) * .34));
-    height: clamp(40px, calc(var(--dial) * .11), 48px);
-    transform: translate(-50%, -50%);
+    inline-size: min(136px, 100%);
+    block-size: var(--h-l);
   }
 
   .roll-pin .roll {
@@ -360,39 +229,22 @@
     transform: none;
   }
 
-  .roll-pin:empty { pointer-events: none; }
-
   .reading {
-    position: absolute;
-    z-index: 2;
-    inset-block-start: calc(50% + 2.5rem);
-    inset-inline-start: 50%;
+    inline-size: 100%;
     margin: 0;
-    padding: .375rem .625rem;
-    background: var(--paper);
     color: var(--ink-2);
     font-size: var(--fs-1);
     font-weight: 600;
     line-height: var(--lh-label);
     letter-spacing: 0;
     font-variant-numeric: lining-nums tabular-nums;
-    white-space: nowrap;
-    transform: translateX(-50%);
+    text-align: center;
+    text-wrap: balance;
   }
 
   .reading:empty { display: none; }
 
-  /* ---------- Legend ---------- */
-  .legend-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: .25rem 1.25rem;
-    block-size: 3.25rem;
-    flex: none;
-  }
-
+  /* Footer layout lives in pages.css; these rules provide the shared legend items. */
   .legend {
     display: grid;
     grid-template-columns: repeat(3, max-content);
@@ -415,28 +267,6 @@
   .legend dd { white-space: nowrap; }
 
   :root:is(:lang(zh), :lang(ja)) .legend dd { letter-spacing: var(--track-cjk); }
-
-  .legend .undo-key { display: none; }
-
-  @media (min-width: 56.25em) {
-    .legend > div:nth-child(1) { grid-area: 1 / 1; }
-    .legend > div:nth-child(2) { grid-area: 1 / 2; }
-    .legend > div:nth-child(3) { grid-area: 2 / 1; }
-    .legend > div:nth-child(4) { grid-area: 2 / 2; }
-    .legend > div:nth-child(5) { grid-area: 2 / 3; }
-  }
-
-  @media (min-width: 120rem) and (min-height: 56.25rem) {
-    .legend .undo-key { display: flex; }
-  }
-
-  @media (min-width: 56.25em) and (max-width: 68em) {
-    .legend { grid-template-columns: repeat(2, max-content); }
-
-    .legend > div:nth-child(2) { grid-area: 2 / 1; }
-    .legend > div:nth-child(3) { grid-area: 1 / 2; }
-    .legend > div:nth-child(4) { grid-area: 2 / 2; }
-  }
 
   .legend :is(dt, dd) { margin: 0; }
 
@@ -475,27 +305,12 @@
   .glyph.is-fixed,
   tr.is-locked .glyph { border-color: var(--ink); background: var(--ink); }
 
-  /* ---------- The ephemeris ---------- */
-  .ephemeris {
-    min-width: 0;
-    inline-size: 100%;
-    container: ephemeris / inline-size;
-  }
-
-  .ephem-main {
-    display: flex;
-    flex-direction: column;
-    min-height: calc(100svh - var(--masthead-height, var(--head)));
-    padding-block: .75rem;
-  }
-
   .designation { margin-block-end: 1rem; }
 
   .designation-row {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: .5rem 1rem;
+    gap: clamp(.375rem, 2cqi, 1rem);
   }
 
   .seed-title {
@@ -506,7 +321,13 @@
     line-height: inherit;
   }
 
-  #generatePrompt { display: inline-grid; }
+  #generatePrompt {
+    display: inline-grid;
+    flex: none;
+    block-size: var(--h-m);
+    min-height: var(--h-m);
+    padding-inline: .875rem;
+  }
 
   #generatePrompt > span,
   #generatePrompt::after { grid-area: 1 / 1; }
@@ -549,7 +370,7 @@
     background: none;
     color: var(--ink);
     font-family: var(--f-latin);
-    font-size: var(--fs-5);
+    font-size: clamp(var(--fs-1), calc(15cqi - 1.125rem), var(--fs-5));
     font-weight: 500;
     line-height: 1;
     letter-spacing: 0;
@@ -568,7 +389,7 @@
   .seed-btn .no {
     flex: none;
     color: var(--ink-3);
-    font-size: var(--fs-4);
+    font-size: .52em;
     font-style: italic;
   }
 
@@ -583,6 +404,7 @@
   }
 
   .seed-digits span { display: inline-block; }
+  .seed-digits[data-standard] { white-space: nowrap; }
 
   .seed-edit-glyph {
     flex: none;
@@ -851,13 +673,6 @@
 
   @keyframes spin { to { rotate: 360deg; } }
 
-  .cast-table tr.enter {
-    animation: row-in var(--t3) var(--ease) backwards;
-    animation-delay: calc(var(--i, 0) * var(--t1) * .28);
-  }
-
-  @keyframes row-in { from { opacity: 0; translate: 0 -.25rem; } }
-
   .cast-foot {
     display: flex;
     align-items: center;
@@ -869,23 +684,32 @@
     row-gap: .5rem;
   }
 
-  .note.similar { margin: 0 0 .5rem; color: var(--ink-2); }
+  .note.similar {
+    max-inline-size: min(24rem, 100%);
+    margin: 0;
+    color: var(--ink-2);
+    text-align: center;
+    text-wrap: pretty;
+  }
 
   /* ---------- The prompt ---------- */
-  #studio[data-prompt="closed"] #promptZone { display: none; }
-
   .script {
+    grid-column: 4;
     display: flex;
-    flex: 0 1 auto;
     flex-direction: column;
-    min-height: 0;
     inline-size: 100%;
-    margin-block-start: .25rem;
+    min-inline-size: 0;
+    min-block-size: 0;
+    padding-block: .875rem 1rem;
+    isolation: isolate;
+    overflow: clip;
+    overflow-clip-margin: calc(var(--focus-w) + var(--focus-gap));
   }
 
   .script-head {
     display: flex;
     flex-wrap: wrap;
+    flex: none;
     align-items: center;
     gap: 1rem;
     padding-block-end: .625rem;
@@ -955,8 +779,9 @@
   .script-body {
     position: relative;
     display: flex;
-    flex: 0 1 auto;
-    min-height: 8.625rem;
+    flex: 1 1 0;
+    min-inline-size: 0;
+    min-block-size: 0;
     max-inline-size: 100%;
   }
 
@@ -979,18 +804,19 @@
     position: relative;
     z-index: 1;
     display: block;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     width: 100%;
-    height: auto;
+    height: 100%;
     min-width: 0;
-    min-height: 8.625rem;
+    min-height: 0;
+    min-block-size: 0;
     border-radius: 0;
     background: transparent;
     box-shadow: none;
     color: var(--ink);
     resize: none;
-    field-sizing: content;
-    max-block-size: calc(100svh - var(--masthead-height, var(--head)) - 8rem);
+    field-sizing: fixed;
+    max-block-size: none;
     overflow: auto;
   }
 
@@ -1021,87 +847,20 @@
     @keyframes mark-in { from { background-color: transparent; } }
   }
 
-  /* More text below: the last lines fade into the paper. The fade sits inside the box, so the
-     textarea's focus ring outside it is never covered. */
-  .script-body::after {
-    position: absolute;
-    z-index: 2;
-    inset-inline: 0;
-    inset-block-end: 0;
-    height: 2rem;
-    background: linear-gradient(transparent, var(--paper));
-    content: "";
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--t2) var(--ease);
-  }
-
-  .script-body.has-more::after { opacity: 1; }
-
-  /* Once the page scrolls, the prompt grows with its text and no longer fades at the edge. */
-  #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) :is(.script-body, #output) {
-    flex: none;
-    min-block-size: 0;
-  }
-
-  #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) #output {
-    field-sizing: content;
-    height: auto;
-    max-block-size: none;
-    overflow: hidden;
-  }
-
-  #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) .script-body::after { display: none; }
-
-  @supports not (field-sizing: content) {
-    #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) .script-body { display: grid; }
-
-    #studio:is(.is-expanded, :has(#imageStudio:not([hidden]))) #output {
-      grid-area: 1 / 1;
-      height: auto;
-    }
-
-    @media (max-width: 56.249em) {
-      #studio .script-body { display: grid; }
-      #studio #output { grid-area: 1 / 1; height: auto; }
-    }
-
-    @container ephemeris (max-width: 34rem) {
-      #studio .script-body { display: grid; }
-      #studio #output { grid-area: 1 / 1; height: auto; }
-    }
-
-    #studio .script-body::before {
-      content: attr(data-prompt-measure) "\200B";
-      display: block;
-      grid-area: 1 / 1;
-      padding-block: .75rem;
-      font-family: var(--f-serif);
-      font-size: var(--fs-2);
-      font-weight: 400;
-      line-height: var(--lh-prompt);
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      visibility: hidden;
-    }
-  }
-
-  /* Prompt paragraphs are set solid (CJK breaks anywhere); only orphans are avoided. The mirror must wrap like the textarea. */
-  #studio .script-body::before, #output { text-wrap: pretty; }
+  #output { text-wrap: pretty; }
 
   .script-foot {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    flex: none;
+    align-items: end;
     gap: .75rem .5rem;
     padding-block-start: .625rem;
     border-top: 1px solid var(--line);
   }
 
   .image-studio-action {
-    display: flex;
-    justify-content: flex-end;
-    padding-block-start: .625rem;
+    margin-inline-start: auto;
   }
 
   .rating-label { align-self: center; }
@@ -1113,6 +872,7 @@
   .prompt-undo {
     display: flex;
     flex-wrap: wrap;
+    flex: none;
     align-items: center;
     gap: .25rem;
     margin: .25rem 0 0;
@@ -1383,8 +1143,7 @@
     animation: boot-fade var(--boot-edge-duration) linear var(--boot-edge-delay) both;
   }
 
-  html[data-boot-state="lifting"][data-boot-exit="eyepiece"] .field-stop,
-  html[data-boot-state="lifting"][data-boot-exit="eyepiece"][data-theme="light"] .aperture::after {
+  html[data-boot-state="lifting"][data-boot-exit="eyepiece"][data-theme="light"] #sky .aperture::after {
     animation: boot-edge-in var(--boot-edge-duration) linear var(--boot-edge-delay) both;
   }
 
@@ -1447,381 +1206,54 @@
   .reading,
   .seed-digits { letter-spacing: 0; }
 
-  /* At narrow widths, controls share the first line and the value spans the row below. */
-  @media (max-width: 56.249em) {
-    #studio .script-body,
-    #studio #output { flex: none; min-block-size: 0; max-block-size: none; field-sizing: content; overflow: hidden; }
-
-    #studio #output { height: auto; }
-
-    #studio .script-body.has-more::after { display: none; }
-
+  @container settings-zone (max-width: 24rem) {
+    .seed-form { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+    .seed-field,
+    .seed-form .hint { grid-column: 1; }
+    .seed-form .link { justify-self: start; }
+    .cast-foot { gap: .375rem .75rem; }
     .cast-table,
     .cast-table thead,
-    .cast-table tbody { display: block; width: 100%; }
-
-    .cast-table tbody { border-top: 1px solid var(--line-2); }
-
-    .cast-table :is(thead tr, tbody tr[data-key]) {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 5rem 3.5rem;
-      column-gap: .375rem;
-    }
-
-    /* Below about 15rem the tool and share columns shrink so the row never overflows (160px viewports). */
-    @media (max-width: 15rem) {
-      .cast-table :is(thead tr, tbody tr[data-key]) { grid-template-columns: minmax(0, 1fr) 4rem 2.75rem; column-gap: .25rem; }
-      .cast-table td.c-tools { grid-template-columns: 2rem 2rem; }
-    }
-
-    .cast-table thead tr {
-      grid-template-areas: "lbl tools odds";
-      align-items: baseline;
-      padding-block-end: .625rem;
-      border-bottom: 1px solid var(--line-2);
-    }
-
-    .cast-table thead th {
-      display: block;
-      min-width: 0;
-      padding: 0;
-      line-height: 1.1;
-      border: 0;
-    }
-
-    .cast-table thead .c-lbl,
-    :root:is(:lang(en), :lang(ja)) .cast-table thead .c-lbl {
-      grid-area: lbl;
-      width: auto;
-      min-width: 0;
-      white-space: nowrap;
-    }
-
-    .cast-table thead .c-val {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-
-    .cast-table thead .c-tools { grid-area: tools; width: auto; }
-
-    .cast-table thead .c-odds {
-      grid-area: odds;
-      justify-self: end;
-      width: auto;
-      white-space: nowrap;
-    }
-
-    .cast-table thead .c-odds > span { position: static; display: block; line-height: inherit; }
-
+    .cast-table tbody { display: block; inline-size: 100%; }
+    .cast-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .cast-table tbody tr[data-key] {
-      grid-template-areas: "lbl tools odds" "val val val";
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      grid-template-areas: "label tools" "value value" "odds odds";
       align-items: center;
-      padding-block: .75rem;
-      row-gap: .25rem;
+      gap: .125rem .25rem;
+      padding-block: .375rem;
     }
-
-    .row-head { gap: .375rem; }
-
-    .cast-table tbody th { grid-area: lbl; align-self: center; width: auto; min-width: 0; padding: 0; }
-
-    .cast-table td.c-odds {
-      grid-area: odds;
-      place-self: stretch;
-      display: grid;
-      align-items: center;
-      width: auto;
-      padding: 0;
-      white-space: nowrap;
-    }
-
-    .cast-table td.c-tools {
-      grid-area: tools;
-      display: grid;
-      grid-template-columns: 40px 40px;
-      align-items: center;
-      justify-content: flex-end;
-      width: auto;
-      min-width: 0;
-      padding: 0;
-      white-space: normal;
-    }
-
-    .cast-table td.c-val { grid-area: val; width: 100%; min-width: 0; padding: 0; }
-
-    .cast-table td.c-val .val {
-      display: grid;
-      align-content: start;
-      justify-content: start;
-      width: 100%;
-      max-inline-size: 100%;
-    }
-
-    .cast-table tr.group { display: block; }
-
-    .cast-table tr.group th { display: block; }
-  }
-
-  /* ---------- 900px and wider: six fixed columns for each half of the stage ---------- */
-  @media (min-width: 56.25em) {
-    #studio:not([hidden]) {
-      display: grid;
-      grid-template-columns: repeat(12, minmax(0, 1fr));
-      column-gap: var(--gutter);
-      align-items: start;
-    }
-
-    .instrument {
-      position: sticky;
-      inset-block-start: var(--masthead-height, var(--head));
-      grid-column: 1 / 7;
-      inline-size: 100%;
-      min-height: 0;
-      padding: 0;
-    }
-
-    .ephemeris {
-      grid-column: 7 / 13;
-      inline-size: 100%;
-      min-inline-size: 0;
-    }
-
-    .ephem-main { min-block-size: calc(100svh - var(--masthead-height, var(--head))); }
-
-    .ephem-main > :is(.designation, #slots, .cast-foot, .note.similar) { flex: 0 0 auto; }
-
-    .script { flex: 1 1 0; min-block-size: min-content; }
-
-    .script-head,
-    .script-foot,
-    .prompt-undo { flex: 0 0 auto; }
-
-    .script-body { flex: 1 1 0; min-block-size: 8.625rem; max-block-size: none; }
-
-    #output {
-      flex: 1 1 0;
-      height: 100%;
-      min-block-size: 8.625rem;
-      max-block-size: 100%;
-      field-sizing: fixed;
-      overflow: auto;
-    }
-
-    .legend-row { padding-block: .5rem 0; }
-  }
-
-  @media (min-width: 56.25em) and (max-width: 75em) {
-    #studio:not([hidden]) { --row-tool-size: 32px; }
-    .cast-table { table-layout: auto; }
-    :root:is(:lang(zh), :lang(en), :lang(ja)) .cast-table .c-lbl {
-      width: auto;
-      min-width: 0;
-    }
-    .cast-table .c-val { width: 100%; min-inline-size: 0; }
-    .cast-table .c-tools { width: calc(var(--row-tools-space) + .25rem); }
-    .cast-table .c-odds { width: 3rem; }
-    .cast-table tbody th { padding-inline-end: .375rem; }
-    .cast-table .row-head { inline-size: max-content; max-inline-size: 7em; gap: .25rem; }
-    :root:lang(en) .cast-table .row-head { max-inline-size: 7.25em; }
-    :root:lang(en) .cast-table .row-head > .lbl {
-      font-size: var(--fs-1);
-      letter-spacing: var(--track-caps);
-    }
-    :root:lang(ja) .cast-table .row-head { letter-spacing: 0; }
-  }
-
-  /* Short screens preserve the catalogue title and make room for the prompt. */
-  @media (min-width: 56.25em) and (max-height: 50rem) {
-    #studio[data-wrapped-values] :is(.script-body, #output) {
-      min-block-size: calc(3 * var(--fs-2) * var(--lh-prompt) + 1.5rem);
-    }
-
-    .ephem-main { padding-block-start: .5rem; }
-
-    .designation { margin-block-end: .5rem; }
-    .seed-btn { font-size: 3.25rem; }
-
-    .cast-table tbody :is(th, .c-odds) { padding-block: .3125rem; }
-
-    .cast-table tbody .c-val { padding-block: .1875rem; }
-
-    :root:lang(en) .seed-btn { gap: .25em; }
-  }
-
-  /* ---------- Below 900px: the instrument cropped at its horizon ---------- */
-  @media (max-width: 56.249em) {
-    #studio:not([hidden]) {
-      display: flex;
-      flex-direction: column;
-      padding-block-end: 0;
-    }
-
-    .instrument { display: contents; }
-
-    .dial-wrap {
-      --dial: min(170vw, 41.25rem);
-      --dial-top: .75rem;
-      display: block;
-      width: auto;
-      margin-inline: calc(-1 * var(--margin));
-    }
-
-    /* Crop only the artwork so the roll pin and its focus ring stay outside the clip. */
-    .dial-viewport {
-      position: relative;
-      display: block;
-      width: 100%; /* auto collapsed to 0 here in Chrome, hiding the dial */
-      height: calc(var(--dial-top) + var(--dial) * .58);
-      overflow: clip;
-      border-bottom: 1px solid var(--line-2);
-    }
-
-    .dial {
-      position: absolute;
-      inset-block-start: var(--dial-top);
-      inset-inline-start: 50%;
-      width: var(--dial);
-      transform: translateX(-50%);
-    }
-
-    .roll-pin {
-      inset-block-start: calc(var(--dial-top) + max(calc(var(--dial) * .5), calc(var(--dial) * .44 + 2rem)));
-      width: min(136px, calc(var(--dial) * .34));
-      height: clamp(40px, calc(var(--dial) * .11), 48px);
-    }
-
-    .reading { display: none; }
-
-    .recent-casts {
-      position: relative;
-      inset: auto;
-      margin-block: .125rem .375rem;
-    }
-
-    .ephem-main { min-height: 0; padding-block: 1.75rem .75rem; }
-
-    .seed-btn { font-size: var(--fs-4); }
-
-    .seed-btn .no { font-size: var(--fs-3); }
-
-    .class-line { font-size: var(--fs-1); }
-
-    .seed-form { grid-template-columns: minmax(0, 1fr) auto; }
-
-    .seed-form .link { grid-column: 2; }
-
-    .seed-field { grid-column: 1 / -1; }
-
-    .legend-row { block-size: auto; min-block-size: 3.25rem; padding-block: .75rem 0; }
-
-    .legend {
-      inline-size: 100%;
-      grid-template: auto / minmax(0, 1fr);
-      row-gap: .5rem;
-    }
-
-    .legend > div { min-inline-size: 0; align-items: flex-start; }
-
-    .legend dd { min-inline-size: 0; white-space: normal; }
-    .legend dd > span { white-space: nowrap; }
-
-    .legend .keys { display: none; }
-
-    .script-head { flex-wrap: wrap; }
-
-    .ephem-main { block-size: auto; }
-
-    .script-body,
-    #output { flex: none; min-height: 0; max-block-size: none; field-sizing: content; overflow: hidden; }
-
-    .script-body.has-more::after { display: none; }
-
-    .rate-status { flex-basis: 100%; padding: .25rem 0 0; }
-
-    .script-foot { row-gap: .5rem; }
-  }
-
-  @media (max-width: 15em) {
-    .legend dd > span { letter-spacing: 0; }
+    .cast-table tbody tr[data-key] > th { grid-area: label; inline-size: auto; min-inline-size: 0; padding: 0; }
+    .cast-table tbody tr[data-key] > .c-val { grid-area: value; inline-size: 100%; min-inline-size: 0; padding: 0; }
+    .cast-table tbody tr[data-key] > .c-tools { grid-area: tools; display: flex; width: auto; padding: 0; }
+    .cast-table tbody tr[data-key] > .c-odds { grid-area: odds; padding: 0; text-align: end; }
+    .cast-table .row-head { gap: .25rem; }
+    .cast-table .row-head > .lbl { overflow-wrap: anywhere; }
+    .cast-table .val { display: block; inline-size: 100%; max-inline-size: none; }
+    .cast-table tr.group { display: block; position: sticky; inset-block-start: 0; z-index: 3; background: var(--paper); }
+    .cast-table tr.group th { display: block; padding: .5rem 0; }
   }
 
   @media (pointer: coarse) {
     #studio { --row-tool-size: 40px; }
 
-    #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll) {
+    #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll, #generatePrompt) {
       min-block-size: var(--h-l);
     }
 
     #studio .cast-table td.c-odds .edit-feedback .link { min-block-size: 1.5rem; }
   }
 
-  @media (hover: none) {
-    .legend .keys { display: none; }
-  }
-
   @media (prefers-reduced-motion: reduce) {
-    .cast-table tr.enter,
-    .star.ping .star-ping,
     .tool.spin svg,
     .rate.pulse { animation: none; }
-
-    .dial.is-placed .rete,
-    .dial.is-placed .rule { transition: none; }
 
     html[data-boot-state="lifting"] .boot-curtain,
     html[data-boot-state="lifting"] .boot-curtain * { animation: none; transition: none; }
   }
 
   @media (forced-colors: active) {
-    .moon-canvas { display: none; }
-
-    :root[data-theme="light"] .aperture:not(.is-phase-fallback)::after { display: none; }
-
-    .aperture {
-      border: 1px solid CanvasText;
-      background: Canvas;
-      forced-color-adjust: none;
-    }
-
-    .aperture .moon-phase-svg {
-      position: absolute;
-      display: block;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      forced-color-adjust: none;
-    }
-
-    .moon-phase-dark { fill: Canvas; }
-
-    .moon-phase-lit { fill: CanvasText; }
-
-    .moon-phase-limb { fill: none; stroke: CanvasText; stroke-width: 1; vector-effect: non-scaling-stroke; }
-
-    .en,
-    .field-stop,
-    .rule-tick,
-    .rule-body { stroke: CanvasText; }
-
-    .en-cat,
-    .en-dot,
-    .pin,
-    .star-flame,
-    .limb-num { fill: CanvasText; }
-
-    .rule-body { fill: Canvas; }
-
-    .rule-fid { stroke: Highlight; }
-
-    .star-dot { fill: Canvas; stroke: CanvasText; }
-
-    .star.is-fixed .star-dot { fill: CanvasText; }
-
-    .star.is-active .star-dot { fill: Highlight; stroke: Highlight; }
-
     .roll { box-shadow: 0 0 0 .375rem Canvas; }
 
     .reading { border: 1px solid CanvasText; }
