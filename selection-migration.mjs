@@ -1,4 +1,4 @@
-import {materialChoices, pool, rowsFor} from './engine.mjs';
+import {materialChoices, pool, rowValueCompatible, rowsFor} from './engine.mjs';
 
 const ownValue = (object, key) => object && Object.hasOwn(object, key) ? object[key] : undefined;
 
@@ -64,6 +64,19 @@ function transferSelection(selection = {}, sourceProfile, targetProfile, manual)
 
   // A valid direct match takes precedence over a legacy replacement for the same row.
   applyShared(true);
+
+  // A version default fills a target row left absent after direct and legacy matches.
+  // Apply it only when its value is available for this selection.
+  for (const targetRow of targetRows) {
+    if (targetRow.probability || Object.hasOwn(targetSelection, targetRow.id)) continue;
+    const defaultValue = ownValue(legacyByVersion?.defaults, targetRow.id);
+    if (defaultValue === undefined) continue;
+    const choices = materialChoices(targetProfile, targetRow.id, targetSelection, manual);
+    if (choices.some(entry => entry.id === defaultValue)
+        && rowValueCompatible(targetProfile, targetSelection, targetRow.id, defaultValue, manual)) {
+      targetSelection[targetRow.id] = defaultValue;
+    }
+  }
 
   // A target-only optional row must stay empty unless a legacy mapping carried it.
   // Leaving it absent would let generate() roll it at its normal probability.

@@ -147,6 +147,32 @@ test('500 schema 2 draws satisfy pools, compatibility, optional rates, defaults,
   }
 });
 
+test('3,000 seeded draws under each presentation satisfy its background rule', () => {
+  const presentationRow = rowsFor(profile).find(row => row.kind === 'presentation');
+  const backgroundRow = rowsFor(profile).find(row => row.id === 'background');
+  const backgroundRules = profile.rules.compatibility.filter(rule =>
+    rule.row === backgroundRow.id && rule.when?.row === presentationRow.id);
+
+  for (const presentation of profile.presentations) {
+    const rule = backgroundRules.find(item => item.when.ids.includes(presentation.id));
+    assert.ok(rule, `missing background rule for ${presentation.id}`);
+
+    for (let index = 0; index < 3000; index++) {
+      const seed = `background-${presentation.id}-${index}`;
+      const selection = generate(profile, seed, {
+        fixed: {[presentationRow.id]: presentation.id},
+      }).selection;
+      const background = selection[backgroundRow.id];
+
+      assert.equal(selection[presentationRow.id], presentation.id, seed);
+      assert.equal(compatible(profile, selection), '', seed);
+      assert.ok(pool(profile, backgroundRow.id, selection).some(entry => entry.id === background), seed);
+      assert.ok(rule.allow ? rule.allow.includes(background) : !rule.deny.includes(background),
+        `${seed}: ${presentation.id} with ${background}`);
+    }
+  }
+});
+
 test('schema 2 uses the declared row id and collection throughout the engine', () => {
   const candidate = clone(official);
   const originalId = 'faceShape';
@@ -334,11 +360,16 @@ test('validate checks prompt rows exist and every declared row appears in layout
 });
 
 test('validate checks rows and ids referenced by compatibility rules', () => {
-  mutateOfficial(candidate => { candidate.rules.compatibility[0].row = 'missing-row'; });
-  mutateOfficial(candidate => { candidate.rules.compatibility[0].when.row = 'missing-row'; });
-  mutateOfficial(candidate => { candidate.rules.compatibility[0].when.ids[0] = 'missing-id'; });
-  mutateOfficial(candidate => { candidate.rules.compatibility[1].deny[0] = 'missing-id'; });
-  mutateOfficial(candidate => { candidate.rules.compatibility[3].allow[0] = 'missing-id'; });
+  const mutateRule = (predicate, change) => mutateOfficial(candidate => {
+    const rule = candidate.rules.compatibility.find(predicate);
+    assert.ok(rule);
+    change(rule);
+  });
+  mutateRule(rule => rule.when, rule => { rule.row = 'missing-row'; });
+  mutateRule(rule => rule.when, rule => { rule.when.row = 'missing-row'; });
+  mutateRule(rule => rule.when?.ids?.length, rule => { rule.when.ids[0] = 'missing-id'; });
+  mutateRule(rule => rule.deny?.length, rule => { rule.deny[0] = 'missing-id'; });
+  mutateRule(rule => rule.allow?.length, rule => { rule.allow[0] = 'missing-id'; });
 });
 
 test('validate checks similarity weight row ids', () => {
@@ -351,6 +382,20 @@ test('validate checks legacy mapping shape without resolving historical ids', ()
   assert.equal(validate(candidate), candidate);
   mutateOfficial(candidate => { candidate.legacy['0.1.0'].rows.hair.long_straight.hairTie = 7; });
   mutateOfficial(candidate => { candidate.legacy['0.1.0'].colours = []; });
+});
+
+test('validate accepts legacy defaults only for existing rows and collection entries', () => {
+  const candidate = clone(official);
+  const colorRow = candidate.rows.find(row => row.kind === 'color');
+  candidate.legacy['0.1.0'].defaults[colorRow.id] = candidate.palettes[0][colorRow.collection][0].zh;
+  assert.equal(validate(candidate), candidate);
+
+  mutateOfficial(candidate => { candidate.legacy['0.1.0'].defaults = null; });
+  mutateOfficial(candidate => { candidate.legacy['0.1.0'].defaults = []; });
+  mutateOfficial(candidate => { candidate.legacy['0.1.0'].defaults = {missingRow: 'missingEntry'}; });
+  mutateOfficial(candidate => { candidate.legacy['0.1.0'].defaults = {skinTone: 'missingEntry'}; });
+  mutateOfficial(candidate => { candidate.legacy['0.1.0'].defaults = {skinTone: 7}; });
+  mutateOfficial(candidate => { candidate.legacy['0.1.0'].defaults = {hairColor: 'missingEntry'}; });
 });
 
 test('validate requires a fallback for palette roles used in material text', () => {

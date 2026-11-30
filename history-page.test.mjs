@@ -132,6 +132,20 @@ test('prompt history search matches Nº, selected values, prompt text, and edits
   assert.match(promptHistorySearchText(records[0]), /A42·2/);
 });
 
+test('history with an unavailable library remains searchable and keeps its design rating', () => {
+  const unavailable = promptRecord('cast-without-library', 'L8', {
+    profileId: 'removed-library-version',
+    selection: {skinTone: 'unspecified', background: 'bokeh'},
+    prompt: {zh: '保留的提示词', en: 'Saved prompt without its library'},
+    feedbackByTarget: {design: {rating: '喜欢', target: 'design'}},
+  });
+
+  assert.deepEqual(filterPromptHistory([unavailable], {profiles: {}, query: 'bokeh'}), [unavailable]);
+  assert.deepEqual(filterPromptHistory([unavailable], {profiles: {}, query: 'saved prompt'}), [unavailable]);
+  assert.deepEqual(filterPromptHistory([unavailable], {profiles: {}, rating: '喜欢'}), [unavailable]);
+  assert.match(promptHistorySearchText(unavailable, {}), /unspecified bokeh/);
+});
+
 test('Japanese prompt text stays searchable and legacy image ratings match the recorded language', () => {
   const japanese = promptRecord('cast-ja', 'JA42', {
     language: 'ja',

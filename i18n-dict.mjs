@@ -185,6 +185,7 @@ export const dictionary = {
 
   // Studio messages
   '浏览器存储空间不足，当前修改仅在本页保留': ['Browser storage is full; changes are kept on this page only', 'ブラウザーの保存容量が足りません。変更はこのページ内にのみ保持されます'],
+  '为节省空间，已清理较旧的设计库版本；对应的历史记录和提示词仍然保留。': ['Older design library versions were removed to save space. Their history records and prompts are still available.', '容量を節約するため、古いデザインライブラリのバージョンを整理しました。対応する履歴とプロンプトはそのまま残っています。'],
   '此环境无法安全地跨标签页保存，请只在一个标签页中修改。': ['Safe saving across tabs is unavailable. Make changes in one tab only.', '複数のタブで安全に保存できません。変更は一つのタブで行ってください。'],
   '部分设定与近期角色相似，已保留差异最大的组合': ['Some traits resemble recent characters; the most distinct combination was kept', '一部の設定が最近のキャラクターと似ているため、最も違いの大きい組み合わせを残しました'],
   '请先输入随机种子': ['Enter a seed first', '先にシードを入力してください'],

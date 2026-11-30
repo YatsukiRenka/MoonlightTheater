@@ -3,18 +3,20 @@ import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {applyCarriedLocks, castChange, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback} from './cast-session.mjs';
 import {importDesignLibrary} from './design-library.mjs';
-import {formatSeed} from './ephemeris.mjs';
+import {drawWithSimilarity, formatSeed, seededPresentation} from './ephemeris.mjs';
 import {mutateModelRevision, readStoredModel} from './model-persistence.mjs';
 import {
  applyLibraryRelease,
  applyLibrarySave,
  checkLibraryRelease,
+ createLibrarySnapshotStorage,
  declineLibraryRelease,
  initializeLibraryModel,
  pruneLibrarySnapshots,
  saveLibrarySnapshot,
+ serializeLibraryModel,
 } from './library-session.mjs';
-import {generate, nativeEntries, renderPrompt, rowsFor, validate} from './engine.mjs';
+import {compatibilityIssue, generate, nativeEntries, renderPrompt, rowsFor, validate} from './engine.mjs';
 import {applyPromptDrafts} from './prompt-drafts.mjs';
 import {feedbackForTarget, makePromptBackup, mergePromptBackup, validatePromptBackup} from './prompt-history.mjs';
 
@@ -117,20 +119,24 @@ async function offerFor(model) {
  });
 }
 
+function saveWithCarriedCast(state, profile) {
+ const source = state.profiles[state.current.profileId];
+ const id = saveLibrarySnapshot(state, profile, {id: 'official-0.2.0'});
+ const migrated = migrateCurrentCast(state, source, profile, id, state.manualMaterials,
+  {id: 'current-under-new-release', language: 'zh', time: 1796030835000});
+ state.current = migrated.current;
+ state.active = id;
+ applyCarriedLocks(state, migrated.locks, migrated.current.selection);
+ pruneLibrarySnapshots(state);
+ return migrated;
+}
+
 function applyWithCarriedCast(model, offer) {
- return applyLibraryRelease(model, offer, official, {
-  save(state, profile) {
-   const source = state.profiles[state.current.profileId];
-   const id = saveLibrarySnapshot(state, profile, {id: 'official-0.2.0'});
-   const migrated = migrateCurrentCast(state, source, profile, id, state.manualMaterials,
-    {id: 'current-under-new-release', language: 'zh', time: 1796030835000});
-   state.current = migrated.current;
-   state.active = id;
-   applyCarriedLocks(state, migrated.locks, migrated.current.selection);
-   pruneLibrarySnapshots(state);
-   return migrated;
-  },
- });
+ return applyLibraryRelease(model, offer, official, {save: saveWithCarriedCast});
+}
+
+function replaceWithCarriedCast(model, profile) {
+ return applyLibrarySave(model, model.library, profile, {replace: true, save: saveWithCarriedCast});
 }
 
 function editOldOnlyRows(profile) {
@@ -147,9 +153,9 @@ test('new model starts with official 0.2.0 library and its declared rows', () =>
  assert.equal(model.schemaVersion, 1);
  assert.equal(model.profiles.initial, official);
  assert.equal(model.profiles.initial.profileVersion, '0.2.0');
- assert.equal(rowsFor(model.profiles.initial).length, 23);
- assert.equal(model.profiles.initial.groups.length, 6);
- assert.equal(model.profiles.initial.palettes.length, 85);
+ assert.equal(rowsFor(model.profiles.initial).length, rowsFor(official).length);
+ assert.equal(model.profiles.initial.groups.length, official.groups.length);
+ assert.equal(model.profiles.initial.palettes.length, official.palettes.length);
 });
 
 test('older stored models acquire library pointer from active profile', () => {
@@ -180,6 +186,8 @@ test('live 0.1.0 model applies untouched release and keeps history and old snaps
  assert.equal(model.current.selection.hairLength, 'long');
  assert.equal(model.current.selection.hairTexture, 'straight');
  assert.equal(model.current.selection.streak, null);
+ assert.equal(model.current.selection.skinTone, 'unspecified');
+ assert.equal(model.current.selection.background, 'white');
  assert.equal(model.current.seed, live.current.seed);
  assert.equal(formatSeed(model.current.seed, model.current.variant), 'DDC745DF');
  assert.equal(model.current.profileId, model.library);
@@ -187,6 +195,34 @@ test('live 0.1.0 model applies untouched release and keeps history and old snaps
  assert.equal(JSON.stringify(model.history), historyBefore);
  assert.equal(JSON.stringify(model.profiles.initial), oldProfileBefore);
  assert.ok(model.profiles.initial, 'history still references old library snapshot');
+});
+
+test('replacing default presentation carries a valid current cast and checks the next draw', () => {
+ const model = initializeLibraryModel(liveModelFixture(), official);
+ const imported = copy(official);
+ imported.settings.defaultPresentation = 'scene_fullbody';
+ validate(imported);
+
+ const replacement = replaceWithCarriedCast(model, imported);
+ assert.equal(replacement.commit, true);
+ assert.equal(model.current.selection.presentation, 'white_fullbody');
+ assert.equal(model.current.selection.background, 'white');
+ assert.equal(compatibilityIssue(imported, model.current.selection), undefined);
+
+ const defaultPresentation = seededPresentation(imported, 'presentation', 'changed-default-presentation');
+ assert.equal(defaultPresentation, 'scene_fullbody');
+ const next = drawWithSimilarity(imported, 'changed-default-presentation', {
+  fixed: {presentation: defaultPresentation},
+ }, [], []);
+ assert.equal(next.selection.presentation, 'scene_fullbody');
+ assert.ok(!['white', 'soft_solid', 'gradient', 'shapes', 'bokeh'].includes(next.selection.background));
+ assert.equal(compatibilityIssue(imported, next.selection), undefined);
+
+ const backgroundRule = imported.rules.compatibility.find(rule => rule.row === 'background'
+  && rule.when?.row === 'presentation' && rule.when.ids.includes('scene_fullbody'));
+ assert.throws(() => drawWithSimilarity(imported, 'changed-default-locked-background', {
+  fixed: {presentation: defaultPresentation, background: 'white'},
+ }, [], []), error => error.message.includes(backgroundRule.message.zh));
 });
 
 for (const action of ['rating', 'prompt edit', 'slot edit']) {
@@ -482,4 +518,120 @@ test('snapshot pruning retains cast, history, and parent profile references', ()
  pruneLibrarySnapshots(model);
 
  assert.deepEqual(Object.keys(model.profiles).sort(), ['current', 'history', 'initial', 'parent']);
+});
+
+test('reloading a restored cast without its library displays the active library and retains the record', () => {
+ const model = storedModel(official);
+ const record = {id: 'restore', profileId: 'pruned', selection: {hair: 'old-hair'}, prompt: {en: 'Saved prompt'}};
+ model.current = record;
+ model.history = [record];
+ model.active = 'pruned';
+
+ const reloaded = initializeLibraryModel(JSON.parse(JSON.stringify(model)), official);
+
+ assert.equal(reloaded.active, model.library);
+ assert.deepEqual(reloaded.current, record);
+ assert.deepEqual(reloaded.history, [record]);
+});
+
+function pressureModel() {
+ return {
+  library: 'library',
+  active: 'screen',
+  current: {profileId: 'current', parentCast: {profileId: 'current-parent'}},
+  history: [
+   {profileId: 'large', time: 10, parentCast: {profileId: 'history-parent'}, selection: {hair: 'kept'}, prompt: {zh: 'kept prompt'}},
+   {profileId: 'small', time: 5},
+   {profileId: 'small', time: 20},
+   {profileId: 'large', time: 7},
+   {profileId: 'later', time: 30},
+   {profileId: 'latest', time: 40},
+   ...['library', 'screen', 'current', 'current-parent', 'history-parent', 'undo']
+    .map(profileId => ({profileId, time: 1})),
+  ],
+  profiles: {
+   library: {},
+   screen: {},
+   current: {},
+   'current-parent': {},
+   'history-parent': {},
+   undo: {},
+   large: {payload: 'x'.repeat(1_000_000)},
+   small: {payload: 'x'.repeat(300_000)},
+   later: {payload: 'x'.repeat(100_000)},
+   latest: {payload: 'x'.repeat(100_000)},
+  },
+  padding: 'x'.repeat(1_600_000),
+ };
+}
+
+test('history-only snapshots stay intact through the 3,000,000-code-unit threshold', () => {
+ const model = {library: 'library', profiles: {library: {}, old: {payload: 'x'.repeat(600_000)}},
+  history: [{profileId: 'old', time: 1}], padding: ''};
+ model.padding = '月'.repeat(3_000_000 - JSON.stringify(model).length);
+
+ const result = serializeLibraryModel(model);
+
+ assert.equal(result.pruned, false);
+ assert.ok(Object.hasOwn(model.profiles, 'old'));
+ assert.equal(result.serialized.length, 3_000_000);
+ model.padding += '月';
+ assert.equal(serializeLibraryModel(model).pruned, true);
+ assert.ok(!Object.hasOwn(model.profiles, 'old'));
+});
+
+test('pressure pruning orders snapshots by newest referring record and protects live, parent, and undo profiles', () => {
+ const model = pressureModel();
+ const historyBefore = JSON.stringify(model.history);
+
+ const result = serializeLibraryModel(model, ['undo']);
+
+ assert.equal(result.pruned, true);
+ assert.equal(result.serialized.length < 2_500_000, true);
+ assert.deepEqual(Object.keys(model.profiles).sort(), [
+  'current', 'current-parent', 'history-parent', 'later', 'latest', 'library', 'screen', 'small', 'undo',
+ ]);
+ assert.equal(JSON.stringify(model.history), historyBefore);
+ assert.deepEqual(model.history[0].selection, {hair: 'kept'});
+ assert.deepEqual(model.history[0].prompt, {zh: 'kept prompt'});
+ const stored = JSON.parse(result.serialized);
+ assert.deepEqual(Object.keys(stored.profiles).sort(), Object.keys(model.profiles).sort());
+ assert.deepEqual(stored.profiles.library, model.profiles.library);
+});
+
+test('pressure pruning leaves every snapshot when no history-only profile can be removed', () => {
+ const model = pressureModel();
+ const profilesBefore = Object.keys(model.profiles).sort();
+ const protectedIds = ['undo', 'large', 'small', 'later', 'latest'];
+
+ const result = serializeLibraryModel(model, protectedIds);
+
+ assert.equal(result.pruned, false);
+ assert.ok(result.serialized.length > 3_000_000);
+ assert.deepEqual(Object.keys(model.profiles).sort(), profilesBefore);
+});
+
+test('library snapshot storage notifies once only after a pruned model saves', () => {
+ let notifications = 0;
+ const storage = createLibrarySnapshotStorage({protectedIds: ['undo'], onPruned() { notifications++; }});
+ const failed = pressureModel();
+
+ storage.serialize(failed);
+ assert.equal(notifications, 0);
+
+ const firstSaved = pressureModel();
+ storage.serialize(firstSaved);
+ assert.equal(storage.didSave(firstSaved), true);
+ assert.equal(notifications, 1);
+
+ const nextSaved = pressureModel();
+ storage.serialize(nextSaved);
+ assert.equal(storage.didSave(nextSaved), false);
+ assert.equal(notifications, 1);
+ assert.equal(storage.didSave({}), false);
+
+ const perSaveStorage = createLibrarySnapshotStorage({protectedIds: () => undefined});
+ const withAdditionalProtection = pressureModel();
+ const serialized = perSaveStorage.serialize(withAdditionalProtection, ['large']);
+ assert.ok(Object.hasOwn(JSON.parse(serialized).profiles, 'large'));
 });

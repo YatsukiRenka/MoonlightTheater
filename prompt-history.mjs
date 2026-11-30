@@ -13,11 +13,20 @@ const promptLanguages = ['zh', 'en', 'ja'];
 const shortText = value => typeof value === 'string' && value.length > 0 && value.length <= 128;
 const validId = value => shortText(value) && !/[\u0000-\u001f\u007f]/.test(value);
 const validRatingId = value => validId(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
+const validSelectionRow = id => validRatingId(id) && /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_.-]*$/u.test(id);
 const fail = () => { throw new Error(t('备份中的提示词历史格式无效。')); };
 
 function selectionEntries(selection, profile) {
+  if (!profile) {
+    return Object.entries(selection ?? {}).filter(([id]) => validSelectionRow(id));
+  }
   const rowIds = new Set(rowsFor(profile).map(row => row.id));
   return Object.entries(selection ?? {}).filter(([id]) => rowIds.has(id));
+}
+
+function recordHasSelectionRow(record, key, profiles) {
+  const profile = profileForRecord(record, profiles);
+  return profile ? Boolean(rowFor(profile, key)) : Object.hasOwn(record?.selection ?? {}, key);
 }
 
 function selectionValues(selection, profile) {
@@ -151,8 +160,7 @@ export function copyStoredSelection(value, profile) {
   if (!plainRecord(value)) fail();
   if (!profile) {
     return Object.fromEntries(Object.entries(value).filter(([key, id]) =>
-      validRatingId(key) && /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_.-]*$/u.test(key)
-      && (id === null || validId(id))));
+      validSelectionRow(key) && (id === null || validId(id))));
   }
   const rows = rowsFor(profile);
   const rowsById = new Map(rows.map(row => [row.id, row]));
@@ -292,12 +300,14 @@ function copyParentCast(value, profile) {
 function copyRecord(value, profile, parentProfile) {
   if (!plainRecord(value) || !validId(value.id) || !validId(value.profileId) || !shortText(value.seed)
       || !Number.isFinite(value.time) || Math.abs(value.time) > 8640000000000000
+      || (!profile && value.profileVersion !== undefined && typeof value.profileVersion !== 'string')
       || !plainRecord(value.prompt) || typeof value.prompt.zh !== 'string' || typeof value.prompt.en !== 'string') fail();
   const entry = {
     id: value.id, profileId: value.profileId, seed: value.seed, time: value.time,
     algorithmVersion: 1, selection: copyStoredSelection(value.selection, profile), prompt: copyPrompt(value.prompt),
     edits: copyPromptEdits(value.edits),
   };
+  if (!profile && value.profileVersion !== undefined) entry.profileVersion = value.profileVersion;
   const editTimes = copyPromptEditTimes(value.editTimes);
   if (Object.keys(editTimes).length) entry.editTimes = editTimes;
   if (value.language !== undefined) entry.language = copyLanguage(value.language);
@@ -629,13 +639,18 @@ export function makePromptBackup(state, images) {
     return copy;
   });
   const profiles = Object.fromEntries([...new Set(records.flatMap(record => [record.profileId, record.parentCast?.profileId]).filter(Boolean))]
+    .filter(id => profileForRecord({profileId: id}, state.profiles))
     .map(id => [id, copyProfile(state.profiles[id])]));
   const manualMaterials = {};
   const archivedMaterials = {};
-  for (const key of profileRows(records, state.profiles).map(row => row.id)) {
+  const knownRows = new Set(profileRows(records, state.profiles).map(row => row.id));
+  const unavailableRows = records.flatMap(record => [record, record.parentCast].filter(Boolean)
+    .filter(cast => !profileForRecord(cast, state.profiles))
+    .flatMap(cast => Object.keys(cast.selection ?? {})));
+  for (const key of new Set([...knownRows, ...unavailableRows])) {
     const ids = new Set(records.flatMap(record => [
-      ...(rowFor(profileForRecord(record, state.profiles), key) ? [record.selection[key]] : []),
-      ...(rowFor(profileForRecord(record.parentCast, state.profiles), key) ? [record.parentCast?.selection[key]] : []),
+      ...(recordHasSelectionRow(record, key, state.profiles) ? [record.selection[key]] : []),
+      ...(recordHasSelectionRow(record.parentCast, key, state.profiles) ? [record.parentCast.selection[key]] : []),
     ]));
     const saved = new Map((state.manualMaterials[key] ?? []).map(entry => [entry.id, entry]));
     const entries = [...ids].filter(id => typeof id === 'string' && id.startsWith('manual-')).map(id =>
@@ -669,18 +684,22 @@ export function validatePromptBackup(backup) {
       ? [record.profileId] : [record.profileId, record.parentCast?.profileId];
     for (const profileId of referencedProfileIds.filter(Boolean)) {
       if (!validId(profileId)) fail();
-      if (!Object.hasOwn(backup.profiles, profileId)) fail();
-      if (!profiles.has(profileId)) profiles.set(profileId, copyProfile(backup.profiles[profileId]));
+      if (Object.hasOwn(backup.profiles, profileId) && !profiles.has(profileId)) {
+        profiles.set(profileId, copyProfile(backup.profiles[profileId]));
+      }
     }
   }
   const records = backup.records.map(record => copyRecord(record, profileForRecord(record, profiles),
     profileForRecord(record.parentCast, profiles)));
   const knownRows = backupRows(profiles);
   const rowsById = new Map(knownRows.map(row => [row.id, row]));
+  const unavailableRows = new Set(records.flatMap(record => [record, record.parentCast].filter(Boolean)
+    .filter(cast => !profiles.has(cast.profileId))
+    .flatMap(cast => Object.keys(cast.selection))));
   const manualMaterials = new Map();
   const manualBySlot = {};
   for (const [slot, entries] of Object.entries(backup.manualMaterials)) {
-    if (!rowsById.has(slot) || !Array.isArray(entries)) fail();
+    if ((!rowsById.has(slot) && !unavailableRows.has(slot)) || !Array.isArray(entries)) fail();
     for (const entry of entries) {
       if (!validId(entry?.id) || !entry.id.startsWith('manual-') || typeof entry.zh !== 'string' || !entry.zh.trim()
         || typeof entry.en !== 'string' || entry.zh.length > 240 || entry.en.length > 240
@@ -694,9 +713,9 @@ export function validatePromptBackup(backup) {
   const archivedMaterials = new Map();
   const archivedBySlot = {};
   for (const [slot, entries] of Object.entries(backup.archivedMaterials ?? {})) {
-    if (!rowsById.has(slot) || !Array.isArray(entries)) fail();
+    if ((!rowsById.has(slot) && !unavailableRows.has(slot)) || !Array.isArray(entries)) fail();
     for (const entry of entries) {
-      const englishRequired = rowsById.get(slot).kind !== 'branch';
+      const englishRequired = rowsById.has(slot) && rowsById.get(slot).kind !== 'branch';
       if (!validId(entry?.id) || typeof entry.zh !== 'string' || !entry.zh.trim()
         || (englishRequired && (typeof entry.en !== 'string' || !entry.en.trim()))
         || (!englishRequired && entry.en !== undefined && typeof entry.en !== 'string')
@@ -716,6 +735,7 @@ export function validatePromptBackup(backup) {
     for (const cast of [record, record.parentCast].filter(Boolean)) {
       const {selection} = cast;
       const profile = profiles.get(cast.profileId);
+      if (!profile) continue;
       const rows = rowsFor(profile);
       if (rows.some(row => !Object.hasOwn(selection, row.id))) fail();
       const available = availableSelection(profile, selection, manualBySlot);
@@ -766,6 +786,13 @@ export function mergePromptBackup(state, backup, limit) {
       if (remapped.has(source)) continue;
       const profile = backup.profiles.get(source);
       let destination = source;
+      if (!profile) {
+        if (Object.hasOwn(profiles, source)) {
+          do { destination = 'unavailable-' + crypto.randomUUID(); } while (Object.hasOwn(profiles, destination));
+          remapped.set(source, destination);
+        }
+        continue;
+      }
       if (Object.hasOwn(profiles, source)
         && JSON.stringify(copyProfile(profiles[source])) !== JSON.stringify(profile)) destination = 'profile-' + crypto.randomUUID();
       if (!Object.hasOwn(profiles, destination)) Object.defineProperty(profiles, destination, {value: profile, enumerable: true});
@@ -849,7 +876,7 @@ export function mergePromptBackup(state, backup, limit) {
     const profileId = remapped.get(record.profileId);
     if (profileId) {
       imported.profileId = profileId;
-      imported.profileVersion = backup.profiles.get(record.profileId).profileVersion;
+      if (sourceProfile) imported.profileVersion = sourceProfile.profileVersion;
     }
     if (record.parentCast) {
       const parentProfileId = remapped.get(record.parentCast.profileId);
@@ -857,7 +884,7 @@ export function mergePromptBackup(state, backup, limit) {
       imported.parentCast = {...record.parentCast, selection: remapSelection(record.parentCast.selection, parentProfile)};
       if (parentProfileId) {
         imported.parentCast.profileId = parentProfileId;
-        imported.parentCast.profileVersion = backup.profiles.get(record.parentCast.profileId).profileVersion;
+        if (parentProfile) imported.parentCast.profileVersion = parentProfile.profileVersion;
       }
     }
     if (record.feedback) imported.feedback = {...record.feedback,

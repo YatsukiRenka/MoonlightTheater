@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {availableSelection, generate, rowsFor} from './engine.mjs';
+import {availableSelection, compatible, generate, rowsFor} from './engine.mjs';
 import {carryLocks, carrySelection, carrySelectionWithOrigins} from './selection-migration.mjs';
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
@@ -14,7 +14,7 @@ test('every built-in hair, pose and face entry maps to valid schema 2 entries', 
     for (const entry of oldRelease.pools[rowId]) {
       const expected = replacements[rowId][entry.id];
       const carried = carrySelection({[rowId]: entry.id}, oldRelease, newRelease);
-      assert.deepEqual(carried, {...expected, streak: null}, `${rowId}.${entry.id}`);
+      assert.deepEqual(carried, {...expected, skinTone: 'unspecified', streak: null}, `${rowId}.${entry.id}`);
       for (const [targetRow, targetId] of Object.entries(expected)) {
         assert.ok(newRelease.pools[targetRow].some(item => item.id === targetId), `${targetRow}.${targetId}`);
       }
@@ -22,7 +22,7 @@ test('every built-in hair, pose and face entry maps to valid schema 2 entries', 
   }
 });
 
-test('all 42 old palette colour names map into their matching schema 2 palettes', () => {
+test('all old palette colour names map into their matching schema 2 palettes', () => {
   const colourMap = newRelease.legacy['0.1.0'].colours;
   const oldNames = new Set();
 
@@ -38,13 +38,14 @@ test('all 42 old palette colour names map into their matching schema 2 palettes'
         assert.deepEqual(carrySelection({palette: palette.id, [row]: color.zh}, oldRelease, newRelease), {
           palette: palette.id,
           [row]: mapped,
+          skinTone: 'unspecified',
           streak: null,
         });
       }
     }
   }
 
-  assert.equal(oldNames.size, 42);
+  assert.equal(oldNames.size, Object.keys(colourMap).length);
 });
 
 test('a full 0.1.0 selection carries into fixed values accepted by schema 2 generation', () => {
@@ -53,7 +54,47 @@ test('a full 0.1.0 selection carries into fixed values accepted by schema 2 gene
   const result = generate(newRelease, 'migration-target-selection', {fixed: carried});
 
   assert.ok(Object.keys(carried).length > 0);
+  assert.equal(carried.skinTone, 'unspecified');
+  assert.equal(Object.hasOwn(carried, 'background'), false);
   assert.deepEqual(Object.fromEntries(Object.keys(carried).map(key => [key, result.selection[key]])), carried);
+  assert.equal(result.selection.skinTone, 'unspecified');
+  assert.equal(result.selection.background, 'white');
+});
+
+test('legacy defaults apply only when their target row value is offered and never carry a lock', () => {
+  const carried = carrySelectionWithOrigins({}, oldRelease, newRelease);
+  assert.equal(carried.selection.skinTone, 'unspecified');
+  assert.equal(carried.origins.has('skinTone'), false);
+  assert.deepEqual(carryLocks(['skinTone'], {}, oldRelease, newRelease), []);
+
+  const target = structuredClone(newRelease);
+  const colorRow = target.rows.find(row => row.kind === 'color');
+  target.legacy['0.1.0'].defaults[colorRow.id] = target.palettes[0][colorRow.collection][0].zh;
+  const withoutPalette = carrySelection({}, oldRelease, target);
+  assert.equal(Object.hasOwn(withoutPalette, colorRow.id), false);
+
+  const constrained = structuredClone(newRelease);
+  const skinToneRule = {
+    when: {row: 'presentation', ids: ['white_fullbody']},
+    row: 'skinTone',
+    deny: ['unspecified'],
+    message: {zh: 'blocked zh', en: 'blocked en', ja: 'blocked ja'},
+  };
+  constrained.rules.compatibility.push(skinToneRule);
+  const incompatibleDefault = carrySelection({presentation: 'white_fullbody'}, oldRelease, constrained);
+  assert.equal(Object.hasOwn(incompatibleDefault, 'skinTone'), false);
+
+  const outfit = oldRelease.pools.outfit[0].id;
+  constrained.rules.compatibility.pop();
+  constrained.rules.compatibility.push({
+    when: {row: 'presentation', ids: ['white_fullbody']},
+    row: 'outfit',
+    deny: [outfit],
+    message: {zh: 'blocked zh', en: 'blocked en', ja: 'blocked ja'},
+  });
+  assert.equal(compatible(constrained, {presentation: 'white_fullbody', outfit}), 'blocked zh');
+  const unrelatedConflict = carrySelection({presentation: 'white_fullbody', outfit}, oldRelease, constrained);
+  assert.equal(unrelatedConflict.skinTone, 'unspecified');
 });
 
 test('unmapped user hair entry is omitted while shared manual entry is preserved', () => {
@@ -63,21 +104,30 @@ test('unmapped user hair entry is omitted while shared manual entry is preserved
   const manual = {outfit: [manualOutfit]};
   const carried = carrySelection({hair: 'user_hair', outfit: manualOutfit.id}, source, newRelease, manual);
 
-  assert.deepEqual(carried, {outfit: manualOutfit.id, streak: null});
+  assert.deepEqual(carried, {outfit: manualOutfit.id, skinTone: 'unspecified', streak: null});
 });
 
 test('native color value is dropped when target has no selected palette', () => {
   const color = oldRelease.palettes[0].hairColors[0].zh;
-  assert.deepEqual(carrySelection({hairColor: color}, oldRelease, newRelease), {streak: null});
+  assert.deepEqual(carrySelection({hairColor: color}, oldRelease, newRelease), {
+    skinTone: 'unspecified',
+    streak: null,
+  });
 });
 
-test('target-only optional rows stay null unless a legacy mapping carries them', () => {
+test('target-only optional rows stay null even when a legacy default exists', () => {
   const sourceRows = rowsFor(oldRelease);
   const targetOnlyOptionalRows = rowsFor(newRelease).filter(row => row.probability
     && !sourceRows.some(sourceRow => sourceRow.id === row.id));
   assert.ok(targetOnlyOptionalRows.length > 0);
 
-  const carried = carrySelection({}, oldRelease, newRelease);
+  const target = structuredClone(newRelease);
+  const optionalRow = targetOnlyOptionalRows.find(row => row.kind === 'pool'
+    && target.pools[row.collection]?.length);
+  assert.ok(optionalRow);
+  target.legacy['0.1.0'].defaults[optionalRow.id] = target.pools[optionalRow.collection][0].id;
+
+  const carried = carrySelection({}, oldRelease, target);
   for (const row of targetOnlyOptionalRows) assert.equal(carried[row.id], null, row.id);
 });
 
@@ -119,6 +169,7 @@ test('shared color can follow a palette supplied by a source-only row mapping', 
     hairColor: mappedColor,
     viewAngle: 'front',
     action: 'relaxed',
+    skinTone: 'unspecified',
     streak: null,
   });
 });
@@ -144,6 +195,7 @@ test('replacement lock follows source lineage when replacement overlaps a shared
     outfit: 'hoodie',
     viewAngle: 'front',
     action: 'relaxed',
+    skinTone: 'unspecified',
     streak: null,
   });
   assert.deepEqual(carryLocks(['pose', 'outfit'], selection, oldRelease, target), ['viewAngle', 'action', 'outfit']);

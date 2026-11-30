@@ -77,7 +77,8 @@ test('prompt backups preserve schema 2 profiles and selections beside schema 1 r
   assert.deepEqual(imported.records, backup.records);
   assert.deepEqual(imported.records[0].selection, oldSelection);
   assert.deepEqual(imported.records[1].selection, newSelection);
-  assert.equal(rowsFor(imported.profiles.get('new')).length, 23);
+  assert.deepEqual(rowsFor(imported.profiles.get('new'), 'studio').map(row => row.id),
+    officialProfile.rows.map(row => row.id));
 });
 
 test('a pre-schema-2 history backup still imports with its recorded schema 1 rows', () => {

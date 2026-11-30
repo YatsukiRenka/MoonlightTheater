@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {castChange, createPromptGeneration, editCastRecord} from './cast-session.mjs';
+import {generate} from './engine.mjs';
 import {
   claimImageJobOwner, imageEndpointIdentity, imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
   readImageJobStatus, sameImageEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
-import {dispatchImageJob} from './images.mjs';
+import {dispatchImageJob, imageJobResultRecord} from './images.mjs';
 
 const image = name => ({mime: 'image/png', blob: new Blob([name]), name});
 
@@ -100,6 +103,39 @@ async function waitFor(predicate) {
   }
   assert.fail('Expected queue state did not settle.');
 }
+
+test('the background sentence appears once in the generated prompt, History, and image job', async () => {
+  const profile = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
+  const seed = 'R17-background-prompt';
+  const {selection} = generate(profile, seed, {fixed: {presentation: 'white_fullbody'}});
+  assert.equal(selection.background, 'white');
+  const cast = editCastRecord(profile, 'official', selection, {}, {id: 'cast-with-background', seed, language: 'en', time: 1});
+  const state = castChange({history: []}, cast);
+  await createPromptGeneration({
+    getState: () => state,
+    generate: async current => current.prompt,
+    onGenerated: patch => Object.assign(state, patch),
+    onOpen() {}, onBusy() {}, onError: error => { if (error) assert.fail(error); },
+  })();
+  assert.equal(state.history.length, 1);
+
+  const storage = memoryStorage();
+  const queue = new ImageJobQueue({storage, ownerId: 'owner', run: () => ({images: [image('result')]})});
+  const sentences = {zh: '纯白背景。', en: 'pure white background.', ja: '純白の背景。'};
+  for (const [language, sentence] of Object.entries(sentences)) {
+    const prompt = state.current.prompt[language];
+    assert.ok(prompt.includes(sentence), language);
+    assert.equal(prompt.split(sentence.slice(0, -1)).length - 1, 1, language);
+    const {id} = queue.enqueue(snapshot('resource-a', {}, {context: {prompt, seed, language, castId: cast.id}}));
+    await waitFor(() => queue.get(id)?.settled && storage.saved.get(id)?.status === 'completed');
+    const job = queue.get(id);
+    assert.equal(job.status, 'completed');
+    for (const text of [state.history[0].prompt[language], job.snapshot.context.prompt,
+      storage.saved.get(id).snapshot.context.prompt, imageJobResultRecord(job).prompt]) {
+      assert.equal(text, prompt, language);
+    }
+  }
+});
 
 test('duplicated session storage gives a new owner before an active tab’s job can be restored', async t => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

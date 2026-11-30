@@ -587,3 +587,121 @@ test('tabs union already committed records after a fallback write race', () => {
   assert.equal(union.storageWriter, 'b');
   assert.equal(sameStoredModel(union, b), false);
 });
+
+test('stored models remain plain JSON with every retained profile available to older readers', async () => {
+  const oldProfile = {version: 'older', rows: [{id: 'hair', label: 'Old library'}]};
+  const activeProfile = {version: 'active', rows: [{id: 'hair', label: 'Current library'}]};
+  const oldCast = cast('old-cast', 1, {profileId: 'older'});
+  const base = model([oldCast], {
+    profiles: {older: oldProfile, active: activeProfile},
+    library: 'active', active: 'active',
+    current: cast('current-cast', 2, {profileId: 'active'}),
+    storageRevision: 1, storageWriter: 'before',
+  });
+  const local = structuredClone(base);
+  local.prefs.lang = 'ja';
+  let serialized = JSON.stringify(base);
+  const storage = {getItem: () => serialized, setItem: (_key, value) => { serialized = value; }};
+
+  const saved = await writeModelRevision({storage, key: 'history', base, local, writerId: 'after'});
+  const parsedByOlderCode = JSON.parse(serialized);
+
+  assert.equal(Object.hasOwn(parsedByOlderCode, '__moonlightStorage'), false);
+  assert.deepEqual(parsedByOlderCode.profiles, {older: oldProfile, active: activeProfile});
+  assert.deepEqual(readStoredModel(storage, 'history'), saved);
+});
+
+test('custom serialization runs after revision metadata and keeps history-only pruning sticky', async () => {
+  const library = {version: 'active'};
+  const archived = {version: 'history-only'};
+  const oldCast = cast('old-cast', 1, {profileId: 'archived'});
+  const base = model([oldCast], {
+    profiles: {active: library, archived}, library: 'active', active: 'active',
+    current: cast('current-cast', 2, {profileId: 'active'}),
+    storageRevision: 1, storageWriter: 'before',
+  });
+  const local = structuredClone(base);
+  local.prefs.lang = 'ja';
+  let serialized = JSON.stringify(base);
+  const storage = {getItem: () => serialized, setItem: (_key, value) => { serialized = value; }};
+  let serializerSawFinalRevision = false;
+
+  const saved = await writeModelRevision({storage, key: 'history', base, local, writerId: 'after',
+    serialize(value) {
+      serializerSawFinalRevision = value.storageRevision === 2 && value.storageWriter === 'after';
+      delete value.profiles.archived;
+      return JSON.stringify(value);
+    }});
+  const staleLocal = structuredClone(base);
+  staleLocal.prefs.exploration = .8;
+  const rebased = mergeModelChanges(base, staleLocal, saved);
+  const collision = mergeCommittedModels(saved, base, {combineConcurrent: true});
+
+  assert.equal(serializerSawFinalRevision, true);
+  assert.deepEqual(JSON.parse(serialized).profiles, {active: library});
+  assert.deepEqual(saved.profiles, {active: library});
+  assert.deepEqual(rebased.profiles, {active: library});
+  assert.deepEqual(collision.profiles, {active: library});
+  assert.equal(rebased.prefs.exploration, .8);
+  assert.equal(rebased.history[0].prompt.en, oldCast.prompt.en);
+});
+
+test('a stale tab cannot reattach a snapshot to a pruned record first seen in newer storage', () => {
+  const archived = {version: 'previous-library'};
+  const base = model([], {profiles: {active: {version: 'active'}, archived},
+    library: 'active', active: 'active', current: cast('current', 1, {profileId: 'active'}),
+    storageRevision: 1, storageWriter: 'old-tab'});
+  const newerRecord = cast('newer-record', 2, {profileId: 'archived'});
+  const latest = {...base, history: [newerRecord], profiles: {active: base.profiles.active},
+    storageRevision: 3, storageWriter: 'other-tab'};
+
+  for (const merged of [mergeModelChanges(base, base, latest), mergeCommittedModels(latest, base)]) {
+    assert.deepEqual(merged.history, [newerRecord]);
+    assert.ok(!Object.hasOwn(merged.profiles, 'archived'));
+  }
+
+  const localRecord = cast('pending-local-record', 3, {profileId: 'archived'});
+  const merged = mergeModelChanges(base, {...base, history: [localRecord]}, latest);
+  assert.deepEqual(merged.history, [newerRecord, localRecord]);
+  assert.deepEqual(merged.profiles.archived, archived);
+});
+
+test('transaction mutations use the same plain JSON serializer hook', async () => {
+  const oldCast = cast('old-cast', 1, {profileId: 'archived'});
+  const base = model([oldCast], {
+    profiles: {active: {version: 'active'}, archived: {version: 'old'}},
+    library: 'active', active: 'active',
+    current: cast('current-cast', 2, {profileId: 'active'}),
+    storageRevision: 1, storageWriter: 'before',
+  });
+  let serialized = JSON.stringify(base);
+  const storage = {getItem: () => serialized, setItem: (_key, value) => { serialized = value; }};
+
+  const result = await mutateModelRevision({storage, key: 'history', knownModel: base, writerId: 'after',
+    mutate(current) {
+      current.prefs.lang = 'en';
+      return {model: current, result: true};
+    },
+    serialize(value) {
+      delete value.profiles.archived;
+      return JSON.stringify(value);
+    }});
+
+  assert.equal(result.result, true);
+  assert.deepEqual(JSON.parse(serialized).profiles, {active: {version: 'active'}});
+  assert.deepEqual(result.model.profiles, {active: {version: 'active'}});
+});
+
+test('failed storage writes reject without replacing the caller stored value', async () => {
+  const base = model([cast('saved')], {storageRevision: 3, storageWriter: 'tab-a'});
+  const local = structuredClone(base);
+  local.history.push(cast('new-work', 2));
+  const original = JSON.stringify(base);
+  const storage = {
+    getItem: () => original,
+    setItem() { throw new Error('quota exceeded'); },
+  };
+
+  await assert.rejects(writeModelRevision({storage, key: 'history', base, local, writerId: 'tab-a'}), /quota exceeded/);
+  assert.equal(storage.getItem('history'), original);
+});

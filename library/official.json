@@ -1,7 +1,7 @@
 {
  "schemaVersion": 2,
  "profileVersion": "0.2.0",
- "note": "官方设计库第 2 版：一个词条只描述一件事。zh/en/ja 为可直接拼接的提示词片段；文字中的 {main}、{sub}、{accent} 会替换为所选配色的颜色名。部分配色取自和田三造《配色辞典》。",
+ "note": "官方设计库第 2 版：一个词条只描述一件事。展示形式只描述取景，背景由“背景与场景”一行决定。zh/en/ja 为可直接拼接的提示词片段；文字中的 {main}、{sub}、{accent} 会替换为所选配色的颜色名。部分配色取自和田三造《配色辞典》。",
  "settings": {
   "exploration": 0.18,
   "branchAffinityMultiplier": 2.2,
@@ -199,6 +199,19 @@
    }
   },
   {
+   "id": "skinTone",
+   "label": {
+    "zh": "肤色",
+    "en": "Skin tone",
+    "ja": "肌の色"
+   },
+   "group": "body",
+   "draw": 23,
+   "omittedIds": [
+    "unspecified"
+   ]
+  },
+  {
    "id": "silhouette",
    "label": {
     "zh": "体态",
@@ -315,7 +328,8 @@
    },
    "group": "picture",
    "draw": 21,
-   "ignoreAffinity": true
+   "ignoreAffinity": true,
+   "aiFill": false
   },
   {
    "id": "action",
@@ -327,7 +341,19 @@
    "group": "picture",
    "draw": 22,
    "lead": true,
-   "ignoreAffinity": true
+   "ignoreAffinity": true,
+   "aiFill": false
+  },
+  {
+   "id": "background",
+   "label": {
+    "zh": "背景与场景",
+    "en": "Background and scene",
+    "ja": "背景とシーン"
+   },
+   "group": "picture",
+   "draw": 24,
+   "aiFill": false
   },
   {
    "id": "branch",
@@ -402,11 +428,21 @@
      "row": "branch"
     }
    ],
-   [
-    {
-     "row": "silhouette"
-    }
-   ],
+   {
+    "join": {
+     "zh": "，",
+     "en": ", ",
+     "ja": "、"
+    },
+    "parts": [
+     {
+      "row": "silhouette"
+     },
+     {
+      "row": "skinTone"
+     }
+    ]
+   },
    {
     "join": {
      "zh": "，",
@@ -536,6 +572,11 @@
    [
     {
      "row": "presentation"
+    }
+   ],
+   [
+    {
+     "row": "background"
     }
    ],
    [
@@ -6126,6 +6167,1306 @@
      "hex": "#c58a47"
     }
    ]
+  },
+  {
+   "id": "neon_pop",
+   "name": {
+    "zh": "霓虹粉蓝",
+    "en": "Neon pink and blue",
+    "ja": "ネオンピンクとブルー"
+   },
+   "zh": "服装以白色为主，霓虹粉色为辅，少量电光蓝色点缀",
+   "en": "outfit mainly in white with neon pink, small electric blue accents",
+   "ja": "衣装はホワイトを基調にネオンピンクを合わせ、エレクトリックブルーを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "pop",
+    "graphic",
+    "playful"
+   ],
+   "colors": {
+    "main": {
+     "zh": "白色",
+     "en": "white",
+     "ja": "ホワイト",
+     "hex": "#fafafa"
+    },
+    "sub": {
+     "zh": "霓虹粉色",
+     "en": "neon pink",
+     "ja": "ネオンピンク",
+     "hex": "#ff4fa3"
+    },
+    "accent": {
+     "zh": "电光蓝色",
+     "en": "electric blue",
+     "ja": "エレクトリックブルー",
+     "hex": "#2a6bff"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "亮粉色",
+     "en": "bright pink",
+     "ja": "明るいピンク",
+     "hex": "#ff7fb8"
+    },
+    {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "电光蓝色",
+     "en": "electric blue",
+     "ja": "エレクトリックブルー",
+     "hex": "#2a6bff"
+    },
+    {
+     "zh": "洋红色",
+     "en": "magenta",
+     "ja": "マゼンタ",
+     "hex": "#d6249f"
+    }
+   ]
+  },
+  {
+   "id": "lemon_soda",
+   "name": {
+    "zh": "柠檬苏打",
+    "en": "Lemon soda",
+    "ja": "レモンソーダ"
+   },
+   "zh": "服装以柠檬黄色为主，白色为辅，少量天蓝色点缀",
+   "en": "outfit mainly in lemon yellow with white, small sky blue accents",
+   "ja": "衣装はレモンイエローを基調にホワイトを合わせ、スカイブルーを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "pop",
+    "playful",
+    "casual"
+   ],
+   "colors": {
+    "main": {
+     "zh": "柠檬黄色",
+     "en": "lemon yellow",
+     "ja": "レモンイエロー",
+     "hex": "#ffe24a"
+    },
+    "sub": {
+     "zh": "白色",
+     "en": "white",
+     "ja": "ホワイト",
+     "hex": "#fafafa"
+    },
+    "accent": {
+     "zh": "天蓝色",
+     "en": "sky blue",
+     "ja": "スカイブルー",
+     "hex": "#3fb3ff"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "浅金色",
+     "en": "pale blonde",
+     "ja": "淡いブロンド",
+     "hex": "#eedfa8"
+    },
+    {
+     "zh": "天蓝色",
+     "en": "sky blue",
+     "ja": "スカイブルー",
+     "hex": "#6cc4ff"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "青蓝色",
+     "en": "cyan blue",
+     "ja": "シアンブルー",
+     "hex": "#1fa3d6"
+    },
+    {
+     "zh": "琥珀色",
+     "en": "amber",
+     "ja": "アンバー",
+     "hex": "#d08a2c"
+    }
+   ]
+  },
+  {
+   "id": "cherry_cola",
+   "name": {
+    "zh": "樱桃可乐",
+    "en": "Cherry cola",
+    "ja": "チェリーコーラ"
+   },
+   "zh": "服装以樱桃红色为主，白色为辅，少量黑色点缀",
+   "en": "outfit mainly in cherry red with white, small black accents",
+   "ja": "衣装はチェリーレッドを基調にホワイトを合わせ、ブラックを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "pop",
+    "graphic",
+    "casual"
+   ],
+   "colors": {
+    "main": {
+     "zh": "樱桃红色",
+     "en": "cherry red",
+     "ja": "チェリーレッド",
+     "hex": "#e0263c"
+    },
+    "sub": {
+     "zh": "白色",
+     "en": "white",
+     "ja": "ホワイト",
+     "hex": "#fafafa"
+    },
+    "accent": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "深棕色",
+     "en": "dark brown",
+     "ja": "ダークブラウン",
+     "hex": "#4a3226"
+    },
+    {
+     "zh": "樱桃红色",
+     "en": "cherry red",
+     "ja": "チェリーレッド",
+     "hex": "#d83a4c"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "红棕色",
+     "en": "reddish brown",
+     "ja": "赤みのブラウン",
+     "hex": "#8a3b2a"
+    },
+    {
+     "zh": "浅灰色",
+     "en": "light gray",
+     "ja": "ライトグレー",
+     "hex": "#b8bdc4"
+    }
+   ]
+  },
+  {
+   "id": "grape_pop",
+   "name": {
+    "zh": "葡萄荧光",
+    "en": "Grape and lime",
+    "ja": "グレープとライム"
+   },
+   "zh": "服装以葡萄紫色为主，荧光黄绿色为辅，少量白色点缀",
+   "en": "outfit mainly in grape purple with neon yellow green, small white accents",
+   "ja": "衣装はグレープパープルを基調にネオンイエローグリーンを合わせ、ホワイトを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "pop",
+    "graphic",
+    "playful"
+   ],
+   "colors": {
+    "main": {
+     "zh": "葡萄紫色",
+     "en": "grape purple",
+     "ja": "グレープパープル",
+     "hex": "#7b4bd6"
+    },
+    "sub": {
+     "zh": "荧光黄绿色",
+     "en": "neon yellow green",
+     "ja": "ネオンイエローグリーン",
+     "hex": "#c8f03c"
+    },
+    "accent": {
+     "zh": "白色",
+     "en": "white",
+     "ja": "ホワイト",
+     "hex": "#fafafa"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "葡萄紫色",
+     "en": "grape purple",
+     "ja": "グレープパープル",
+     "hex": "#8a5ce0"
+    },
+    {
+     "zh": "银白色",
+     "en": "silver white",
+     "ja": "シルバーホワイト",
+     "hex": "#e6e6ec"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "黄绿色",
+     "en": "yellow green",
+     "ja": "イエローグリーン",
+     "hex": "#a8cc2e"
+    },
+    {
+     "zh": "紫罗兰色",
+     "en": "violet",
+     "ja": "バイオレット",
+     "hex": "#7d54c4"
+    }
+   ]
+  },
+  {
+   "id": "orange_teal",
+   "name": {
+    "zh": "亮橙青绿",
+    "en": "Orange and teal",
+    "ja": "オレンジとティール"
+   },
+   "zh": "服装以亮橙色为主，青绿色为辅，少量奶白色点缀",
+   "en": "outfit mainly in bright orange with teal green, small milky ivory accents",
+   "ja": "衣装は明るいオレンジを基調に青緑を合わせ、ミルキーアイボリーを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "pop",
+    "graphic",
+    "casual"
+   ],
+   "colors": {
+    "main": {
+     "zh": "亮橙色",
+     "en": "bright orange",
+     "ja": "明るいオレンジ",
+     "hex": "#ff8a1f"
+    },
+    "sub": {
+     "zh": "青绿色",
+     "en": "teal green",
+     "ja": "青緑",
+     "hex": "#17b8a6"
+    },
+    "accent": {
+     "zh": "奶白色",
+     "en": "milky ivory",
+     "ja": "ミルキーアイボリー",
+     "hex": "#fbf4ea"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "亮橙色",
+     "en": "bright orange",
+     "ja": "明るいオレンジ",
+     "hex": "#ff9a3d"
+    },
+    {
+     "zh": "青绿色",
+     "en": "teal green",
+     "ja": "青緑",
+     "hex": "#2fbfae"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "青绿色",
+     "en": "teal green",
+     "ja": "青緑",
+     "hex": "#17b8a6"
+    },
+    {
+     "zh": "琥珀色",
+     "en": "amber",
+     "ja": "アンバー",
+     "hex": "#d08a2c"
+    }
+   ]
+  },
+  {
+   "id": "bubblegum",
+   "name": {
+    "zh": "泡泡糖薄荷",
+    "en": "Bubblegum and mint",
+    "ja": "バブルガムとミント"
+   },
+   "zh": "服装以泡泡糖粉色为主，薄荷绿色为辅，少量柠檬黄色点缀",
+   "en": "outfit mainly in bubblegum pink with mint green, small lemon yellow accents",
+   "ja": "衣装はバブルガムピンクを基調にミントグリーンを合わせ、レモンイエローを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "pop",
+    "playful",
+    "sweet"
+   ],
+   "colors": {
+    "main": {
+     "zh": "泡泡糖粉色",
+     "en": "bubblegum pink",
+     "ja": "バブルガムピンク",
+     "hex": "#ff9ccf"
+    },
+    "sub": {
+     "zh": "薄荷绿色",
+     "en": "mint green",
+     "ja": "ミントグリーン",
+     "hex": "#9be8cf"
+    },
+    "accent": {
+     "zh": "柠檬黄色",
+     "en": "lemon yellow",
+     "ja": "レモンイエロー",
+     "hex": "#ffe24a"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "泡泡糖粉色",
+     "en": "bubblegum pink",
+     "ja": "バブルガムピンク",
+     "hex": "#ffa8d4"
+    },
+    {
+     "zh": "薄荷绿色",
+     "en": "mint green",
+     "ja": "ミントグリーン",
+     "hex": "#a8ecd6"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "青蓝色",
+     "en": "cyan blue",
+     "ja": "シアンブルー",
+     "hex": "#1fa3d6"
+    },
+    {
+     "zh": "玫红色",
+     "en": "rose red",
+     "ja": "ローズレッド",
+     "hex": "#e0337a"
+    }
+   ]
+  },
+  {
+   "id": "street_mono",
+   "name": {
+    "zh": "黑灰荧光橙",
+    "en": "Mono with neon orange",
+    "ja": "モノトーンとネオンオレンジ"
+   },
+   "zh": "服装以黑色为主，浅灰色为辅，少量荧光橙色点缀",
+   "en": "outfit mainly in black with light gray, small neon orange accents",
+   "ja": "衣装はブラックを基調にライトグレーを合わせ、ネオンオレンジを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "pop",
+    "graphic",
+    "cool"
+   ],
+   "colors": {
+    "main": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "sub": {
+     "zh": "浅灰色",
+     "en": "light gray",
+     "ja": "ライトグレー",
+     "hex": "#d5d7da"
+    },
+    "accent": {
+     "zh": "荧光橙色",
+     "en": "neon orange",
+     "ja": "ネオンオレンジ",
+     "hex": "#ff6a1a"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "银灰色",
+     "en": "silver gray",
+     "ja": "シルバーグレー",
+     "hex": "#c3c8d0"
+    },
+    {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "橙色",
+     "en": "orange",
+     "ja": "オレンジ",
+     "hex": "#f0801f"
+    },
+    {
+     "zh": "冷灰色",
+     "en": "cool gray",
+     "ja": "クールグレー",
+     "hex": "#9aa3ad"
+    }
+   ]
+  },
+  {
+   "id": "imp",
+   "name": {
+    "zh": "紫红小恶魔",
+    "en": "Imp violet",
+    "ja": "小悪魔バイオレット"
+   },
+   "zh": "服装以深紫色为主，玫红色为辅，少量黑色点缀",
+   "en": "outfit mainly in deep violet with rose red, small black accents",
+   "ja": "衣装は深いバイオレットを基調にローズレッドを合わせ、ブラックを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "playful",
+    "gothic",
+    "graphic"
+   ],
+   "colors": {
+    "main": {
+     "zh": "深紫色",
+     "en": "deep violet",
+     "ja": "深いバイオレット",
+     "hex": "#3d1f5c"
+    },
+    "sub": {
+     "zh": "玫红色",
+     "en": "rose red",
+     "ja": "ローズレッド",
+     "hex": "#e0337a"
+    },
+    "accent": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "紫红色",
+     "en": "red violet",
+     "ja": "赤紫",
+     "hex": "#a03a8c"
+    },
+    {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "玫红色",
+     "en": "rose red",
+     "ja": "ローズレッド",
+     "hex": "#e0337a"
+    },
+    {
+     "zh": "金色",
+     "en": "gold",
+     "ja": "ゴールド",
+     "hex": "#e0b23c"
+    }
+   ]
+  },
+  {
+   "id": "candy_devil",
+   "name": {
+    "zh": "黑粉糖果",
+    "en": "Black candy pink",
+    "ja": "黒とキャンディピンク"
+   },
+   "zh": "服装以黑色为主，糖果粉色为辅，少量白色点缀",
+   "en": "outfit mainly in black with candy pink, small white accents",
+   "ja": "衣装はブラックを基調にキャンディピンクを合わせ、ホワイトを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "playful",
+    "gothic",
+    "pop"
+   ],
+   "colors": {
+    "main": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "sub": {
+     "zh": "糖果粉色",
+     "en": "candy pink",
+     "ja": "キャンディピンク",
+     "hex": "#ff7fb0"
+    },
+    "accent": {
+     "zh": "白色",
+     "en": "white",
+     "ja": "ホワイト",
+     "hex": "#fafafa"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "糖果粉色",
+     "en": "candy pink",
+     "ja": "キャンディピンク",
+     "hex": "#ff8fba"
+    },
+    {
+     "zh": "银白色",
+     "en": "silver white",
+     "ja": "シルバーホワイト",
+     "hex": "#e6e6ec"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "玫红色",
+     "en": "rose red",
+     "ja": "ローズレッド",
+     "hex": "#e0337a"
+    },
+    {
+     "zh": "浅紫色",
+     "en": "light purple",
+     "ja": "ライトパープル",
+     "hex": "#b79be6"
+    }
+   ]
+  },
+  {
+   "id": "harlequin_red",
+   "name": {
+    "zh": "朱红墨绿",
+    "en": "Vermilion and dark green",
+    "ja": "朱色と深緑"
+   },
+   "zh": "服装以朱红色为主，奶白色为辅，少量墨绿色点缀",
+   "en": "outfit mainly in vermilion with milky ivory, small dark green accents",
+   "ja": "衣装は朱色を基調にミルキーアイボリーを合わせ、深緑を少量差し色に",
+   "weight": 2,
+   "tags": [
+    "playful",
+    "graphic",
+    "gothic"
+   ],
+   "colors": {
+    "main": {
+     "zh": "朱红色",
+     "en": "vermilion",
+     "ja": "朱色",
+     "hex": "#e23b2e"
+    },
+    "sub": {
+     "zh": "奶白色",
+     "en": "milky ivory",
+     "ja": "ミルキーアイボリー",
+     "hex": "#fbf4ea"
+    },
+    "accent": {
+     "zh": "墨绿色",
+     "en": "dark green",
+     "ja": "深緑",
+     "hex": "#1f4d3a"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "橘红色",
+     "en": "orange red",
+     "ja": "オレンジレッド",
+     "hex": "#e2572b"
+    },
+    {
+     "zh": "墨绿色",
+     "en": "dark green",
+     "ja": "深緑",
+     "hex": "#1f4d3a"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "金绿色",
+     "en": "golden green",
+     "ja": "ゴールデングリーン",
+     "hex": "#a8a83a"
+    },
+    {
+     "zh": "琥珀色",
+     "en": "amber",
+     "ja": "アンバー",
+     "hex": "#d08a2c"
+    }
+   ]
+  },
+  {
+   "id": "toy_box",
+   "name": {
+    "zh": "玩具三原色",
+    "en": "Toy-box primaries",
+    "ja": "おもちゃ箱の三原色"
+   },
+   "zh": "服装以番茄红色为主，钴蓝色为辅，少量向日葵黄色点缀",
+   "en": "outfit mainly in tomato red with cobalt blue, small sunflower yellow accents",
+   "ja": "衣装はトマトレッドを基調にコバルトブルーを合わせ、ひまわり色を少量差し色に",
+   "weight": 2,
+   "tags": [
+    "playful",
+    "graphic",
+    "pop"
+   ],
+   "colors": {
+    "main": {
+     "zh": "番茄红色",
+     "en": "tomato red",
+     "ja": "トマトレッド",
+     "hex": "#e8452e"
+    },
+    "sub": {
+     "zh": "钴蓝色",
+     "en": "cobalt blue",
+     "ja": "コバルトブルー",
+     "hex": "#2456c8"
+    },
+    "accent": {
+     "zh": "向日葵黄色",
+     "en": "sunflower yellow",
+     "ja": "ひまわり色",
+     "hex": "#ffc928"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "栗棕色",
+     "en": "chestnut brown",
+     "ja": "栗色",
+     "hex": "#7a4a2c"
+    },
+    {
+     "zh": "钴蓝色",
+     "en": "cobalt blue",
+     "ja": "コバルトブルー",
+     "hex": "#2f62d6"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "天蓝色",
+     "en": "sky blue",
+     "ja": "スカイブルー",
+     "hex": "#3fb3ff"
+    },
+    {
+     "zh": "蜂蜜色",
+     "en": "honey",
+     "ja": "ハニー",
+     "hex": "#d99a2b"
+    }
+   ]
+  },
+  {
+   "id": "lime_purple",
+   "name": {
+    "zh": "青柠深紫",
+    "en": "Lime and deep violet",
+    "ja": "ライムと深い紫"
+   },
+   "zh": "服装以青柠绿色为主，深紫色为辅，少量黑色点缀",
+   "en": "outfit mainly in lime green with deep violet, small black accents",
+   "ja": "衣装はライムグリーンを基調に深いバイオレットを合わせ、ブラックを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "playful",
+    "graphic",
+    "pop"
+   ],
+   "colors": {
+    "main": {
+     "zh": "青柠绿色",
+     "en": "lime green",
+     "ja": "ライムグリーン",
+     "hex": "#a8e22e"
+    },
+    "sub": {
+     "zh": "深紫色",
+     "en": "deep violet",
+     "ja": "深いバイオレット",
+     "hex": "#3d1f5c"
+    },
+    "accent": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "青柠绿色",
+     "en": "lime green",
+     "ja": "ライムグリーン",
+     "hex": "#b4e84a"
+    },
+    {
+     "zh": "深紫色",
+     "en": "deep violet",
+     "ja": "深いバイオレット",
+     "hex": "#3d1f5c"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "紫罗兰色",
+     "en": "violet",
+     "ja": "バイオレット",
+     "hex": "#7d54c4"
+    },
+    {
+     "zh": "黄绿色",
+     "en": "yellow green",
+     "ja": "イエローグリーン",
+     "hex": "#a8cc2e"
+    }
+   ]
+  },
+  {
+   "id": "pumpkin",
+   "name": {
+    "zh": "南瓜夜色",
+    "en": "Pumpkin night",
+    "ja": "パンプキンナイト"
+   },
+   "zh": "服装以南瓜橙色为主，黑色为辅，少量淡紫色点缀",
+   "en": "outfit mainly in pumpkin orange with black, small pale lavender accents",
+   "ja": "衣装はパンプキンオレンジを基調にブラックを合わせ、淡いラベンダーを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "playful",
+    "gothic",
+    "graphic"
+   ],
+   "colors": {
+    "main": {
+     "zh": "南瓜橙色",
+     "en": "pumpkin orange",
+     "ja": "パンプキンオレンジ",
+     "hex": "#f07a1a"
+    },
+    "sub": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "accent": {
+     "zh": "淡紫色",
+     "en": "pale lavender",
+     "ja": "淡いラベンダー",
+     "hex": "#d9cbee"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "南瓜橙色",
+     "en": "pumpkin orange",
+     "ja": "パンプキンオレンジ",
+     "hex": "#f28a34"
+    },
+    {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "金色",
+     "en": "gold",
+     "ja": "ゴールド",
+     "hex": "#e0b23c"
+    },
+    {
+     "zh": "紫罗兰色",
+     "en": "violet",
+     "ja": "バイオレット",
+     "hex": "#7d54c4"
+    }
+   ]
+  },
+  {
+   "id": "crimson_noir",
+   "name": {
+    "zh": "黑与酒红",
+    "en": "Black and wine red",
+    "ja": "黒とワインレッド"
+   },
+   "zh": "服装以黑色为主，酒红色为辅，少量暗金色点缀",
+   "en": "outfit mainly in black with wine red, small antique gold accents",
+   "ja": "衣装はブラックを基調にワインレッドを合わせ、アンティークゴールドを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "gothic",
+    "elegant",
+    "doll"
+   ],
+   "colors": {
+    "main": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "sub": {
+     "zh": "酒红色",
+     "en": "wine red",
+     "ja": "ワインレッド",
+     "hex": "#7a1f2e"
+    },
+    "accent": {
+     "zh": "暗金色",
+     "en": "antique gold",
+     "ja": "アンティークゴールド",
+     "hex": "#a8873a"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    {
+     "zh": "酒红色",
+     "en": "wine red",
+     "ja": "ワインレッド",
+     "hex": "#822636"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "暗红色",
+     "en": "dark red",
+     "ja": "ダークレッド",
+     "hex": "#9b1c2a"
+    },
+    {
+     "zh": "金色",
+     "en": "gold",
+     "ja": "ゴールド",
+     "hex": "#e0b23c"
+    }
+   ]
+  },
+  {
+   "id": "violet_noir",
+   "name": {
+    "zh": "黑紫银",
+    "en": "Black, violet and silver",
+    "ja": "黒と紫とシルバー"
+   },
+   "zh": "服装以黑色为主，深紫罗兰色为辅，少量银色点缀",
+   "en": "outfit mainly in black with deep violet purple, small silver accents",
+   "ja": "衣装はブラックを基調に深いバイオレットパープルを合わせ、シルバーを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "gothic",
+    "doll",
+    "cool"
+   ],
+   "colors": {
+    "main": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "sub": {
+     "zh": "深紫罗兰色",
+     "en": "deep violet purple",
+     "ja": "深いバイオレットパープル",
+     "hex": "#4a2a7a"
+    },
+    "accent": {
+     "zh": "银色",
+     "en": "silver",
+     "ja": "シルバー",
+     "hex": "#c9ccd3"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "深紫色",
+     "en": "deep violet",
+     "ja": "深いバイオレット",
+     "hex": "#3d1f5c"
+    },
+    {
+     "zh": "银白色",
+     "en": "silver white",
+     "ja": "シルバーホワイト",
+     "hex": "#e6e6ec"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "紫罗兰色",
+     "en": "violet",
+     "ja": "バイオレット",
+     "hex": "#7d54c4"
+    },
+    {
+     "zh": "银灰色",
+     "en": "silver gray",
+     "ja": "シルバーグレー",
+     "hex": "#c3c8d0"
+    }
+   ]
+  },
+  {
+   "id": "antique_doll",
+   "name": {
+    "zh": "古董人偶",
+    "en": "Antique doll",
+    "ja": "アンティークドール"
+   },
+   "zh": "服装以象牙白色为主，褐玫瑰色为辅，少量深棕色点缀",
+   "en": "outfit mainly in ivory white with brownish rose, small dark brown accents",
+   "ja": "衣装はアイボリーホワイトを基調にブラウンローズを合わせ、ダークブラウンを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "gothic",
+    "doll",
+    "soft"
+   ],
+   "colors": {
+    "main": {
+     "zh": "象牙白色",
+     "en": "ivory white",
+     "ja": "アイボリーホワイト",
+     "hex": "#f2ead8"
+    },
+    "sub": {
+     "zh": "褐玫瑰色",
+     "en": "brownish rose",
+     "ja": "ブラウンローズ",
+     "hex": "#9c6b6b"
+    },
+    "accent": {
+     "zh": "深棕色",
+     "en": "dark brown",
+     "ja": "ダークブラウン",
+     "hex": "#4a3226"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "亚麻金色",
+     "en": "flax blonde",
+     "ja": "亜麻色のブロンド",
+     "hex": "#e3d2a0"
+    },
+    {
+     "zh": "深棕色",
+     "en": "dark brown",
+     "ja": "ダークブラウン",
+     "hex": "#4a3226"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "灰蓝色",
+     "en": "gray blue",
+     "ja": "グレーブルー",
+     "hex": "#7f93ad"
+    },
+    {
+     "zh": "红褐色",
+     "en": "reddish brown",
+     "ja": "赤褐色",
+     "hex": "#8a4a3a"
+    }
+   ]
+  },
+  {
+   "id": "midnight_blue",
+   "name": {
+    "zh": "午夜冰蓝",
+    "en": "Midnight and ice blue",
+    "ja": "ミッドナイトとアイスブルー"
+   },
+   "zh": "服装以午夜蓝色为主，黑色为辅，少量冰蓝色点缀",
+   "en": "outfit mainly in midnight blue with black, small ice blue accents",
+   "ja": "衣装はミッドナイトブルーを基調にブラックを合わせ、アイスブルーを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "gothic",
+    "cool",
+    "elegant"
+   ],
+   "colors": {
+    "main": {
+     "zh": "午夜蓝色",
+     "en": "midnight blue",
+     "ja": "ミッドナイトブルー",
+     "hex": "#141a3a"
+    },
+    "sub": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "accent": {
+     "zh": "冰蓝色",
+     "en": "ice blue",
+     "ja": "アイスブルー",
+     "hex": "#a8d8f0"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "午夜蓝色",
+     "en": "midnight blue",
+     "ja": "ミッドナイトブルー",
+     "hex": "#1a2148"
+    },
+    {
+     "zh": "银白色",
+     "en": "silver white",
+     "ja": "シルバーホワイト",
+     "hex": "#e6e6ec"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "冰蓝色",
+     "en": "ice blue",
+     "ja": "アイスブルー",
+     "hex": "#8fcdf0"
+    },
+    {
+     "zh": "浅金色",
+     "en": "pale gold",
+     "ja": "淡いゴールド",
+     "hex": "#e2c779"
+    }
+   ]
+  },
+  {
+   "id": "mourning_lace",
+   "name": {
+    "zh": "黑白灰紫",
+    "en": "Black, gray white and gray violet",
+    "ja": "黒とグレーホワイトとグレーバイオレット"
+   },
+   "zh": "服装以黑色为主，灰白色为辅，少量灰紫色点缀",
+   "en": "outfit mainly in black with gray white, small gray violet accents",
+   "ja": "衣装はブラックを基調にグレーホワイトを合わせ、グレーバイオレットを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "gothic",
+    "doll",
+    "elegant"
+   ],
+   "colors": {
+    "main": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "sub": {
+     "zh": "灰白色",
+     "en": "gray white",
+     "ja": "グレーホワイト",
+     "hex": "#e8e8e6"
+    },
+    "accent": {
+     "zh": "灰紫色",
+     "en": "gray violet",
+     "ja": "グレーバイオレット",
+     "hex": "#8a7a9c"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "灰白色",
+     "en": "ash white",
+     "ja": "アッシュホワイト",
+     "hex": "#dcdce0"
+    },
+    {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "灰紫色",
+     "en": "gray violet",
+     "ja": "グレーバイオレット",
+     "hex": "#8a7a9c"
+    },
+    {
+     "zh": "冷灰色",
+     "en": "cool gray",
+     "ja": "クールグレー",
+     "hex": "#9aa3ad"
+    }
+   ]
+  },
+  {
+   "id": "blood_rose",
+   "name": {
+    "zh": "白黑血红",
+    "en": "White, black and blood red",
+    "ja": "白と黒と深紅"
+   },
+   "zh": "服装以白色为主，黑色为辅，少量血红色点缀",
+   "en": "outfit mainly in white with black, small blood red accents",
+   "ja": "衣装はホワイトを基調にブラックを合わせ、深紅を少量差し色に",
+   "weight": 2,
+   "tags": [
+    "gothic",
+    "graphic",
+    "elegant"
+   ],
+   "colors": {
+    "main": {
+     "zh": "白色",
+     "en": "white",
+     "ja": "ホワイト",
+     "hex": "#fafafa"
+    },
+    "sub": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "accent": {
+     "zh": "血红色",
+     "en": "blood red",
+     "ja": "深紅",
+     "hex": "#b0121f"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "银白色",
+     "en": "silver white",
+     "ja": "シルバーホワイト",
+     "hex": "#e6e6ec"
+    },
+    {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "血红色",
+     "en": "blood red",
+     "ja": "深紅",
+     "hex": "#b0121f"
+    },
+    {
+     "zh": "金色",
+     "en": "gold",
+     "ja": "ゴールド",
+     "hex": "#e0b23c"
+    }
+   ]
+  },
+  {
+   "id": "absinthe",
+   "name": {
+    "zh": "黑与苦艾绿",
+    "en": "Black and absinthe green",
+    "ja": "黒とアブサングリーン"
+   },
+   "zh": "服装以黑色为主，墨绿色为辅，少量苦艾绿色点缀",
+   "en": "outfit mainly in black with dark green, small absinthe green accents",
+   "ja": "衣装はブラックを基調に深緑を合わせ、アブサングリーンを少量差し色に",
+   "weight": 2,
+   "tags": [
+    "gothic",
+    "playful",
+    "graphic"
+   ],
+   "colors": {
+    "main": {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    },
+    "sub": {
+     "zh": "墨绿色",
+     "en": "dark green",
+     "ja": "深緑",
+     "hex": "#1f4d3a"
+    },
+    "accent": {
+     "zh": "苦艾绿色",
+     "en": "absinthe green",
+     "ja": "アブサングリーン",
+     "hex": "#9fd67a"
+    }
+   },
+   "hairColors": [
+    {
+     "zh": "墨绿色",
+     "en": "dark green",
+     "ja": "深緑",
+     "hex": "#1f4d3a"
+    },
+    {
+     "zh": "黑色",
+     "en": "black",
+     "ja": "ブラック",
+     "hex": "#18181a"
+    }
+   ],
+   "eyeColors": [
+    {
+     "zh": "苦艾绿色",
+     "en": "absinthe green",
+     "ja": "アブサングリーン",
+     "hex": "#9fd67a"
+    },
+    {
+     "zh": "琥珀金色",
+     "en": "golden amber",
+     "ja": "琥珀色",
+     "hex": "#d9a441"
+    }
+   ]
   }
  ],
  "styles": [
@@ -6171,9 +7512,9 @@
     "en": "Full-body single figure on white",
     "ja": "白背景の単独全身立ち絵"
    },
-   "zh": "干净的单人全身立绘，纯白背景，完整显示头顶至鞋底，居中且留有适当边距，无文字、无分镜、无设定展示、无边框",
-   "en": "single-character full-body standing illustration on a pure white background, entire figure visible from head to soles, centered with breathing room, no text, panels, character sheet elements or border",
-   "ja": "純白背景に立つ一人の全身イラスト。頭から靴底まで全身を描き、余白を保って中央に配置。文字、パネル、キャラクターシート要素、枠線なし"
+   "zh": "干净的单人全身立绘，完整显示头顶至鞋底，居中且留有适当边距，无文字、无分镜、无设定展示、无边框",
+   "en": "single-character full-body standing illustration, entire figure visible from head to soles, centered with breathing room, no text, panels, character sheet elements or border",
+   "ja": "一人の全身立ち絵。頭から靴底まで全身を描き、余白を保って中央に配置。文字、パネル、キャラクターシート要素、枠線なし"
   },
   {
    "id": "white_halfbody",
@@ -6182,9 +7523,9 @@
     "en": "Half-body single figure on white",
     "ja": "白背景の単独半身像"
    },
-   "zh": "干净的单人半身像，纯白背景，取景自头顶至大腿中部，居中且留有适当边距，无文字、无分镜、无设定展示、无边框",
-   "en": "single-character half-body illustration on a pure white background, framed from the top of the head to mid-thigh, centered with breathing room, no text, panels, character sheet elements or border",
-   "ja": "純白背景に立つ一人の半身イラスト。頭から太ももの中ほどまでを描き、余白を保って中央に配置。文字、パネル、キャラクターシート要素、枠線なし"
+   "zh": "干净的单人半身像，取景自头顶至大腿中部，居中且留有适当边距，无文字、无分镜、无设定展示、无边框",
+   "en": "single-character half-body illustration, framed from the top of the head to mid-thigh, centered with breathing room, no text, panels, character sheet elements or border",
+   "ja": "一人の半身イラスト。頭から太ももの中ほどまでを描き、余白を保って中央に配置。文字、パネル、キャラクターシート要素、枠線なし"
   },
   {
    "id": "white_bust",
@@ -6193,9 +7534,64 @@
     "en": "Bust portrait on white",
     "ja": "白背景の単独バストアップ"
    },
-   "zh": "干净的单人胸像，纯白背景，取景自头顶至胸口，面部与发型为画面重点，居中且留有适当边距，无文字、无分镜、无设定展示、无边框",
-   "en": "single-character bust portrait on a pure white background, framed from the top of the head to the chest, face and hairstyle as the focus, centered with breathing room, no text, panels, character sheet elements or border",
-   "ja": "純白背景の一人のバストアップ。頭から胸元までを描き、顔と髪型を主役に、余白を保って中央に配置。文字、パネル、キャラクターシート要素、枠線なし"
+   "zh": "干净的单人胸像，取景自头顶至胸口，面部与发型为画面重点，居中且留有适当边距，无文字、无分镜、无设定展示、无边框",
+   "en": "single-character bust portrait, framed from the top of the head to the chest, face and hairstyle as the focus, centered with breathing room, no text, panels, character sheet elements or border",
+   "ja": "一人のバストアップ。頭から胸元までを描き、顔と髪型を主役に、余白を保って中央に配置。文字、パネル、キャラクターシート要素、枠線なし"
+  },
+  {
+   "id": "avatar",
+   "name": {
+    "zh": "角色头像",
+    "en": "Character avatar",
+    "ja": "キャラクターアイコン"
+   },
+   "zh": "方形构图的单人角色头像，取景自头顶至肩部，面部为画面重点，人物居中，无文字、无分镜、无边框",
+   "en": "square single-character avatar, framed from the top of the head to the shoulders, the face as the focus, figure centered, no text, panels or border",
+   "ja": "正方形構図の一人のキャラクターアイコン。頭から肩までを描き、顔を主役に中央へ配置。文字、パネル、枠線なし"
+  },
+  {
+   "id": "scene_fullbody",
+   "name": {
+    "zh": "场景全身插画",
+    "en": "Full-body scene illustration",
+    "ja": "背景つき全身イラスト"
+   },
+   "zh": "单人全身插画，人物完整显示头顶至鞋底并自然融入背景，无文字、无分镜、无边框",
+   "en": "single-character full-body illustration, entire figure visible from head to soles and set naturally into the background, no text, panels or border",
+   "ja": "一人の全身イラスト。頭から靴底まで全身を描き、背景に自然になじませる。文字、パネル、枠線なし"
+  },
+  {
+   "id": "scene_halfbody",
+   "name": {
+    "zh": "场景半身插画",
+    "en": "Half-body scene illustration",
+    "ja": "背景つき半身イラスト"
+   },
+   "zh": "单人半身插画，取景自头顶至大腿中部，人物自然融入背景，无文字、无分镜、无边框",
+   "en": "single-character half-body illustration, framed from the top of the head to mid-thigh, the figure set naturally into the background, no text, panels or border",
+   "ja": "一人の半身イラスト。頭から太ももの中ほどまでを描き、背景に自然になじませる。文字、パネル、枠線なし"
+  },
+  {
+   "id": "landscape_poster",
+   "name": {
+    "zh": "横图单人海报",
+    "en": "Landscape single-figure poster",
+    "ja": "横長の単独ポスター"
+   },
+   "zh": "横向构图的单人海报，人物位于画面一侧约三分之一处，取景自头顶至大腿，另一侧留出开阔的背景空间，画面完整，无文字、无分镜、无边框",
+   "en": "landscape single-character poster, the figure placed about one third from one side and framed from the top of the head to the thighs, open background space on the other side, a complete picture, no text, panels or border",
+   "ja": "横長構図の一人のポスター。人物を片側の三分の一あたりに置き、頭から太ももまでを描く。反対側には広い背景の余白を残し、一枚絵として完成させる。文字、パネル、枠線なし"
+  },
+  {
+   "id": "portrait_poster",
+   "name": {
+    "zh": "竖图单人海报",
+    "en": "Portrait single-figure poster",
+    "ja": "縦長の単独ポスター"
+   },
+   "zh": "竖向构图的单人海报，人物占据画面主体，取景自头顶至膝部，上方留有余白，画面完整，无文字、无分镜、无边框",
+   "en": "portrait single-character poster, the figure filling most of the picture and framed from the top of the head to the knees, some space left above, a complete picture, no text, panels or border",
+   "ja": "縦長構図の一人のポスター。人物を画面の主役に大きく配置し、頭から膝までを描く。上部に余白を残し、一枚絵として完成させる。文字、パネル、枠線なし"
   }
  ],
  "pools": {
@@ -6324,6 +7720,54 @@
      "tailored",
      "cool"
     ]
+   },
+   {
+    "id": "heart",
+    "zh": "下巴略尖的心形脸",
+    "en": "heart-shaped face with a slightly pointed chin",
+    "ja": "顎が少し尖ったハート形の顔",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "pop",
+     "playful"
+    ]
+   },
+   {
+    "id": "baby",
+    "zh": "带婴儿肥的圆润脸颊",
+    "en": "rounded cheeks with a little baby fat",
+    "ja": "少し幼さの残るふっくらした頬",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "soft",
+     "doll"
+    ]
+   },
+   {
+    "id": "long_oval",
+    "zh": "略长的鹅蛋脸，五官舒展",
+    "en": "slightly long oval face with relaxed features",
+    "ja": "やや面長の卵形の顔、ゆったりした目鼻立ち",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "tailored",
+     "airy"
+    ]
+   },
+   {
+    "id": "soft_square",
+    "zh": "下颌略方的柔和脸型",
+    "en": "soft face with a slightly squared jaw",
+    "ja": "顎がやや角ばった柔らかな輪郭",
+    "weight": 1,
+    "tags": [
+     "tailored",
+     "cool",
+     "casual"
+    ]
    }
   ],
   "eyeShape": [
@@ -6388,6 +7832,43 @@
      "elegant",
      "tailored",
      "cool"
+    ]
+   },
+   {
+    "id": "cat",
+    "zh": "眼尾微挑的猫眼",
+    "en": "cat-like eyes with slightly lifted corners",
+    "ja": "目尻が少し上がった猫目",
+    "weight": 3,
+    "tags": [
+     "playful",
+     "pop",
+     "gothic",
+     "cool"
+    ]
+   },
+   {
+    "id": "half_lidded",
+    "zh": "半阖的慵懒眼型",
+    "en": "languid half-lidded eyes",
+    "ja": "気だるげな半開きの目",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "elegant",
+     "soft"
+    ]
+   },
+   {
+    "id": "round_droopy",
+    "zh": "圆而下垂的大眼睛",
+    "en": "big round eyes with drooping corners",
+    "ja": "丸くて大きなたれ目",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "soft",
+     "doll"
     ]
    }
   ],
@@ -6521,6 +8002,67 @@
      "soft",
      "playful",
      "pop"
+    ]
+   },
+   {
+    "id": "layered",
+    "zh": "层次分明的碎发",
+    "en": "choppy layered hair",
+    "ja": "レイヤーの入った軽い毛束感",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "casual",
+     "cool",
+     "graphic"
+    ]
+   },
+   {
+    "id": "curly",
+    "zh": "细密的小卷发",
+    "en": "tight small curls",
+    "ja": "細かいカーリーヘア",
+    "weight": 2,
+    "tags": [
+     "playful",
+     "pop",
+     "sweet"
+    ]
+   },
+   {
+    "id": "inward",
+    "zh": "发尾内扣",
+    "en": "ends curled inward",
+    "ja": "毛先は内巻き",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "doll",
+     "tailored"
+    ]
+   },
+   {
+    "id": "outward",
+    "zh": "发尾外翘",
+    "en": "ends flipped outward",
+    "ja": "毛先は外ハネ",
+    "weight": 3,
+    "tags": [
+     "playful",
+     "pop",
+     "casual"
+    ]
+   },
+   {
+    "id": "messy",
+    "zh": "略显凌乱的自然发丝",
+    "en": "slightly tousled natural hair",
+    "ja": "少し無造作な自然な毛流れ",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "cool",
+     "playful"
     ]
    }
   ],
@@ -6671,6 +8213,124 @@
      "airy",
      "elegant"
     ]
+   },
+   {
+    "id": "low_buns",
+    "zh": "低双丸子头",
+    "en": "low twin buns",
+    "ja": "低めのツインお団子",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "doll",
+     "elegant"
+    ]
+   },
+   {
+    "id": "single_bun",
+    "zh": "高丸子头",
+    "en": "high bun",
+    "ja": "高めのお団子ヘア",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "pop",
+     "tailored"
+    ]
+   },
+   {
+    "id": "low_bun",
+    "zh": "低盘发",
+    "en": "low chignon",
+    "ja": "低めのシニヨン",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "tailored"
+    ]
+   },
+   {
+    "id": "braided_crown",
+    "zh": "编发盘成发冠",
+    "en": "braids pinned up as a crown",
+    "ja": "編み込みを冠のようにまとめた髪",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "elegant",
+     "doll"
+    ]
+   },
+   {
+    "id": "single_braid",
+    "zh": "背后一条长麻花辫",
+    "en": "one long braid down the back",
+    "ja": "背中に垂らした一本の長い三つ編み",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "casual",
+     "airy"
+    ]
+   },
+   {
+    "id": "low_side_tail",
+    "zh": "搭在肩前的低侧马尾",
+    "en": "low side ponytail resting over the shoulder",
+    "ja": "肩の前に流した低めのサイドテール",
+    "weight": 3,
+    "tags": [
+     "soft",
+     "elegant",
+     "casual"
+    ]
+   },
+   {
+    "id": "bun_tails",
+    "zh": "丸子头垂下双马尾",
+    "en": "twin buns with twin tails hanging from them",
+    "ja": "お団子から垂らしたツインテール",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "playful",
+     "doll"
+    ]
+   },
+   {
+    "id": "side_bun",
+    "zh": "单侧丸子头",
+    "en": "single side bun",
+    "ja": "片側だけのお団子",
+    "weight": 1,
+    "tags": [
+     "playful",
+     "pop"
+    ]
+   },
+   {
+    "id": "ring_braids",
+    "zh": "环形辫发",
+    "en": "looped ring braids",
+    "ja": "輪にした三つ編み",
+    "weight": 1,
+    "tags": [
+     "doll",
+     "airy",
+     "elegant"
+    ]
+   },
+   {
+    "id": "tied_ends",
+    "zh": "长发在发尾处用缎带束起",
+    "en": "long hair tied with a ribbon near the ends",
+    "ja": "毛先近くをリボンで束ねたロングヘア",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "elegant",
+     "doll"
+    ]
    }
   ],
   "bangs": [
@@ -6770,6 +8430,76 @@
      "elegant",
      "cool",
      "doll"
+    ]
+   },
+   {
+    "id": "long",
+    "zh": "及眼的长刘海",
+    "en": "long bangs reaching the eyes",
+    "ja": "目にかかる長めの前髪",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "gothic"
+    ]
+   },
+   {
+    "id": "baby",
+    "zh": "眉上短刘海",
+    "en": "short bangs above the eyebrows",
+    "ja": "眉上の短い前髪",
+    "weight": 2,
+    "tags": [
+     "doll",
+     "playful",
+     "pop"
+    ]
+   },
+   {
+    "id": "curtain",
+    "zh": "长刘海中分，垂在脸颊两侧",
+    "en": "long curtain bangs framing the cheeks",
+    "ja": "頬の両側に流れる長いセンターパートの前髪",
+    "weight": 3,
+    "tags": [
+     "elegant",
+     "airy",
+     "cool"
+    ]
+   },
+   {
+    "id": "swept_up",
+    "zh": "刘海向上梳起，露出额头",
+    "en": "bangs swept up to show the forehead",
+    "ja": "前髪を上げて額を見せる",
+    "weight": 1,
+    "tags": [
+     "tailored",
+     "pop"
+    ]
+   },
+   {
+    "id": "asymmetric",
+    "zh": "不对称的斜切刘海",
+    "en": "asymmetric diagonally cut bangs",
+    "ja": "斜めにカットしたアシンメトリーの前髪",
+    "weight": 2,
+    "tags": [
+     "graphic",
+     "pop",
+     "gothic"
+    ]
+   },
+   {
+    "id": "braided",
+    "zh": "一侧刘海编成小辫",
+    "en": "bangs on one side braided into a small plait",
+    "ja": "片側の前髪を小さく編み込む",
+    "weight": 1,
+    "tags": [
+     "sweet",
+     "airy",
+     "playful"
     ]
    }
   ],
@@ -6956,6 +8686,160 @@
      "playful",
      "pop",
      "gothic"
+    ]
+   },
+   {
+    "id": "serene",
+    "zh": "恬静的浅笑，目光柔和",
+    "en": "serene faint smile with a soft gaze",
+    "ja": "穏やかな淡い微笑み、柔らかなまなざし",
+    "weight": 3,
+    "tags": [
+     "airy",
+     "elegant",
+     "soft"
+    ]
+   },
+   {
+    "id": "pout",
+    "zh": "轻轻鼓起脸颊，有点闹别扭",
+    "en": "cheeks slightly puffed in a small sulk",
+    "ja": "少し頬をふくらませて拗ねた表情",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "playful",
+     "pop"
+    ]
+   },
+   {
+    "id": "surprised",
+    "zh": "微微睁大眼睛，略带惊讶",
+    "en": "eyes slightly widened in mild surprise",
+    "ja": "少し目を見開いた軽い驚きの表情",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "casual",
+     "pop"
+    ]
+   },
+   {
+    "id": "wink",
+    "zh": "俏皮地单眼眨眼",
+    "en": "playful wink with one eye",
+    "ja": "片目をつぶった茶目っ気のあるウインク",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "playful",
+     "sweet"
+    ]
+   },
+   {
+    "id": "grin",
+    "zh": "露出虎牙的灿烂笑容",
+    "en": "bright grin showing a small fang",
+    "ja": "八重歯の見える明るい笑顔",
+    "weight": 2,
+    "tags": [
+     "playful",
+     "pop",
+     "casual"
+    ]
+   },
+   {
+    "id": "melancholy",
+    "zh": "略带忧郁，目光低垂",
+    "en": "slightly melancholy, eyes lowered",
+    "ja": "少し憂いを帯び、伏し目がち",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "cool",
+     "airy"
+    ]
+   },
+   {
+    "id": "cold",
+    "zh": "冷淡地垂眼看来，神情疏离",
+    "en": "cool downward glance, distant look",
+    "ja": "冷ややかに見下ろす、よそよそしい表情",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "elegant",
+     "cool"
+    ]
+   },
+   {
+    "id": "dreamy",
+    "zh": "出神发呆，目光飘向远处",
+    "en": "absent-minded, gazing into the distance",
+    "ja": "ぼんやりと遠くを見つめる表情",
+    "weight": 3,
+    "tags": [
+     "airy",
+     "cool",
+     "soft"
+    ]
+   },
+   {
+    "id": "embarrassed",
+    "zh": "脸颊泛红，视线游移",
+    "en": "blushing cheeks, wandering gaze",
+    "ja": "頬を赤らめ、視線を泳がせる",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "soft",
+     "casual"
+    ]
+   },
+   {
+    "id": "confident",
+    "zh": "嘴角上扬的自信笑容",
+    "en": "confident smile with lifted corners of the mouth",
+    "ja": "口角を上げた自信のある笑み",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "tailored",
+     "elegant"
+    ]
+   },
+   {
+    "id": "teasing",
+    "zh": "眯起眼睛的戏谑笑容",
+    "en": "teasing smile with narrowed eyes",
+    "ja": "目を細めたからかうような笑み",
+    "weight": 2,
+    "tags": [
+     "playful",
+     "gothic",
+     "elegant"
+    ]
+   },
+   {
+    "id": "tongue",
+    "zh": "吐舌做鬼脸",
+    "en": "sticking out the tongue playfully",
+    "ja": "舌を出しておどける",
+    "weight": 1,
+    "tags": [
+     "playful",
+     "pop"
+    ]
+   },
+   {
+    "id": "serious",
+    "zh": "神情认真，嘴唇轻抿",
+    "en": "earnest look with lips lightly pressed",
+    "ja": "真剣な表情、軽く結んだ唇",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "cool"
     ]
    }
   ],
@@ -7209,6 +9093,343 @@
      "playful"
     ],
     "ja": "丸襟シャツに重ねたゆったりしたショートオーバーオール、軽い普段着"
+   },
+   {
+    "id": "school_blazer",
+    "zh": "西装制服外套、衬衫领结与百褶裙",
+    "en": "school blazer, shirt with a bow tie and a pleated skirt",
+    "ja": "ブレザーの制服、リボンタイのシャツとプリーツスカート",
+    "weight": 4,
+    "tags": [
+     "cool",
+     "tailored",
+     "casual"
+    ]
+   },
+   {
+    "id": "maid",
+    "zh": "经典女仆装，黑色连衣裙配白色荷叶边围裙",
+    "en": "classic maid dress, black dress with a white frilled apron",
+    "ja": "クラシックなメイド服、黒のワンピースに白いフリルエプロン",
+    "weight": 3,
+    "tags": [
+     "doll",
+     "sweet",
+     "gothic"
+    ]
+   },
+   {
+    "id": "sundress",
+    "zh": "清爽的吊带连衣裙",
+    "en": "light sleeveless sundress",
+    "ja": "爽やかなキャミソールワンピース",
+    "weight": 3,
+    "tags": [
+     "airy",
+     "sweet",
+     "casual"
+    ]
+   },
+   {
+    "id": "knit_skirt",
+    "zh": "高领针织衫搭配及膝长裙",
+    "en": "turtleneck knit with a knee-length skirt",
+    "ja": "タートルネックニットと膝丈スカート",
+    "weight": 3,
+    "tags": [
+     "soft",
+     "elegant",
+     "tailored",
+     "casual"
+    ]
+   },
+   {
+    "id": "overall_skirt",
+    "zh": "背带裙搭配条纹长袖衫",
+    "en": "pinafore skirt over a striped long-sleeve top",
+    "ja": "ジャンパースカートにボーダーの長袖トップス",
+    "weight": 3,
+    "tags": [
+     "casual",
+     "sweet",
+     "playful"
+    ]
+   },
+   {
+    "id": "shirt_tie",
+    "zh": "宽松衬衫、松开的领带与短裙，略带随性",
+    "en": "loose shirt, loosened necktie and a short skirt, slightly casual",
+    "ja": "ゆるいシャツに緩めたネクタイ、ミニスカートのラフな装い",
+    "weight": 3,
+    "tags": [
+     "cool",
+     "pop",
+     "casual"
+    ]
+   },
+   {
+    "id": "bomber",
+    "zh": "棒球夹克搭配短裤与长款T恤",
+    "en": "varsity jacket with shorts and a long T-shirt",
+    "ja": "スタジャンにショートパンツとロングTシャツ",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "casual",
+     "graphic"
+    ]
+   },
+   {
+    "id": "hanfu",
+    "zh": "汉服风交领上襦与齐腰长裙",
+    "en": "hanfu-style cross-collar top with a waist-high long skirt",
+    "ja": "漢服風の交領の上衣と腰高のロングスカート",
+    "weight": 3,
+    "tags": [
+     "airy",
+     "elegant",
+     "soft"
+    ]
+   },
+   {
+    "id": "miko",
+    "zh": "巫女风白衣与绯袴",
+    "en": "shrine-maiden style white robe and scarlet hakama",
+    "ja": "巫女風の白衣と緋袴",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "tailored",
+     "doll"
+    ]
+   },
+   {
+    "id": "yukata",
+    "zh": "浴衣与宽腰带",
+    "en": "yukata with a wide obi",
+    "ja": "浴衣と幅広の帯",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "sweet",
+     "casual"
+    ]
+   },
+   {
+    "id": "witch",
+    "zh": "魔女风斗篷短裙装，星月纹饰",
+    "en": "witch-style cape and short dress with star and moon motifs",
+    "ja": "魔女風のケープとミニドレス、星と月のモチーフ",
+    "weight": 3,
+    "tags": [
+     "gothic",
+     "playful",
+     "airy"
+    ]
+   },
+   {
+    "id": "magical",
+    "zh": "魔法少女风礼服，蓬裙与胸前大蝴蝶结",
+    "en": "magical-girl dress with a puffy skirt and a large chest bow",
+    "ja": "魔法少女風のドレス、ふんわりスカートと胸元の大きなリボン",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "pop",
+     "doll"
+    ]
+   },
+   {
+    "id": "military",
+    "zh": "军装风双排扣外套与短裙，肩章与金属扣",
+    "en": "military-style double-breasted jacket and short skirt, epaulettes and metal buttons",
+    "ja": "ミリタリー風のダブルジャケットとミニスカート、肩章と金属ボタン",
+    "weight": 3,
+    "tags": [
+     "tailored",
+     "cool",
+     "gothic"
+    ]
+   },
+   {
+    "id": "suit",
+    "zh": "修身西装套装与长裤，线条利落",
+    "en": "fitted suit with trousers, clean lines",
+    "ja": "細身のパンツスーツ、すっきりしたライン",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "elegant",
+     "cool"
+    ]
+   },
+   {
+    "id": "evening",
+    "zh": "露肩晚礼服长裙，垂坠感面料",
+    "en": "off-shoulder evening gown in a draping fabric",
+    "ja": "オフショルダーのイブニングドレス、落ち感のある生地",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "airy"
+    ]
+   },
+   {
+    "id": "punk",
+    "zh": "朋克风皮夹克、铆钉与格纹短裙",
+    "en": "punk leather jacket, studs and a plaid short skirt",
+    "ja": "パンク風のレザージャケット、スタッズとチェックのミニスカート",
+    "weight": 3,
+    "tags": [
+     "gothic",
+     "pop",
+     "graphic",
+     "playful"
+    ]
+   },
+   {
+    "id": "jirai",
+    "zh": "地雷系穿搭，荷叶边衬衫与吊带短裙",
+    "en": "jirai-kei outfit, frilled blouse and a suspender short skirt",
+    "ja": "地雷系コーデ、フリルブラウスとサスペンダー付きミニスカート",
+    "weight": 3,
+    "tags": [
+     "gothic",
+     "sweet",
+     "doll"
+    ]
+   },
+   {
+    "id": "pajama",
+    "zh": "宽松的睡衣套装",
+    "en": "loose pajama set",
+    "ja": "ゆったりしたパジャマの上下",
+    "weight": 2,
+    "tags": [
+     "soft",
+     "sweet",
+     "casual"
+    ]
+   },
+   {
+    "id": "raincoat",
+    "zh": "短款雨衣外套搭配短裙",
+    "en": "short raincoat over a short skirt",
+    "ja": "短めのレインコートとミニスカート",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "pop",
+     "cool"
+    ]
+   },
+   {
+    "id": "sweater_dress",
+    "zh": "宽松的毛衣连衣裙，袖口盖住手背",
+    "en": "oversized sweater dress with sleeves covering the hands",
+    "ja": "オーバーサイズのニットワンピース、手の甲まで隠れる袖",
+    "weight": 3,
+    "tags": [
+     "soft",
+     "sweet",
+     "casual"
+    ]
+   },
+   {
+    "id": "denim",
+    "zh": "牛仔外套搭配白色连衣裙",
+    "en": "denim jacket over a white dress",
+    "ja": "デニムジャケットに白いワンピース",
+    "weight": 3,
+    "tags": [
+     "casual",
+     "cool",
+     "pop"
+    ]
+   },
+   {
+    "id": "sport",
+    "zh": "运动背心、短外套与网球裙",
+    "en": "sports top, cropped jacket and a tennis skirt",
+    "ja": "スポーツトップにショートジャケットとテニススカート",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "casual",
+     "playful"
+    ]
+   },
+   {
+    "id": "cyber",
+    "zh": "赛博风短外套、发光条纹与战术腰带",
+    "en": "cyber-style cropped jacket, glowing stripes and a utility belt",
+    "ja": "サイバー風のショートジャケット、発光ラインとユーティリティベルト",
+    "weight": 2,
+    "tags": [
+     "graphic",
+     "pop",
+     "cool"
+    ]
+   },
+   {
+    "id": "knight",
+    "zh": "轻甲与披风的骑士装，金属护肩与短裙",
+    "en": "knight outfit with light armor and a cape, metal pauldrons and a short skirt",
+    "ja": "軽装鎧とマントの騎士装束、金属の肩当てとミニスカート",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "elegant",
+     "airy"
+    ]
+   },
+   {
+    "id": "ballet",
+    "zh": "芭蕾风纱裙与缎带绑带",
+    "en": "ballet-style tulle skirt with ribbon lacing",
+    "ja": "バレエ風のチュールスカートとリボンの編み上げ",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "doll",
+     "sweet"
+    ]
+   },
+   {
+    "id": "detective",
+    "zh": "侦探风披肩外套与短裤",
+    "en": "detective-style caped coat and shorts",
+    "ja": "探偵風のケープ付きコートとショートパンツ",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "playful",
+     "cool"
+    ]
+   },
+   {
+    "id": "furisode",
+    "zh": "振袖和服与华丽腰带",
+    "en": "furisode kimono with an ornate obi",
+    "ja": "振袖の着物と華やかな帯",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "airy",
+     "doll"
+    ]
+   },
+   {
+    "id": "lab",
+    "zh": "白色实验服外套搭配衬衫与短裙",
+    "en": "white lab coat over a shirt and a short skirt",
+    "ja": "白衣にシャツとミニスカート",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "cool",
+     "casual"
+    ]
    }
   ],
   "headAccessory": [
@@ -7331,6 +9552,172 @@
      "soft"
     ],
     "ja": "小さな花の髪飾りをひとつ"
+   },
+   {
+    "id": "twin_bows",
+    "zh": "左右成对的小蝴蝶结",
+    "en": "a pair of small bows, one on each side",
+    "ja": "左右一対の小さなリボン",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "doll",
+     "pop"
+    ]
+   },
+   {
+    "id": "big_bow",
+    "zh": "脑后的大蝴蝶结",
+    "en": "large bow at the back of the head",
+    "ja": "後頭部の大きなリボン",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "doll",
+     "airy"
+    ]
+   },
+   {
+    "id": "witch_hat",
+    "zh": "宽檐尖顶魔女帽",
+    "en": "wide-brimmed pointed witch hat",
+    "ja": "つば広のとんがり魔女帽子",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "playful",
+     "airy"
+    ]
+   },
+   {
+    "id": "crown",
+    "zh": "小巧的皇冠头饰",
+    "en": "small crown ornament",
+    "ja": "小さなクラウンの髪飾り",
+    "weight": 2,
+    "tags": [
+     "doll",
+     "elegant",
+     "sweet"
+    ]
+   },
+   {
+    "id": "kanzashi",
+    "zh": "垂坠流苏的发簪",
+    "en": "hairpin with dangling tassels",
+    "ja": "房飾りの揺れるかんざし",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "elegant"
+    ]
+   },
+   {
+    "id": "straw_hat",
+    "zh": "宽檐草帽",
+    "en": "wide-brimmed straw hat",
+    "ja": "つば広の麦わら帽子",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "casual",
+     "soft"
+    ]
+   },
+   {
+    "id": "beanie",
+    "zh": "针织毛线帽",
+    "en": "knit beanie",
+    "ja": "ニット帽",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "cool",
+     "soft"
+    ]
+   },
+   {
+    "id": "frill_band",
+    "zh": "荷叶边发带",
+    "en": "frilled headband",
+    "ja": "フリルのヘッドドレス",
+    "weight": 2,
+    "tags": [
+     "doll",
+     "sweet",
+     "gothic"
+    ]
+   },
+   {
+    "id": "star_clips",
+    "zh": "星星与月亮造型发夹",
+    "en": "star and moon hair clips",
+    "ja": "星と月のヘアピン",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "playful",
+     "airy"
+    ]
+   },
+   {
+    "id": "flower_crown",
+    "zh": "小花编成的花环",
+    "en": "wreath woven from small flowers",
+    "ja": "小花を編んだ花冠",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "sweet",
+     "soft"
+    ]
+   },
+   {
+    "id": "goggles",
+    "zh": "推到头顶的护目镜",
+    "en": "goggles pushed up on the head",
+    "ja": "頭に上げたゴーグル",
+    "weight": 1,
+    "tags": [
+     "graphic",
+     "pop",
+     "playful"
+    ]
+   },
+   {
+    "id": "hair_ribbon",
+    "zh": "系在发间的细缎带",
+    "en": "thin ribbon tied in the hair",
+    "ja": "髪に結んだ細いリボン",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "soft",
+     "elegant"
+    ]
+   },
+   {
+    "id": "lace_band",
+    "zh": "蕾丝头饰带",
+    "en": "lace headdress band",
+    "ja": "レースのヘッドバンド",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "doll"
+    ]
+   },
+   {
+    "id": "newsboy",
+    "zh": "报童帽",
+    "en": "newsboy cap",
+    "ja": "キャスケット",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "casual",
+     "playful"
+    ]
    }
   ],
   "nonhuman": [
@@ -7424,6 +9811,125 @@
      "cool"
     ],
     "ja": "すっきりした小さな機械風ディテール"
+   },
+   {
+    "id": "wolf",
+    "zh": "蓬松的狼耳与狼尾",
+    "en": "fluffy wolf ears and tail",
+    "ja": "ふさふさの狼耳としっぽ",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "playful",
+     "casual"
+    ]
+   },
+   {
+    "id": "dragon",
+    "zh": "小龙角与细长龙尾",
+    "en": "small dragon horns and a slender dragon tail",
+    "ja": "小さな竜の角と細長い竜のしっぽ",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "playful",
+     "graphic"
+    ]
+   },
+   {
+    "id": "angel_wings",
+    "zh": "背后一对小巧的白色羽翼",
+    "en": "a pair of small white feathered wings on the back",
+    "ja": "背中の小さな白い羽",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "sweet",
+     "doll"
+    ]
+   },
+   {
+    "id": "devil",
+    "zh": "小恶魔翅膀与箭头尾巴",
+    "en": "little devil wings and an arrow-tipped tail",
+    "ja": "小悪魔の羽と矢印しっぽ",
+    "weight": 2,
+    "tags": [
+     "playful",
+     "gothic",
+     "pop"
+    ]
+   },
+   {
+    "id": "vampire",
+    "zh": "微露的小尖牙",
+    "en": "small fangs slightly showing",
+    "ja": "少しのぞく小さな牙",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "playful",
+     "elegant"
+    ]
+   },
+   {
+    "id": "sheep",
+    "zh": "卷曲的羊角与蓬松羊耳",
+    "en": "curled sheep horns and fluffy sheep ears",
+    "ja": "巻いた羊の角とふわふわの羊耳",
+    "weight": 2,
+    "tags": [
+     "soft",
+     "sweet",
+     "doll"
+    ]
+   },
+   {
+    "id": "fairy",
+    "zh": "半透明的妖精薄翼",
+    "en": "translucent fairy wings",
+    "ja": "半透明の妖精の羽",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "sweet"
+    ]
+   },
+   {
+    "id": "bear",
+    "zh": "圆圆的小熊耳",
+    "en": "round little bear ears",
+    "ja": "丸い小さなクマ耳",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "soft",
+     "playful"
+    ]
+   },
+   {
+    "id": "deer",
+    "zh": "小鹿角与鹿耳",
+    "en": "small antlers and deer ears",
+    "ja": "小さな鹿の角と鹿耳",
+    "weight": 1,
+    "tags": [
+     "airy",
+     "soft",
+     "elegant"
+    ]
+   },
+   {
+    "id": "antenna",
+    "zh": "耳部的机械天线装置",
+    "en": "mechanical antenna units over the ears",
+    "ja": "耳元の機械式アンテナユニット",
+    "weight": 2,
+    "tags": [
+     "graphic",
+     "cool",
+     "pop"
+    ]
    }
   ],
   "legwear": [
@@ -7496,6 +10002,103 @@
      "elegant"
     ],
     "ja": "レッグウェアを個別指定しない"
+   },
+   {
+    "id": "thigh_highs",
+    "zh": "过膝长袜",
+    "en": "thigh-high socks",
+    "ja": "ニーハイソックス",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "playful",
+     "sweet",
+     "gothic"
+    ]
+   },
+   {
+    "id": "striped_thigh",
+    "zh": "条纹过膝袜",
+    "en": "striped thigh-high socks",
+    "ja": "ボーダーのニーハイソックス",
+    "weight": 2,
+    "tags": [
+     "playful",
+     "pop",
+     "gothic"
+    ]
+   },
+   {
+    "id": "lace_socks",
+    "zh": "蕾丝花边短袜",
+    "en": "short socks with lace trim",
+    "ja": "レースフリルのショートソックス",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "doll",
+     "soft"
+    ]
+   },
+   {
+    "id": "loose_socks",
+    "zh": "堆堆袜",
+    "en": "slouchy loose socks",
+    "ja": "ルーズソックス",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "pop",
+     "sweet"
+    ]
+   },
+   {
+    "id": "sheer_tights",
+    "zh": "薄透的黑色丝袜",
+    "en": "sheer black tights",
+    "ja": "薄手の黒タイツ",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "gothic",
+     "tailored"
+    ]
+   },
+   {
+    "id": "pattern_tights",
+    "zh": "带暗纹的深色裤袜",
+    "en": "dark tights with a subtle pattern",
+    "ja": "控えめな柄入りの濃色タイツ",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "doll",
+     "elegant"
+    ]
+   },
+   {
+    "id": "leg_warmers",
+    "zh": "针织腿套",
+    "en": "knit leg warmers",
+    "ja": "ニットのレッグウォーマー",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "soft",
+     "pop"
+    ]
+   },
+   {
+    "id": "mismatched",
+    "zh": "左右长度不同的不对称袜",
+    "en": "mismatched socks of different lengths",
+    "ja": "左右で長さの違うアシンメトリーソックス",
+    "weight": 1,
+    "tags": [
+     "graphic",
+     "playful",
+     "pop"
+    ]
    }
   ],
   "footwear": [
@@ -7568,6 +10171,103 @@
      "tailored"
     ],
     "ja": "低いヒールのレースアップブーツ"
+   },
+   {
+    "id": "platform",
+    "zh": "厚底鞋",
+    "en": "platform shoes",
+    "ja": "厚底シューズ",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "gothic",
+     "playful"
+    ]
+   },
+   {
+    "id": "long_boots",
+    "zh": "及膝长靴",
+    "en": "knee-high boots",
+    "ja": "ロングブーツ",
+    "weight": 3,
+    "tags": [
+     "tailored",
+     "elegant",
+     "gothic",
+     "cool"
+    ]
+   },
+   {
+    "id": "strap_heels",
+    "zh": "细带低跟鞋",
+    "en": "low heels with thin straps",
+    "ja": "細いストラップのローヒール",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "airy"
+    ]
+   },
+   {
+    "id": "ballet_flats",
+    "zh": "缎带绑带的芭蕾平底鞋",
+    "en": "ballet flats with ribbon ties",
+    "ja": "リボンを結ぶバレエシューズ",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "doll",
+     "sweet"
+    ]
+   },
+   {
+    "id": "high_tops",
+    "zh": "高帮帆布鞋",
+    "en": "high-top canvas sneakers",
+    "ja": "ハイカットのキャンバススニーカー",
+    "weight": 3,
+    "tags": [
+     "casual",
+     "pop",
+     "cool"
+    ]
+   },
+   {
+    "id": "sandals",
+    "zh": "简洁的凉鞋",
+    "en": "simple sandals",
+    "ja": "シンプルなサンダル",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "casual",
+     "soft"
+    ]
+   },
+   {
+    "id": "combat",
+    "zh": "厚底系带军靴",
+    "en": "chunky lace-up combat boots",
+    "ja": "厚底の編み上げコンバットブーツ",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "graphic",
+     "cool",
+     "tailored"
+    ]
+   },
+   {
+    "id": "rain_boots",
+    "zh": "圆头雨靴",
+    "en": "round-toe rain boots",
+    "ja": "丸いつま先のレインブーツ",
+    "weight": 1,
+    "tags": [
+     "casual",
+     "playful",
+     "pop"
+    ]
    }
   ],
   "prop": [
@@ -7661,6 +10361,210 @@
      "sweet"
     ],
     "ja": "小さな花束"
+   },
+   {
+    "id": "parasol",
+    "zh": "一把蕾丝阳伞",
+    "en": "a lace parasol",
+    "ja": "レースの日傘",
+    "weight": 2,
+    "tags": [
+     "doll",
+     "gothic",
+     "elegant",
+     "airy"
+    ]
+   },
+   {
+    "id": "lollipop",
+    "zh": "一根棒棒糖",
+    "en": "a lollipop",
+    "ja": "棒付きキャンディ",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "pop",
+     "playful"
+    ]
+   },
+   {
+    "id": "camera",
+    "zh": "一台复古相机",
+    "en": "a vintage camera",
+    "ja": "レトロなカメラ",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "tailored",
+     "cool"
+    ]
+   },
+   {
+    "id": "drink",
+    "zh": "一杯带吸管的饮料",
+    "en": "a drink with a straw",
+    "ja": "ストロー付きのドリンク",
+    "weight": 3,
+    "tags": [
+     "casual",
+     "pop",
+     "sweet"
+    ]
+   },
+   {
+    "id": "phone",
+    "zh": "一部手机",
+    "en": "a smartphone",
+    "ja": "スマートフォン",
+    "weight": 3,
+    "tags": [
+     "casual",
+     "pop",
+     "cool"
+    ]
+   },
+   {
+    "id": "microphone",
+    "zh": "一支手持麦克风",
+    "en": "a handheld microphone",
+    "ja": "ハンドマイク",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "playful"
+    ]
+   },
+   {
+    "id": "lantern",
+    "zh": "一盏小提灯",
+    "en": "a small lantern",
+    "ja": "小さなランタン",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "gothic",
+     "doll"
+    ]
+   },
+   {
+    "id": "teacup",
+    "zh": "一只茶杯与茶碟",
+    "en": "a teacup and saucer",
+    "ja": "ティーカップとソーサー",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "doll",
+     "tailored"
+    ]
+   },
+   {
+    "id": "fan",
+    "zh": "一把折扇",
+    "en": "a folding fan",
+    "ja": "扇子",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "airy",
+     "tailored"
+    ]
+   },
+   {
+    "id": "wand",
+    "zh": "一根小魔杖",
+    "en": "a small magic wand",
+    "ja": "小さな魔法の杖",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "playful",
+     "airy"
+    ]
+   },
+   {
+    "id": "rapier",
+    "zh": "一柄收在鞘中的细剑",
+    "en": "a sheathed rapier",
+    "ja": "鞘に収めた細身の剣",
+    "weight": 1,
+    "tags": [
+     "tailored",
+     "elegant",
+     "cool"
+    ]
+   },
+   {
+    "id": "balloon",
+    "zh": "一只气球",
+    "en": "a balloon",
+    "ja": "風船",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "playful",
+     "pop"
+    ]
+   },
+   {
+    "id": "kitten",
+    "zh": "怀里的一只小猫",
+    "en": "a kitten held in the arms",
+    "ja": "腕に抱いた子猫",
+    "weight": 2,
+    "tags": [
+     "soft",
+     "sweet",
+     "cool"
+    ]
+   },
+   {
+    "id": "letter",
+    "zh": "一封信",
+    "en": "a letter",
+    "ja": "一通の手紙",
+    "weight": 2,
+    "tags": [
+     "soft",
+     "airy",
+     "tailored"
+    ]
+   },
+   {
+    "id": "sketchbook",
+    "zh": "一本速写本与铅笔",
+    "en": "a sketchbook and a pencil",
+    "ja": "スケッチブックと鉛筆",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "cool",
+     "tailored"
+    ]
+   },
+   {
+    "id": "suitcase",
+    "zh": "一只小旅行箱",
+    "en": "a small suitcase",
+    "ja": "小さな旅行かばん",
+    "weight": 1,
+    "tags": [
+     "tailored",
+     "casual",
+     "elegant"
+    ]
+   },
+   {
+    "id": "key",
+    "zh": "一把古旧的大钥匙",
+    "en": "a large antique key",
+    "ja": "古びた大きな鍵",
+    "weight": 1,
+    "tags": [
+     "gothic",
+     "doll",
+     "airy"
+    ]
    }
   ],
   "viewAngle": [
@@ -7702,6 +10606,38 @@
     "en": "turned away, looking back over the shoulder",
     "ja": "背を向け、肩越しに振り返る",
     "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "left_profile",
+    "zh": "左侧面视角",
+    "en": "left profile view",
+    "ja": "左横顔の視点",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "high_angle",
+    "zh": "略微俯视的视角",
+    "en": "slightly high-angle view",
+    "ja": "少し俯瞰の視点",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "low_angle",
+    "zh": "略微仰视的视角",
+    "en": "slightly low-angle view",
+    "ja": "少しあおりの視点",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "back",
+    "zh": "背面视角，略微侧头",
+    "en": "back view with the head slightly turned",
+    "ja": "後ろ姿、少し横を向く",
+    "weight": 1,
     "tags": []
    }
   ],
@@ -7769,6 +10705,620 @@
     "ja": "片手で耳元の髪をそっと押さえる",
     "weight": 2,
     "tags": []
+   },
+   {
+    "id": "peace",
+    "zh": "一手比出剪刀手",
+    "en": "one hand making a peace sign",
+    "ja": "片手でピースサイン",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "wave",
+    "zh": "抬手轻轻挥手",
+    "en": "raising a hand in a small wave",
+    "ja": "片手を上げて軽く手を振る",
+    "weight": 3,
+    "tags": []
+   },
+   {
+    "id": "curtsy",
+    "zh": "双手轻提衣摆行礼",
+    "en": "lifting the hem with both hands in a curtsy",
+    "ja": "両手で裾をつまんでお辞儀",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "arms_crossed",
+    "zh": "双臂交叉抱在胸前",
+    "en": "arms crossed over the chest",
+    "ja": "胸の前で腕を組む",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "hand_hip",
+    "zh": "一手叉腰",
+    "en": "one hand on the hip",
+    "ja": "片手を腰に当てる",
+    "weight": 3,
+    "tags": []
+   },
+   {
+    "id": "stretch",
+    "zh": "双手举过头顶伸懒腰",
+    "en": "stretching with both arms above the head",
+    "ja": "両腕を上げて伸びをする",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "hug_knees",
+    "zh": "抱膝坐着",
+    "en": "sitting and hugging the knees",
+    "ja": "膝を抱えて座る",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "crouch",
+    "zh": "蹲下身，双手托腮",
+    "en": "crouching with the chin resting in both hands",
+    "ja": "しゃがんで両手で頬杖をつく",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "jump",
+    "zh": "轻快地跃起，头发与衣摆扬起",
+    "en": "a light jump, hair and hem lifting",
+    "ja": "軽やかに跳ね、髪と裾がふわりと浮く",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "lean_forward",
+    "zh": "身体微微前倾，双手背在身后",
+    "en": "leaning slightly forward with both hands behind the back",
+    "ja": "少し前かがみで両手を後ろに回す",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "finger_lips",
+    "zh": "食指轻点嘴唇",
+    "en": "index finger lightly touching the lips",
+    "ja": "人差し指を軽く唇に当てる",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "hands_cheeks",
+    "zh": "双手捧着脸颊",
+    "en": "both hands cupping the cheeks",
+    "ja": "両手で頬を包む",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "reach_out",
+    "zh": "向画面伸出一只手",
+    "en": "reaching one hand toward the viewer",
+    "ja": "画面に向かって片手を差し出す",
+    "weight": 2,
+    "tags": []
+   },
+   {
+    "id": "salute",
+    "zh": "俏皮地敬礼",
+    "en": "a playful salute",
+    "ja": "茶目っ気のある敬礼",
+    "weight": 1,
+    "tags": []
+   },
+   {
+    "id": "sleeves",
+    "zh": "双手缩在袖子里，举在胸前",
+    "en": "hands tucked inside the sleeves, held at the chest",
+    "ja": "袖に手を隠して胸の前に上げる",
+    "weight": 2,
+    "tags": []
+   }
+  ],
+  "skinTone": [
+   {
+    "id": "unspecified",
+    "zh": "不指定肤色",
+    "en": "skin tone not specified",
+    "ja": "肌の色は指定しない",
+    "weight": 5,
+    "tags": [
+     "sweet",
+     "cool",
+     "soft",
+     "casual",
+     "doll",
+     "airy",
+     "tailored",
+     "elegant",
+     "gothic",
+     "pop",
+     "playful",
+     "graphic"
+    ]
+   },
+   {
+    "id": "fair",
+    "zh": "白皙的肤色",
+    "en": "fair skin",
+    "ja": "色白の肌",
+    "weight": 5,
+    "tags": [
+     "sweet",
+     "cool",
+     "soft",
+     "doll",
+     "airy",
+     "elegant"
+    ]
+   },
+   {
+    "id": "porcelain",
+    "zh": "瓷白通透的肤色",
+    "en": "translucent porcelain-pale skin",
+    "ja": "透き通るような陶器肌",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "doll",
+     "cool",
+     "elegant"
+    ]
+   },
+   {
+    "id": "warm",
+    "zh": "自然偏暖的肤色",
+    "en": "natural warm-toned skin",
+    "ja": "自然で温かみのある肌",
+    "weight": 3,
+    "tags": [
+     "casual",
+     "sweet",
+     "tailored",
+     "pop"
+    ]
+   },
+   {
+    "id": "peach",
+    "zh": "透着粉润的肤色",
+    "en": "rosy peach-toned skin",
+    "ja": "血色のよい桃色がかった肌",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "soft",
+     "playful"
+    ]
+   },
+   {
+    "id": "wheat",
+    "zh": "健康的小麦色肤色",
+    "en": "healthy wheat-toned skin",
+    "ja": "健康的な小麦色の肌",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "casual",
+     "playful"
+    ]
+   },
+   {
+    "id": "tan",
+    "zh": "日晒后的蜜色肤色",
+    "en": "sun-tanned honey-toned skin",
+    "ja": "日焼けした蜂蜜色の肌",
+    "weight": 1,
+    "tags": [
+     "pop",
+     "casual",
+     "graphic"
+    ]
+   },
+   {
+    "id": "brown",
+    "zh": "褐色肤色",
+    "en": "brown skin",
+    "ja": "褐色の肌",
+    "weight": 1,
+    "tags": [
+     "graphic",
+     "pop",
+     "elegant",
+     "tailored"
+    ]
+   },
+   {
+    "id": "deep",
+    "zh": "深褐色肤色",
+    "en": "deep brown skin",
+    "ja": "深い褐色の肌",
+    "weight": 1,
+    "tags": [
+     "graphic",
+     "elegant",
+     "tailored"
+    ]
+   }
+  ],
+  "background": [
+   {
+    "id": "white",
+    "zh": "纯白背景",
+    "en": "pure white background",
+    "ja": "純白の背景",
+    "weight": 6,
+    "tags": [
+     "sweet",
+     "cool",
+     "soft",
+     "casual",
+     "doll",
+     "airy",
+     "tailored",
+     "elegant",
+     "gothic",
+     "pop",
+     "playful",
+     "graphic"
+    ]
+   },
+   {
+    "id": "soft_solid",
+    "zh": "柔和的浅色纯色背景",
+    "en": "soft pale solid-colour background",
+    "ja": "柔らかな淡い単色の背景",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "soft",
+     "casual",
+     "cool",
+     "tailored"
+    ]
+   },
+   {
+    "id": "gradient",
+    "zh": "柔和的浅色渐变背景",
+    "en": "soft pale gradient background",
+    "ja": "柔らかな淡いグラデーションの背景",
+    "weight": 3,
+    "tags": [
+     "airy",
+     "soft",
+     "elegant",
+     "cool"
+    ]
+   },
+   {
+    "id": "shapes",
+    "zh": "简洁的几何色块背景",
+    "en": "simple background of geometric colour blocks",
+    "ja": "シンプルな幾何学カラーブロックの背景",
+    "weight": 2,
+    "tags": [
+     "graphic",
+     "pop",
+     "playful"
+    ]
+   },
+   {
+    "id": "bokeh",
+    "zh": "带柔和光斑的虚化背景",
+    "en": "blurred background with soft light spots",
+    "ja": "柔らかな光の玉が浮かぶぼかした背景",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "sweet",
+     "elegant",
+     "soft"
+    ]
+   },
+   {
+    "id": "classroom",
+    "zh": "背景是放学后的教室，夕阳从窗边照进来",
+    "en": "the background is a classroom after school, evening sun coming through the windows",
+    "ja": "背景は放課後の教室、窓から夕日が差し込む",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "casual",
+     "sweet"
+    ]
+   },
+   {
+    "id": "rooftop",
+    "zh": "背景是学校天台，栏杆外是开阔的天空",
+    "en": "the background is a school rooftop with open sky beyond the railing",
+    "ja": "背景は学校の屋上、フェンスの向こうに広い空",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "casual",
+     "airy"
+    ]
+   },
+   {
+    "id": "shopping_street",
+    "zh": "背景是傍晚的商店街，暖色灯光亮起",
+    "en": "the background is a shopping street at dusk with warm lights coming on",
+    "ja": "背景は夕暮れの商店街、暖かな灯りがともる",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "pop",
+     "sweet"
+    ]
+   },
+   {
+    "id": "city_night",
+    "zh": "背景是夜晚的城市街头，霓虹灯牌映出光晕",
+    "en": "the background is a city street at night with glowing neon signs",
+    "ja": "背景は夜の街角、ネオンサインがにじむ",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "graphic",
+     "cool",
+     "playful"
+    ]
+   },
+   {
+    "id": "cafe",
+    "zh": "背景是安静的咖啡店窗边",
+    "en": "the background is a quiet window seat in a cafe",
+    "ja": "背景は静かなカフェの窓辺",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "soft",
+     "tailored",
+     "sweet"
+    ]
+   },
+   {
+    "id": "library",
+    "zh": "背景是高大书架环绕的图书馆",
+    "en": "the background is a library lined with tall bookshelves",
+    "ja": "背景は高い本棚に囲まれた図書館",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "cool",
+     "elegant"
+    ]
+   },
+   {
+    "id": "bedroom",
+    "zh": "背景是整洁温馨的卧室一角",
+    "en": "the background is a tidy, cozy corner of a bedroom",
+    "ja": "背景は片づいた居心地のよい寝室の一角",
+    "weight": 2,
+    "tags": [
+     "soft",
+     "sweet",
+     "casual"
+    ]
+   },
+   {
+    "id": "park",
+    "zh": "背景是阳光透过树叶的公园小路",
+    "en": "the background is a park path with sunlight filtering through the leaves",
+    "ja": "背景は木漏れ日の差す公園の小道",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "airy",
+     "soft"
+    ]
+   },
+   {
+    "id": "sakura",
+    "zh": "背景是樱花盛开的河堤，花瓣飘落",
+    "en": "the background is a riverbank lined with cherry blossoms, petals drifting down",
+    "ja": "背景は桜の咲く土手、花びらが舞い落ちる",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "airy",
+     "soft"
+    ]
+   },
+   {
+    "id": "seaside",
+    "zh": "背景是夏日海边，天空与海面清澈明亮",
+    "en": "the background is a summer seaside with a clear bright sky and sea",
+    "ja": "背景は夏の海辺、澄んだ明るい空と海",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "airy",
+     "casual"
+    ]
+   },
+   {
+    "id": "flower_field",
+    "zh": "背景是一望无际的花田",
+    "en": "the background is a flower field stretching to the horizon",
+    "ja": "背景は見渡すかぎりの花畑",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "sweet",
+     "soft"
+    ]
+   },
+   {
+    "id": "forest",
+    "zh": "背景是光线斑驳的森林",
+    "en": "the background is a forest with dappled light",
+    "ja": "背景は光のこぼれる森",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "doll",
+     "cool"
+    ]
+   },
+   {
+    "id": "snow",
+    "zh": "背景是落雪的冬日街道",
+    "en": "the background is a winter street in falling snow",
+    "ja": "背景は雪の降る冬の街並み",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "soft",
+     "elegant"
+    ]
+   },
+   {
+    "id": "rain",
+    "zh": "背景是雨天的街角，路面映着灯光",
+    "en": "the background is a street corner in the rain, lights reflected on the wet road",
+    "ja": "背景は雨の街角、濡れた路面に灯りが映る",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "gothic",
+     "tailored"
+    ]
+   },
+   {
+    "id": "starry",
+    "zh": "背景是布满星星的夜空",
+    "en": "the background is a night sky full of stars",
+    "ja": "背景は満天の星空",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "gothic",
+     "elegant",
+     "cool"
+    ]
+   },
+   {
+    "id": "shrine",
+    "zh": "背景是神社的石阶与鸟居",
+    "en": "the background is a shrine with stone steps and a torii gate",
+    "ja": "背景は神社の石段と鳥居",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "tailored",
+     "elegant"
+    ]
+   },
+   {
+    "id": "rose_garden",
+    "zh": "背景是玫瑰盛开的洋馆庭院",
+    "en": "the background is the garden of a western-style mansion with roses in bloom",
+    "ja": "背景は薔薇の咲く洋館の庭",
+    "weight": 2,
+    "tags": [
+     "doll",
+     "gothic",
+     "elegant",
+     "sweet"
+    ]
+   },
+   {
+    "id": "cathedral",
+    "zh": "背景是彩绘玻璃透光的教堂内部",
+    "en": "the background is a church interior lit through stained glass",
+    "ja": "背景はステンドグラスの光が差す教会の内部",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "airy",
+     "doll",
+     "elegant"
+    ]
+   },
+   {
+    "id": "stage",
+    "zh": "背景是打着聚光灯的演出舞台",
+    "en": "the background is a concert stage under spotlights",
+    "ja": "背景はスポットライトの当たるステージ",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "playful",
+     "graphic"
+    ]
+   },
+   {
+    "id": "train",
+    "zh": "背景是傍晚的电车车厢内",
+    "en": "the background is the inside of a train carriage in the evening",
+    "ja": "背景は夕方の電車の車内",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "cool",
+     "tailored"
+    ]
+   },
+   {
+    "id": "aquarium",
+    "zh": "背景是水族馆的巨大水槽前，蓝色光线摇曳",
+    "en": "the background is a huge aquarium tank with wavering blue light",
+    "ja": "背景は水族館の大水槽の前、青い光がゆらめく",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "airy",
+     "soft"
+    ]
+   },
+   {
+    "id": "festival",
+    "zh": "背景是挂满灯笼的夏日祭夜市",
+    "en": "the background is a summer festival night market hung with lanterns",
+    "ja": "背景は提灯の並ぶ夏祭りの夜店",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "playful",
+     "pop",
+     "airy"
+    ]
+   },
+   {
+    "id": "ruins",
+    "zh": "背景是长满青苔的古老遗迹",
+    "en": "the background is ancient ruins covered in moss",
+    "ja": "背景は苔むした古い遺跡",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "gothic",
+     "tailored"
+    ]
+   },
+   {
+    "id": "castle_hall",
+    "zh": "背景是烛光摇曳的古堡长廊",
+    "en": "the background is a castle corridor in flickering candlelight",
+    "ja": "背景は蝋燭の灯りが揺れる古城の回廊",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "doll",
+     "elegant"
+    ]
    }
   ]
  },
@@ -7782,7 +11332,13 @@
       "cat",
       "rabbit",
       "horns",
-      "halo"
+      "halo",
+      "wolf",
+      "dragon",
+      "sheep",
+      "bear",
+      "deer",
+      "antenna"
      ]
     },
     "row": "headAccessory",
@@ -7822,7 +11378,11 @@
     "deny": [
      "hood",
      "bonnet",
-     "cap"
+     "cap",
+     "witch_hat",
+     "straw_hat",
+     "beanie",
+     "newsboy"
     ],
     "message": {
      "zh": "当前服装与头饰冲突",
@@ -7835,7 +11395,14 @@
      "row": "outfit",
      "ids": [
       "tailcoat",
-      "long_coat"
+      "long_coat",
+      "hanfu",
+      "miko",
+      "yukata",
+      "suit",
+      "evening",
+      "pajama",
+      "furisode"
      ]
     },
     "row": "legwear",
@@ -7866,7 +11433,16 @@
      "low_ponytail",
      "twin_buns_down",
      "side_braid",
-     "twin_braids"
+     "twin_braids",
+     "low_buns",
+     "single_bun",
+     "low_bun",
+     "braided_crown",
+     "single_braid",
+     "low_side_tail",
+     "bun_tails",
+     "ring_braids",
+     "tied_ends"
     ],
     "message": {
      "zh": "及耳短发扎不成这种发型",
@@ -7884,7 +11460,11 @@
     "row": "hairTie",
     "deny": [
      "twin_buns_down",
-     "side_braid"
+     "side_braid",
+     "single_braid",
+     "ring_braids",
+     "tied_ends",
+     "braided_crown"
     ],
     "message": {
      "zh": "及肩的长度扎不成这种发型",
@@ -7919,12 +11499,94 @@
     "row": "hairTexture",
     "deny": [
      "ringlets",
-     "fluffy"
+     "fluffy",
+     "curly",
+     "messy"
     ],
     "message": {
      "zh": "姬发式需要较直的发质",
      "en": "A hime cut needs fairly straight hair",
      "ja": "姫カットにはまっすぐに近い髪質が必要です"
+    }
+   },
+   {
+    "when": {
+     "row": "presentation",
+     "ids": [
+      "white_fullbody",
+      "white_halfbody",
+      "white_bust"
+     ]
+    },
+    "row": "background",
+    "allow": [
+     "white"
+    ],
+    "message": {
+     "zh": "这种展示形式使用纯白背景",
+     "en": "This presentation uses a pure white background",
+     "ja": "この構図は純白の背景を使います"
+    }
+   },
+   {
+    "when": {
+     "row": "presentation",
+     "ids": [
+      "avatar"
+     ]
+    },
+    "row": "background",
+    "allow": [
+     "white",
+     "soft_solid",
+     "gradient",
+     "shapes",
+     "bokeh"
+    ],
+    "message": {
+     "zh": "头像使用简洁背景，不使用场景",
+     "en": "An avatar uses a plain background, not a scene",
+     "ja": "アイコンは簡素な背景を使い、シーンは使いません"
+    }
+   },
+   {
+    "when": {
+     "row": "presentation",
+     "ids": [
+      "scene_fullbody",
+      "scene_halfbody"
+     ]
+    },
+    "row": "background",
+    "deny": [
+     "white",
+     "soft_solid",
+     "gradient",
+     "shapes",
+     "bokeh"
+    ],
+    "message": {
+     "zh": "场景插画需要一个场景作为背景",
+     "en": "A scene illustration needs a scene as its background",
+     "ja": "背景つきイラストにはシーンの背景が必要です"
+    }
+   },
+   {
+    "when": {
+     "row": "presentation",
+     "ids": [
+      "landscape_poster",
+      "portrait_poster"
+     ]
+    },
+    "row": "background",
+    "deny": [
+     "white"
+    ],
+    "message": {
+     "zh": "海报不使用纯白背景",
+     "en": "A poster does not use a pure white background",
+     "ja": "ポスターは純白の背景を使いません"
     }
    }
   ],
@@ -8128,6 +11790,9 @@
     "深栗棕": "深栗棕色",
     "灰绿": "灰绿色",
     "橄榄绿": "橄榄绿色"
+   },
+   "defaults": {
+    "skinTone": "unspecified"
    }
   }
  }

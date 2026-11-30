@@ -29,9 +29,10 @@ test('a restored 17-row cast retains its prompt and converts its selected values
 
   assert.deepEqual(current, original);
   assert.equal(current.edits.en, 'Hand-edited prompt');
-  assert.equal(Object.keys(edited).length, 23);
+  assert.deepEqual(new Set(Object.keys(edited)), new Set(official.rows.map(row => row.id)));
   for (const [row, id] of Object.entries(hair)) assert.equal(edited[row], id);
-  assert.deepEqual(edited, {...carried.selection, footwear: replacement});
+  assert.equal(carried.selection.skinTone, 'unspecified');
+  assert.deepEqual(edited, {...carried.selection, footwear: replacement, background: 'white'});
   assert.deepEqual(new Set(carried.locks), new Set(Object.keys(hair)));
   assert.deepEqual(carried.redrawn, []);
 });

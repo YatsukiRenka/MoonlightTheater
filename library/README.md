@@ -8,7 +8,7 @@
 
 | Version | Schema | Changes |
 | --- | --- | --- |
-| 0.2.0 | 2 | One entry describes one thing. Hair is four rows (length, texture, hairstyle, bangs), pose is two (view angle, action), face shape and eye shape are separate, and streaks are a row of their own. Rows, their groups, the prompt layout and the compatibility rules are declared in the file. 85 palettes with hex values and outfit colours by role; two more presentations. |
+| 0.2.0 | 2 | 25 rows, 315 pool entries, 105 palettes and eight presentations. One entry describes one thing. Hair has separate length, texture, hairstyle, bangs and streak rows. Pose has view angle and action. Face shape, eye shape, skin tone and background each have their own rows. The file declares the rows, groups, prompt layout and compatibility rules. Palettes have hex values and outfit colours by role. Presentations set the framing for full-body, half-body and bust illustrations on white, a character avatar, full-body and half-body scene illustrations, and landscape and portrait posters. The background row supplies the backdrop from five plain options and 24 scenes. |
 | 0.1.0 | 1 | First release: 17 rows fixed in the code, 12 palettes. |
 
 ## Format of schema 2

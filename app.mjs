@@ -23,9 +23,9 @@ import {mountSky} from './sky.mjs';
 import {COMPACT_QUERY, promptFocusDestination, studioPromptState} from './studio-layout.mjs';
 import {tritone} from './moon-surface.mjs';
 import {setupAboutDialog, setupPageNavigation} from './masthead.mjs';
-import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, hasRerollCandidate, phraseRange, releaseCastLocks, replaySavedCast,
+import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castLocksChanged,castRowsDiffer,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,restoreCapturedCast,restoreHistoricalStyle,saveCastDesignFeedback,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castLocksChanged,castRowsDiffer,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,preparePresetReroll,releaseUnlockedRuleConflicts,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
 import {castEntryText, mountCastEditor, paletteChoicePresentation, renderPaletteChoice, swatches} from './cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
@@ -35,7 +35,7 @@ import {setLiveRegionText} from './live-region.mjs';
 import {applyPromptDrafts,createPromptDrafts} from './prompt-drafts.mjs';
 import {onImageHistoryEviction} from './image-history.mjs';
 import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
-import {applyLibraryRelease, applyLibrarySave, checkLibraryRelease, declineLibraryRelease, initializeLibraryModel, normalizeLibraryModel, pruneLibrarySnapshots, saveLibrarySnapshot} from './library-session.mjs';
+import {applyLibraryRelease, applyLibrarySave, checkLibraryRelease, createLibrarySnapshotStorage, declineLibraryRelease, initializeLibraryModel, normalizeLibraryModel, pruneLibrarySnapshots, saveLibrarySnapshot} from './library-session.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
 import './fancy-select.mjs';
 const bootCurtain=startBootCurtain();
@@ -62,9 +62,6 @@ function trimStoredHistory(state){
  const {promptCount}=readHistoryLimits();
  return state.history?.length>promptCount?trimPromptHistory(state,promptCount):{};
 }
-const modelWriter=createModelRevisionWriter(scheduledModel,(base,local)=>writeModelRevision({
- storage:localStorage,key:storage,base,local,locks:modelLocks,writerId:modelWriterId,afterMerge:trimStoredHistory,
-}));
 let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
 let modelChannel;
 try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
@@ -74,16 +71,24 @@ const leadSlotIds=(profile=characterProfile())=>rowsFor(profile,'studio').filter
 const slotIdsForState=state=>rowsFor(state.profiles?.[state.current?.profileId]??state.profiles?.[state.library],'studio').map(row=>row.id);
 const changedSlotIds=(previous,next)=>[...new Set([...slotIdsForState(previous),...slotIdsForState(next)])];
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
-const cur=()=>model.current,sel=()=>cur().selection;
+const cur=()=>model.current,sel=()=>studioCastSelection(model,characterProfile());
 const isLocked=k=>isCastSlotLocked(model,k);
 const lockedKeys=()=>slotIds().filter(isLocked);
 const castLockedKeys=()=>lockedKeys().filter(key=>describeRow(characterProfile(),key)?.kind!=='style');
-const setLock=(key,locked)=>setCastLock(model,key,locked);
+const setLock=(key,locked)=>setCastLock(model,key,locked,sel());
 const castSession=createCastSession();
 function manualFor(selection, manual=model.manualMaterials, profile=characterProfile()) {
  return withArchivedManualMaterials(manual,model.archivedManualMaterials,selection,slotIds(profile),profile);
 }
 const notify=mountToasts($('toastStack'),{polite:$('toastPolite'),assertive:$('toastAssertive')});
+const librarySnapshotStorage=createLibrarySnapshotStorage({
+ protectedIds:()=>[model.library,model.active,cur()?.profileId,cur()?.parentCast?.profileId,...castSession.profileIds()],
+ onPruned:()=>notify(()=>t('为节省空间，已清理较旧的设计库版本；对应的历史记录和提示词仍然保留。')),
+});
+const modelWriter=createModelRevisionWriter(scheduledModel,(base,local)=>writeModelRevision({
+ storage:localStorage,key:storage,base,local,locks:modelLocks,writerId:modelWriterId,afterMerge:trimStoredHistory,
+ serialize:librarySnapshotStorage.serialize,
+}));
 onWebLocksUnavailable(()=>notify(()=>t('此环境无法安全地跨标签页保存，请只在一个标签页中修改。'),'warning'));
 const notifyStorageFailure=()=>notify(()=>t('浏览器存储空间不足，当前修改仅在本页保留'),'error');
 function applyStoredModel(next){
@@ -125,12 +130,14 @@ function refreshMergedModel(previous,{refreshLibrary=true}={}){
  enrichSchemaOneProfiles();
  if(libraryChanged)libraryDidChange();
  else syncLibraryUpdateControl();
- if(currentPage==='history'&&(!sameStoredModel(previous.history,model.history)
+ if(currentPage==='history'&&(!sameStoredModel(Object.keys(previous.profiles??{}),Object.keys(model.profiles))
+  ||!sameStoredModel(previous.history,model.history)
   ||!sameStoredModel(previous.imageRatingOwners,model.imageRatingOwners)))refreshHistory();
 }
 function enqueueModelWrite(previous,next,version){
  const write=modelWriteTail.then(async()=>{
   const saved=await modelWriter.write(previous,next);
+  librarySnapshotStorage.didSave(saved);
   const local=structuredClone(model);
   applyStoredModel(mergeModelChanges(next,local,saved));
   refreshMergedModel(local);
@@ -154,13 +161,18 @@ async function transactStoredModel(mutate,afterMerge=trimStoredHistory,{refreshL
  const beforeMutation=structuredClone(model);
  const version=++writeVersion;scheduledWriteVersion=version;
  const operation=modelWriteTail.then(async()=>{
+  let previousCast;
   const transaction=await mutateModelRevision({storage:localStorage,key:storage,locks:modelLocks,writerId:modelWriterId,
-   knownModel:modelWriter.committed,afterMerge,mutate(latest){
+   knownModel:modelWriter.committed,afterMerge,
+   serialize:state=>librarySnapshotStorage.serialize(state,[previousCast?.profileId,previousCast?.parentCast?.profileId]),
+   mutate(latest){
     const rebased=modelWriter.rebase(latest);
     const candidate=rebased.schemaVersion===1?normalizeLibraryModel(rebased):initializeLibraryModel(rebased,base);
+    previousCast=candidate.current;
     const mutation=mutate(candidate);
     return !mutation.skipWrite&&!sameStoredModel(candidate,latest)&&mutation.commit===false?{...mutation,commit:true}:mutation;
    }});
+  if(transaction.committed)librarySnapshotStorage.didSave(transaction.model);
   modelWriter.acknowledge(transaction.model);
   const local=structuredClone(model);
   applyStoredModel(mergeModelChanges(beforeMutation,local,transaction.model));
@@ -204,7 +216,8 @@ function receiveStoredModel(incoming,previousValue){
   const rebased=confirmedCollision?{...merged,...trimPromptHistory(merged,readHistoryLimits().promptCount)}:merged;
   const mergeVersion=writeVersion;
   const saved=sameStoredModel(rebased,latest)?latest:await writeModelRevision({storage:localStorage,key:storage,base:latest,local:rebased,locks:modelLocks,writerId:modelWriterId,
-   afterMerge:trimStoredHistory});
+   afterMerge:trimStoredHistory,serialize:librarySnapshotStorage.serialize});
+  librarySnapshotStorage.didSave(saved);
   modelWriter.acknowledge(saved);
   applyStoredModel(mergeModelChanges(local,structuredClone(model),saved));
   if(writeVersion===mergeVersion)scheduledModel=saved;
@@ -260,7 +273,8 @@ function enrichSchemaOneProfiles(){
  },()=>{});
 }
 const libraryProfile=()=>localizedProfile(model.profiles[model.library]);
-const storedProfile=record=>localizedProfile(model.profiles[record?.profileId]??model.profiles[model.library]);
+const storedProfile=record=>Object.hasOwn(model.profiles,record?.profileId)
+ ?localizedProfile(model.profiles[record.profileId]):libraryProfile();
 const characterProfile=()=>storedProfile(cur());
 function generatedPrompt(record,language){
  const profile=storedProfile(record);
@@ -430,7 +444,7 @@ function showLibraryUpdate(opener){
  };
 }
 function editContext(manual=model.manualMaterials){
- const source=characterProfile(),target=libraryProfile(),selection=cur()?.selection??{};
+ const source=characterProfile(),target=libraryProfile(),selection=cur()?sel():{};
  const migrated=castRowsDiffer(source,target);
  return {source,target,migrated,...(migrated
   ?carryCastSlots(model,source,target,manual,selection)
@@ -453,7 +467,7 @@ function fixed(context=editContext()){
  return f;
 }
 // kind: 'cast' for a new cast, 'edit' for a changed slot.
-function commit(seed,result,kind='cast',key,{lock=false,locks=[]}={}){
+function commit(seed,result,kind='cast',key,{lock=false,locks=[],changed=[]}={}){
  const previous=cur(),profileId=result.profileId??model.library,profile=localizedProfile(model.profiles[profileId]);
  const s=result.selection,manual=manualFor(s,model.manualMaterials,profile);
  const record=editCastRecord(profile,profileId,s,manual,{id:crypto.randomUUID(),seed,language:lang,time:Date.now()});
@@ -472,7 +486,7 @@ function commit(seed,result,kind='cast',key,{lock=false,locks=[]}={}){
   similar=Boolean(result.similarityWarning);
   setPromptZone(false);
  }
- const saved=persist();draw(kind,key?[key]:undefined);
+ const saved=persist();draw(kind,key?[key,...changed]:changed);
  if(kind==='cast')announceCast();
  return saved;
 }
@@ -622,11 +636,22 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
  const foreign=migrated&&!describeRow(profile,k);
  const legacy=foreign?legacySlotEdit(k,value,random,manual,context):null;
  const keys=legacy?.changed??[k];
- const selected=legacy?legacy.carried.selection:slotSelection(k,value,manual,context);
+ let selected=legacy?legacy.carried.selection:slotSelection(k,value,manual,context);
  if(!migrated)archiveLockedLibraryValues(model,profile,[source,model.profiles[model.library]],slotIds(source));
  if(!legacy&&!random)Object.defineProperty(selected,k,{value,enumerable:true,writable:true,configurable:true});
- const effectiveManual=manualFor(selected,manual,profile),f=availableSelection(profile,selected,effectiveManual);
  const locks=legacy?.carried.locks??context.locks;
+ let effectiveManual=manualFor(selected,manual,profile);
+ const dependentRedraws=[];
+ if(random&&!legacy&&describeRow(profile,k)?.seeded===false){
+  const reroll=preparePresetReroll(profile,k,selected,locks,effectiveManual,sel()[k]);
+  selected=reroll.selection;
+  dependentRedraws.push(...reroll.redrawn);
+ }
+ const conflictResolution=legacy||random?{selection:selected,redrawn:[]}
+  :releaseUnlockedRuleConflicts(profile,selected,locks,k,effectiveManual);
+ selected=conflictResolution.selection;
+ if(dependentRedraws.length||conflictResolution.redrawn.length)effectiveManual=manualFor(selected,manual,profile);
+ const f=availableSelection(profile,selected,effectiveManual);
  const unavailableLocks=migrated?locks.filter(key=>Object.hasOwn(selected,key)&&!Object.hasOwn(f,key)):missingLockedValues(model,selected,f,source);
  if(unavailableLocks.length)throw Error(t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,profile)).join(t('、'))}));
  if(!random&&!keys.every(key=>Object.hasOwn(f,key)))throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(k,source)}));
@@ -645,7 +670,8 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
  if(describeRow(profile,k)?.kind==='style'&&random)pref.style=result.selection[k];
  // The catalogue number stays: an edited slot is a variant of the same cast.
  const [receiptKey]=keys;
- const saved=commit(cur().seed,result,'edit',receiptKey,{lock:!random});
+ const changed=[...new Set([...dependentRedraws,...conflictResolution.redrawn])];
+ const saved=commit(cur().seed,result,'edit',receiptKey,{lock:!random,changed});
  if(random)announce(t('已重抽{label}：{value}',{label:label(k,source),value:keys.map(key=>short(key,sel())).join(' · ')}));
  else {
   const castId=cur().id;
@@ -731,15 +757,15 @@ function restoreSessionCast(index){
  promptDrafts.flush();
  castEditor?.close({restoreFocus:true});
  clearEditReceipt();
- const previous=cur(),previousProfile=storedProfile(previous),previousText=new Map(
-  slotIds(previousProfile).map(key=>[key,short(key,previous.selection,previousProfile)])
+ const previous=cur(),previousSelection=sel(),previousProfile=storedProfile(previous),previousText=new Map(
+  slotIds(previousProfile).map(key=>[key,short(key,previousSelection,previousProfile)])
  );
  restoreCapturedCast(model,snapshot);
  similar=snapshot.similar;promptUndo=snapshot.promptUndo;
  resetPromptZone();
- const profile=characterProfile();
- const changed=slotIds(profile).filter(key=>!Object.is(previous.selection[key],sel()[key])
-  ||previousText.get(key)!==short(key,sel(),profile));
+ const profile=characterProfile(),selection=sel();
+ const changed=slotIds(profile).filter(key=>!Object.is(previousSelection[key],selection[key])
+  ||previousText.get(key)!==short(key,selection,profile));
  saveCurrent();
  draw('restore',changed);
  announce(t('已恢复角色 {number}',{number:catalogueNumber(cur())}));
@@ -949,16 +975,18 @@ function updateRows(motion='none',changed=[],profile=characterProfile()){
   if(!archivedNote.hidden)archivedNote.textContent=t('素材已从设计库删除');
   const lock=row.querySelector('[data-lock]'),roll=row.querySelector('[data-roll]');
   lock.setAttribute('aria-pressed',locked);
+  if(!locked&&!Object.hasOwn(model.profiles,cur().profileId)&&!Object.hasOwn(s,k))lock.setAttribute('aria-disabled','true');
+  else lock.removeAttribute('aria-disabled');
   lock.setAttribute('aria-label',t('锁定{label}',{label:name}));lock.title=lock.getAttribute('aria-label');
   roll.setAttribute('aria-label',t('重抽{label}',{label:name}));
   const edit=slotEditContext(k,context),target=edit.target;
   const rerollSelection=slotSelection(k,null,model.manualMaterials,edit);
   const rerollManual=manualFor(rerollSelection,model.manualMaterials,target);
-  const rerollFixed=availableSelection(target,rerollSelection,rerollManual);
+  const reroll=preparePresetReroll(target,k,rerollSelection,edit.locks??[],rerollManual,edit.selection[k]);
   const historicalOnly=edit!==context;
-  const candidates=historicalOnly?legacyChoices(k,context,edit.selection,rerollManual):pool(target,k,rerollFixed,rerollManual)??[];
+  const candidates=historicalOnly?legacyChoices(k,context,edit.selection,rerollManual):pool(target,k,reroll.fixed,rerollManual)??[];
   const canReroll=(!historicalOnly||candidates.some(entry=>entry.id!==s[k]&&(entry.weight??1)>0))
-   &&hasRerollCandidate(target,k,rerollFixed,rerollManual,edit.selection[k]);
+   &&reroll.available;
   const reason=!canReroll
    ?t(candidates.length===1?'{label}只有一个候选。':'没有其他可用候选',{label:name})
    :locked?t('请先解锁{label}',{label:name}):'';
@@ -1375,7 +1403,7 @@ $('slots').onclick=e=>{
   if(b.dataset.edit)choose(b.dataset.edit,b);
   if(editReceipt&&b.dataset.undoEdit===editReceipt.key)restoreSessionCast();
   if(b.dataset.roll&&b.getAttribute('aria-disabled')!=='true'){replay(b,'spin');setSlot(b.dataset.roll,null,true)}
-  if(b.dataset.lock){
+  if(b.dataset.lock&&b.getAttribute('aria-disabled')!=='true'){
    rememberCast('edit');
    const k=b.dataset.lock,on=!isLocked(k);
    setLock(k,on);persist();draw();
@@ -1580,10 +1608,9 @@ $('records').onclick=event=>{
  if(!record)return;
  if(cur()?.id!==record.id)rememberCast('history-restore');
  else{promptDrafts.flush();clearEditReceipt()}
- model.current=structuredClone(record);model.active=record.profileId;
+ restoreHistoryCast(model,record,libraryProfile());
  promptUndo=null;
- restoreHistoricalStyle(model,record,model.profiles[record.profileId],libraryProfile());
- pref.branch='';model.locks=[];similar=false;
+ similar=false;
  resetPromptZone();
  const saved=persist();draw('cast');announceCast();
  location.hash='studio';

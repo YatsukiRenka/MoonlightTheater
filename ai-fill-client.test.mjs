@@ -7,7 +7,7 @@ import {
   clearAIFillModelCache, parseAIFillResponse, prepareAIFillImage, requestAIFill,
   validateAIFillFile, validateAIFillInput,
 } from './ai-fill-client.mjs';
-import {nativeEntries, rowsFor, validate} from './engine.mjs';
+import {nativeEntries, validate} from './engine.mjs';
 
 const official = validate(JSON.parse(await readFile(new URL('./library/official.json', import.meta.url), 'utf8')));
 const origin = 'https://moonlight.example';
@@ -40,11 +40,12 @@ function deepTypesAreGemini(schema) {
   for (const child of Object.values(schema.properties || {})) deepTypesAreGemini(child);
 }
 
-test('definition follows current library, omits defaults, and gives color rows no entry IDs', () => {
+test('definition follows current library, omits defaults and AI opt-outs, and gives color rows no entry IDs', () => {
   const definition = buildAIFillDefinition(official);
-  const expectedRows = rowsFor(official).filter(row => !row.defaultSetting);
+  const expectedRows = official.rows.filter(row => !row.defaultSetting && row.aiFill !== false);
   assert.deepEqual(definition.rows.map(row => row.id), expectedRows.map(row => row.id));
   assert(!definition.rows.some(row => row.defaultSetting));
+  assert(!definition.rows.some(row => row.aiFill === false));
   assert.deepEqual(definition.schema.required, expectedRows.map(row => row.id));
   assert.equal(definition.schema.additionalProperties, false);
 

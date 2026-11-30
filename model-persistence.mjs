@@ -205,7 +205,9 @@ export function mergeModelChanges(base, local, latest) {
   if (result.current && result.history?.some(record => record.id === result.current.id)) {
     result.current = result.history.find(record => record.id === result.current.id);
   }
-  retainReferencedArtifacts(result, [previous, changed, latest]);
+  const sources = [previous, changed, latest];
+  const missingHistoryProfiles = missingHistoryProfilesAfterMerge(latest, result, changed, previous);
+  retainReferencedArtifacts(result, sources, missingHistoryProfiles);
   return result;
 }
 
@@ -322,7 +324,9 @@ export function mergeCommittedModels(primary, secondary, {combineConcurrent = fa
   if (result.current && result.history.some(record => record.id === result.current.id)) {
     result.current = result.history.find(record => record.id === result.current.id);
   }
-  retainReferencedArtifacts(result, [latest, older]);
+  const sources = [latest, older];
+  const missingHistoryProfiles = missingHistoryProfilesAfterMerge(latest, result, mergeConcurrent ? older : null, latest);
+  retainReferencedArtifacts(result, sources, missingHistoryProfiles);
   return result;
 }
 
@@ -335,7 +339,34 @@ function mergeCommittedRecord(primary, secondary) {
   return mergePromptEditFields({}, secondary, primary, result);
 }
 
-function retainReferencedArtifacts(model, sources) {
+function protectedProfileIds(model) {
+  const used = new Set([model.library, model.active].filter(Boolean));
+  if (model.current?.profileId) used.add(model.current.profileId);
+  if (model.current?.parentCast?.profileId) used.add(model.current.parentCast.profileId);
+  for (const record of model.history ?? []) {
+    if (record.parentCast?.profileId) used.add(record.parentCast.profileId);
+  }
+  return used;
+}
+
+function missingHistoryProfilesAfterMerge(authoritative, result, local, base) {
+  // Only genuinely new local records with a copy may bring a pruned profile back.
+  const knownRecords = new Set((base?.history ?? []).map(record => record.id));
+  const localProfiles = new Set((local?.history ?? [])
+    .filter(record => !knownRecords.has(record.id) && has(local.profiles, record.profileId))
+    .map(record => record.profileId));
+  const protectedIds = protectedProfileIds(result);
+  const missing = new Set();
+  for (const record of authoritative?.history ?? []) {
+    const id = record.profileId;
+    if (!id || has(authoritative.profiles, id) || protectedIds.has(id) || localProfiles.has(id)) continue;
+    missing.add(id);
+  }
+  for (const id of missing) delete result.profiles?.[id];
+  return missing;
+}
+
+function retainReferencedArtifacts(model, sources, excludedProfileIds = new Set()) {
   const records = [model.current, ...(model.history ?? [])].filter(Boolean);
   const profileIds = new Set([model.library, model.active].filter(Boolean));
   const materialRefs = new Map();
@@ -350,7 +381,7 @@ function retainReferencedArtifacts(model, sources) {
   model.profiles ??= {};
   model.archivedManualMaterials ??= {};
   for (const id of profileIds) {
-    if (has(model.profiles, id)) continue;
+    if (excludedProfileIds.has(id) || has(model.profiles, id)) continue;
     for (const source of sources) if (has(source?.profiles, id)) {
       model.profiles[id] = clone(source.profiles[id]);
       break;
@@ -427,7 +458,8 @@ export function createModelRevisionWriter(initial, save) {
   };
 }
 
-export async function writeModelRevision({storage, key, base, local, locks, writerId, afterMerge, retries = 5}) {
+export async function writeModelRevision({storage, key, base, local, locks, writerId, afterMerge,
+  serialize = JSON.stringify, retries = 5}) {
   const write = async () => {
     for (let attempt = 0; attempt < retries; attempt++) {
       const parsed = parseStoredModel(storage, key);
@@ -441,7 +473,8 @@ export async function writeModelRevision({storage, key, base, local, locks, writ
         latest?.storageRevision ?? 0) + 1;
       recordPreferenceChanges(merged, current);
       merged.storageWriter = writerId;
-      const serialized = JSON.stringify(merged);
+      const serialized = serialize(merged);
+      if (typeof serialized !== 'string') throw new TypeError('Model serializer must return a string');
       storage.setItem(key, serialized);
       if (storage.getItem(key) === serialized) return merged;
     }
@@ -451,7 +484,8 @@ export async function writeModelRevision({storage, key, base, local, locks, writ
   return write();
 }
 
-export async function mutateModelRevision({storage, key, locks, writerId, knownModel, afterMerge, mutate, retries = 5}) {
+export async function mutateModelRevision({storage, key, locks, writerId, knownModel, afterMerge, mutate,
+  serialize = JSON.stringify, retries = 5}) {
   const write = async () => {
     for (let attempt = 0; attempt < retries; attempt++) {
       const parsed = parseStoredModel(storage, key);
@@ -470,7 +504,8 @@ export async function mutateModelRevision({storage, key, locks, writerId, knownM
       next.storageRevision = (latest.storageRevision ?? 0) + 1;
       recordPreferenceChanges(next, current);
       next.storageWriter = writerId;
-      const serialized = JSON.stringify(next);
+      const serialized = serialize(next);
+      if (typeof serialized !== 'string') throw new TypeError('Model serializer must return a string');
       storage.setItem(key, serialized);
       if (storage.getItem(key) === serialized) return {model: next, result: mutation.result, committed: true};
     }

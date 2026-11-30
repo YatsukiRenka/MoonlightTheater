@@ -220,12 +220,22 @@ function validateLayout(layout) {
  if (referenced.size !== layout.library.length) invalidProfile('提示词布局缺少行');
 }
 
-function validateLegacy(legacy) {
+function validateLegacy(legacy, profile, layout) {
  if (legacy === undefined) return;
- const recordOf = (value, test) => isRecord(value) && Object.entries(value).every(([id, item]) => isText(id) && test(item));
+ const recordOf = (value, test) => isRecord(value) && Object.entries(value).every(([id, item]) => isText(id) && test(item, id));
+ const validDefaults = defaults => recordOf(defaults, (value, rowId) => {
+  const row = layout.byId.get(rowId);
+  if (!row || !isText(value)) return false;
+  if (row.kind === 'color') {
+   const palettes = storedEntries(profile, layout.byId.get(row.source)) || [];
+   return palettes.some(palette => palette[row.collection]?.some(color => color.zh === value));
+  }
+  return storedEntries(profile, row)?.some(entry => entry.id === value) ?? false;
+ });
  if (!recordOf(legacy, release => isRecord(release)
    && (!Object.hasOwn(release, 'rows') || recordOf(release.rows, row => recordOf(row, ids => recordOf(ids, isText))))
-   && (!Object.hasOwn(release, 'colours') || recordOf(release.colours, isText)))) invalidProfile('旧版映射无效');
+   && (!Object.hasOwn(release, 'colours') || recordOf(release.colours, isText))
+   && (!Object.hasOwn(release, 'defaults') || validDefaults(release.defaults)))) invalidProfile('旧版映射无效');
 }
 
 function validateSchemaTwoRules(profile, layout) {
@@ -331,7 +341,7 @@ export function validate(profile) {
  if (declared) {
   validateLayout(layout);
   validateSchemaTwoRules(profile, layout);
-  validateLegacy(profile.legacy);
+  validateLegacy(profile.legacy, profile, layout);
  } else {
   validateSchemaOneRules(profile, layout);
  }
@@ -586,6 +596,25 @@ function missingCandidateError(message, profile, compatibility, rowId, selection
 
 export function compatible(profile, selection, manual, lang = 'zh') {
  return compatibilityIssue(profile, selection, manual, lang)?.message ?? '';
+}
+
+export function rowValueCompatible(profile, selection, rowId, value, manual) {
+ const model = modelFor(profile);
+ model.compatibility ??= compileCompatibility(profile, model);
+ const candidate = {...selection, [rowId]: value};
+ for (const rule of model.compatibility.declared) {
+  if (rule.row !== rowId && rule.when?.row !== rowId) continue;
+  if (violatesRule(rule, candidate, manual)) return false;
+ }
+ for (const {source, byId} of model.compatibility.palettes) {
+  const paletteId = valueAt(candidate, source);
+  if (!paletteId || manualEntry(manual, source, paletteId)) continue;
+  for (const rule of byId.get(paletteId) || []) {
+   if (rule.row !== rowId && rule.triggerRow !== rowId) continue;
+   if (violatesRule(rule, candidate, manual)) return false;
+  }
+ }
+ return true;
 }
 
 export function similarity(profile, a, b, locked = {}) {

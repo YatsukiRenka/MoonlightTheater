@@ -30,7 +30,8 @@ export function normalizeLibraryModel(model) {
  if (!Object.hasOwn(model.profiles, model.library)) {
   throw new TypeError('Stored model library profile is missing');
  }
- model.active = model.current?.profileId ?? model.library;
+ const currentProfileId = model.current?.profileId;
+ model.active = currentProfileId && Object.hasOwn(model.profiles, currentProfileId) ? currentProfileId : model.library;
  model.prefs ??= {
   branch: '',
   style: model.profiles[model.library].settings.defaultStyle,
@@ -39,7 +40,7 @@ export function normalizeLibraryModel(model) {
  model.locks ??= [];
  // Early models kept branch locks in the same array as ordinary slots.
  if (model.locks.includes('branch') && !model.prefs.branch && model.current) model.prefs.branch = model.current.selection.branch;
- const profile = model.profiles[model.active] ?? model.profiles[model.library];
+ const profile = model.profiles[model.active];
  model.locks = model.locks.filter(key => !rowFor(profile, key)?.preferenceLock);
  return model;
 }
@@ -155,4 +156,75 @@ export function pruneLibrarySnapshots(state) {
   if (!used.has(id)) delete state.profiles[id];
  }
  return state.profiles;
+}
+
+const libraryModelPressureLimit = 3_000_000;
+const libraryModelTargetSize = 2_500_000;
+
+function snapshotReferences(state, protectedIds) {
+ const protectedProfiles = new Set([
+  state.library,
+  state.active,
+  state.current?.profileId,
+  state.current?.parentCast?.profileId,
+  ...(protectedIds ?? []),
+ ]);
+ const historyReferences = new Map();
+
+ for (const [index, record] of (state.history ?? []).entries()) {
+  if (record?.profileId && Object.hasOwn(state.profiles ?? {}, record.profileId)) {
+   const latestTime = Number.isFinite(record.time) ? record.time : index;
+   const existing = historyReferences.get(record.profileId);
+   if (!existing) historyReferences.set(record.profileId, {latestTime, firstIndex: index});
+   else if (latestTime > existing.latestTime) existing.latestTime = latestTime;
+  }
+  if (record?.parentCast?.profileId) protectedProfiles.add(record.parentCast.profileId);
+ }
+
+ return [...historyReferences]
+  .filter(([id]) => !protectedProfiles.has(id))
+  .sort(([, left], [, right]) => left.latestTime - right.latestTime || left.firstIndex - right.firstIndex)
+  .map(([id]) => id);
+}
+
+export function serializeLibraryModel(state, protectedIds = []) {
+ let serialized = JSON.stringify(state);
+ if (serialized.length <= libraryModelPressureLimit) return {serialized, pruned: false};
+
+ let pruned = false;
+ let profileCount = Object.keys(state.profiles ?? {}).length;
+ let estimatedLength = serialized.length;
+ for (const id of snapshotReferences(state, protectedIds)) {
+  // Deleting from a multi-profile object also removes one comma separator.
+  const entryLength = JSON.stringify(id).length + 1 + JSON.stringify(state.profiles[id]).length;
+  estimatedLength -= entryLength + (profileCount > 1 ? 1 : 0);
+  delete state.profiles[id];
+  profileCount--;
+  pruned = true;
+  if (estimatedLength < libraryModelTargetSize) break;
+ }
+ if (pruned) serialized = JSON.stringify(state);
+ return {serialized, pruned};
+}
+
+export function createLibrarySnapshotStorage({protectedIds = [], onPruned = () => {}} = {}) {
+ const pendingPrunedModels = new WeakSet();
+ let notified = false;
+
+ return {
+  serialize(state, additionalProtectedIds = []) {
+   const ids = (typeof protectedIds === 'function' ? protectedIds(state) : protectedIds) ?? [];
+   const result = serializeLibraryModel(state, [...ids, ...additionalProtectedIds]);
+   if (result.pruned) pendingPrunedModels.add(state);
+   return result.serialized;
+  },
+  didSave(state) {
+   if (!pendingPrunedModels.has(state)) return false;
+   pendingPrunedModels.delete(state);
+   if (notified) return false;
+   notified = true;
+   onPruned();
+   return true;
+  },
+ };
 }

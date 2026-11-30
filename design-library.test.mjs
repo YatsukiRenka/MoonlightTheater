@@ -2,10 +2,19 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
+import {rowsFor} from './engine.mjs';
 
 const sourceProfile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 const officialProfile = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
 const cloneProfile = profile => JSON.parse(JSON.stringify(profile));
+const skippedRowsForMerge = (current, incoming) => {
+  const incomingById = new Map(rowsFor(incoming).map(row => [row.id, row]));
+  const sharedIds = new Set(rowsFor(current).filter(row => {
+    const matching = incomingById.get(row.id);
+    return matching?.kind === row.kind && (row.kind !== 'color' || matching.source === row.source);
+  }).map(row => row.id));
+  return rowsFor(incoming).filter(row => !sharedIds.has(row.id)).map(row => row.id);
+};
 
 test('schema 2 design library export and replace import preserve its declaration and colors', () => {
   const manualMaterials = {
@@ -53,10 +62,7 @@ test('merge of a library with different rows imports common collections and repo
   const result = importDesignLibrary(sourceProfile, {}, incoming, 'merge', [sourceProfile, officialProfile]);
 
   assert.ok(result.profile.pools.outfit.some(entry => entry.id === 'imported-outfit'));
-  assert.ok(result.skippedRows.includes('faceShape'));
-  assert.ok(result.skippedRows.includes('hairLength'));
-  assert.ok(result.skippedRows.includes('streak'));
-  assert.equal(result.skippedRows.includes('outfit'), false);
+  assert.deepEqual(new Set(result.skippedRows), new Set(skippedRowsForMerge(sourceProfile, incoming)));
 });
 
 test('a schema 1 export merges shared rows without importing materials for retired rows', () => {
@@ -67,7 +73,7 @@ test('a schema 1 export merges shared rows without importing materials for retir
   const imported = importDesignLibrary(officialProfile, localManual, file, 'merge');
 
   assert.ok(imported.profile.pools.outfit.some(entry => entry.id === 'old-outfit'));
-  assert.deepEqual(new Set(imported.skippedRows), new Set(['face', 'hair', 'pose']));
+  assert.deepEqual(new Set(imported.skippedRows), new Set(skippedRowsForMerge(officialProfile, incoming)));
   assert.deepEqual(imported.manual, localManual);
 });
 

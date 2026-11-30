@@ -55,6 +55,103 @@ test('prompt export includes only relevant profiles and saved manual entries and
   assert.equal(backup.manualMaterials.hair[0].id, manualId);
 });
 
+test('history without a library snapshot keeps prompt, selection, ratings, and materials through backup', () => {
+  const currentProfile = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
+  const selection = {...generate(currentProfile, 'missing-library-record').selection, orphanLayer: 'manual-orphan-layer'};
+  const unprofiled = record('missing-library-record', 1, {
+    profileId: 'removed-library-version',
+    profileVersion: 'removed-library-version-tag',
+    selection,
+    prompt: {zh: '保留的中文提示词', en: 'Saved English prompt'},
+  });
+  const designRated = withFeedbackForTarget(unprofiled, 'design', {
+    rating: '喜欢', note: 'Keep design rating', time: 2, selection: {...selection},
+  });
+  const local = state({library: 'current', profiles: {current: currentProfile}, history: [designRated],
+    manualMaterials: {orphanLayer: [{id: 'manual-orphan-layer', zh: '孤立素材', en: 'Orphan material'}]}});
+  const image = {id: 'image-without-library', castId: unprofiled.id};
+
+  assert.equal(saveImageResultFeedback(local, imageRatingOwner(local, image), image, 0, {
+    rating: '不喜欢', target: 'image', note: 'Keep image rating', time: 3,
+  }), true);
+
+  const backup = makePromptBackup(local, [image]);
+  assert.deepEqual(Object.keys(backup.profiles), []);
+  assert.deepEqual(backup.records[0].selection, selection);
+  assert.equal(backup.records[0].profileVersion, 'removed-library-version-tag');
+  assert.equal(backup.records[0].prompt.en, 'Saved English prompt');
+  assert.equal(backup.manualMaterials.orphanLayer[0].en, 'Orphan material');
+
+  const validated = validatePromptBackup(JSON.parse(JSON.stringify(backup)));
+  const imported = mergePromptBackup(state({library: 'current', profiles: {current: currentProfile}}), validated, 10);
+  const restored = imported.patch.history[0];
+  assert.deepEqual(restored.selection, selection);
+  assert.equal(restored.prompt.zh, '保留的中文提示词');
+  assert.equal(restored.profileVersion, 'removed-library-version-tag');
+  assert.equal(feedbackForTarget(restored, 'design').note, 'Keep design rating');
+  assert.equal(feedbackForImageResult(restored, image.id, 0).note, 'Keep image rating');
+  assert.equal(imported.patch.archivedManualMaterials['manual-orphan-layer'].en, 'Orphan material');
+
+  const restoredModel = {library: 'current', profiles: imported.patch.profiles, history: imported.patch.history,
+    manualMaterials: imported.patch.manualMaterials ?? {}, archivedManualMaterials: imported.patch.archivedManualMaterials,
+    imageRatingOwners: imported.patch.imageRatingOwners};
+  const repeatedBackup = makePromptBackup(restoredModel);
+  const repeatedImport = mergePromptBackup(state({library: 'current', profiles: {current: currentProfile}}),
+    validatePromptBackup(JSON.parse(JSON.stringify(repeatedBackup))), 10);
+  assert.equal(repeatedImport.patch.history[0].profileId, 'removed-library-version');
+  assert.equal(repeatedImport.patch.history[0].profileVersion, 'removed-library-version-tag');
+  assert.deepEqual(repeatedImport.patch.history[0].selection, selection);
+});
+
+test('an unavailable library ID is remapped once if it collides with a local profile', () => {
+  const missingProfileId = 'shared-library-id';
+  const sourceRecord = record('missing-library-collision', 1, {
+    profileId: missingProfileId,
+    profileVersion: 'source-version',
+    selection: {skinTone: 'unspecified', background: 'bokeh'},
+  });
+  const source = state({library: missingProfileId, profiles: {}, history: [sourceRecord]});
+  const localProfile = structuredClone(profile);
+  localProfile.profileVersion = 'unrelated-local-version';
+  const local = state({library: missingProfileId, profiles: {[missingProfileId]: localProfile}});
+  const backup = validatePromptBackup(makePromptBackup(source));
+
+  const imported = mergePromptBackup(local, backup, 10);
+  const restored = imported.patch.history[0];
+  assert.notEqual(restored.profileId, missingProfileId);
+  assert.equal(restored.profileVersion, 'source-version');
+  assert.equal(Object.hasOwn(imported.patch.profiles, restored.profileId), false);
+  assert.deepEqual(restored.selection, sourceRecord.selection);
+
+  const repeatedBackup = makePromptBackup({...local, ...imported.patch});
+  const repeatedImport = mergePromptBackup(local, validatePromptBackup(repeatedBackup), 10);
+  assert.equal(repeatedImport.patch.history[0].profileId, restored.profileId);
+  assert.equal(repeatedImport.patch.history[0].profileVersion, 'source-version');
+  assert.equal(Object.hasOwn(repeatedImport.patch.profiles, restored.profileId), false);
+});
+
+test('image cast snapshot keeps opaque selection and ratings when its library is unavailable', () => {
+  const selection = {skinTone: 'unspecified', background: 'bokeh'};
+  const image = {
+    id: 'image-with-snapshot-only',
+    castId: 'snapshot-only-cast',
+    castSnapshot: {id: 'snapshot-only-cast', seed: 'snapshot-seed', time: 1, selection},
+  };
+  const local = state({library: 'current', profiles: {current: structuredClone(profile)}});
+  const owner = imageRatingOwner(local, image);
+
+  assert.deepEqual(owner.selection, selection);
+  assert.equal(saveImageResultFeedback(local, owner, image, 0, {
+    rating: '喜欢', target: 'image', note: 'Snapshot rating', time: 2,
+  }), true);
+
+  const validated = validatePromptBackup(JSON.parse(JSON.stringify(makePromptBackup(local, [image]))));
+  const imported = mergePromptBackup(state({library: 'current', profiles: {current: structuredClone(profile)}}), validated, 10);
+  const restoredOwner = imported.patch.imageRatingOwners[image.castId];
+  assert.deepEqual(restoredOwner.selection, selection);
+  assert.equal(feedbackForImageResult(restoredOwner, image.id, 0).note, 'Snapshot rating');
+});
+
 test('Japanese prompt, edit, parent, profile and material text round-trip without migrating old records', () => {
   const profileWithJapanese = structuredClone(profile);
   profileWithJapanese.branches[0].ja = '甘くてふんわり';

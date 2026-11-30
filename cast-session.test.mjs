@@ -1,17 +1,105 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {archiveLockedLibraryValues, canRollCast, captureCast, castLocksChanged, castUndoLimit, createCastSession,
-  isArchivedLockedValue, missingLockedValues, restoreCapturedCast, restoreHistoricalStyle, setCastLock,
-  undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
+import {archiveLockedLibraryValues, canRollCast, captureCast, castLocksChanged,
+  castUndoLimit, createCastSession, isArchivedLockedValue, missingLockedValues,
+  preparePresetReroll, releaseUnlockedRuleConflicts, restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
+  saveCastDesignFeedback, setCastLock, studioCastSelection, undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
 import {prepareAiFill} from './ai-fill-cast.mjs';
-import {availableSelection, generate, materialChoices, validate} from './engine.mjs';
+import {localizeAppError} from './app-errors.mjs';
+import {availableSelection, compatibilityIssue, generate, materialChoices, validate} from './engine.mjs';
+import {hasRerollCandidate} from './ephemeris.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
+
+const officialProfile = validate(JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')));
 
 test('the legend shows just the current platform’s undo shortcut', () => {
   assert.equal(undoShortcut('MacIntel'), 'Command+Z');
   assert.equal(undoShortcut('Win32'), 'Ctrl+Z');
   assert.equal(undoShortcut('Linux x86_64'), 'Ctrl+Z');
+});
+
+test('editing an unseeded presentation redraws an unlocked background that new presentation forbids', () => {
+  const initial = generate(officialProfile, 'presentation-edit-before', {
+    fixed: {presentation: 'avatar', background: 'white'},
+  }).selection;
+  const requested = {...initial, presentation: 'scene_fullbody'};
+  const resolved = releaseUnlockedRuleConflicts(officialProfile, requested, [], 'presentation');
+
+  assert.deepEqual(resolved.redrawn, ['background']);
+  assert.equal(Object.hasOwn(resolved.selection, 'background'), false);
+  assert.equal(requested.background, 'white');
+
+  const result = generate(officialProfile, 'presentation-edit-after', {
+    fixed: availableSelection(officialProfile, resolved.selection),
+  });
+  assert.equal(result.selection.presentation, 'scene_fullbody');
+  assert.ok(!['white', 'soft_solid', 'gradient', 'shapes', 'bokeh'].includes(result.selection.background));
+  assert.equal(compatibilityIssue(officialProfile, result.selection), undefined);
+});
+
+test('editing presentation preserves a locked forbidden background and reports its rule message', () => {
+  const initial = generate(officialProfile, 'presentation-edit-locked-before', {
+    fixed: {presentation: 'avatar', background: 'white'},
+  }).selection;
+  const requested = {...initial, presentation: 'scene_fullbody'};
+  const resolved = releaseUnlockedRuleConflicts(officialProfile, requested, ['background'], 'presentation');
+  const issue = compatibilityIssue(officialProfile, requested);
+  const unrelatedEdit = releaseUnlockedRuleConflicts(officialProfile, requested, [], 'outfit');
+
+  assert.deepEqual(resolved.redrawn, []);
+  assert.deepEqual(resolved.selection, requested);
+  assert.deepEqual(unrelatedEdit.selection, requested);
+  assert.deepEqual(unrelatedEdit.redrawn, []);
+  assert.equal(issue.row, 'background');
+  assert.equal(issue.triggerRow, 'presentation');
+  let error;
+  try {
+    generate(officialProfile, 'presentation-edit-locked-after', {
+      fixed: availableSelection(officialProfile, resolved.selection),
+    });
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error?.message.includes(issue.message));
+  assert.ok(localizeAppError(error, {profile: officialProfile, language: 'en'}).includes(issue.messages.en));
+  assert.equal(initial.presentation, 'avatar');
+  assert.equal(initial.background, 'white');
+});
+
+test('presentation reroll stays available when only released unlocked rule rows allow alternatives', () => {
+  const profile = structuredClone(officialProfile);
+  const alternatives = profile.presentations.filter(entry => entry.id !== 'avatar').map(entry => entry.id);
+  profile.rules.compatibility.push({
+    when: {row: 'presentation', ids: alternatives},
+    row: 'background',
+    deny: ['white'],
+    message: {zh: '测试展示需要非白色背景', en: 'This test presentation needs a non-white background', ja: 'このテスト構図には白以外の背景が必要です'},
+  });
+  validate(profile);
+  const current = generate(profile, 'presentation-reroll-before', {
+    fixed: {presentation: 'avatar', background: 'white'},
+  }).selection;
+  const rerollSelection = {background: current.background};
+
+  assert.equal(hasRerollCandidate(profile, 'presentation', rerollSelection, {}, current.presentation), false);
+  const reroll = preparePresetReroll(profile, 'presentation', rerollSelection, [], {}, current.presentation);
+  assert.deepEqual(reroll.redrawn, ['background']);
+  assert.equal(reroll.available, true);
+  assert.equal(Object.hasOwn(reroll.selection, 'background'), false);
+  const lockedReroll = preparePresetReroll(profile, 'presentation', rerollSelection,
+    ['background'], {}, current.presentation);
+  assert.deepEqual(lockedReroll.redrawn, []);
+  assert.equal(lockedReroll.available, false);
+  assert.deepEqual(lockedReroll.selection, rerollSelection);
+
+  const result = generate(profile, 'presentation-reroll-after', {
+    fixed: availableSelection(profile, reroll.selection),
+    exclude: {presentation: current.presentation},
+  });
+  assert.notEqual(result.selection.presentation, current.presentation);
+  assert.notEqual(result.selection.background, 'white');
+  assert.equal(compatibilityIssue(profile, result.selection), undefined);
 });
 
 function cast(n) {
@@ -35,6 +123,62 @@ test('roll, reroll, edit, AI fill, unlock-all and History restore leave undo poi
   });
   for (let n = 6; n >= 1; n--) assert.deepEqual(session.restore().record, cast(n));
   assert.equal(session.restore(), null);
+});
+
+test('all undo points protect their cast and parent library IDs until they leave the stack', () => {
+  const session = createCastSession(8);
+  const state = model();
+  state.profiles = {'parent-library': officialProfile};
+  for (let index = 0; index < 9; index++) {
+    const profileId = `library-${index}`;
+    state.profiles[profileId] = officialProfile;
+    state.current = {...cast(index), profileId,
+      parentCast: {...cast(0), profileId: 'parent-library'}};
+    session.remember('edit', captureCast(state));
+  }
+
+  assert.ok(!session.profileIds().has('library-0'));
+  assert.ok(session.profileIds().has('library-1'));
+  assert.ok(session.profileIds().has('parent-library'));
+  assert.equal(session.profileIds().size, 9);
+  session.restore(0);
+  assert.equal(session.profileIds().size, 0);
+});
+
+test('restoring history without its snapshot uses current library IDs and preserves original prompt and rating identity', () => {
+  const seed = 'pruned-library-restore';
+  const original = generate(officialProfile, seed, {fixed: {presentation: 'avatar', background: 'bokeh'}}).selection;
+  const record = {...cast(1), profileId: 'pruned-library', profileVersion: '0.2.0',
+    selection: {...original, hair: 'removed-hair', style: 'removed-style', presentation: 'removed-presentation',
+      oldOnlyRow: 'old-only-value'}};
+  const state = model();
+  state.history = [record];
+  state.profiles.library = officialProfile;
+  const before = structuredClone(record);
+
+  restoreHistoryCast(state, record, officialProfile);
+  const selection = studioCastSelection(state, officialProfile);
+  assert.equal(state.current.id, record.id);
+  assert.equal(state.active, state.library);
+  assert.deepEqual(state.current.prompt, before.prompt);
+  assert.deepEqual(state.current.edits, before.edits);
+  assert.deepEqual(state.history[0], before);
+  assert.equal(selection.outfit, original.outfit);
+  assert.equal(selection.palette, original.palette);
+  assert.equal(selection.style, officialProfile.settings.defaultStyle);
+  assert.equal(selection.presentation, officialProfile.settings.defaultPresentation);
+  assert.equal(state.prefs.style, selection.style);
+  assert.ok(!Object.hasOwn(selection, 'hair'));
+  assert.ok(!Object.hasOwn(selection, 'oldOnlyRow'));
+  assert.equal(compatibilityIssue(officialProfile, selection), undefined);
+  assert.deepEqual(state.locks, []);
+
+  const feedback = {rating: '喜欢', target: 'design', time: 23, selection: record.selection};
+  assert.equal(saveCastDesignFeedback(state, state.current, feedback), true);
+  assert.equal(state.history.length, 1);
+  assert.equal(state.history[0].feedbackByTarget.design.rating, '喜欢');
+  assert.deepEqual(state.history[0].selection, before.selection);
+  assert.deepEqual(state.history[0].prompt, before.prompt);
 });
 
 test('a deleted locked library value stays archived, locked, selectable and marked for display', () => {

@@ -1,6 +1,6 @@
 import {appendGeneratedCast, hasGeneratedPrompt, withFeedbackForTarget} from './prompt-history.mjs';
-import {compatible, generate, materialChoices, pool, renderPrompt, rowFor, rowsFor} from './engine.mjs';
-import {deriveCast} from './ephemeris.mjs';
+import {availableSelection, compatible, compatibilityIssue, generate, materialChoices, pool, renderPrompt, rowFor, rowsFor} from './engine.mjs';
+import {deriveCast, hasRerollCandidate} from './ephemeris.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
 import {carrySelectionWithOrigins} from './selection-migration.mjs';
 
@@ -34,6 +34,50 @@ export function castRowsDiffer(source, target) {
     const other = targetRows[index];
     return row.id !== other.id || row.kind !== other.kind || row.source !== other.source;
   });
+}
+
+function unlockedTriggeredRuleTargets(profile, triggerRow, lockedRows) {
+  const row = rowFor(profile, triggerRow);
+  if (!row?.defaultSetting || row.seeded !== false) return [];
+  return [...new Set((profile.rules?.compatibility ?? [])
+    .filter(rule => rule.when?.row === triggerRow && rule.row !== triggerRow && !(lockedRows ?? []).includes(rule.row))
+    .map(rule => rule.row))];
+}
+
+export function releaseUnlockedRuleConflicts(profile, selection, lockedRows, editedRow, manual) {
+  const redrawn = [];
+  const row = rowFor(profile, editedRow);
+  if (!row?.defaultSetting || row.seeded !== false) return {selection, redrawn};
+  const resolved = {...selection};
+  while (true) {
+    const issue = compatibilityIssue(profile, resolved, manual);
+    if (!issue || issue.triggerRow !== editedRow || issue.row === editedRow || lockedRows.includes(issue.row)
+        || !Object.hasOwn(resolved, issue.row)) {
+      return {selection: resolved, redrawn};
+    }
+    delete resolved[issue.row];
+    redrawn.push(issue.row);
+  }
+}
+
+export function preparePresetReroll(profile, rowId, selection, lockedRows, manual, current) {
+  const fixed = availableSelection(profile, selection, manual);
+  const unchanged = {selection, fixed, redrawn: [], available: false};
+  if (hasRerollCandidate(profile, rowId, fixed, manual, current)) {
+    return {...unchanged, available: true};
+  }
+
+  const redrawn = unlockedTriggeredRuleTargets(profile, rowId, lockedRows)
+    .filter(key => Object.hasOwn(selection, key));
+  if (!redrawn.length) return unchanged;
+
+  const released = {...selection};
+  for (const key of redrawn) delete released[key];
+  const releasedFixed = availableSelection(profile, released, manual);
+  if (!hasRerollCandidate(profile, rowId, releasedFixed, manual, current)) {
+    return unchanged;
+  }
+  return {selection: released, fixed: releasedFixed, redrawn, available: true};
 }
 
 export function carryCastSlots(state, source, target, manual = state.manualMaterials, selection = state.current.selection) {
@@ -143,12 +187,12 @@ export function castLocksChanged(keys, previous, next) {
   return keys.some(key => isCastSlotLocked(previous, key) !== isCastSlotLocked(next, key));
 }
 
-export function setCastLock(state, key, locked) {
+export function setCastLock(state, key, locked, selection = state.current?.selection) {
   if (key === 'branch') {
-    state.prefs.branch = locked ? state.current.selection.branch : '';
+    state.prefs.branch = locked ? selection.branch : '';
   } else if (key === 'style') {
     if (locked) {
-      state.prefs.style = state.current.selection.style;
+      state.prefs.style = selection.style;
       delete state.prefs.styleAuto;
     } else state.prefs.styleAuto = true;
   } else {
@@ -233,6 +277,33 @@ export function restoreHistoricalStyle(state, record, sourceProfile, libraryProf
   return true;
 }
 
+export function studioCastSelection(state, profile) {
+  const {current} = state;
+  if (Object.hasOwn(state.profiles, current.profileId)) return current.selection;
+
+  // Keep the original record for its prompt, rating, and backup. Only the studio view
+  // carries IDs that can still be used with the available library.
+  const {selection} = carryCastSlots(state, profile, profile);
+  const defaults = Object.fromEntries(rowsFor(profile, 'draw')
+    .filter(row => row.defaultSetting && !Object.hasOwn(selection, row.id))
+    .map(row => [row.id, profile.settings[row.defaultSetting]]));
+  if (!Object.keys(defaults).length) return selection;
+  return carryCastSlots(state, profile, profile, state.manualMaterials, {...selection, ...defaults}).selection;
+}
+
+export function restoreHistoryCast(state, record, libraryProfile) {
+  const source = Object.hasOwn(state.profiles, record.profileId) ? state.profiles[record.profileId] : undefined;
+  state.current = structuredClone(record);
+  state.active = source ? record.profileId : state.library;
+  state.prefs.branch = '';
+  state.locks = [];
+  if (source) restoreHistoricalStyle(state, record, source, libraryProfile);
+  else {
+    const {style} = studioCastSelection(state, libraryProfile);
+    if (style !== undefined) state.prefs.style = style;
+  }
+}
+
 export function isArchivedLockedValue(state, key) {
   const id = state.current?.selection?.[key];
   return id != null && isCastSlotLocked(state, key)
@@ -294,14 +365,14 @@ export function restoreCapturedCast(state, snapshot) {
     else delete record.imageFeedbackByResult;
   }
   state.current = record;
-  state.active = record.profileId;
+  state.profiles = {...snapshot.profiles, ...state.profiles};
+  state.active = Object.hasOwn(state.profiles, record.profileId) ? record.profileId : state.library;
   state.locks = [...snapshot.locks];
-  const profile = state.profiles[record.profileId] ?? snapshot.profiles[record.profileId] ?? state.profiles[state.library];
+  const profile = state.profiles[state.active];
   for (const key of lockPreferenceFields(profile)) {
     if (Object.hasOwn(snapshot.preferences, key)) state.prefs[key] = snapshot.preferences[key];
     else delete state.prefs[key];
   }
-  state.profiles = {...snapshot.profiles, ...state.profiles};
   for (const [key, entries] of Object.entries(snapshot.materials)) {
     const library = state.manualMaterials[key] ?? [];
     for (const [id, entry] of entries) {
@@ -330,6 +401,9 @@ export function createCastSession(limit = castUndoLimit) {
       if (!snapshot || !castChanges.has(change)) return;
       previous.push(snapshot);
       if (previous.length > limit) previous.shift();
+    },
+    profileIds() {
+      return new Set(previous.flatMap(snapshot => Object.keys(snapshot.profiles)));
     },
     restore(index = previous.length - 1) {
       if (!Number.isInteger(index) || index < 0 || index >= previous.length) return null;
