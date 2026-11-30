@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {applyCarriedLocks, archivedMaterialKey, captureCast, carryCastSlots, castRowsDiffer, migrateCurrentCast, missingLockedValues} from './cast-session.mjs';
-import {generate, renderPrompt, rowsFor, validate} from './engine.mjs';
+import {compatible, generate, renderPrompt, rowsFor, validate} from './engine.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 const official = validate(JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')));
@@ -35,6 +35,35 @@ test('a restored 17-row cast retains its prompt and converts its selected values
   assert.deepEqual(edited, {...carried.selection, footwear: replacement, background: 'white'});
   assert.deepEqual(new Set(carried.locks), new Set(Object.keys(hair)));
   assert.deepEqual(carried.redrawn, []);
+});
+
+test('editing a split legacy row keeps all of its mapped values while resolving current library rules', () => {
+  const target = structuredClone(official);
+  target.rules.compatibility.push({
+    when: {row: 'outfit', ids: ['sweet_jsk']},
+    row: 'hairLength',
+    deny: ['short'],
+    message: {zh: '这件服装与短发冲突', en: 'This outfit conflicts with short hair', ja: 'この衣装はショートヘアと両立しません'},
+  });
+  validate(target);
+  const selection = generate(profile, 'legacy-slot-edit', {fixed: {outfit: 'sweet_jsk', hair: 'long_straight'}}).selection;
+  const state = {current: {selection}, locks: [], prefs: {branch: '', styleAuto: true}, manualMaterials: {}};
+  const proposed = {...selection, hair: 'bob'};
+  const options = {origin: 'hair', seed: 'legacy-bob'};
+  const edited = carryCastSlots(state, profile, target, {}, proposed, options);
+
+  assert.equal(edited.selection.hairLength, 'short');
+  assert.equal(edited.selection.hairTexture, 'straight');
+  assert.equal(edited.selection.hairTie, 'down');
+  assert.equal(edited.selection.bangs, 'airy');
+  assert.notEqual(edited.selection.outfit, 'sweet_jsk');
+  assert.ok(edited.adjusted.includes('outfit'));
+  assert.equal(compatible(target, edited.selection), '');
+
+  assert.throws(() => carryCastSlots({...state, locks: ['outfit']}, profile, target, {}, proposed, options),
+    /这件服装与短发冲突/);
+  assert.equal(state.current.selection.hair, 'long_straight');
+  assert.equal(state.current.selection.outfit, 'sweet_jsk');
 });
 
 test('library replacement keeps the original record and redraws retired custom values by source row', () => {

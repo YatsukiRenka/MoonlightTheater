@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {castEditorKeyAction, castEntryText, castPopoverHorizontalBounds, castPopoverViewport, castSheetBottomInset, castSheetTabOrder,
-  castSheetTabWrap, filterCastChoices, mountCastEditor, moveCastEditorActive, paletteChoicePresentation, prefillManualEditor, renderPaletteChoice} from './cast-editor.mjs';
+  castSheetTabWrap, castWeightLabel, filterCastChoices, mountCastEditor, moveCastEditorActive, namedChoicePresentation,
+  paletteChoicePresentation, prefillManualEditor, renderNamedChoice, renderPaletteChoice} from './cast-editor.mjs';
 import {localizedText, validate} from './engine.mjs';
 
 class MockElement {
@@ -160,6 +161,56 @@ test('palette option markup includes shared swatches, localized name, and long d
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
   }
+});
+
+test('named option markup uses localized name and long description without swatches', () => {
+  const entry = displayProfile.presentations.find(choice => choice.id === 'white_fullbody');
+  const displayText = (choice, language) => namedChoicePresentation(choice, language)?.name || choice[language];
+  const previousDocument = globalThis.document;
+  globalThis.document = {createElement: tagName => new MockElement(tagName)};
+
+  try {
+    for (const language of ['zh', 'en', 'ja']) {
+      const presentation = namedChoicePresentation(entry, language);
+      assert.equal(presentation.name, entry.name[language], language);
+      assert.equal(presentation.description, entry[language], language);
+      assert.deepEqual(filterCastChoices([entry], entry.name[language], displayText), [entry], `${language} name`);
+      assert.deepEqual(filterCastChoices([entry], entry[language], displayText), [entry], `${language} text`);
+    }
+
+    const templatedEntry = {
+      ...entry,
+      zh: '{accent}背景中的全身立绘',
+      en: 'full-body portrait against {accent} background',
+      ja: '{accent}背景の全身立ち絵',
+    };
+    const resolvedDescription = (choice, language) => choice[language].replace('{accent}', 'Vermilion');
+    assert.deepEqual(filterCastChoices([templatedEntry], 'vermilion', displayText, undefined, resolvedDescription),
+      [templatedEntry], 'search includes the resolved secondary description');
+
+    const option = new MockElement('div');
+    const name = new MockElement('span');
+    name.textContent = entry.name.en;
+    assert.equal(renderNamedChoice(option, name, namedChoicePresentation(entry, 'en')), true);
+    assert.ok(option.classList.contains('cast-editor__option--palette'));
+    assert.equal(option.title, entry.en);
+    assert.equal(option.attributes.get('aria-description'), entry.en);
+    assert.equal(option.children.length, 1);
+    assert.equal(option.children[0].className, 'cast-editor__palette-copy');
+    assert.ok(option.children[0].children[0] === name, 'named option keeps localized name as primary text');
+    assert.equal(option.children[0].children[1].className, 'cast-editor__palette-description');
+    assert.equal(option.children[0].children[1].textContent, entry.en);
+    assert.equal(option.children.some(child => child.className === 'swatches'), false);
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test('unweighted rows have no weight label in cast options or row share display', () => {
+  assert.equal(castWeightLabel({weighted: false}, '13%', '固定'), '');
+  assert.equal(castWeightLabel({weighted: true}, '13%', '固定'), '13%');
+  assert.equal(castWeightLabel({weighted: true}, null, '固定'), '固定');
 });
 
 test('cast entry display replaces streak placeholders with selected palette names in every language', () => {
@@ -369,7 +420,14 @@ test('manual editor falls back to displayed text when active-language field is a
   const manual = {id: 'manual-cjk', zh: '自定义发型', en: 'Custom hairstyle', manual: true};
   const displayText = choice => choice.en;
   const englishText = choice => choice.en;
+  const named = {
+    id: 'named-entry',
+    name: {en: 'White-background full-body portrait'},
+    en: 'single-character full-body standing illustration',
+  };
 
   assert.deepEqual(prefillManualEditor(manual, 'ja', displayText, englishText), {value: manual.en, english: ''});
   assert.deepEqual(prefillManualEditor({id: 'numeric', zh: '年份', en: '1985'}, 'en', displayText), {value: '1985', english: ''});
+  assert.deepEqual(prefillManualEditor(named, 'ja', choice => choice.en, englishText),
+    {value: named.en, english: ''}, 'named entries prefill the prior long-text fallback');
 });

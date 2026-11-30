@@ -167,6 +167,12 @@ export function localizeAppError(error, options = {}) {
     libraryImport: options.libraryImport === true,
     profile: options.profile,
   };
+  if (error?.castEditIssue) {
+    const {messages, message} = error.castEditIssue;
+    return context.translate('{message}，请调整或解锁相关项。', {
+      message: messages?.[language] || message,
+    });
+  }
   if (options.describeDrawFailure && error?.aiFill?.kind === 'missing-candidate' && context.profile) {
     const row = rowFor(context.profile, error.aiFill.row);
     if (row) return context.translate('{label}没有兼容的其他候选，请调整或解锁相关项。', {

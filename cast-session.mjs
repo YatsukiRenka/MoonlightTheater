@@ -1,6 +1,7 @@
 import {appendGeneratedCast, hasGeneratedPrompt, withFeedbackForTarget} from './prompt-history.mjs';
-import {availableSelection, compatible, compatibilityIssue, generate, materialChoices, pool, renderPrompt, rowFor, rowsFor} from './engine.mjs';
-import {deriveCast, hasRerollCandidate} from './ephemeris.mjs';
+import {compatible, generate, localizedText, materialChoices, pool, reconcileRowEdit, renderPrompt, rerollCastRow, rowFor, rowsFor} from './engine.mjs';
+import {deriveCast} from './ephemeris.mjs';
+import {lang, t} from './i18n.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
 import {carrySelectionWithOrigins} from './selection-migration.mjs';
 
@@ -36,56 +37,55 @@ export function castRowsDiffer(source, target) {
   });
 }
 
-function unlockedTriggeredRuleTargets(profile, triggerRow, lockedRows) {
-  const row = rowFor(profile, triggerRow);
-  if (!row?.defaultSetting || row.seeded !== false) return [];
-  return [...new Set((profile.rules?.compatibility ?? [])
-    .filter(rule => rule.when?.row === triggerRow && rule.row !== triggerRow && !(lockedRows ?? []).includes(rule.row))
-    .map(rule => rule.row))];
+export function castEditAdjustment(profile, redrawn, language = lang) {
+  if (!redrawn.length) return '';
+  const labels = redrawn.map(key => localizedText(rowFor(profile, key).label, language));
+  return t('{labels}已随之调整。', {
+    count: labels.length,
+    labels: new Intl.ListFormat(language).format(labels),
+  }, language);
 }
 
-export function releaseUnlockedRuleConflicts(profile, selection, lockedRows, editedRow, manual) {
-  const redrawn = [];
-  const row = rowFor(profile, editedRow);
-  if (!row?.defaultSetting || row.seeded !== false) return {selection, redrawn};
-  const resolved = {...selection};
-  while (true) {
-    const issue = compatibilityIssue(profile, resolved, manual);
-    if (!issue || issue.triggerRow !== editedRow || issue.row === editedRow || lockedRows.includes(issue.row)
-        || !Object.hasOwn(resolved, issue.row)) {
-      return {selection: resolved, redrawn};
-    }
-    delete resolved[issue.row];
-    redrawn.push(issue.row);
+function requireCompatibleEdit(edit) {
+  if (edit?.issue) {
+    throw Object.assign(Error(t('{message}，请调整或解锁相关项。', {message: edit.issue.message}, 'zh')), {
+      castEditIssue: edit.issue,
+    });
   }
+  return edit?.selection ? edit : null;
 }
 
-export function preparePresetReroll(profile, rowId, selection, lockedRows, manual, current) {
-  const fixed = availableSelection(profile, selection, manual);
-  const unchanged = {selection, fixed, redrawn: [], available: false};
-  if (hasRerollCandidate(profile, rowId, fixed, manual, current)) {
-    return {...unchanged, available: true};
+export function prepareCastRowEdit(profile, selection, {random, ...options}) {
+  const {rowId, value, manual} = options;
+  if (!random) {
+    const row = rowFor(profile, rowId);
+    if (!(value === null && row?.probability)
+        && !materialChoices(profile, rowId, selection, manual).some(entry => entry.id === value)) return null;
   }
-
-  const redrawn = unlockedTriggeredRuleTargets(profile, rowId, lockedRows)
-    .filter(key => Object.hasOwn(selection, key));
-  if (!redrawn.length) return unchanged;
-
-  const released = {...selection};
-  for (const key of redrawn) delete released[key];
-  const releasedFixed = availableSelection(profile, released, manual);
-  if (!hasRerollCandidate(profile, rowId, releasedFixed, manual, current)) {
-    return unchanged;
-  }
-  return {selection: released, fixed: releasedFixed, redrawn, available: true};
+  const edit = random ? rerollCastRow(profile, selection, options) : reconcileRowEdit(profile, selection, options);
+  return requireCompatibleEdit(edit);
 }
 
-export function carryCastSlots(state, source, target, manual = state.manualMaterials, selection = state.current.selection) {
+export function carryCastSlots(state, source, target, manual = state.manualMaterials, selection = state.current.selection, edit) {
   const archive = state.archivedManualMaterials;
   const keys = rowsFor(target, 'draw').map(row => row.id).filter(key => isCastSlotLocked(state, key)
     || !findArchivedMaterial(archive, key, selection[key])?.archivedFromLibrary);
   const effectiveManual = withArchivedManualMaterials(manual, archive, selection, keys, target);
-  const {selection: carried, origins} = carrySelectionWithOrigins(selection, source, target, effectiveManual);
+  let {selection: carried, origins} = carrySelectionWithOrigins(selection, source, target, effectiveManual);
+  const isCarriedLock = id => origins.has(id) && isCastSlotLocked(state, origins.get(id));
+  let adjusted = [];
+  if (edit) {
+    const editedRows = [...origins].filter(([, origin]) => origin === edit.origin).map(([id]) => id);
+    const [rowId, ...otherEditedRows] = editedRows;
+    if (rowId !== undefined) {
+      const lockedRows = [...otherEditedRows, ...Object.keys(carried).filter(isCarriedLock)];
+      const result = requireCompatibleEdit(reconcileRowEdit(target, carried, {
+        rowId, value: carried[rowId], lockedRows, manual: effectiveManual, seed: edit.seed, exploration: edit.exploration,
+      }));
+      carried = result.selection;
+      adjusted = result.redrawn;
+    }
+  }
   const selectionForTarget = Object.create(null);
   const locks = [];
   const kept = new Set();
@@ -93,7 +93,6 @@ export function carryCastSlots(state, source, target, manual = state.manualMater
   // A newer rule may reject a combination that was valid in the old library. Keep locks first,
   // then the other compatible values in draw order, so only the rejected rows are redrawn.
   const ordered = rowsFor(target, 'draw').filter(row => Object.hasOwn(carried, row.id));
-  const isCarriedLock = id => origins.has(id) && isCastSlotLocked(state, origins.get(id));
   ordered.sort((a, b) => Number(isCarriedLock(b.id)) - Number(isCarriedLock(a.id)));
   for (const {id} of ordered) {
     const origin = origins.get(id);
@@ -108,7 +107,7 @@ export function carryCastSlots(state, source, target, manual = state.manualMater
   }
   const redrawn = rowsFor(source, 'studio')
     .filter(({id}) => Object.hasOwn(selection, id) && (!kept.has(id) || rejected.has(id))).map(({id}) => id);
-  return {selection: {...selectionForTarget}, origins, locks, redrawn, manual: effectiveManual};
+  return {selection: {...selectionForTarget}, origins, locks, redrawn, adjusted, manual: effectiveManual};
 }
 
 export function applyCarriedLocks(state, locks, selection) {

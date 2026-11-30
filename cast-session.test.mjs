@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {archiveLockedLibraryValues, canRollCast, captureCast, castLocksChanged,
-  castUndoLimit, createCastSession, isArchivedLockedValue, missingLockedValues,
-  preparePresetReroll, releaseUnlockedRuleConflicts, restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
+import {archiveLockedLibraryValues, canRollCast, captureCast, castChange, castEditAdjustment, castLocksChanged,
+  castUndoLimit, createCastSession, editCastRecord, isArchivedLockedValue, missingLockedValues,
+  prepareCastRowEdit, restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
   saveCastDesignFeedback, setCastLock, studioCastSelection, undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
 import {prepareAiFill} from './ai-fill-cast.mjs';
 import {localizeAppError} from './app-errors.mjs';
-import {availableSelection, compatibilityIssue, generate, materialChoices, validate} from './engine.mjs';
-import {hasRerollCandidate} from './ephemeris.mjs';
+import {availableSelection, compatibilityIssue, generate, hasCastRowReroll, materialChoices, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
 
 const officialProfile = validate(JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')));
@@ -23,16 +22,11 @@ test('editing an unseeded presentation redraws an unlocked background that new p
   const initial = generate(officialProfile, 'presentation-edit-before', {
     fixed: {presentation: 'avatar', background: 'white'},
   }).selection;
-  const requested = {...initial, presentation: 'scene_fullbody'};
-  const resolved = releaseUnlockedRuleConflicts(officialProfile, requested, [], 'presentation');
-
-  assert.deepEqual(resolved.redrawn, ['background']);
-  assert.equal(Object.hasOwn(resolved.selection, 'background'), false);
-  assert.equal(requested.background, 'white');
-
-  const result = generate(officialProfile, 'presentation-edit-after', {
-    fixed: availableSelection(officialProfile, resolved.selection),
+  const result = prepareCastRowEdit(officialProfile, initial, {
+    rowId: 'presentation', value: 'scene_fullbody', seed: 'presentation-edit-after',
   });
+  assert.deepEqual(result.redrawn, ['background']);
+  assert.equal(initial.background, 'white');
   assert.equal(result.selection.presentation, 'scene_fullbody');
   assert.ok(!['white', 'soft_solid', 'gradient', 'shapes', 'bokeh'].includes(result.selection.background));
   assert.equal(compatibilityIssue(officialProfile, result.selection), undefined);
@@ -42,29 +36,16 @@ test('editing presentation preserves a locked forbidden background and reports i
   const initial = generate(officialProfile, 'presentation-edit-locked-before', {
     fixed: {presentation: 'avatar', background: 'white'},
   }).selection;
-  const requested = {...initial, presentation: 'scene_fullbody'};
-  const resolved = releaseUnlockedRuleConflicts(officialProfile, requested, ['background'], 'presentation');
-  const issue = compatibilityIssue(officialProfile, requested);
-  const unrelatedEdit = releaseUnlockedRuleConflicts(officialProfile, requested, [], 'outfit');
-
-  assert.deepEqual(resolved.redrawn, []);
-  assert.deepEqual(resolved.selection, requested);
-  assert.deepEqual(unrelatedEdit.selection, requested);
-  assert.deepEqual(unrelatedEdit.redrawn, []);
-  assert.equal(issue.row, 'background');
-  assert.equal(issue.triggerRow, 'presentation');
-  let error;
-  try {
-    generate(officialProfile, 'presentation-edit-locked-after', {
-      fixed: availableSelection(officialProfile, resolved.selection),
-    });
-  } catch (caught) {
-    error = caught;
-  }
-  assert.ok(error?.message.includes(issue.message));
-  assert.ok(localizeAppError(error, {profile: officialProfile, language: 'en'}).includes(issue.messages.en));
-  assert.equal(initial.presentation, 'avatar');
-  assert.equal(initial.background, 'white');
+  const unchanged = {...initial};
+  assert.throws(() => prepareCastRowEdit(officialProfile, initial, {
+    rowId: 'presentation', value: 'scene_fullbody', lockedRows: ['background'], seed: 'presentation-edit-locked-after',
+  }), error => {
+    assert.equal(error.message, '场景插画需要一个场景作为背景，请调整或解锁相关项。');
+    assert.equal(localizeAppError(error, {language: 'en'}),
+      'A scene illustration needs a scene as its background. Adjust or unlock related items.');
+    return true;
+  });
+  assert.deepEqual(initial, unchanged);
 });
 
 test('presentation reroll stays available when only released unlocked rule rows allow alternatives', () => {
@@ -80,26 +61,60 @@ test('presentation reroll stays available when only released unlocked rule rows 
   const current = generate(profile, 'presentation-reroll-before', {
     fixed: {presentation: 'avatar', background: 'white'},
   }).selection;
-  const rerollSelection = {background: current.background};
-
-  assert.equal(hasRerollCandidate(profile, 'presentation', rerollSelection, {}, current.presentation), false);
-  const reroll = preparePresetReroll(profile, 'presentation', rerollSelection, [], {}, current.presentation);
-  assert.deepEqual(reroll.redrawn, ['background']);
-  assert.equal(reroll.available, true);
-  assert.equal(Object.hasOwn(reroll.selection, 'background'), false);
-  const lockedReroll = preparePresetReroll(profile, 'presentation', rerollSelection,
-    ['background'], {}, current.presentation);
-  assert.deepEqual(lockedReroll.redrawn, []);
-  assert.equal(lockedReroll.available, false);
-  assert.deepEqual(lockedReroll.selection, rerollSelection);
-
-  const result = generate(profile, 'presentation-reroll-after', {
-    fixed: availableSelection(profile, reroll.selection),
-    exclude: {presentation: current.presentation},
+  const rowId = 'presentation';
+  assert.ok(hasCastRowReroll(profile, current, {rowId}));
+  assert.ok(!hasCastRowReroll(profile, current, {rowId, lockedRows: ['background']}));
+  const result = prepareCastRowEdit(profile, current, {
+    rowId, random: true, seed: 'presentation-reroll-after',
   });
+  assert.deepEqual(result.redrawn, ['background']);
   assert.notEqual(result.selection.presentation, current.presentation);
   assert.notEqual(result.selection.background, 'white');
   assert.equal(compatibilityIssue(profile, result.selection), undefined);
+});
+
+test('one undo restores the edited row, both automatic redraws, the prompt and the locks', () => {
+  const profile = officialProfile, seed = 'hair-edit-undo';
+  const initial = generate(profile, seed, {
+    fixed: {hairLength: 'long', hairTie: 'high_twins', hairTexture: 'ringlets', bangs: 'airy'},
+  }).selection;
+  const previous = editCastRecord(profile, 'library', initial, {}, {id: 'before', seed, language: 'en', time: 1});
+  previous.generated = true;
+  previous.edits.en = 'Keep this prompt edit on undo';
+  const state = {...model(previous), profiles: {library: profile}};
+  const session = createCastSession();
+  const {selection, redrawn} = prepareCastRowEdit(profile, state.current.selection, {
+    rowId: 'hairLength', value: 'short', lockedRows: state.locks, seed: 'short-hair',
+  });
+  session.remember('edit', captureCast(state));
+  const next = editCastRecord(profile, 'library', selection, {}, {id: 'after', seed, language: 'en', time: 2});
+  Object.assign(state, castChange(state, next, true));
+  setCastLock(state, 'hairLength', true);
+
+  assert.deepEqual(new Set(redrawn), new Set(['hairTie', 'hairTexture']));
+  assert.equal(state.current.selection.hairLength, 'short');
+  assert.notEqual(state.current.selection.hairTie, 'high_twins');
+  assert.notEqual(state.current.selection.hairTexture, 'ringlets');
+  assert.notEqual(state.current.prompt.en, previous.prompt.en);
+  assert.ok(state.locks.includes('hairLength'));
+
+  restoreCapturedCast(state, session.restore());
+  assert.deepEqual(state.current, previous);
+  assert.deepEqual(state.locks, ['prop']);
+  assert.equal(session.restore(), null);
+});
+
+test('row edit feedback names only the redrawn rows in each page language', () => {
+  const expected = {
+    zh: ['扎法已随之调整。', '扎法和发质已随之调整。'],
+    en: ['Hairstyle was adjusted too.', 'Hairstyle and Hair texture were adjusted too.'],
+    ja: ['結び方も調整しました。', '結び方、髪質も調整しました。'],
+  };
+  for (const [language, [one, two]] of Object.entries(expected)) {
+    assert.equal(castEditAdjustment(officialProfile, ['hairTie'], language), one);
+    assert.equal(castEditAdjustment(officialProfile, ['hairTie', 'hairTexture'], language), two);
+    assert.equal(castEditAdjustment(officialProfile, [], language), '');
+  }
 });
 
 function cast(n) {

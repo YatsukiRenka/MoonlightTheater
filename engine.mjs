@@ -552,19 +552,24 @@ function ruleMessages(rule) {
  return Object.fromEntries(['zh', 'en', 'ja'].map(language => [language, messageFor(language)]));
 }
 
+const ruleTriggerRow = rule => rule.triggerRow ?? rule.when?.row;
+
+function describeCompatibilityIssue(rule, lang = 'zh') {
+ const messages = ruleMessages(rule);
+ return {
+  row: rule.row,
+  triggerRow: ruleTriggerRow(rule),
+  message: messages[lang] ?? messages.zh,
+  messages,
+ };
+}
+
 export function compatibilityIssue(profile, selection, manual, lang = 'zh') {
  const model = modelFor(profile);
  // Editing reads the static layout while constructing a new profile. Compile its rules on first use.
  model.compatibility ??= compileCompatibility(profile, model);
  const rule = firstViolation(model.compatibility, selection, manual);
- if (!rule) return undefined;
- const messages = ruleMessages(rule);
- return {
-  row: rule.row,
-  triggerRow: rule.triggerRow ?? rule.when?.row,
-  message: messages[lang] ?? messages.zh,
-  messages,
- };
+ return rule && describeCompatibilityIssue(rule, lang);
 }
 
 function missingCandidateRules(profile, compatibility, rowId, selection, manual, exclude) {
@@ -615,6 +620,124 @@ export function rowValueCompatible(profile, selection, rowId, value, manual) {
   }
  }
  return true;
+}
+
+function* rerollCandidateOrder(profile, row, selection, options, seed, manual, exploration) {
+ const rng = rngFor(seed);
+ const model = modelFor(profile);
+ const branchId = model.branch?.id;
+ let branch;
+ let multiplier = 1;
+ if (row.id !== branchId) {
+  const branchValue = valueAt(selection, branchId);
+  branch = manualEntry(manual, branchId, branchValue) || get(nativeEntries(profile, branchId), branchValue);
+  multiplier = rng() < exploration ? 1 : profile.settings.branchAffinityMultiplier;
+ }
+
+ const nullOption = options.some(option => option.id === null);
+ const omitFirst = nullOption && valueAt(selection, row.id) !== null
+  && rng() >= profile.settings[row.probability];
+ if (omitFirst) yield null;
+
+ const affinity = row.defaultSetting || row.ignoreAffinity || branch?.manual ? null : branch;
+ const entries = options.filter(option => option.id !== null);
+ const remaining = row.weighted === false ? entries.map(entry => ({...entry, weight: 1})) : entries;
+ while (remaining.length) {
+  const choice = pick(remaining, rng, affinity, multiplier);
+  if (!choice) break;
+  yield choice.id;
+  remaining.splice(remaining.indexOf(choice), 1);
+ }
+
+ if (nullOption && !omitFirst) yield null;
+}
+
+function resolveCompatibleSelection(profile, selection, editedRow, lockedRows, manual, seed, exploration) {
+ const model = modelFor(profile);
+ model.compatibility ??= compileCompatibility(profile, model);
+ const resolve = (current, anchors, redrawn) => {
+  const violations = new Set();
+  firstViolation(model.compatibility, current, manual, violations);
+  if (!violations.size) return {selection: current, redrawn};
+  const rules = [...violations];
+  const blocked = rules.find(rule => anchors.has(rule.row) && anchors.has(ruleTriggerRow(rule)));
+  if (blocked) return {rule: blocked};
+
+  // Resolve outward from the chosen or locked values. A redraw becomes an anchor for
+  // the rest of this attempt. If it leads to a dead end, try its next seeded candidate.
+  const rule = rules.find(item => anchors.has(item.row) || anchors.has(ruleTriggerRow(item))) ?? rules[0];
+  const rowId = anchors.has(rule.row) ? ruleTriggerRow(rule) : rule.row;
+  const row = rowFor(profile, rowId);
+  if (!row) return {rule};
+  const options = rowRerollOptions(profile, row, current, manual);
+  const nextAnchors = new Set([...anchors, rowId]);
+  const nextRedrawn = [...redrawn, rowId];
+  for (const value of rerollCandidateOrder(profile, row, current, options, `${seed ?? ''}|${rowId}`, manual, exploration)) {
+   const result = resolve({...current, [rowId]: value}, nextAnchors, nextRedrawn);
+   if (result.selection) return result;
+  }
+  return {rule};
+ };
+ return resolve(selection, new Set([editedRow, ...lockedRows]), []);
+}
+
+function rowRerollOptions(profile, row, selection, manual, choices) {
+ const current = valueAt(selection, row.id);
+ const allowed = id => id !== current && (!choices || choices.includes(id));
+ const candidates = (pool(profile, row.id, selection, manual) ?? []).filter(entry =>
+  allowed(entry.id) && (row.weighted === false || (entry.weight ?? 1) > 0));
+ if (row.probability && allowed(null)) {
+  candidates.push({id: null});
+ }
+ return candidates;
+}
+
+function* rowRerollSelections(profile, row, selection, lockedRows, manual, seed, exploration) {
+ if (row.kind !== 'color' || valueAt(selection, row.source) || lockedRows.includes(row.source)) {
+  yield selection;
+  return;
+ }
+ // A saved cast can outlive its palette. Find a source for the color when the palette is absent.
+ const source = rowFor(profile, row.source);
+ const palettes = rowRerollOptions(profile, source, selection, manual);
+ for (const id of rerollCandidateOrder(profile, source, selection, palettes, seed, manual, exploration)) {
+  if (id !== null) yield {...selection, [source.id]: id};
+ }
+}
+
+export function hasCastRowReroll(profile, selection, {rowId, lockedRows = [], manual, choices} = {}) {
+ const row = rowFor(profile, rowId);
+ if (!row || lockedRows.includes(rowId)) return false;
+ for (const start of rowRerollSelections(profile, row, selection, lockedRows, manual, '', profile.settings.exploration)) {
+  if (rowRerollOptions(profile, row, start, manual, choices).some(({id: value}) =>
+   !reconcileRowEdit(profile, start, {rowId, value, lockedRows, manual}).issue)) return true;
+ }
+ return false;
+}
+
+export function reconcileRowEdit(profile, selection, {
+ rowId, value, lockedRows = [], manual, seed, exploration = profile.settings.exploration,
+} = {}) {
+ const candidate = {...selection, [rowId]: value};
+ const result = resolveCompatibleSelection(profile, candidate, rowId, lockedRows, manual, seed, exploration);
+ return result.rule ? {selection, redrawn: [], issue: describeCompatibilityIssue(result.rule)} : result;
+}
+
+export function rerollCastRow(profile, selection, {
+ rowId, lockedRows = [], manual, seed, exploration = profile.settings.exploration, choices,
+} = {}) {
+ const row = rowFor(profile, rowId);
+ if (!row || lockedRows.includes(rowId)) return null;
+ let issue;
+ for (const start of rowRerollSelections(profile, row, selection, lockedRows, manual, seed, exploration)) {
+  const options = rowRerollOptions(profile, row, start, manual, choices);
+  for (const value of rerollCandidateOrder(profile, row, start, options, seed, manual, exploration)) {
+   const result = reconcileRowEdit(profile, start, {rowId, value, lockedRows, manual, seed, exploration});
+   if (!result.issue) return result;
+   issue ??= result.issue;
+  }
+ }
+ return issue ? {issue} : null;
 }
 
 export function similarity(profile, a, b, locked = {}) {

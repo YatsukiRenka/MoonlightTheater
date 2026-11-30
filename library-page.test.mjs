@@ -283,6 +283,48 @@ test('schema 2 library index follows row and group declarations and keeps focus 
   }
 });
 
+test('unweighted library rows leave weight-share cells empty', () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    const profile = cloneOfficialProfile();
+    const doc = new TestDocument();
+    const index = doc.createElement('nav');
+    const materials = doc.createElement('div');
+    const rules = doc.createElement('div');
+    const library = mountLibraryPage({
+      index,
+      materials,
+      rules,
+      getProfile: () => profile,
+      getManual: () => ({}),
+      getSelection: () => ({style: profile.styles[0].id}),
+      getExploration: () => profile.settings.exploration,
+      getLanguage: () => 'en',
+      saveProfile: () => true,
+      saveManual: () => true,
+      saveExploration: () => true,
+    });
+
+    library.show('style');
+    const shares = materials.querySelectorAll('[data-material-share]');
+    assert.ok(shares.length > 0, 'unweighted style entries are rendered');
+    assert.ok(shares.every(cell => cell.textContent === ''), 'unweighted style entries show no share');
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
 test('category changes scroll the outer Library in compact and the material view in wide', () => {
   const savedGlobals = {
     CSS: globalThis.CSS,

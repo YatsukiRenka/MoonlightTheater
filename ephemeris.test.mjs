@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {generate, pool, renderPrompt, rowsFor, validate} from './engine.mjs';
+import {generate, hasCastRowReroll, pool, renderPrompt, rowsFor, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
-import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
+import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
   seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {dictionary} from './i18n-dict.mjs';
 
@@ -156,22 +156,23 @@ test('prompt regeneration preserves the overwritten hand edit verbatim for undo'
 });
 
 test('single reroll requires an eligible alternative to the current value', () => {
-  const {presentation, hair, ...selection} = generate(profile, 'reroll').selection;
-  assert.equal(hasRerollCandidate(profile, 'presentation', selection, {}, presentation), false);
-  assert.equal(hasRerollCandidate(profile, 'hair', selection, {}, hair), true);
+  const selection = generate(profile, 'reroll').selection;
+  assert.equal(hasCastRowReroll(profile, selection, {rowId: 'presentation'}), false);
+  assert.equal(hasCastRowReroll(profile, selection, {rowId: 'hair'}), true);
   const noAlternative = {...profile, pools: {...profile.pools, hair: profile.pools.hair.map(entry =>
-    ({...entry, weight: entry.id === hair ? 1 : 0}))}};
-  assert.equal(hasRerollCandidate(noAlternative, 'hair', selection, {}, hair), false);
+    ({...entry, weight: entry.id === selection.hair ? 1 : 0}))}};
+  assert.equal(hasCastRowReroll(noAlternative, selection, {rowId: 'hair'}), false);
 });
 
-test('a forced value cannot reroll and omitting an optional item counts as an alternative', () => {
+test('a value forced by a lock cannot reroll and an optional item can reroll to empty', () => {
   const outfit = profile.rules.forceLegwearNoneForOutfits[0];
   assert.ok(outfit);
-  assert.equal(hasRerollCandidate(profile, 'legwear', {outfit}, {}, 'none'), false);
-  const accessory = profile.pools.headAccessory.find(entry => entry.weight > 0).id;
-  assert.equal(hasRerollCandidate(profile, 'headAccessory', {}, {}, accessory), true);
+  assert.equal(hasCastRowReroll(profile, {outfit, legwear: 'none'}, {rowId: 'legwear', lockedRows: ['outfit']}), false);
+  const accessory = profile.pools.headAccessory.find(entry => entry.weight > 0);
+  const singleAccessory = {...profile, pools: {...profile.pools, headAccessory: [accessory]}};
+  assert.equal(hasCastRowReroll(singleAccessory, {headAccessory: accessory.id}, {rowId: 'headAccessory'}), true);
   const emptyPool = {...profile, pools: {...profile.pools, headAccessory: []}};
-  assert.equal(hasRerollCandidate(emptyPool, 'headAccessory', {}, {}, null), false);
+  assert.equal(hasCastRowReroll(emptyPool, {headAccessory: null}, {rowId: 'headAccessory'}), false);
 });
 
 test('the weight share of every value in a pool adds up to the whole', () => {

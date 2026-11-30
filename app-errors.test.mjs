@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {generate, pool} from './engine.mjs';
 import {localizeAppError} from './app-errors.mjs';
+import {prepareCastRowEdit} from './cast-session.mjs';
 import {t} from './i18n.mjs';
 
 const translate = language => (source, params) => t(source, params, language);
@@ -95,6 +96,23 @@ test('localizes schema 2 rule errors thrown by generate with translated suffix',
       language,
     }), expected);
   }
+});
+
+test('a blocked schema 1 row edit displays its rule in all three languages', () => {
+  const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  const expected = {
+    zh: '这套服装要求袜装选择「不单独指定」，请调整或解锁相关项。',
+    en: 'This outfit requires legwear to be set to “Not specified separately”. Adjust or unlock related items.',
+    ja: 'この衣装では靴下を「個別に指定しない」にする必要があります。関連項目を調整するか、ロックを解除してください。',
+  };
+  assert.throws(() => prepareCastRowEdit(profile, {outfit: 'sweet_jsk', legwear: 'white_tights'}, {
+    rowId: 'outfit', value: 'tailcoat', lockedRows: ['legwear'], seed: 'locked-legacy-legwear',
+  }), error => {
+    for (const [language, message] of Object.entries(expected)) {
+      assert.equal(localizeAppError(error, {profile, language}), message);
+    }
+    return true;
+  });
 });
 
 test('an AI Fill draw failure names the row that has no drawable candidate in every language', () => {

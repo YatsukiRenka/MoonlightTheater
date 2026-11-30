@@ -1146,7 +1146,8 @@ export function mountLibraryPage({
       share.dataset.materialShare = '';
       const saved = savedMaterialFeedback?.category === category && savedMaterialFeedback.id === id
         && savedMaterialFeedback.paletteId === paletteId;
-      share.textContent = saved ? t('已保存') : percentText(shares[indexInList], doc);
+      share.textContent = saved ? t('已保存')
+        : isWeightedCategory(profile, category) ? percentText(shares[indexInList], doc) : '';
       if (saved) share.setAttribute('aria-live', 'polite');
 
       const actionsCell = doc.createElement('td');
@@ -1321,7 +1322,7 @@ export function mountLibraryPage({
         cell.textContent = t('已保存');
         cell.setAttribute('aria-live', 'polite');
       } else {
-        cell.textContent = percentText(shares[rowIndex], doc);
+        cell.textContent = isWeightedCategory(profile, activeCategory) ? percentText(shares[rowIndex], doc) : '';
         cell.removeAttribute('aria-live');
       }
     });

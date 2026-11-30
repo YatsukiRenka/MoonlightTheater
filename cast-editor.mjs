@@ -6,7 +6,13 @@ import {materialText} from './i18n.mjs';
 const normalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
 const languages = ['zh', 'en', 'ja'];
 
-export function filterCastChoices(choices, query, displayText = choice => choice.zh, englishText = choice => choice.en) {
+export function filterCastChoices(
+  choices,
+  query,
+  displayText = choice => choice.zh,
+  englishText = choice => choice.en,
+  descriptionText = () => '',
+) {
   const needle = normalize(query);
   if (!needle) return [...choices];
   return choices.filter(choice => [
@@ -14,6 +20,7 @@ export function filterCastChoices(choices, query, displayText = choice => choice
     choice.en,
     choice.ja,
     ...languages.map(language => displayText(choice, language)),
+    ...languages.map(language => descriptionText(choice, language)),
     englishText(choice),
   ].some(text => normalize(text).includes(needle)));
 }
@@ -79,6 +86,20 @@ export function paletteChoicePresentation(choice, language, description = item =
   };
 }
 
+export function namedChoicePresentation(
+  choice,
+  language,
+  description = (item, activeLanguage) => materialText(item, activeLanguage),
+) {
+  const name = localizedText(choice?.name, language);
+  if (!name.trim()) return null;
+  return {name, description: description(choice, language)};
+}
+
+export function castWeightLabel(row, share, fixedLabel = '') {
+  return row?.weighted ? share ?? fixedLabel : '';
+}
+
 export function castEntryText({key, selection, entry, profile, manual, language, preferName = false, schemaOneBase}) {
   if (!entry) return '';
   let value = materialText(entry, language);
@@ -101,24 +122,39 @@ export function swatches(inks) {
   return strip;
 }
 
-export function renderPaletteChoice(option, name, presentation) {
+function choiceCopy(name, presentation) {
+  const {description} = presentation;
+  const copy = document.createElement('span');
+  copy.className = 'cast-editor__palette-copy';
+  copy.append(name);
+  if (description && description !== presentation.name) {
+    const detail = document.createElement('span');
+    detail.className = 'cast-editor__palette-description';
+    detail.textContent = description;
+    copy.append(detail);
+  }
+  return copy;
+}
+
+function prepareChoiceDescription(option, presentation) {
   if (!presentation) return false;
   option.classList.add('cast-editor__option--palette');
   option.title = presentation.description;
   if (presentation.description) option.setAttribute('aria-description', presentation.description);
+  return true;
+}
 
+export function renderNamedChoice(option, name, presentation) {
+  if (!prepareChoiceDescription(option, presentation)) return false;
+  option.append(choiceCopy(name, presentation));
+  return true;
+}
+
+export function renderPaletteChoice(option, name, presentation) {
+  if (!prepareChoiceDescription(option, presentation)) return false;
   const colors = swatches(presentation.inks);
   colors.setAttribute('aria-hidden', 'true');
-  const copy = document.createElement('span');
-  copy.className = 'cast-editor__palette-copy';
-  copy.append(name);
-  if (presentation.description && presentation.description !== presentation.name) {
-    const detail = document.createElement('span');
-    detail.className = 'cast-editor__palette-description';
-    detail.textContent = presentation.description;
-    copy.append(detail);
-  }
-  option.append(colors, copy);
+  option.append(colors, choiceCopy(name, presentation));
   return true;
 }
 
@@ -170,6 +206,8 @@ export function mountCastEditor({
   displayText = choice => choice.zh,
   renderChoice,
   englishText = choice => choice?.en || '',
+  descriptionText = () => '',
+  manualFallbackText = displayText,
   weightLabel = choice => choice.weightLabel || '',
   manualTextLimit = 240,
   getHorizontalBoundary = () => null,
@@ -297,7 +335,7 @@ export function mountCastEditor({
   };
 
   const renderChoices = () => {
-    visibleChoices = filterCastChoices(optionChoices, search.value, displayText, englishText);
+    visibleChoices = filterCastChoices(optionChoices, search.value, displayText, englishText, descriptionText);
     listbox.replaceChildren();
     emptyState.hidden = visibleChoices.length > 0;
     const selectedIndex = visibleChoices.findIndex(choice => selectedChoice(choice, current, isAuto));
@@ -396,7 +434,7 @@ export function mountCastEditor({
   const openManual = choice => {
     manualChoice = choice;
     manualLanguage = activeLanguage;
-    const prefill = prefillManualEditor(choice, activeLanguage, displayText, englishText);
+    const prefill = prefillManualEditor(choice, activeLanguage, manualFallbackText, englishText);
     valueInput.value = prefill.value;
     englishInput.value = prefill.english;
     englishLabel.hidden = manualLanguage === 'en';

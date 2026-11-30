@@ -1,4 +1,4 @@
-import {rowsFor, rowFor as describeRow, rowPromptOmitted, rowShortName, localizedText, pool, materialChoices, availableSelection, generate, validate, promptValue, renderPrompt, withBuiltInJapanese} from './engine.mjs';
+import {rowsFor, rowFor as describeRow, rowPromptOmitted, rowShortName, localizedText, pool, materialChoices, availableSelection, generate, hasCastRowReroll, validate, promptValue, renderPrompt, withBuiltInJapanese} from './engine.mjs';
 import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
 import {drawAiFillWithFallback} from './ai-fill-cast.mjs';
@@ -25,8 +25,8 @@ import {tritone} from './moon-surface.mjs';
 import {setupAboutDialog, setupPageNavigation} from './masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castLocksChanged,castRowsDiffer,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,preparePresetReroll,releaseUnlockedRuleConflicts,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
-import {castEntryText, mountCastEditor, paletteChoicePresentation, renderPaletteChoice, swatches} from './cast-editor.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castRowsDiffer,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
+import {castEntryText, castWeightLabel, mountCastEditor, namedChoicePresentation, paletteChoicePresentation, renderNamedChoice, renderPaletteChoice, swatches} from './cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
@@ -586,17 +586,6 @@ function describeStudioAiFill({profile,prepared,result}){
   note:status==='locked'?t('保留已锁定的取值'):rule?t('已跳过：{message}',{message:localizedText(rule.messages,lang)}):'',
  }));
 }
-function slotSelection(k,value,manual,context){
- const {target,selection,locks}=context;
- const selected={...selection};
- delete selected[k];
- if(describeRow(target,k)?.kind==='palette'&&!manualFor({[k]:value},manual,target)[k]?.some(entry=>entry.id===value)){
-  for(const row of rowsFor(target,'studio')){
-   if(row.kind==='color'&&row.source===k&&!locks.includes(row.id))delete selected[row.id];
-  }
- }
- return selected;
-}
 function legacyChoices(key,{source,target},selection,manual){
  const version=source.profileVersion;
  const replacements=Object.hasOwn(target.legacy??{},version)?target.legacy[version].rows?.[key]:undefined;
@@ -605,23 +594,17 @@ function legacyChoices(key,{source,target},selection,manual){
 function reportRedrawn(keys,profile){
  if(keys?.length)notify(()=>t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:keys.map(key=>label(key,profile)).join(t('、'))}));
 }
-function legacySlotEdit(key,value,random,manual,context){
+function legacySlotEdit(key,value,random,manual,context,seed){
  const {source,target}=context;
- let selection={...sel(),[key]:value};
- if(random){
-  const sourceContext={target:source,selection:sel(),locks:lockedKeys()};
-  const fixed=slotSelection(key,null,manual,sourceContext);
-  const effective=manualFor(fixed,manual,source);
-  const row=describeRow(source,key);
-  const choices=legacyChoices(key,context,sel(),effective);
-  const legacyProfile=row.kind==='pool'?{...source,pools:{...source.pools,[row.collection]:choices}}:source;
-  selection=generate(legacyProfile,newSeed(),{fixed:availableSelection(source,fixed,effective),manual:effective,
-   exploration:pref.exploration,exclude:{[key]:sel()[key]}}).selection;
- }
- const carried=carryCastSlots(model,source,target,manual,selection);
+ const current=sel(),effective=manualFor(current,manual,source);
+ const choices=random?legacyChoices(key,context,current,effective).map(entry=>entry.id):undefined;
+ const edit=prepareCastRowEdit(source,current,{rowId:key,value,random,lockedRows:lockedKeys(),manual:effective,
+  seed,exploration:pref.exploration,choices});
+ if(!edit)throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(key,source)}));
+ const carried=carryCastSlots(model,source,target,manual,edit.selection,{origin:key,seed,exploration:pref.exploration});
  const changed=[...carried.origins].filter(([,origin])=>origin===key).map(([id])=>id);
  if(!changed.length)throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(key,source)}));
- return {carried,changed};
+ return {carried,changed,redrawn:edit.redrawn};
 }
 function setSlot(k,value,random=false,manual=model.manualMaterials,message='',archivedEntry){
  if(random&&isLocked(k))throw Error(t('请先解锁{label}',{label:label(k)}));
@@ -633,30 +616,27 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
   showEditReceipt(k,true,message);
   return;
  }
+ const seed=migrated&&!random?cur().seed:newSeed();
  const foreign=migrated&&!describeRow(profile,k);
- const legacy=foreign?legacySlotEdit(k,value,random,manual,context):null;
+ const legacy=foreign?legacySlotEdit(k,value,random,manual,context,seed):null;
  const keys=legacy?.changed??[k];
- let selected=legacy?legacy.carried.selection:slotSelection(k,value,manual,context);
- if(!migrated)archiveLockedLibraryValues(model,profile,[source,model.profiles[model.library]],slotIds(source));
- if(!legacy&&!random)Object.defineProperty(selected,k,{value,enumerable:true,writable:true,configurable:true});
+ const selected=legacy?.carried.selection??context.selection;
  const locks=legacy?.carried.locks??context.locks;
- let effectiveManual=manualFor(selected,manual,profile);
- const dependentRedraws=[];
- if(random&&!legacy&&describeRow(profile,k)?.seeded===false){
-  const reroll=preparePresetReroll(profile,k,selected,locks,effectiveManual,sel()[k]);
-  selected=reroll.selection;
-  dependentRedraws.push(...reroll.redrawn);
- }
- const conflictResolution=legacy||random?{selection:selected,redrawn:[]}
-  :releaseUnlockedRuleConflicts(profile,selected,locks,k,effectiveManual);
- selected=conflictResolution.selection;
- if(dependentRedraws.length||conflictResolution.redrawn.length)effectiveManual=manualFor(selected,manual,profile);
+ const archive={...model.archivedManualMaterials};
+ if(!migrated)archiveLockedLibraryValues({...model,archivedManualMaterials:archive},profile,
+  [source,model.profiles[model.library]],slotIds(source));
+ const currentManual=withArchivedManualMaterials(manual,archive,selected,slotIds(profile),profile);
+ const effectiveManual=random||legacy?currentManual
+  :withArchivedManualMaterials(currentManual,archive,{...selected,[k]:value},keys,profile);
  const f=availableSelection(profile,selected,effectiveManual);
- const unavailableLocks=migrated?locks.filter(key=>Object.hasOwn(selected,key)&&!Object.hasOwn(f,key)):missingLockedValues(model,selected,f,source);
+ const unavailableLocks=locks.filter(key=>(legacy||key!==k)&&Object.hasOwn(selected,key)&&!Object.hasOwn(f,key));
  if(unavailableLocks.length)throw Error(t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,profile)).join(t('、'))}));
- if(!random&&!keys.every(key=>Object.hasOwn(f,key)))throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(k,source)}));
- const result=generate(profile,migrated&&!random?cur().seed:newSeed(),{fixed:f,manual:effectiveManual,
-  exploration:pref.exploration,exclude:random&&!legacy?{[k]:context.selection[k]}:{}});
+ const edit=legacy?{selection:f,redrawn:[]}:prepareCastRowEdit(profile,f,{rowId:k,value,random,lockedRows:locks,
+  manual:effectiveManual,seed,exploration:pref.exploration});
+ if(!edit||!keys.every(key=>Object.hasOwn(edit.selection,key))){
+  throw Error(t(random?'没有其他可用候选':'当前设计库没有可用的{label}，请选择其他素材。',{label:label(k,source)}));
+ }
+ const result=generate(profile,seed,{fixed:edit.selection,manual:effectiveManual,exploration:pref.exploration});
  const origins=legacy?.carried.origins??context.origins;
  const replaced=new Set(legacy?.carried.redrawn??context.redrawn);
  for(const key of Object.keys(selected)){
@@ -665,12 +645,15 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
  }
  rememberCast(random?'reroll':'edit');
  model.manualMaterials=manual;
- if(archivedEntry)(model.archivedManualMaterials??=Object.create(null))[archivedEntry.id]=archivedEntry;
+ if(archivedEntry)archive[archivedEntry.id]=archivedEntry;
+ model.archivedManualMaterials=archive;
  if(migrated)applyCarriedLocks(model,random?locks:[...new Set([...locks,...keys])],result.selection);
  if(describeRow(profile,k)?.kind==='style'&&random)pref.style=result.selection[k];
  // The catalogue number stays: an edited slot is a variant of the same cast.
  const [receiptKey]=keys;
- const changed=[...new Set([...dependentRedraws,...conflictResolution.redrawn])];
+ const changed=legacy?[...new Set([
+  ...legacy.carried.adjusted,...[...origins].filter(([,origin])=>legacy.redrawn.includes(origin)).map(([key])=>key),
+ ])]:edit.redrawn;
  const saved=commit(cur().seed,result,'edit',receiptKey,{lock:!random,changed});
  if(random)announce(t('已重抽{label}：{value}',{label:label(k,source),value:keys.map(key=>short(key,sel())).join(' · ')}));
  else {
@@ -679,6 +662,7 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
   if(message)void saved.then(ok=>{if(ok&&cur().id===castId&&editReceipt?.key===receiptKey)showEditReceipt(receiptKey,true,message)});
  }
  reportRedrawn([...replaced],source);
+ notify(()=>castEditAdjustment(profile,changed));
 }
 function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile)){return materialChoices(profile,k,s,manual)}
 function entryText(k,s,entry,profile,manual=manualFor(s,model.manualMaterials,profile),language=lang,preferName=false){
@@ -951,6 +935,9 @@ function syncRows(profile=characterProfile()){
 function updateRows(motion='none',changed=[],profile=characterProfile()){
  const rebuilt=syncRows(profile);
  const s=sel(),context=editContext(),manual=manualFor(s,model.manualMaterials,profile);
+ const targetManual=manualFor(context.selection,model.manualMaterials,context.target);
+ const targetAvailable=availableSelection(context.target,context.selection,targetManual);
+ const historicalAvailable=context.migrated?availableSelection(profile,s,manual):null;
  const inks=paletteInks(profile,s,manual);
  const rows=[...$('castRows').querySelectorAll('tr[data-key]')];
  const animate=(motion==='cast'||motion==='edit'||motion==='restore')&&!reduced();
@@ -980,21 +967,21 @@ function updateRows(motion='none',changed=[],profile=characterProfile()){
   lock.setAttribute('aria-label',t('锁定{label}',{label:name}));lock.title=lock.getAttribute('aria-label');
   roll.setAttribute('aria-label',t('重抽{label}',{label:name}));
   const edit=slotEditContext(k,context),target=edit.target;
-  const rerollSelection=slotSelection(k,null,model.manualMaterials,edit);
-  const rerollManual=manualFor(rerollSelection,model.manualMaterials,target);
-  const reroll=preparePresetReroll(target,k,rerollSelection,edit.locks??[],rerollManual,edit.selection[k]);
   const historicalOnly=edit!==context;
-  const candidates=historicalOnly?legacyChoices(k,context,edit.selection,rerollManual):pool(target,k,reroll.fixed,rerollManual)??[];
-  const canReroll=(!historicalOnly||candidates.some(entry=>entry.id!==s[k]&&(entry.weight??1)>0))
-   &&reroll.available;
-  const reason=!canReroll
-   ?t(candidates.length===1?'{label}只有一个候选。':'没有其他可用候选',{label:name})
-   :locked?t('请先解锁{label}',{label:name}):'';
+  const available=historicalOnly?historicalAvailable:targetAvailable;
+  const rerollManual=historicalOnly?manual:targetManual;
+  const candidates=historicalOnly?legacyChoices(k,context,edit.selection,rerollManual):pool(target,k,available,rerollManual)??[];
+  const canReroll=!locked&&hasCastRowReroll(target,available,{rowId:k,lockedRows:edit.locks,manual:rerollManual,
+   choices:historicalOnly?candidates.map(entry=>entry.id):undefined});
+  const reason=locked?t('请先解锁{label}',{label:name}):canReroll?''
+   :t(candidates.length===1?'{label}只有一个候选。':'没有其他可用候选',{label:name});
   roll.setAttribute('aria-disabled',Boolean(reason));
   if(reason)roll.setAttribute('aria-description',reason);
   else roll.removeAttribute('aria-description');
   roll.title=reason||roll.getAttribute('aria-label');
-  row.querySelector('.odds-value').textContent=formatShare(weightShare(context.migrated?profile:context.target,k,s,manual))??t('固定');
+  const oddsProfile=context.migrated?profile:context.target;
+  row.querySelector('.odds-value').textContent=castWeightLabel(describeRow(oddsProfile,k),
+   formatShare(weightShare(oddsProfile,k,s,manual)),t('固定'));
   updateEditReceipt(row);
   if(motion==='restore'&&changed.includes(k))replay(roll,'spin');
  }
@@ -1158,22 +1145,30 @@ function choose(key,opener) {
   const candidate={...selection,[key]:choice?.id};
   return entryText(key,candidate,choice,profile,manual,language);
  };
+ const choicePresentation=(choice,language)=>{
+  const palette=describeRow(profile,key)?.kind==='palette'&&paletteChoicePresentation(choice,language,displayChoice);
+  return palette||namedChoicePresentation(choice,language,displayChoice);
+ };
  const displayText=(choice,language=lang)=>{
   if(choice?.id===null)return t(choice.zh,undefined,language);
-  const palette=describeRow(profile,key)?.kind==='palette'&&paletteChoicePresentation(choice,language,displayChoice);
-  return palette?.name||displayChoice(choice,language);
+  return choicePresentation(choice,language)?.name||displayChoice(choice,language);
  };
  const editor=mountCastEditor({trigger:opener,row:opener.closest('tr'),key,label:label(key,currentProfile),choices,current,
   language:lang,getLanguage:()=>lang,getLabel:()=>label(key,currentProfile),
   isAuto:key==='branch'&&!isLocked(key),t,englishText,manualTextLimit,
   getHorizontalBoundary:()=>$('studio').dataset.imageDrawer==='open'?opener.closest('.settings-zone').getBoundingClientRect():null,
   displayText,
+  descriptionText:displayChoice,
+  manualFallbackText:(choice,language)=>choice?.name&&describeRow(profile,key)?.kind!=='palette'
+   ?displayChoice(choice,language):displayText(choice,language),
   renderChoice:(choice,language,option,name)=>{
-   const presentation=describeRow(profile,key)?.kind==='palette'
-    ?paletteChoicePresentation(choice,language,displayChoice):null;
-   return renderPaletteChoice(option,name,presentation);
+   const presentation=choicePresentation(choice,language);
+   return describeRow(profile,key)?.kind==='palette'
+    ?renderPaletteChoice(option,name,presentation)
+    :renderNamedChoice(option,name,presentation);
   },
-  weightLabel:choice=>choice.auto?'':formatShare(weightShare(profile,key,{...selection,[key]:choice.id},manual))??t('固定'),
+  weightLabel:choice=>choice.auto?'':castWeightLabel(describeRow(profile,key),
+   formatShare(weightShare(profile,key,{...selection,[key]:choice.id},manual)),t('固定')),
   onChoose(choice){
    if(!choice.auto){setSlot(key,choice.id);return}
    if(!isLocked(key))return;

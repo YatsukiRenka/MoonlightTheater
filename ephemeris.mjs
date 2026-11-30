@@ -1,6 +1,6 @@
 // Pure helpers for the ephemeris: the seed set as a catalogue number, the odds column, and where an
 // attribute's phrase sits in the written prompt.
-import {compatible, generate, pool, rngFor, rowFor} from './engine.mjs';
+import {generate, pool, rngFor, rowFor} from './engine.mjs';
 import {hasGeneratedPrompt} from './prompt-history.mjs';
 
 // The catalogue uses the exact engine seed, with a separate suffix for derived casts.
@@ -124,22 +124,6 @@ export function formatShare(share) {
   const percent = share * 100;
   if (percent > 0 && percent < .1) return '<0.1%';
   return `${percent >= 10 || percent === 0 ? Math.round(percent) : percent.toFixed(1)}%`;
-}
-
-// Check what a single reroll can actually replace, including optional omissions and fixed traits.
-export function hasRerollCandidate(profile, key, fixed, manual, current) {
-  const row = rowFor(profile, key);
-  if (!row) return false;
-  if (row.probability && current !== null && !compatible(profile, {...fixed, [key]: null}, manual)) return true;
-  const hasCandidate = selection => (pool(profile, key, selection, manual) ?? []).some(entry =>
-    entry.id !== current && (entry.weight ?? 1) > 0
-    && !compatible(profile, {...selection, [key]: entry.id}, manual));
-  if (row.kind === 'color' && !fixed[row.source]) {
-    const sources = pool(profile, row.source, {});
-    if (!Array.isArray(sources)) return false;
-    return sources.some(entry => entry.weight > 0 && hasCandidate({...fixed, [row.source]: entry.id}));
-  }
-  return hasCandidate(fixed);
 }
 
 // Where a value's phrase sits in the prompt, as [start, end), or null. The prompt drops a value's
