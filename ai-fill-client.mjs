@@ -22,6 +22,7 @@ const AI_FILL_SYSTEM_INSTRUCTION = [
   '当某个条目吻合时，填写它的 id，并把自定义文本留空。',
   '当没有条目吻合，或条目只描述了角色的一部分（例如两个发饰，或列表中没有的服装）时，留空 id，并用最多 12 个汉字写出该行内容。zh、en、ja 三种语言的意思必须相同。',
   '配色行先选择三种颜色最接近的现有方案。只有没有接近方案时，才写自定义文本，并将 A、B、C 替换为颜色名称，各用一种语言写成完整句子，分别表达“服装以A为主，B为辅，少量C点缀”“The outfit is mainly A, with B as a secondary colour and a little C as an accent”“服装はAを主役に、Bを添え、Cを少量アクセントにする”。这些句子不受 12 个汉字的限制。',
+  '含〔配色主色〕、〔配色辅色〕或〔配色点缀色〕的条目使用本次回答所选配色的对应颜色。只有图片中看到或描述中提到的颜色与该配色的对应颜色一致时，才填写该条目的 id；否则留空 id，用自定义文本写出实际颜色，例如“刘海有一缕粉色挑染”。',
   '每行只写该行自己的内容，不要写属于其他行的内容。',
   '图片中看不见且描述中没有提到的内容全部留空，不要猜。图片裁切时，发长选择可见部分支持的最接近条目。',
   '发色和瞳色始终用自定义文本，并写成以“色”结尾的纯颜色名称。',
@@ -245,6 +246,14 @@ function geminiSchema(schema) {
   return result;
 }
 
+const palettePlaceholderMarks = {main: '〔配色主色〕', sub: '〔配色辅色〕', accent: '〔配色点缀色〕'};
+
+function catalogueEntryText(profile, text) {
+  if (!profile.placeholders) return text;
+  return text.replace(/\{(main|sub|accent)\}/g, (token, role) =>
+    Object.hasOwn(profile.placeholders, role) ? palettePlaceholderMarks[role] : token);
+}
+
 function catalogueRow(profile, row, rows) {
   const label = localizedText(row.label, 'zh');
   if (row.kind === 'color') return `${row.id}（${label}）：使用自定义颜色名称。`;
@@ -260,11 +269,13 @@ function catalogueRow(profile, row, rows) {
         const colorRow = fallbackRows.find(candidate => candidate.collection === role || candidate.id === role);
         return colorRow && nativeEntries(profile, colorRow.id, {[row.id]: entry.id})?.[0]?.zh || '';
       }).filter(Boolean);
-      return `${entry.id} = ${colorNames.length ? colorNames.join(' / ') : entry.zh || ''}`;
+      const text = colorNames.length ? colorNames.join(' / ') : entry.zh || '';
+      return `${entry.id} = ${catalogueEntryText(profile, text)}`;
     });
     return `${row.id}（${label}）：\n${palettes.map(value => `  ${value}`).join('\n')}`;
   }
-  return `${row.id}（${label}）：\n${entries.map(entry => `  ${entry.id} = ${entry.zh || ''}`).join('\n')}`;
+  const lines = entries.map(entry => `  ${entry.id} = ${catalogueEntryText(profile, entry.zh || '')}`);
+  return `${row.id}（${label}）：\n${lines.join('\n')}`;
 }
 
 export function buildAIFillDefinition(profile) {

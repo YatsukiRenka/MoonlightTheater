@@ -68,6 +68,44 @@ test('definition follows current library, omits defaults, and gives color rows n
   deepTypesAreGemini(definition.geminiSchema);
 });
 
+test('official AI fill catalogue marks every streak that borrows the palette accent', () => {
+  const {catalogue, instruction} = buildAIFillDefinition(official);
+  assert.doesNotMatch(catalogue, /[{}]/);
+  const lines = catalogue.split('\n');
+  for (const entry of [
+    'bangs_streak = 刘海有一缕〔配色点缀色〕挑染',
+    'inner = 内层为〔配色点缀色〕挑染',
+    'tips = 发尾渐变为〔配色点缀色〕',
+    'two_tone = 左右双色，一侧为〔配色点缀色〕',
+  ]) {
+    assert.ok(lines.includes(`  ${entry}`), entry);
+  }
+
+  const rule = instruction.split('\n').find(line => line.includes('刘海有一缕粉色挑染'));
+  assert.ok(rule, 'instruction gives an example with the observed colour');
+  assert.match(rule, /本次回答所选配色的对应颜色/);
+  assert.match(rule, /只有图片中看到或描述中提到的颜色与该配色的对应颜色一致时，才填写该条目的 id/);
+  assert.match(rule, /否则留空 id，用自定义文本写出实际颜色/);
+});
+
+test('catalogue marks declared palette roles in another row and preserves plain entry text', () => {
+  const profile = {
+    schemaVersion: 2,
+    groups: [{id: 'clothes', label: '服装'}],
+    rows: [{id: 'outfit', label: '服装', group: 'clothes', draw: 0}],
+    pools: {outfit: [{id: 'coat', zh: '短外套'}]},
+  };
+  assert.equal(buildAIFillDefinition(profile).catalogue, 'outfit（服装）：\n  coat = 短外套');
+
+  const templated = {
+    ...profile,
+    placeholders: official.placeholders,
+    pools: {outfit: [{id: 'coat', zh: '{main}外套、{sub}领口、{accent}纽扣'}]},
+  };
+  assert.equal(buildAIFillDefinition(templated).catalogue,
+    'outfit（服装）：\n  coat = 〔配色主色〕外套、〔配色辅色〕领口、〔配色点缀色〕纽扣');
+});
+
 test('legacy palette catalogue falls back to its own Chinese description', async () => {
   const legacy = JSON.parse(await readFile(new URL('./profile.json', import.meta.url), 'utf8'));
   const definition = buildAIFillDefinition(validate(legacy));
