@@ -23,13 +23,16 @@ export function initializeImageControls(initialPreferences, mutate) {
   const note = byId('imageAdvancedNote');
   const picker = byId('imageReferences');
   const add = byId('imageAddReference');
+  const referenceControls = byId('imageReferenceControls');
   const referenceCharacterPrompt = byId('imageReferenceCharacter');
+  const referenceCharacterLabel = referenceCharacterPrompt?.closest('label');
   const list = byId('imageReferenceList');
   const notice = byId('imageReferenceStatus');
   const layer = byId('imageEditLayer');
   const layerType = byId('imageEditType');
   const layerFile = byId('imageLayerFile');
   const layerLabel = byId('imageLayerLabel');
+  const layerNote = byId('imageLayerNote');
   const preset = byId('imagePreset');
   const presetName = byId('imagePresetName');
   const presetStatus = byId('imagePresetStatus');
@@ -41,6 +44,7 @@ export function initializeImageControls(initialPreferences, mutate) {
   let caps;
   let key = '';
   let canAttach = false;
+  let referenceAvailabilityMessage = '';
   const items = [];
   let current = {};
   let presetStatusMessage = '';
@@ -108,12 +112,15 @@ export function initializeImageControls(initialPreferences, mutate) {
 
   function renderSettings() {
     advanced.hidden = !caps;
+    if (referenceCharacterLabel) referenceCharacterLabel.hidden = !items.length;
+    layer.hidden = !canAttach || caps?.format !== 'openai' || !items.length;
     refreshValues();
     const none = (label, value = '—') => ({key: '', label: t(label), values: [['', value]]});
     if (!caps) {
       size.replaceChildren(control(none('尺寸与方向'), true));
       count.replaceChildren(control(none('数量'), true));
       advancedFields.replaceChildren();
+      renderLayerUpload();
       return;
     }
     const [sizeField, ...fields] = imageOptionFields(caps, current, items.length > 0);
@@ -121,16 +128,21 @@ export function initializeImageControls(initialPreferences, mutate) {
     size.replaceChildren(control(sizeField));
     count.replaceChildren(countField ? control({...countField, label: t('数量')}) : control(none('数量', '1'), true));
     advancedFields.replaceChildren(...fields.filter(field => field !== countField).map(field => control(field)));
-    layer.hidden = !canAttach || caps.format !== 'openai' || !items.length;
     const modes = ['', 'mask', ...(caps.modern ? ['markup'] : [])];
     const selectedType = layer.hidden ? '' : layerType.value;
     const selected = modes.includes(selectedType) ? selectedType : '';
     if (!selected) layerFile.value = '';
     layerType.replaceChildren(...modes.map(value => new Option(t({mask: '遮罩', markup: '标注图', '': '关闭'}[value]), value)));
     layerType.value = selected;
-    layerLabel.hidden = !selected;
-    layerFile.disabled = !selected;
+    renderLayerUpload();
     renderNotes();
+  }
+
+  function renderLayerUpload() {
+    const hidden = layer.hidden || !layerType.value;
+    layerLabel.hidden = hidden;
+    layerNote.hidden = hidden;
+    layerFile.disabled = hidden;
   }
 
   function renderNotes() {
@@ -271,12 +283,13 @@ export function initializeImageControls(initialPreferences, mutate) {
 
   function showNotice(message = '') {
     noticeMessage = message;
-    notice.textContent = typeof message === 'function' ? message() : message;
+    const text = typeof message === 'function' ? message() : message;
+    notice.textContent = text || (referenceAvailabilityMessage && t(referenceAvailabilityMessage));
     notice.hidden = !notice.textContent;
   }
 
   function updateReferenceLabels() {
-    add.title = t(!canAttach && caps ? '请在设置中配置参考图接口' : '添加参考图片');
+    add.title = t(referenceAvailabilityMessage || '添加参考图片');
     Array.from(list.querySelectorAll('button')).forEach((remove, index) => {
       remove.setAttribute('aria-label', t('移除参考图片 {n}', {n: index + 1}));
     });
@@ -301,7 +314,10 @@ export function initializeImageControls(initialPreferences, mutate) {
         showNotice();
         renderSettings();
         renderReferences();
-        (list.querySelectorAll('button')[index] || list.querySelector('button') || add).focus();
+        const nextRemove = list.querySelectorAll('button')[index] || list.querySelector('button');
+        const fallback = add.disabled ? (notice.hidden ? referenceControls : notice) : add;
+        const focusTarget = nextRemove || fallback;
+        focusTarget?.focus();
       };
       item.append(image, remove);
       return item;
@@ -312,7 +328,7 @@ export function initializeImageControls(initialPreferences, mutate) {
   function addReferenceFiles(selected) {
     if (!selected.length) return {added: false, error: false, message: notice.textContent};
     if (!caps || !canAttach) {
-      showNotice(() => t(caps ? '请在设置中配置参考图接口' : '请选择模型'));
+      showNotice(() => t(referenceAvailabilityMessage || '请选择模型'));
       return {added: false, error: true, message: notice.textContent};
     }
     try {
@@ -342,8 +358,7 @@ export function initializeImageControls(initialPreferences, mutate) {
   });
   layerType.onchange = () => {
     layerFile.value = '';
-    layerLabel.hidden = !layerType.value;
-    layerFile.disabled = !layerType.value;
+    renderLayerUpload();
   };
 
   return {
@@ -392,15 +407,22 @@ export function initializeImageControls(initialPreferences, mutate) {
     update(provider, format, model, supportsReferences) {
       const next = model ? provider + ':' + format + ':' + model : '';
       const nextCanAttach = Boolean(next && supportsReferences);
-      if (next === key && nextCanAttach === canAttach && size.childElementCount) return;
-      if (next !== key) {
+      const selectionChanged = next !== key;
+      const availabilityChanged = nextCanAttach !== canAttach;
+      if (!selectionChanged && !availabilityChanged && size.childElementCount) return;
+      if (selectionChanged) {
         key = next;
         caps = key ? imageCapabilities(provider, format, model) : null;
         layerType.value = '';
         layerFile.value = '';
-        showNotice();
       }
       canAttach = nextCanAttach;
+      referenceAvailabilityMessage = next && !canAttach
+        ? provider === 'custom' && format === 'openai'
+          ? '请在设置中配置参考图接口'
+          : '当前模型不支持参考图。'
+        : '';
+      if (selectionChanged || availabilityChanged) showNotice();
       renderSettings();
       if (current.size === 'custom') advanced.open = true;
       renderReferences();

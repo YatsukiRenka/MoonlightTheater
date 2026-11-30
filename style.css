@@ -30,7 +30,6 @@
 }
 
 .image-advanced fieldset,
-.image-edit-layer,
 .image-presets {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -41,9 +40,6 @@
   padding: .25rem 0 .625rem;
 }
 
-.image-edit-layer :is(.note, label:has(input)) { grid-column: 1 / -1; }
-
-.image-edit-layer input { max-inline-size: 100%; }
 .image-advanced .note { margin: 0; }
 .image-presets {
   margin-block-start: .5rem;
@@ -62,42 +58,55 @@
 }
 
 .image-reference-list {
+  --image-reference-size: 3.625rem;
   display: flex;
-  gap: 0.4375rem;
+  gap: var(--image-reference-gap);
   flex-wrap: wrap;
   padding: 0;
-  margin: 0.625rem 0;
+  margin: 0;
   list-style: none;
 }
 
 .image-reference-list li {
   position: relative;
-  width: 3.625rem;
-  height: 3.625rem;
+  inline-size: var(--image-reference-size);
+  block-size: var(--image-reference-size);
 }
 
 .image-reference-list img {
-  width: 100%;
-  height: 100%;
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
   object-fit: cover;
   border: 1px solid var(--line-2);
   border-radius: 0;
 }
 
 .image-remove-reference {
+  --image-remove-size: clamp(20px, 1.5rem, 24px);
+  --image-remove-hit-size: 24px;
   position: absolute;
-  right: 0.125rem;
-  top: 0.125rem;
+  inset-inline-end: .125rem;
+  inset-block-start: .125rem;
   display: grid;
   place-items: center;
-  width: var(--h-s);
-  height: var(--h-s);
-  min-height: var(--h-s);
+  inline-size: var(--image-remove-size);
+  block-size: var(--image-remove-size);
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--ink) 40%, transparent);
   border-radius: var(--r-disc);
   background: color-mix(in srgb, var(--paper-2) 90%, transparent);
   color: var(--ink);
+}
+
+/* Grow the hit area into the thumbnail, away from its outer edges. */
+.image-remove-reference::after {
+  position: absolute;
+  inset-inline-end: -1px;
+  inset-block-start: -1px;
+  inline-size: var(--image-remove-hit-size);
+  block-size: var(--image-remove-hit-size);
+  content: "";
 }
 
 .image-remove-reference svg {
@@ -221,17 +230,11 @@
 .image-deck-preview .image-deck-card { cursor: default; }
 
 @media (max-width: 15.9999em) {
-  .image-edit-layer input[type="file"] { display: block; width: 100%; }
-
   .image-deck-preview .image-deck-stage { max-width: 100%; }
 
   .image-deck figcaption { flex-direction: column; align-items: flex-start; }
 
   .image-deck a { margin-inline-start: 0; }
-}
-
-@media (pointer: coarse) {
-  .image-remove-reference { width: var(--h-m); height: var(--h-m); min-height: var(--h-m); }
 }
 
 @media (prefers-reduced-motion: no-preference) {

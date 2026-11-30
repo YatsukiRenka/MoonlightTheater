@@ -189,6 +189,7 @@ test('drawn image setting select dispatches bubbling input and change to its rea
     ['imageEditType', new TestSelect()],
     ['imageLayerFile', Object.assign(new TestElement(), {files: []})],
     ['imageLayerLabel', new TestElement()],
+    ['imageLayerNote', new TestElement()],
     ['imagePreset', new TestSelect()],
     ...['imagePresetName', 'imagePresetStatus', 'applyImagePreset', 'saveImagePreset', 'renameImagePreset', 'deleteImagePreset']
       .map(id => [id, new TestElement()]),

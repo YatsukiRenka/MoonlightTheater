@@ -74,6 +74,11 @@
     background: color-mix(in srgb, var(--paper-2) 40%, transparent);
   }
 
+  .image-form:has(.image-reference-list:not([hidden])) {
+    max-block-size: calc(100cqh - 5rem);
+    overflow: auto;
+  }
+
   .image-control-row {
     display: grid;
     grid-template-areas: "resource model shape count generate";
@@ -131,15 +136,49 @@
     padding: .25rem .375rem .375rem;
   }
 
-  .image-reference-character {
+  .image-reference-controls {
+    --image-reference-gap: .5rem;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: .75rem;
-    margin-block: .5rem;
+    flex-direction: column;
+    gap: var(--image-reference-gap);
+    margin-block-start: .75rem;
   }
 
-  .image-reference-character > span { min-inline-size: 0; }
+  .image-reference-row,
+  .image-reference-picker,
+  .image-reference-character,
+  .image-edit-layer,
+  .image-edit-layer > .settinglabel {
+    display: flex;
+    align-items: center;
+    gap: var(--image-reference-gap) .625rem;
+  }
+
+  .image-reference-row,
+  .image-reference-picker { align-items: baseline; }
+
+  .image-reference-row,
+  .image-edit-layer { flex-wrap: wrap; }
+
+  .image-reference-picker,
+  .image-reference-character {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  #imageAddReference { text-align: start; }
+
+  .image-reference-character { margin-inline-start: auto; }
+
+  .image-reference-controls .note { margin: 0; }
+
+  .image-edit-layer :is(.fs-trigger, select:not(.fs-native)) { inline-size: auto; }
+
+  #imageLayerFile {
+    inline-size: 12rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
 
   .image-feed-scroll {
     --ink-2: var(--image-drawer-feed-quiet-ink);
@@ -318,6 +357,26 @@
 
     .image-drawer-messages,
     .image-advanced-scroll { margin-inline-end: 0; }
+
+    .image-form:has(.image-reference-list:not([hidden])) {
+      max-block-size: calc(100cqh - var(--head) - 5rem);
+    }
+
+    .image-reference-list { --image-reference-size: 4.5rem; }
+
+    .image-remove-reference {
+      --image-remove-size: 1.5rem;
+      --image-remove-hit-size: 2.75rem;
+    }
+
+    #imageAddReference,
+    #imageReferenceCharacter,
+    .image-edit-layer :is(.fs-trigger, select:not(.fs-native), input) {
+      min-inline-size: 2.75rem;
+      min-block-size: 2.75rem;
+    }
+
+    #imageLayerFile::file-selector-button { min-block-size: 2.75rem; }
 
     /* The tab sits beside the moon band, clear of the list's row tools. */
     #imageDrawerHandle {

@@ -126,22 +126,27 @@
           <p id="imageFeedStatus" class="image-status image-error" role="alert"></p>
           <div id="imageJobMessages" hidden></div>
         </div>
+        <div class="image-reference-controls" id="imageReferenceControls" role="group" aria-labelledby="imageReferenceLabel" tabindex="-1">
+          <div class="image-reference-row">
+            <div class="image-reference-picker">
+              <span class="settinglabel" id="imageReferenceLabel" data-i18n="参考图">参考图</span>
+              <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+              <button class="link" type="button" id="imageAddReference" data-i18n="添加参考图片" disabled>添加参考图片</button>
+            </div>
+            <label class="image-reference-character settinglabel" hidden><span data-i18n="按参考图画这个角色">按参考图画这个角色</span><input id="imageReferenceCharacter" type="checkbox" checked></label>
+          </div>
+          <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
+          <p class="note" id="imageReferenceStatus" role="status" tabindex="-1" hidden></p>
+          <div id="imageEditLayer" class="image-edit-layer" hidden>
+            <label class="settinglabel">局部编辑<select id="imageEditType"></select></label>
+            <label class="settinglabel" id="imageLayerLabel" hidden>上传透明 PNG<input type="file" id="imageLayerFile" accept="image/png" aria-describedby="imageLayerNote"></label>
+            <p class="note" id="imageLayerNote" data-i18n="遮罩或标注图须与第一张参考图尺寸一致。" hidden>遮罩或标注图须与第一张参考图尺寸一致。</p>
+          </div>
+        </div>
         <details id="imageAdvanced" class="image-advanced" hidden>
           <summary>高级图像设置<i data-icon="down" aria-hidden="true"></i></summary>
           <div class="image-advanced-scroll">
             <fieldset id="imageAdvancedFields"></fieldset>
-            <div>
-              <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-              <button class="link" type="button" id="imageAddReference" disabled>添加参考图片</button>
-              <label class="image-reference-character settinglabel"><span data-i18n="按参考图画这个角色">按参考图画这个角色</span><input id="imageReferenceCharacter" type="checkbox" checked></label>
-              <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
-              <p class="note" id="imageReferenceStatus" role="status" hidden></p>
-            </div>
-            <div id="imageEditLayer" class="image-edit-layer" hidden>
-              <label class="settinglabel">局部编辑<select id="imageEditType"></select></label>
-              <label class="settinglabel" id="imageLayerLabel" hidden>上传透明 PNG<input type="file" id="imageLayerFile" accept="image/png"></label>
-              <p class="note">遮罩或标注图须与第一张参考图尺寸一致。</p>
-            </div>
             <p class="note" id="imageAdvancedNote" hidden></p>
             <div class="image-presets">
               <label class="settinglabel">预设<select id="imagePreset" disabled></select></label>
