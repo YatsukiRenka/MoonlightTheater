@@ -1,6 +1,6 @@
 /* API resources page. The rows read as one ledger and use the shared drawer for edits. */
 @layer pages {
-  #apiResourceTable {
+  .api-resource-table {
     width: 100%;
     margin-block-start: .5rem;
     border-collapse: collapse;
@@ -11,8 +11,8 @@
     line-height: 1.4;
   }
 
-  #apiResourceTable th,
-  #apiResourceTable td {
+  .api-resource-table th,
+  .api-resource-table td {
     padding: .5rem .75rem;
     border-block-end: 1px solid var(--line);
     text-align: start;
@@ -20,66 +20,68 @@
     overflow-wrap: anywhere;
   }
 
-  #apiResourceTable thead th {
+  .api-resource-table thead th {
     color: var(--ink-3);
     font-size: var(--fs-1);
     font-weight: 600;
     letter-spacing: var(--track-cjk);
   }
 
-  #apiResourceTable tbody tr:last-child > * { border-block-end: 0; }
+  .api-resource-table tbody tr:last-child > * { border-block-end: 0; }
 
-  #apiResourceTable thead th:nth-child(1) { width: 20%; }
-  #apiResourceTable thead th:nth-child(2) { width: 20%; }
-  #apiResourceTable thead th:nth-child(3) { width: 28%; }
-  #apiResourceTable thead th:nth-child(4) { width: 12%; }
-  #apiResourceTable thead th:nth-child(5) { width: 20%; }
+  .api-resource-table thead th:nth-child(1) { width: 20%; }
+  .api-resource-table thead th:nth-child(2) { width: 20%; }
+  .api-resource-table thead th:nth-child(3) { width: 28%; }
+  .api-resource-table thead th:nth-child(4) { width: 12%; }
+  .api-resource-table thead th:nth-child(5) { width: 20%; }
 
-  #apiResourceTable .resource-row-name { font-weight: 600; }
+  .api-resource-table .resource-row-name { font-weight: 600; }
 
-  #apiResourceTable .resource-model-name,
-  #apiResourceTable .resource-model-count { display: block; }
+  .api-resource-table .resource-model-name,
+  .api-resource-table .resource-model-count { display: block; }
 
-  #apiResourceTable .resource-model-count {
+  .api-resource-table .resource-model-count {
     margin-block-start: .125rem;
     color: var(--ink-3);
     font-size: var(--fs-1);
   }
 
-  #apiResourceTable .resource-row-status { color: var(--ink-2); }
-  #apiResourceTable .resource-row-status.resource-ready { color: var(--ink); }
+  .api-resource-table .resource-row-status { color: var(--ink-2); }
+  .api-resource-table .resource-row-status.resource-ready { color: var(--ink); }
 
-  #apiResourceTable .resource-row-actions button {
+  .api-resource-table .resource-row-actions button {
     min-height: var(--h-s);
     margin-inline-end: .75rem;
   }
 
   .resources-heading { min-width: 0; }
 
-  #apiResourceEmpty {
-    display: grid;
-    gap: .75rem;
+  .settings-resource-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
     min-width: 0;
-    margin-block-start: 1.5rem;
-    padding-block: 1rem 1.25rem;
-    border-block-end: 1px solid var(--line-2);
+  }
+
+  .settings-resource-head > div:first-child { min-width: 0; }
+  .settings-resource-head h2 { margin: 0; font-size: var(--fs-3); }
+  .settings-resource-head .note { margin: .125rem 0 0; }
+  .settings-resource-head .page-actions { flex: none; }
+  #resourceFeedback:empty,
+  #designResourceFeedback:empty { display: none; }
+
+  .resource-empty {
+    min-width: 0;
+    margin: .75rem 0 1rem;
     color: var(--ink-2);
   }
 
-  #apiResourceEmpty p {
-    max-inline-size: 60ch;
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-
-  #apiResourceEmpty .pill {
-    justify-self: start;
-    max-inline-size: 100%;
-    min-inline-size: 0;
-  }
+  .resource-empty { max-inline-size: 60ch; overflow-wrap: anywhere; }
 
   #resourceConnection,
-  #resourceFeedback { min-width: 0; overflow-wrap: anywhere; }
+  #resourceFeedback,
+  #designResourceFeedback { min-width: 0; overflow-wrap: anywhere; }
 
   .drawer .drawer-body#apiResourceForm {
     display: grid;
@@ -175,7 +177,15 @@
   #apiResourceEditorFeedback.image-error { color: var(--error); }
 
   @media (max-width: 59.999em) {
-    #settings #apiResourceTable thead {
+    .settings-resource-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: .5rem;
+    }
+
+    .settings-resource-head .page-actions { justify-content: flex-start; }
+
+    .api-resource-table thead {
       position: absolute;
       inline-size: 1px;
       block-size: 1px;
@@ -183,24 +193,23 @@
       clip-path: inset(50%);
     }
 
-    #apiResourceTable,
-    #apiResourceTable tbody { display: block; }
+    .api-resource-table,
+    .api-resource-table tbody { display: block; }
 
-    #apiResourceTable .resource-row {
+    .api-resource-table .resource-row {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       border-block-start: 1px solid var(--line);
       padding-block: .5rem;
     }
 
-    #apiResourceTable tbody :is(th, td) { padding: .25rem .375rem; border: 0; }
-    #apiResourceTable .resource-row-actions { grid-column: 1 / -1; }
-    #apiResourceTable .resource-row-actions button { min-height: var(--h-m); }
+    .api-resource-table tbody :is(th, td) { padding: .25rem .375rem; border: 0; }
+    .api-resource-table .resource-row-actions { grid-column: 1 / -1; }
+    .api-resource-table .resource-row-actions button { min-height: var(--h-m); }
   }
 
   @media (max-width: 20rem) {
-    #apiResourceTable .resource-row { grid-template-columns: minmax(0, 1fr); }
-    #apiResourceEmpty .pill,
+    .api-resource-table .resource-row { grid-template-columns: minmax(0, 1fr); }
     #apiResourceForm :is(.resource-actions, .resource-callback) button {
       max-inline-size: 100%;
       padding-inline: .875rem;

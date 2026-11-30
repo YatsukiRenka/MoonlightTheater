@@ -238,24 +238,37 @@
 </section>
 <section id="settings" aria-labelledby="settingsHeading" hidden>
   <div class="settings-content">
-    <div class="pagehead resources-heading">
-      <div><h1 id="settingsHeading">设置</h1></div>
-      <div class="page-actions">
-        <button class="pill primary" id="addApiResource" type="button" data-i18n="添加 API 资源" data-i18n-latin disabled>添加 API 资源</button>
-      </div>
-    </div>
-    <div class="settings-statuses">
-      <p id="resourceConnection" class="resource-connection note" role="status" hidden></p>
-      <p id="resourceFeedback" class="resource-message" role="status"></p>
-    </div>
-    <div class="settings-resource-list">
-      <div id="apiResourceEmpty" hidden>
-        <p data-i18n="API 资源用于连接图像生成服务，API 密钥仅保存在此浏览器。">API 资源用于连接图像生成服务，API 密钥仅保存在此浏览器。</p>
-      </div>
-      <table id="apiResourceTable" role="table" aria-label="已保存的 API 资源" hidden>
-        <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">名称</th><th scope="col" role="columnheader">提供方</th><th scope="col" role="columnheader">模型</th><th scope="col" role="columnheader">状态</th><th scope="col" role="columnheader">操作</th></tr></thead>
-        <tbody id="apiResourceList" role="rowgroup"></tbody>
-      </table>
+    <div class="pagehead resources-heading"><div><h1 id="settingsHeading">设置</h1><p class="note" data-i18n="API 密钥仅保存在此浏览器。">API 密钥仅保存在此浏览器。</p></div></div>
+    <div class="settings-statuses"><p id="resourceConnection" class="resource-connection note" role="status" hidden></p></div>
+    <div class="settings-resource-groups">
+      <section class="settings-resource-section" aria-labelledby="designResourcesHeading">
+        <div class="settings-resource-head">
+          <div><h2 id="designResourcesHeading" data-i18n="设计接口">设计接口</h2><p class="note" data-i18n="用于 AI 填写角色设定，需要支持图片输入的对话模型才能读图。">用于 AI 填写角色设定，需要支持图片输入的对话模型才能读图。</p></div>
+          <div class="page-actions"><button class="pill primary" id="addDesignResource" type="button" data-i18n="添加设计接口" disabled>添加设计接口</button></div>
+        </div>
+        <p id="designResourceFeedback" class="resource-message" role="status"></p>
+        <div class="settings-resource-list">
+          <p class="resource-empty" id="designResourceEmpty" data-i18n="尚未添加设计接口。" hidden>尚未添加设计接口。</p>
+          <table class="api-resource-table" id="designResourceTable" role="table" aria-labelledby="designResourcesHeading" hidden>
+            <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" data-i18n="名称">名称</th><th scope="col" role="columnheader" data-i18n="提供方">提供方</th><th scope="col" role="columnheader" data-i18n="模型">模型</th><th scope="col" role="columnheader" data-i18n="状态">状态</th><th scope="col" role="columnheader" data-i18n="操作">操作</th></tr></thead>
+            <tbody id="designResourceList" role="rowgroup"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="settings-resource-section" aria-labelledby="imageResourcesHeading">
+        <div class="settings-resource-head">
+          <div><h2 id="imageResourcesHeading" data-i18n="生图接口">生图接口</h2><p class="note" data-i18n="用于生成角色图像。">用于生成角色图像。</p></div>
+          <div class="page-actions"><button class="pill primary" id="addApiResource" type="button" data-i18n="添加生图接口" disabled>添加生图接口</button></div>
+        </div>
+        <p id="resourceFeedback" class="resource-message" role="status"></p>
+        <div class="settings-resource-list">
+          <p class="resource-empty" id="apiResourceEmpty" data-i18n="尚未添加生图接口。" hidden>尚未添加生图接口。</p>
+          <table class="api-resource-table" id="apiResourceTable" role="table" aria-labelledby="imageResourcesHeading" hidden>
+            <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" data-i18n="名称">名称</th><th scope="col" role="columnheader" data-i18n="提供方">提供方</th><th scope="col" role="columnheader" data-i18n="模型">模型</th><th scope="col" role="columnheader" data-i18n="状态">状态</th><th scope="col" role="columnheader" data-i18n="操作">操作</th></tr></thead>
+            <tbody id="apiResourceList" role="rowgroup"></tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </div>
 </section>
@@ -343,12 +356,12 @@
 <dialog id="dialog" aria-labelledby="dtitle" closedby="any"><div class="dialoghead"><h2 id="dtitle"></h2><button class="icon-btn" type="button" id="close" aria-label="关闭"><i data-icon="x"></i></button></div><div id="dbody"></div><p id="dstatus" class="note is-error" role="alert"></p></dialog>
 <template id="aiFillTemplate">
   <div id="aiFillUnavailable" hidden>
-    <p class="note" data-i18n="没有可用于 AI 填写的 API 资源。">没有可用于 AI 填写的 API 资源。</p>
+    <p class="note" data-i18n="没有可用于 AI 填写的设计接口。">没有可用于 AI 填写的设计接口。</p>
     <a class="link" href="#settings" data-i18n="设置">设置</a>
   </div>
   <form id="aiFillForm" class="ai-fill-form" method="post" hidden>
     <fieldset id="aiFillFields">
-      <label class="field"><span class="fs-name" data-i18n="API 资源">API 资源</span><select id="aiFillResource"></select></label>
+      <label class="field"><span class="fs-name" data-i18n="设计接口">设计接口</span><select id="aiFillResource"></select></label>
       <label class="field"><span class="fs-name" data-i18n="助手模型">助手模型</span><select id="aiFillModel" aria-describedby="aiFillModelStatus"></select></label>
       <label class="field" id="aiFillManualField"><span class="field-label" data-i18n="模型 ID">模型 ID</span><input id="aiFillManualModel" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="aiFillModelStatus"></label>
       <p class="note" id="aiFillModelStatus" role="status" hidden></p>
@@ -400,19 +413,19 @@
   </div>
   <form id="apiResourceForm" class="drawer-body" method="post">
     <fieldset data-resource-fields disabled>
-      <label class="settinglabel">接口类型<select name="provider" required></select></label>
+      <label class="settinglabel"><span class="fs-name" data-i18n="接口类型">接口类型</span><select name="provider" required></select></label>
       <div class="resource-field">
         <label class="settinglabel" for="apiResourceName" data-i18n="资源名称（选填）">资源名称（选填）</label>
         <input id="apiResourceName" name="name" maxlength="80" autocomplete="off" placeholder="选填" aria-describedby="apiResourceNameHelp">
         <p class="note" id="apiResourceNameHelp" data-i18n="留空自动命名">留空自动命名</p>
       </div>
-      <label class="settinglabel">同时生成任务数<select name="concurrency"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+      <label class="settinglabel" id="imageConcurrencyField"><span class="fs-name" data-i18n="同时生成任务数">同时生成任务数</span><select name="concurrency"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
       <fieldset data-provider-fields="custom" hidden disabled>
-        <legend class="field-label">自定义接口</legend>
-        <label class="settinglabel">兼容协议
+        <legend class="field-label" id="customEndpointLegend" data-i18n="自定义接口">自定义接口</legend>
+        <label class="settinglabel" id="imageFormatField"><span class="fs-name" data-i18n="兼容协议">兼容协议</span>
           <select name="format"><option value="openai">OpenAI Images</option><option value="gemini">Gemini</option></select>
         </label>
-        <label class="settinglabel">完整接口地址
+        <label class="settinglabel" id="customURLField"><span id="customURLLabel" data-i18n="完整接口地址">完整接口地址</span>
           <input name="url" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="customURLHelp" required>
         </label>
         <p class="note resource-url-help" id="customURLHelp"></p>
@@ -430,27 +443,31 @@
       <fieldset data-provider-fields="key" hidden disabled>
         <legend class="field-label"><span id="apiResourceKeyLabel">API 密钥</span></legend>
         <input name="key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-labelledby="apiResourceKeyLabel">
-        <label class="resource-check" data-clear-key hidden><input type="checkbox" name="clearKey">清除已保存的网关密钥</label>
+        <label class="resource-check" data-clear-key hidden><input type="checkbox" name="clearKey"><span data-i18n="清除已保存的网关密钥">清除已保存的网关密钥</span></label>
+        <div class="resource-field" id="designKeyReuseField" hidden>
+          <label class="settinglabel"><span class="fs-name" data-i18n="沿用生图接口的密钥">沿用生图接口的密钥</span><select name="reuseImageKey"><option value="" data-i18n="选择生图接口">选择生图接口</option></select></label>
+        </div>
       </fieldset>
       <fieldset data-provider-fields="oauth" hidden disabled>
-        <legend class="field-label">Gemini（Google OAuth）</legend>
-        <label class="settinglabel">Google Cloud 项目 ID 或编号
+        <legend class="field-label" data-i18n="Gemini（Google OAuth）">Gemini（Google OAuth）</legend>
+        <label class="settinglabel"><span data-i18n="Google Cloud 项目 ID 或编号">Google Cloud 项目 ID 或编号</span>
           <input name="project" maxlength="30" autocomplete="off" spellcheck="false" autocapitalize="none" required>
         </label>
-        <label class="settinglabel">OAuth Client ID
+        <label class="settinglabel"><span data-i18n="OAuth Client ID">OAuth Client ID</span>
           <input name="clientId" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none" required>
         </label>
         <div class="resource-callback">
           <label class="settinglabel"><span class="mixed-label" data-i18n="已获授权的 JavaScript 来源" data-i18n-latin>已获授权的 JavaScript 来源</span><input id="oauthOrigin" readonly></label>
-          <button class="secondary" id="copyOAuthOrigin" type="button">复制</button>
+          <button class="secondary" id="copyOAuthOrigin" type="button" data-i18n="复制">复制</button>
         </div>
         <p class="note" data-i18n="将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。" data-i18n-latin>将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。</p>
       </fieldset>
-      <label class="settinglabel">默认模型<select name="model" disabled><option value="">验证后获取模型</option></select></label>
+      <label class="settinglabel" id="resourceModelSelectField"><span class="fs-name" data-i18n="默认模型">默认模型</span><select name="model" disabled><option value="">验证后获取模型</option></select></label>
+      <label class="settinglabel" id="resourceManualModelField" hidden><span data-i18n="模型 ID">模型 ID</span><input name="manualModel" maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
       <p class="note resource-price" data-price hidden></p>
       <div class="resource-actions">
-        <button class="secondary" type="button" data-verify><span data-busy-indicator aria-hidden="true" hidden></span><span data-busy-label>验证并获取模型</span></button>
-        <button class="copy" type="submit" disabled><span data-busy-indicator aria-hidden="true" hidden></span><span data-busy-label>保存资源</span></button>
+        <button class="secondary" type="button" data-verify><span data-busy-indicator aria-hidden="true" hidden></span><span data-busy-label data-i18n="验证并获取模型">验证并获取模型</span></button>
+        <button class="copy" type="submit" disabled><span data-busy-indicator aria-hidden="true" hidden></span><span data-busy-label data-i18n="保存资源">保存资源</span></button>
       </div>
     </fieldset>
     <p class="resource-message" id="apiResourceEditorFeedback" role="status"></p>

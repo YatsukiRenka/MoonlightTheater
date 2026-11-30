@@ -1,15 +1,11 @@
-import {readAPIResources} from './api-resources.mjs';
+import {designResourceFormat, designResourceRequestURL, fetchDesignResourceModels, readDesignAPIResources} from './api-resources.mjs';
 import {nativeEntries, localizedText, rowsFor} from './engine.mjs';
-import {imageResourceModelListURL, requestImageResourceJSON} from './image-client.mjs';
+import {requestImageResourceJSON} from './image-client.mjs';
 import {isSafeHistoryImage} from './image-file.mjs';
 import {imageEndpointIdentity, sameImageEndpoint} from './image-jobs.mjs';
 import {throwIfAborted} from './image-stream.mjs';
 import {t} from './i18n.mjs';
 
-const responsesURL = 'https://api.openai.com/v1/responses';
-const openAICatalogURL = 'https://api.openai.com/v1/models';
-const geminiCatalogURL = 'https://generativelanguage.googleapis.com/v1beta/models';
-const geminiGenerateURL = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const allowedPictureTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const modelCache = new Map();
 export const AI_FILL_RESOURCE_CHANGED = 'ai-fill-resource-changed';
@@ -30,28 +26,23 @@ const AI_FILL_SYSTEM_INSTRUCTION = [
   '按给定的 JSON Schema 为目录中的每一行返回对象。',
 ].join('\n');
 
-function configCanFill(saved, origin) {
-  if (saved.provider === 'openai' || saved.provider === 'gemini') {
-    return typeof saved.config.key === 'string' && Boolean(saved.config.key);
-  }
-  if (saved.provider !== 'custom') return false;
-  const {config} = saved;
-  if (!['openai', 'gemini'].includes(config.format)) return false;
-  let endpoint;
-  try { endpoint = new URL(config.url); } catch { return false; }
-  const protocolPath = config.format === 'openai'
-    ? /\/images\/generations\/?$/ : /\/models\/(?:%7Bmodel%7D|\{model\}):generateContent$/;
-  if (!protocolPath.test(endpoint.pathname)) return false;
-  return Boolean(imageResourceModelListURL(config, origin));
+function imageClientResource(saved) {
+  if (!saved.provider.startsWith('custom-')) return saved;
+  return {
+    ...saved,
+    provider: 'custom',
+    config: {...saved.config, format: designResourceFormat(saved.provider)},
+  };
 }
 
-export function aiFillResources({storage = globalThis.localStorage, origin = globalThis.location?.origin} = {}) {
-  return readAPIResources(storage).filter(saved => configCanFill(saved, origin)).map(saved => ({
+export function aiFillResources({storage = globalThis.localStorage} = {}) {
+  return readDesignAPIResources(storage).map(saved => ({
     id: saved.id,
     provider: saved.provider,
     name: saved.name,
-    format: saved.provider === 'custom' ? saved.config.format : saved.provider,
-    endpointIdentity: imageEndpointIdentity(saved),
+    format: designResourceFormat(saved.provider),
+    model: saved.config.model || '',
+    endpointIdentity: imageEndpointIdentity(imageClientResource(saved)),
     key: saved.config.key || '',
   }));
 }
@@ -60,24 +51,20 @@ function resourceChangedError() {
   return Object.assign(new Error(t('所选接口配置已更改，请重新提交。')), {code: AI_FILL_RESOURCE_CHANGED});
 }
 
-function savedResource(resourceId, storage, origin, expectedIdentity) {
-  const saved = readAPIResources(storage).find(resource => resource.id === resourceId);
-  if (!saved || !configCanFill(saved, origin)) {
+function savedResource(resourceId, storage, expectedIdentity) {
+  const saved = readDesignAPIResources(storage).find(resource => resource.id === resourceId);
+  if (!saved) {
     if (expectedIdentity) throw resourceChangedError();
     throw new Error(t('所选接口已不存在或已不支持 AI 填写，请重新选择。'));
   }
+  const compatible = imageClientResource(saved);
   if (expectedIdentity && (
     expectedIdentity.id !== saved.id
-    || !sameImageEndpoint(expectedIdentity.endpointIdentity, saved)
+    || !sameImageEndpoint(expectedIdentity.endpointIdentity, compatible)
     || expectedIdentity.key !== (saved.config.key || '')
+    || expectedIdentity.model !== (saved.config.model || '')
   )) throw resourceChangedError();
   return saved;
-}
-
-function modelListURL(saved, origin) {
-  if (saved.provider === 'openai') return openAICatalogURL;
-  if (saved.provider === 'gemini') return geminiCatalogURL;
-  return imageResourceModelListURL(saved.config, origin);
 }
 
 function modelCacheKey(saved) {
@@ -90,103 +77,6 @@ function modelCacheKey(saved) {
     config.key?.length || 0, keyHash >>> 0].join('\n');
 }
 
-function openAIModelAllowed(id) {
-  return !/(?:^|[-_.])(?:image|audio|speech|transcribe|transcription|embedding|moderation|realtime|search|dall-e|whisper|tts)(?:[-_.]|$)/i.test(id);
-}
-
-function geminiModelAllowed(row, id) {
-  if (!list(row?.supportedGenerationMethods).includes('generateContent')) return false;
-  const output = row.outputModalities ?? row.output_modalities ?? row.supportedOutputTypes
-    ?? row.architecture?.output_modalities;
-  if (list(output).some(modality => String(modality).toLowerCase() === 'image')) return false;
-  return !/^(?:imagen-|gemini-(?:.*-)?(?:image|nano-banana)(?:-|$))/i.test(id);
-}
-
-function modelEntry(id, row) {
-  return {id, created: Number.isFinite(row?.created) ? row.created : undefined};
-}
-
-function modelEntries(response, format, provider) {
-  if (provider === 'custom' && format === 'gemini') {
-    return list(response.models).flatMap(row => {
-      const id = typeof row === 'string' ? row.replace(/^models\//, '')
-        : typeof row?.name === 'string' ? row.name.replace(/^models\//, '') : '';
-      return id ? [modelEntry(id, row)] : [];
-    });
-  }
-  if (format === 'gemini') {
-    return list(response.models).flatMap(row => {
-      const raw = typeof row?.name === 'string' ? row.name : '';
-      const id = raw.replace(/^models\//, '');
-      return id && geminiModelAllowed(row, id) ? [modelEntry(id, row)] : [];
-    });
-  }
-  return list(response.data).flatMap(row => {
-    const id = typeof row === 'string' ? row : row?.id;
-    if (typeof id !== 'string' || !id) return [];
-    if (provider !== 'custom' && !openAIModelAllowed(id)) return [];
-    return [modelEntry(id, row)];
-  });
-}
-
-function visibleModelIds(models) {
-  const ids = new Set(models.map(model => model.id));
-  const datedSnapshots = new Set();
-  for (const id of ids) {
-    const match = /^(.*)-\d{4}-\d{2}-\d{2}$/.exec(id);
-    if (match && ids.has(match[1])) datedSnapshots.add(id);
-  }
-
-  const entries = models.filter(model => !datedSnapshots.has(model.id));
-  const datedPositions = [];
-  const datedEntries = [];
-  entries.forEach((model, index) => {
-    if (!Number.isFinite(model.created)) return;
-    datedPositions.push(index);
-    datedEntries.push(model);
-  });
-  datedEntries.sort((first, second) => second.created - first.created);
-  datedPositions.forEach((position, index) => {
-    entries[position] = datedEntries[index];
-  });
-  return entries.slice(0, 200).map(model => model.id);
-}
-
-async function loadModels(saved, {origin, send, signal}) {
-  const url = new URL(modelListURL(saved, origin));
-  const format = saved.provider === 'custom' ? saved.config.format : saved.provider;
-  const models = new Map();
-  const cursors = new Set();
-  for (let page = 0; page < 20; page++) {
-    const response = await requestImageResourceJSON(url.href, {headers: {Accept: 'application/json'}}, {
-      provider: saved.provider,
-      resource: saved.config,
-      send,
-      signal,
-    });
-    for (const model of modelEntries(response, format, saved.provider)) {
-      if (!models.has(model.id)) models.set(model.id, model);
-    }
-
-    let cursor = '';
-    let parameter = '';
-    if (format === 'gemini') {
-      cursor = response.nextPageToken || '';
-      parameter = 'pageToken';
-    } else if (response.has_more === true && typeof response.last_id === 'string') {
-      cursor = response.last_id;
-      parameter = 'after';
-    }
-    if (!cursor) return Object.freeze(visibleModelIds([...models.values()]));
-    if (typeof cursor !== 'string' || cursors.has(cursor)) {
-      throw new Error(t('无法读取完整模型列表。'));
-    }
-    cursors.add(cursor);
-    url.searchParams.set(parameter, cursor);
-  }
-  throw new Error(t('无法读取完整模型列表。'));
-}
-
 export async function aiFillModels(resourceId, {
   storage = globalThis.localStorage,
   origin = globalThis.location?.origin,
@@ -194,12 +84,12 @@ export async function aiFillModels(resourceId, {
   signal,
 } = {}) {
   throwIfAborted(signal);
-  const saved = savedResource(resourceId, storage, origin);
+  const saved = savedResource(resourceId, storage);
   const key = modelCacheKey(saved);
   const cached = modelCache.get(key);
   if (cached) return [...cached];
 
-  const models = await loadModels(saved, {origin, send, signal});
+  const models = await fetchDesignResourceModels(saved, {origin, send, signal});
   throwIfAborted(signal);
   modelCache.set(key, models);
   return [...models];
@@ -314,23 +204,6 @@ function userText(description) {
   return `角色描述：${description || '未提供'}\n请根据角色描述和可见图片填写设定表。`;
 }
 
-function requestURL(provider, resource, model, origin) {
-  const format = provider === 'custom' ? resource.format : provider;
-  if (provider === 'openai') return responsesURL;
-  if (provider === 'gemini') return `${geminiGenerateURL}${encodeURIComponent(model)}:generateContent`;
-  const template = new URL(resource.url);
-  if (format === 'gemini') {
-    template.pathname = template.pathname.replace(/%7Bmodel%7D|\{model\}/gi, encodeURIComponent(model));
-    return template.href;
-  }
-  if (format === 'openai') {
-    if (!imageResourceModelListURL(resource, origin)) return null;
-    template.pathname = template.pathname.replace(/\/images\/generations\/?$/, '/chat/completions');
-    return template.href;
-  }
-  return null;
-}
-
 export function buildAIFillRequest({provider, resource, model, definition, description = '', image,
   origin = globalThis.location?.origin} = {}) {
   const input = validateAIFillInput({image, description});
@@ -338,8 +211,8 @@ export function buildAIFillRequest({provider, resource, model, definition, descr
   if (typeof model !== 'string' || !model.trim()) throw new Error(t('请先选择助手模型或输入模型 ID。'));
   const text = userText(input.description);
   const imageUrl = imageDataURL(image);
-  const protocol = provider === 'gemini' || (provider === 'custom' && resource?.format === 'gemini')
-    ? 'gemini' : provider === 'openai' ? 'responses' : 'chat-completions';
+  const format = designResourceFormat(provider);
+  const protocol = format === 'gemini' ? 'gemini' : provider === 'openai' ? 'responses' : 'chat-completions';
   const schema = definition?.schema;
   if (!schema || typeof definition.instruction !== 'string') throw new TypeError('AI fill definition is required');
 
@@ -375,7 +248,7 @@ export function buildAIFillRequest({provider, resource, model, definition, descr
       generationConfig: {responseMimeType: 'application/json', responseSchema: definition.geminiSchema},
     };
   }
-  return {protocol, url: requestURL(provider, resource, model.trim(), origin), body};
+  return {protocol, url: designResourceRequestURL({provider, config: resource}, model.trim(), origin), body};
 }
 
 function providerResponseError(protocol, response) {
@@ -454,7 +327,8 @@ export async function requestAIFill({
 } = {}) {
   const input = validateAIFillInput({image, description});
   throwIfAborted(signal);
-  const saved = savedResource(resourceId, storage, origin, expectedResourceIdentity);
+  const saved = savedResource(resourceId, storage, expectedResourceIdentity);
+  const compatible = imageClientResource(saved);
   const definition = buildAIFillDefinition(profile);
   const request = buildAIFillRequest({
     provider: saved.provider,
@@ -471,7 +345,7 @@ export async function requestAIFill({
       method: 'POST',
       headers: {'Content-Type': 'application/json', Accept: 'application/json'},
       body: JSON.stringify(request.body),
-    }, {provider: saved.provider, resource: saved.config, send, signal});
+    }, {provider: compatible.provider, resource: compatible.config, send, signal});
     return parseAIFillResponse(request.protocol, response, definition);
   } catch (error) {
     if (input.hasImage && error.status === 400) {

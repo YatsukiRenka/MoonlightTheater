@@ -1,7 +1,9 @@
 import {setupDrawer} from './drawer.mjs';
 import {
-  apiProviderNames, canonicalAPIResourceName, localizedAPIProviderName, localizedAPIResourceName,
-  normalizeAPIResourceConcurrency,
+  API_RESOURCES_KEY, DESIGN_API_RESOURCES_KEY, apiProviderNames, canonicalAPIResourceName,
+  designAPIProviderNames, designResourceFormat, localizedAPIProviderName, localizedAPIResourceName,
+  normalizeAPIResourceConcurrency, readAPIResources, readDesignAPIResources, removeDesignAPIResource,
+  saveDesignAPIResource, verifyDesignAPIResource,
 } from './api-resources.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t, translateMixedLabel} from './i18n.mjs';
@@ -30,7 +32,8 @@ export function syncDrawnSelectDisabled(select) {
   const trigger = select.nextElementSibling;
   if (!trigger?.matches?.('button.fs-trigger')) return;
   if (select.disabled && document.activeElement === trigger) {
-    const close = select.form?.closest('dialog')?.querySelector('.dialoghead .icon-btn');
+    const dialog = select.form?.closest('dialog');
+    const close = dialog?.querySelector('.dialoghead .icon-btn, .drawer-head .icon-btn');
     close?.focus({preventScroll: true});
   }
   trigger.disabled = select.disabled;
@@ -48,19 +51,75 @@ export function resourceListState(rows) {
   return {available, empty, tableVisible: available && !empty};
 }
 
-export function resourceProviderChoice(row, provider) {
-  return row?.provider || (Object.hasOwn(apiProviderNames, provider) ? provider : '');
+export function resourceProviderChoice(row, provider, kind = 'image') {
+  return row?.provider || (Object.hasOwn(providerNames(kind), provider) ? provider : '');
+}
+
+export function matchingImageKeyResources(resources, designProvider) {
+  if (!['openai', 'gemini'].includes(designProvider) || !Array.isArray(resources)) return [];
+  return resources.filter(resource => resource?.provider === designProvider
+    && typeof resource.config?.key === 'string' && Boolean(resource.config.key));
+}
+
+export function imageKeyReuseOptions(resources, designProvider) {
+  return matchingImageKeyResources(resources, designProvider).map(resource => ({
+    id: resource.id,
+    name: localizedAPIResourceName(resource),
+  }));
+}
+
+export function designKeyReuseVisible(kind, options) {
+  return kind === 'design' && Array.isArray(options) && options.length > 0;
+}
+
+export function imageKeyForDesignResource(resources, resourceId, designProvider) {
+  return matchingImageKeyResources(resources, designProvider)
+    .find(resource => resource.id === resourceId)?.config.key || '';
+}
+
+export function applyImageResourceKey(keyInput, resources, resourceId, designProvider) {
+  const key = imageKeyForDesignResource(resources, resourceId, designProvider);
+  if (!key) return false;
+  keyInput.value = key;
+  return true;
+}
+
+export function designResourceUsesManualModel(provider, modelsURL) {
+  return typeof provider === 'string' && provider.startsWith('custom-')
+    && typeof modelsURL === 'string' && !modelsURL.trim();
+}
+
+function rowConfig(row) {
+  return row?.config && typeof row.config === 'object' ? row.config : row || {};
+}
+
+function rowValue(row, field) {
+  const config = rowConfig(row);
+  return typeof config[field] === 'string' ? config[field] : typeof row?.[field] === 'string' ? row[field] : '';
+}
+
+function rowModels(row) {
+  const models = Array.isArray(row?.models) ? row.models : rowConfig(row).models;
+  return Array.isArray(models) ? models.filter(model => typeof model === 'string') : [];
+}
+
+function rowHasSecret(row) {
+  return typeof row?.hasSecret === 'boolean' ? row.hasSecret : Boolean(rowConfig(row).key);
+}
+
+function rowReady(row, kind) {
+  if (typeof row?.ready === 'boolean') return row.ready;
+  if (kind === 'image' && row?.provider === 'gemini-oauth') return Boolean(row.connected && row.model);
+  return Boolean(rowValue(row, 'model') && rowHasSecret(row));
+}
+
+function providerNames(kind) {
+  return kind === 'design' ? designAPIProviderNames : apiProviderNames;
 }
 
 export function initializeImageSettings({verify, save, remove, google}) {
   const byId = id => document.getElementById(id);
-  const list = byId('apiResourceList');
-  const empty = byId('apiResourceEmpty');
-  const add = byId('addApiResource');
-  const pageActions = add.parentElement;
-  const table = byId('apiResourceTable');
   const connection = byId('resourceConnection');
-  const listFeedback = byId('resourceFeedback');
   const dialog = byId('apiResourceEditor');
   const drawer = setupDrawer(dialog);
   const close = byId('closeApiResource');
@@ -71,9 +130,15 @@ export function initializeImageSettings({verify, save, remove, google}) {
   const providerInput = form.elements.namedItem('provider');
   const keyInput = form.elements.namedItem('key');
   const clearKey = form.elements.namedItem('clearKey');
+  const reuseImageKey = form.elements.namedItem('reuseImageKey');
   const format = form.elements.namedItem('format');
   const model = form.elements.namedItem('model');
+  const manualModel = form.elements.namedItem('manualModel');
+  const manualModelField = byId('resourceManualModelField');
+  const modelSelectField = byId('resourceModelSelectField');
+  const modelListURL = form.elements.namedItem('modelsURL');
   const concurrencyInput = form.elements.namedItem('concurrency');
+  const concurrencyField = byId('imageConcurrencyField');
   const price = form.querySelector('[data-price]');
   const verifyButton = form.querySelector('[data-verify]');
   const saveButton = form.querySelector('[type="submit"]');
@@ -81,26 +146,50 @@ export function initializeImageSettings({verify, save, remove, google}) {
   const saveIndicator = saveButton.querySelector('[data-busy-indicator]');
   const origin = byId('oauthOrigin');
   const editsLabel = byId('customEditsLabel');
-  const transportFields = ['clientId', 'project', 'url', 'format', 'modelsURL', 'editsURL'];
   const customFields = form.querySelector('[data-provider-fields="custom"]');
   const keyFields = form.querySelector('[data-provider-fields="key"]');
   const oauthFields = form.querySelector('[data-provider-fields="oauth"]');
-  let rows;
+  const customEndpointLegend = byId('customEndpointLegend');
+  const imageFormatField = byId('imageFormatField');
+  const customURLLabel = byId('customURLLabel');
+  const customURLHelp = byId('customURLHelp');
+  const modelsURLHelp = byId('modelsURLHelp');
+  const keyReuseField = byId('designKeyReuseField');
+  const sections = {
+    design: {
+      rows: readDesignRows(), list: byId('designResourceList'),
+      empty: byId('designResourceEmpty'), table: byId('designResourceTable'),
+      add: byId('addDesignResource'), feedback: byId('designResourceFeedback'),
+    },
+    image: {
+      rows: undefined, list: byId('apiResourceList'),
+      empty: byId('apiResourceEmpty'), table: byId('apiResourceTable'),
+      add: byId('addApiResource'), feedback: byId('resourceFeedback'),
+    },
+  };
+  const transportFields = ['clientId', 'project', 'url', 'format', 'modelsURL', 'editsURL'];
   let operation;
+  let editingKind = 'image';
   let editingId;
   let selectedModel = '';
   let verification;
   let connectionChanged = false;
-  let saveFeedback = listFeedback;
+  let saveFeedback = sections.image.feedback;
   let afterSave;
-  let confirmingDeleteId;
+  let confirmingDelete;
   let editingDefaultName;
   const feedbackMessages = new Map();
 
   origin.defaultValue = location.origin;
-  const providerPlaceholder = new Option(t('选择接口类型'), '');
-  providerPlaceholder.disabled = true;
-  providerInput.append(providerPlaceholder, ...Object.keys(apiProviderNames).map(id => new Option(localizedAPIProviderName(id), id)));
+
+  function readDesignRows() {
+    try {
+      return readDesignAPIResources().map(({config = {}, ...row}) => {
+        const {key, ...safeConfig} = config;
+        return {...row, hasSecret: Boolean(key), config: safeConfig};
+      });
+    } catch { return undefined; }
+  }
 
   function feedback(element, message, error = false) {
     if (typeof element === 'function') {
@@ -133,7 +222,8 @@ export function initializeImageSettings({verify, save, remove, google}) {
     return button;
   }
 
-  function resourceRow() {
+  function resourceRow(kind) {
+    const section = sections[kind];
     const item = document.createElement('tr');
     item.className = 'resource-row';
     item.setAttribute('role', 'row');
@@ -150,19 +240,19 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const actions = document.createElement('td');
     actions.className = 'resource-row-actions';
     for (const cell of [provider, models, status, actions]) cell.setAttribute('role', 'cell');
-    const editButton = action('', () => edit(item._resource));
+    const editButton = action('', () => edit(item._resource, section.add, section.feedback, {kind}));
     editButton.dataset.editResource = '';
     const googleButton = action('', () => {});
-    const removeButton = action('', () => beginRemove(item._resource));
+    const removeButton = action('', () => {});
     removeButton.dataset.confirmRemove = '';
-    const cancelButton = action('', () => cancelRemove(item._resource.id));
+    const cancelButton = action('', () => cancelRemove(item._resource.id, kind));
     cancelButton.hidden = true;
     actions.append(editButton, googleButton, removeButton, cancelButton);
     item.append(name, provider, models, status, actions);
     return item;
   }
 
-  function updateResourceRow(item, row) {
+  function updateResourceRow(item, row, kind) {
     item._resource = row;
     item.dataset.resource = row.id;
     const [name, provider, models, status, actions] = item.children;
@@ -172,123 +262,199 @@ export function initializeImageSettings({verify, save, remove, google}) {
 
     const modelName = document.createElement('span');
     modelName.className = 'resource-model-name';
-    modelName.textContent = row.model || t('未配置');
+    modelName.textContent = rowValue(row, 'model') || t('未配置');
+    const savedModels = rowModels(row);
     const modelCount = document.createElement('span');
     modelCount.className = 'resource-model-count';
-    modelCount.textContent = row.models?.length
-      ? t('{n} 个模型可用', {n: row.models.length})
+    modelCount.textContent = savedModels.length
+      ? t('{n} 个模型可用', {n: savedModels.length})
       : t('验证后获取模型');
     models.replaceChildren(modelName, modelCount);
 
-    const oauth = row.provider === 'gemini-oauth';
+    const oauth = kind === 'image' && row.provider === 'gemini-oauth';
+    const ready = rowReady(row, kind);
     status.className = 'resource-row-status';
-    status.textContent = t(row.ready ? oauth ? (row.connected ? '已授权' : '待授权') : '可用' : '待验证');
-    status.classList.toggle('resource-ready', row.ready && (!oauth || row.connected));
+    status.textContent = t(ready ? oauth ? (row.connected ? '已授权' : '待授权') : '可用' : '待验证');
+    status.classList.toggle('resource-ready', ready && (!oauth || row.connected));
 
     const [editButton, googleButton, removeButton, cancelButton] = actions.children;
-    const editLabel = t('编辑');
-    editButton.textContent = editLabel;
+    editButton.textContent = t('编辑');
     editButton.setAttribute('aria-label', t('编辑资源 {name}', {name: localizedName}));
-    editButton.onclick = () => edit(row);
+    editButton.onclick = () => edit(row, sections[kind].add, sections[kind].feedback, {kind});
     googleButton.hidden = !oauth || !row.ready;
     googleButton.disabled = !row.ready;
     googleButton.textContent = t(row.connected ? '断开 Google 授权' : '连接 Google');
     googleButton.setAttribute('aria-label', googleButton.textContent + ' · ' + localizedName);
     googleButton.onclick = () => {
-      if (operation) return;
-      void run(listFeedback, 'google', async () => {
+      if (kind !== 'image' || operation) return;
+      void run(sections[kind].feedback, 'google', async () => {
         const message = await google(row.id);
-        if (message) feedback(listFeedback, message);
+        if (message) feedback(sections[kind].feedback, message);
+        return () => {};
       });
     };
-    const confirming = confirmingDeleteId === row.id;
+    const confirming = confirmingDelete?.kind === kind && confirmingDelete.id === row.id;
     removeButton.textContent = t(confirming ? '确认移除' : '移除');
     removeButton.setAttribute('aria-label', t(confirming ? '确认移除资源 {name}' : '移除资源 {name}', {name: localizedName}));
-    removeButton.onclick = () => beginRemove(row);
+    removeButton.onclick = () => beginRemove(row, kind);
     cancelButton.hidden = !confirming;
     cancelButton.textContent = t('取消');
     cancelButton.setAttribute('aria-label', t('取消移除资源 {name}', {name: localizedName}));
-    cancelButton.onclick = () => cancelRemove(row.id);
+    cancelButton.onclick = () => cancelRemove(row.id, kind);
   }
 
-  function renderList() {
-    const state = resourceListState(rows);
-    connection.hidden = state.available;
-    connection.textContent = connection.hidden ? '' : t('浏览器未允许本站使用本地存储。');
-    add.disabled = !state.available;
-    empty.hidden = !state.empty;
-    table.hidden = !state.tableVisible;
-    pageActions.hidden = state.empty;
-    const destination = state.empty ? empty : pageActions;
-    if (add.parentElement !== destination) destination.append(add);
-    const existing = new Map(Array.from(list.children, item => [item.dataset.resource, item]));
-    const next = (rows || []).map(row => {
-      const item = existing.get(row.id) ?? resourceRow();
+  function renderConnection() {
+    const available = Object.values(sections).every(section => Array.isArray(section.rows));
+    connection.hidden = available;
+    connection.textContent = available ? '' : t('浏览器未允许本站使用本地存储。');
+  }
+
+  function renderList(kind) {
+    const section = sections[kind];
+    const state = resourceListState(section.rows);
+    section.add.disabled = !state.available;
+    section.empty.hidden = !state.empty;
+    section.table.hidden = !state.tableVisible;
+    const existing = new Map(Array.from(section.list.children, item => [item.dataset.resource, item]));
+    const next = (section.rows || []).map(row => {
+      const item = existing.get(row.id) ?? resourceRow(kind);
       existing.delete(row.id);
-      updateResourceRow(item, row);
+      updateResourceRow(item, row, kind);
       return item;
     });
     for (const item of existing.values()) item.remove();
-    if (next.length !== list.children.length || next.some((item, index) => list.children[index] !== item)) {
-      list.append(...next);
+    if (next.length !== section.list.children.length || next.some((item, index) => section.list.children[index] !== item)) {
+      section.list.append(...next);
     }
   }
 
+  function providerOptions(kind) {
+    const names = providerNames(kind);
+    const previous = providerInput.value;
+    const placeholder = new Option(t('选择接口类型'), '');
+    placeholder.disabled = true;
+    const options = [placeholder, ...Object.keys(names).map(id => new Option(localizedAPIProviderName(id), id))];
+    if (providerInput.options.length !== options.length || options.some((option, index) => {
+      const current = providerInput.options[index];
+      return current?.value !== option.value || current.text !== option.text || current.disabled !== option.disabled;
+    })) providerInput.replaceChildren(...options);
+    providerInput.value = Object.hasOwn(names, previous) ? previous : '';
+    return names;
+  }
+
+  function readReusableImageResources(provider) {
+    try { return matchingImageKeyResources(readAPIResources(), provider); }
+    catch { return []; }
+  }
+
+  function syncReusableImageOptions(provider) {
+    const resources = imageKeyReuseOptions(readReusableImageResources(provider), provider);
+    const previous = reuseImageKey.value;
+    const options = [new Option(t('选择生图接口'), '')];
+    options[0].disabled = Boolean(resources.length);
+    options.push(...resources.map(row => new Option(row.name, row.id)));
+    const current = resources.some(row => row.id === previous) ? previous : '';
+    if (reuseImageKey.options.length !== options.length || options.some((option, index) => {
+      const existing = reuseImageKey.options[index];
+      return existing?.value !== option.value || existing.text !== option.text || existing.disabled !== option.disabled;
+    })) reuseImageKey.replaceChildren(...options);
+    reuseImageKey.value = current;
+    const visible = designKeyReuseVisible(editingKind, resources);
+    reuseImageKey.disabled = !visible;
+    keyReuseField.hidden = !visible;
+    syncDrawnSelectDisabled(reuseImageKey);
+    return resources;
+  }
+
+  function isManualModelMode(kind, provider) {
+    return kind === 'design' && designResourceUsesManualModel(provider, modelListURL.value);
+  }
+
   function renderEditor() {
+    const kind = editingKind;
+    const section = sections[kind];
     const provider = providerInput.value;
-    const row = editingId && rows?.find(item => item.id === editingId);
-    const custom = provider === 'custom';
-    const oauth = provider === 'gemini-oauth';
-    const usesKey = custom || provider === 'openai' || provider === 'gemini';
-    const fieldsDisabled = !Array.isArray(rows) || Boolean(editingId && !row) || operation?.kind === 'save';
+    const row = editingId && section.rows?.find(item => item.id === editingId);
+    const imageCustom = kind === 'image' && provider === 'custom';
+    const designCustom = kind === 'design' && provider.startsWith('custom-');
+    const custom = imageCustom || designCustom;
+    const oauth = kind === 'image' && provider === 'gemini-oauth';
+    const usesKey = kind === 'design' ? Object.hasOwn(designAPIProviderNames, provider)
+      : imageCustom || ['openai', 'gemini'].includes(provider);
+    const fieldsDisabled = !Array.isArray(section.rows) || Boolean(editingId && !row) || operation?.kind === 'save';
+    const secretAvailable = rowHasSecret(row);
     if (fieldsDisabled && fields.contains(document.activeElement)) close.focus({preventScroll: true});
     fields.disabled = fieldsDisabled;
     setDisabled(providerInput, Boolean(editingId));
     customFields.hidden = customFields.disabled = !custom;
     keyFields.hidden = keyFields.disabled = !usesKey;
     oauthFields.hidden = oauthFields.disabled = !oauth;
-    editsLabel.hidden = !custom || format.value !== 'openai';
+    concurrencyField.hidden = kind === 'design';
+    concurrencyInput.disabled = kind === 'design';
+    imageFormatField.hidden = imageFormatField.querySelector('select').disabled = !imageCustom;
+    customEndpointLegend.textContent = t(kind === 'design' ? '自定义文本接口' : '自定义接口');
+    customURLLabel.textContent = t(kind === 'design' ? '文本接口完整地址' : '完整接口地址');
+    editsLabel.hidden = !imageCustom || format.value !== 'openai';
     form.elements.namedItem('editsURL').disabled = editsLabel.hidden;
-    byId('customURLHelp').textContent = format.value === 'gemini'
-      ? t('例如 {url}', {url: 'https://gateway.example/v1beta/models/{model}:generateContent'})
-      : t('例如 {url}', {url: 'https://gateway.example/v1/images/generations'});
-    byId('apiResourceKeyLabel').textContent = custom
-      ? t('网关 API Key（选填）') : `${localizedAPIProviderName(provider)} ${t('API 密钥')}`;
-    keyInput.placeholder = row?.hasSecret ? '******** · ' + t('留空保留') : '';
-    keyInput.required = usesKey && !custom && !row?.hasSecret;
-    clearKey.closest('label').hidden = clearKey.disabled = !custom || !row?.hasSecret;
+    const customFormat = kind === 'design' ? designResourceFormat(provider) : format.value;
+    const exampleURL = kind === 'design'
+      ? customFormat === 'gemini' ? 'https://gateway.example/v1beta/models/{model}:generateContent'
+        : 'https://gateway.example/v1/chat/completions'
+      : customFormat === 'gemini' ? 'https://gateway.example/v1beta/models/{model}:generateContent'
+        : 'https://gateway.example/v1/images/generations';
+    customURLHelp.textContent = custom ? t('例如 {url}', {url: exampleURL}) : '';
+    modelsURLHelp.textContent = t(kind === 'design' ? '留空时手动输入模型 ID' : '留空则从生图接口推导');
+    byId('apiResourceKeyLabel').textContent = kind === 'design'
+      ? `${localizedAPIProviderName(provider)} ${t('API 密钥')}`
+      : imageCustom ? t('网关 API Key（选填）') : `${localizedAPIProviderName(provider)} ${t('API 密钥')}`;
+    keyInput.placeholder = secretAvailable ? '******** · ' + t('留空保留') : '';
+    keyInput.required = usesKey && (kind === 'design' || !imageCustom) && !secretAvailable;
+    clearKey.closest('label').hidden = clearKey.disabled = !imageCustom || !secretAvailable;
     keyInput.disabled = !clearKey.disabled && clearKey.checked;
+    syncReusableImageOptions(provider);
 
-    const availableModels = verification?.models ?? (!connectionChanged && row?.ready ? row.models : []) ?? [];
+    const manualMode = isManualModelMode(kind, provider);
+    manualModelField.hidden = !manualMode;
+    manualModel.disabled = !manualMode;
+    manualModel.required = manualMode;
+    modelSelectField.hidden = manualMode;
+    const savedModelList = rowModels(row);
+    const modelListReady = kind === 'image' ? row?.ready : rowReady(row, kind);
+    const availableModels = verification?.models
+      ?? (!connectionChanged && modelListReady ? savedModelList : []);
     setModelOptions(model, availableModels, selectedModel, t(availableModels.length ? '请选择模型' : '验证后获取模型'));
-    model.disabled = !availableModels.length;
+    model.disabled = manualMode || !availableModels.length;
+    if (manualModel.value !== selectedModel) manualModel.value = selectedModel;
     for (const select of form.querySelectorAll('select')) syncDrawnSelectDisabled(select);
     const verifyLabel = verifyButton.querySelector('[data-busy-label]');
-    if (verifyLabel) verifyLabel.textContent = t(oauth ? '授权并获取模型' : '验证并获取模型');
-    else verifyButton.textContent = t(oauth ? '授权并获取模型' : '验证并获取模型');
+    const verifyText = manualMode ? '检查手动模型设置' : oauth ? '授权并获取模型' : '验证并获取模型';
+    if (verifyLabel) verifyLabel.textContent = t(verifyText);
+    else verifyButton.textContent = t(verifyText);
     setDisabled(verifyButton, Boolean(operation) || !provider);
     setBusy(verifyButton, operation?.kind === 'verify');
     if (verifyIndicator) verifyIndicator.hidden = operation?.kind !== 'verify' || !operation.indicatorVisible;
     const saveLabel = saveButton.querySelector('[data-busy-label]');
     if (saveLabel) saveLabel.textContent = t('保存资源');
     else saveButton.textContent = t('保存资源');
-    setDisabled(saveButton, Boolean(operation) || !model.value);
+    const chosenModel = manualMode ? manualModel.value.trim() : model.value;
+    const needsDesignCheck = kind === 'design' && (!row || connectionChanged);
+    setDisabled(saveButton, Boolean(operation) || !chosenModel || (needsDesignCheck && !verification));
     setBusy(saveButton, operation?.kind === 'save');
     setBusy(form, Boolean(operation));
     if (saveIndicator) saveIndicator.hidden = operation?.kind !== 'save' || !operation.indicatorVisible;
-    price.hidden = !model.value;
-    price.textContent = model.value ? priceLabel(modelPrice(provider, model.value, verification?.prices || row?.prices)) : '';
+    price.hidden = kind === 'design' || !model.value;
+    price.textContent = !price.hidden ? priceLabel(modelPrice(provider, model.value, verification?.prices || row?.prices)) : '';
   }
 
   function render() {
-    renderList();
+    renderConnection();
+    renderList('design');
+    renderList('image');
     if (dialog.open) renderEditor();
   }
 
   function refreshLanguage() {
-    for (const option of providerInput.options) {
-      option.text = option.value ? localizedAPIProviderName(option.value) : t('选择接口类型');
-    }
+    providerOptions(editingKind);
     if (editingDefaultName && nameInput.value === nameInput.dataset.defaultDisplay) {
       nameInput.value = localizedAPIResourceName({provider: providerInput.value, name: editingDefaultName});
       nameInput.dataset.defaultDisplay = nameInput.value;
@@ -339,27 +505,37 @@ export function initializeImageSettings({verify, save, remove, google}) {
     }
   }
 
-  function edit(row, opener = add, completion = listFeedback, {provider, onSaved} = {}) {
+  function edit(row, opener, completion, options = {}) {
     if (operation) return;
+    const kind = options.kind || 'image';
+    const section = sections[kind];
+    editingKind = kind;
     editingId = row?.id;
     verification = undefined;
-    connectionChanged = false;
-    saveFeedback = completion;
-    afterSave = onSaved;
-    selectedModel = row?.model || '';
+    connectionChanged = kind === 'design' && !row;
+    saveFeedback = completion || section.feedback;
+    afterSave = options.onSaved;
+    selectedModel = row ? rowValue(row, 'model') : '';
     form.reset();
+    providerOptions(kind);
     editingDefaultName = row && canonicalAPIResourceName(row.name, row.provider) ? row.name : undefined;
     nameInput.value = row ? localizedAPIResourceName(row) : '';
     nameInput.dataset.defaultDisplay = editingDefaultName ? nameInput.value : '';
-    providerInput.value = resourceProviderChoice(row, provider);
+    providerInput.value = resourceProviderChoice(row, options.provider, kind);
     concurrencyInput.value = String(normalizeAPIResourceConcurrency(row?.concurrency));
-    for (const field of transportFields) form.elements.namedItem(field).value = row?.[field] || (field === 'format' ? 'openai' : '');
-    translateMixedLabel(byId('apiResourceEditorTitle'), row ? '编辑 API 资源' : '添加 API 资源');
+    for (const field of transportFields) {
+      const value = row ? rowValue(row, field) : '';
+      form.elements.namedItem(field).value = value || (field === 'format' ? 'openai' : '');
+    }
+    reuseImageKey.value = '';
+    const heading = row ? kind === 'design' ? '编辑设计接口' : '编辑 API 资源'
+      : kind === 'design' ? '添加设计接口' : '添加 API 资源';
+    translateMixedLabel(byId('apiResourceEditorTitle'), heading);
     feedback(formFeedback, '');
     renderEditor();
     const focus = resourceEditorInitialFocus(row, providerInput, nameInput);
     const openerId = row?.id;
-    drawer.open(row ? () => resolveResourceOpener(list, openerId, add) : opener, focus);
+    drawer.open(row ? () => resolveResourceOpener(section.list, openerId, section.add) : opener || section.add, focus);
   }
 
   function values() {
@@ -367,7 +543,11 @@ export function initializeImageSettings({verify, save, remove, google}) {
     delete draft.name;
     delete draft.provider;
     delete draft.concurrency;
+    delete draft.reuseImageKey;
+    delete draft.manualModel;
     if (draft.clearKey) draft.clearKey = true;
+    else delete draft.clearKey;
+    if (isManualModelMode(editingKind, providerInput.value)) draft.model = manualModel.value.trim();
     return draft;
   }
 
@@ -386,36 +566,55 @@ export function initializeImageSettings({verify, save, remove, google}) {
       for (const field of transportFields) form.elements.namedItem(field).value = field === 'format' ? 'openai' : '';
       keyInput.value = '';
       clearKey.checked = false;
+      reuseImageKey.value = '';
       selectedModel = '';
       invalidateConnection();
-    } else if (target === model) selectedModel = model.value;
-    else if (target !== nameInput && target !== concurrencyInput) invalidateConnection();
+    } else if (target === reuseImageKey) {
+      if (applyImageResourceKey(keyInput, readReusableImageResources(providerInput.value), reuseImageKey.value, providerInput.value)) {
+        invalidateConnection();
+      }
+    } else if (target === model) {
+      selectedModel = model.value;
+    } else if (target === manualModel) {
+      selectedModel = manualModel.value;
+      if (isManualModelMode(editingKind, providerInput.value)) invalidateConnection();
+    } else if (target !== concurrencyInput) {
+      if (target === keyInput) reuseImageKey.value = '';
+      invalidateConnection();
+    }
     renderEditor();
   };
+
   verifyButton.onclick = () => {
     if (!dialog.open || dialog.classList.contains('is-closing') || !form.reportValidity() || operation) return;
     const input = values();
+    const kind = editingKind;
     const provider = providerInput.value;
     const targetId = editingId;
     const snapshot = JSON.stringify(input);
+    const manualMode = isManualModelMode(kind, provider);
     void run(formFeedback, 'verify', async current => {
       verification = undefined;
-      const verified = await verify(provider, input, targetId);
+      const verified = kind === 'design'
+        ? await verifyDesignAPIResource(provider, input, {id: targetId})
+        : await verify(provider, input, targetId);
       return () => {
         if (operation !== current || !dialog.open || dialog.classList.contains('is-closing')) return;
-        if (editingId !== targetId || providerInput.value !== provider || JSON.stringify(values()) !== snapshot) {
+        if (editingKind !== kind || editingId !== targetId || providerInput.value !== provider || JSON.stringify(values()) !== snapshot) {
           feedback(formFeedback, () => t('设置已更改，请重新验证'));
           return;
         }
         verification = verified;
         selectedModel = verified.models.includes(selectedModel) ? selectedModel : '';
-        feedback(formFeedback, () => t('已获取 {n} 个模型。', {n: verified.models.length}));
+        feedback(formFeedback, () => t(manualMode ? '已检查手动模型设置。' : '已获取 {n} 个模型。', {n: verified.models.length}));
       };
     });
   };
+
   form.onsubmit = event => {
     event.preventDefault();
     if (!dialog.open || dialog.classList.contains('is-closing') || saveButton.disabled || fields.disabled || operation) return;
+    const kind = editingKind;
     const resourceName = editingDefaultName && nameInput.value === nameInput.dataset.defaultDisplay
       ? editingDefaultName : nameInput.value.trim();
     const resource = {id: editingId, provider: providerInput.value, name: resourceName,
@@ -423,7 +622,14 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const completion = saveFeedback;
     const onSaved = afterSave;
     void run(formFeedback, 'save', async current => {
-      const saved = await save(resource);
+      const saved = kind === 'design'
+        ? await saveDesignAPIResource(resource)
+        : await save(resource);
+      if (kind === 'design') {
+        sections.design.rows = readDesignRows();
+        renderConnection();
+        renderList('design');
+      }
       return () => {
         feedback(completion, () => t('已保存「{name}」。', {
           name: localizedAPIResourceName({provider: resource.provider, name: saved?.name || resource.name})
@@ -434,41 +640,56 @@ export function initializeImageSettings({verify, save, remove, google}) {
       };
     });
   };
-  add.onclick = () => edit(undefined);
+
+  for (const [kind, section] of Object.entries(sections)) {
+    section.add.onclick = () => edit(undefined, section.add, section.feedback, {kind});
+  }
   close.onclick = () => drawer.close();
 
-  function cancelRemove(id) {
+  function cancelRemove(id, kind) {
     if (operation) return;
-    confirmingDeleteId = undefined;
-    renderList();
-    const row = Array.from(list.children).find(item => item.dataset.resource === id);
+    confirmingDelete = undefined;
+    renderList(kind);
+    const section = sections[kind];
+    const row = Array.from(section.list.children).find(item => item.dataset.resource === id);
     row?.querySelector('[data-confirm-remove]')?.focus();
   }
 
-  function beginRemove(row) {
+  function beginRemove(row, kind) {
     if (operation) return;
-    if (confirmingDeleteId !== row.id) {
-      confirmingDeleteId = row.id;
-      renderList();
-      const item = Array.from(list.children).find(node => node.dataset.resource === row.id);
+    const section = sections[kind];
+    if (confirmingDelete?.kind !== kind || confirmingDelete.id !== row.id) {
+      confirmingDelete = {kind, id: row.id};
+      renderList(kind);
+      const item = Array.from(section.list.children).find(node => node.dataset.resource === row.id);
       item?.querySelector('[data-confirm-remove]')?.focus();
       return;
     }
-    const rowIndex = rows.findIndex(item => item.id === row.id);
-    const nextId = rows[rowIndex + 1]?.id ?? rows[rowIndex - 1]?.id;
-    confirmingDeleteId = undefined;
-    void run(listFeedback, 'remove', async () => {
-      await remove(row.id);
-      resolveResourceOpener(list, nextId, add)?.focus();
-      feedback(listFeedback, () => t('已移除「{name}」。', {name: localizedAPIResourceName(row)}));
+    const rowIndex = section.rows.findIndex(item => item.id === row.id);
+    const nextId = section.rows[rowIndex + 1]?.id ?? section.rows[rowIndex - 1]?.id;
+    confirmingDelete = undefined;
+    void run(section.feedback, 'remove', async () => {
+      if (kind === 'design') {
+        await removeDesignAPIResource(row.id);
+        section.rows = readDesignRows();
+        renderConnection();
+        renderList('design');
+      } else {
+        await remove(row.id);
+      }
+      resolveResourceOpener(section.list, nextId, section.add)?.focus();
+      feedback(section.feedback, () => t('已移除「{name}」。', {name: localizedAPIResourceName(row)}));
+      return () => {};
     });
   }
 
   dialog.addEventListener('close', () => {
     if (operation?.kind === 'verify' || operation?.kind === 'save') operation = undefined;
     keyInput.value = '';
+    reuseImageKey.value = '';
     verification = undefined;
     editingId = undefined;
+    editingKind = 'image';
     connectionChanged = false;
     afterSave = undefined;
   });
@@ -483,9 +704,19 @@ export function initializeImageSettings({verify, save, remove, google}) {
     }
   };
 
+  globalThis.addEventListener?.('storage', event => {
+    if (event.key === DESIGN_API_RESOURCES_KEY || event.key === API_RESOURCES_KEY || event.key === null) {
+      sections.design.rows = readDesignRows();
+      render();
+    }
+  });
+
+  render();
   return {
-    openAdd(opener, completion, options) { if (Array.isArray(rows)) edit(undefined, opener, completion, options); },
-    update(value) { rows = value; render(); },
+    openAdd(opener, completion, options) {
+      if (Array.isArray(sections.image.rows)) edit(undefined, opener, completion, {...options, kind: 'image'});
+    },
+    update(value) { sections.image.rows = value; render(); },
     refreshLanguage,
   };
 }

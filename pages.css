@@ -83,7 +83,10 @@
   #settings .settings-statuses { min-inline-size: 0; }
   #settings .settings-statuses > :empty { display: none; }
 
-  #settings .settings-resource-list {
+  #settings .settings-resource-groups {
+    display: grid;
+    align-content: start;
+    gap: 1rem;
     min-inline-size: 0;
     min-block-size: 0;
     overflow: auto;
@@ -91,9 +94,15 @@
     scrollbar-width: thin;
   }
 
-  #settings #apiResourceTable thead { position: sticky; inset-block-start: 0; z-index: 1; }
+  #settings .settings-resource-section {
+    min-inline-size: 0;
+    border-block-start: 1px solid var(--line-2);
+    padding-block-start: .75rem;
+  }
 
-  #settings #apiResourceTable thead th { background: color-mix(in srgb, var(--paper) 92%, transparent); }
+  #settings .api-resource-table thead { position: sticky; inset-block-start: 0; z-index: 1; }
+
+  #settings .api-resource-table thead th { background: color-mix(in srgb, var(--paper) 92%, transparent); }
 
   #studioFooter .legend {
     grid-template-columns: repeat(4, max-content);
@@ -316,6 +325,7 @@
     #settings .settings-content { grid-template-rows: auto auto auto; block-size: auto; }
 
     #history :is(#promptHistory, #imageHistory),
+    #settings .settings-resource-groups,
     #settings .settings-resource-list { overflow: visible; }
 
     .pagehead { grid-template-columns: minmax(0, 1fr); }

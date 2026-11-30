@@ -53,6 +53,10 @@ function endpoint(value, origin) {
   return null;
 }
 
+export function apiResourceEndpoint(value, origin = globalThis.location?.origin || '') {
+  return endpoint(value, origin);
+}
+
 function validCustom(value, format, origin) {
   const url = endpoint(value, origin);
   if (!url) return false;
@@ -107,6 +111,10 @@ function editURL(resource, origin) {
 
 function validKey(key) {
   return typeof key === 'string' && Boolean(key) && key.length <= 1024 && !/[^!-~]/.test(key);
+}
+
+export function validAPIResourceKey(key) {
+  return validKey(key);
 }
 
 function validateResource(id, values, previous, origin) {
@@ -366,6 +374,23 @@ export async function requestImageResourceJSON(url, options, {
   return readAPIJSON(request, maxCatalogResponse);
 }
 
+export async function verifyAPIResourceCatalogKey(url, {send = globalThis.fetch, signal} = {}) {
+  let status;
+  try {
+    const probe = await outbound(url, {}, send, catalogTimeout, signal);
+    try {
+      await probe.response.body?.cancel();
+    } finally {
+      probe.dispose?.();
+    }
+  } catch (error) {
+    status = error.status;
+  }
+  if (![401, 403].includes(status)) {
+    throw new Error(t('此模型列表无法校验网关密钥。请填写需要认证且支持 CORS 的模型列表地址。'));
+  }
+}
+
 export function combineImageResponses(previous, incoming) {
   const first = record(previous);
   const next = record(incoming);
@@ -398,7 +423,7 @@ export function combineImageResponses(previous, incoming) {
 
 export async function verifyImageResourceConfig(provider, values, {
   previous, origin = location.origin, send = globalThis.fetch,
-  authorization, authorize = authorizeGoogle,
+  authorization, authorize = authorizeGoogle, signal,
 } = {}) {
   if (!resourceIds.includes(provider)) throw new Error(t('请选择一个有效的接口。'));
   const draft = validateResource(provider, record(values), previous, origin);
@@ -417,7 +442,7 @@ export async function verifyImageResourceConfig(provider, values, {
   const tokens = new Set();
   const firstPage = catalog.href;
   for (;;) {
-    const response = await readAPIJSON(await outbound(catalog.href, {headers}, send, catalogTimeout), maxCatalogResponse);
+    const response = await readAPIJSON(await outbound(catalog.href, {headers}, send, catalogTimeout, signal), maxCatalogResponse);
     for (const {id, price} of pageModels(response, provider, format)) {
       models.add(id);
       if (price) prices.set(id, Object.freeze(price));
@@ -430,18 +455,7 @@ export async function verifyImageResourceConfig(provider, values, {
   }
   if (!models.size) throw new Error(t('接口未返回可选的生图模型。'));
   if (provider === 'custom' && draft.key) {
-    let status;
-    try {
-      const probe = await outbound(firstPage, {}, send, catalogTimeout);
-      try {
-        await probe.response.body?.cancel();
-      } finally {
-        probe.dispose?.();
-      }
-    } catch (error) {
-      status = error.status;
-    }
-    if (![401, 403].includes(status)) throw new Error(t('此模型列表无法校验网关密钥。请填写需要认证且支持 CORS 的模型列表地址。'));
+    await verifyAPIResourceCatalogKey(firstPage, {send, signal});
   }
   const verification = Object.freeze({
     models: Object.freeze([...models].sort((a, b) => a.localeCompare(b, 'en', {numeric: true}))),

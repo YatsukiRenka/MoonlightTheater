@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {API_RESOURCES_KEY, readAPIResources} from './api-resources.mjs';
+import {API_RESOURCES_KEY, DESIGN_API_RESOURCES_KEY, designResourceFormat, readDesignAPIResources} from './api-resources.mjs';
 import {AI_FILL_SELECTION_KEY, aiFillLibraryChanged, mountAiFillDialog, readAiFillSelection, saveAiFillSelection} from './ai-fill-dialog.mjs';
 import {AI_FILL_RESOURCE_CHANGED} from './ai-fill-client.mjs';
 import {imageEndpointIdentity} from './image-jobs.mjs';
@@ -32,14 +32,14 @@ class TestWindow {
     this.listeners.set(type, listeners);
   }
 
-  dispatch(type) {
-    for (const listener of this.listeners.get(type) ?? []) listener({type});
+  dispatch(type, event = {}) {
+    for (const listener of this.listeners.get(type) ?? []) listener({...event, type});
   }
 }
 
-function fixture(transport, hooks = {}, apiResources = [{
-  id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'test-key'},
-}]) {
+function fixture(transport, hooks = {}, designResources = [{
+  id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'test-key', model: 'assistant-1'},
+}], imageResources = []) {
   const doc = {createElement: tagName => new TestElement(tagName)};
   const names = ['Unavailable', 'Form', 'Fields', 'Resource', 'Model', 'ManualField', 'ManualModel', 'ModelStatus',
     'Description', 'Picture', 'File', 'ChooseFile', 'RemoveFile', 'FileName', 'UseReference', 'Progress',
@@ -60,7 +60,8 @@ function fixture(transport, hooks = {}, apiResources = [{
   const status = doc.createElement('p');
   const data = new Map();
   const storage = {
-    getItem: key => key === API_RESOURCES_KEY ? JSON.stringify(apiResources) : data.get(key) ?? null,
+    getItem: key => key === DESIGN_API_RESOURCES_KEY ? JSON.stringify(designResources)
+      : key === API_RESOURCES_KEY ? JSON.stringify(imageResources) : data.get(key) ?? null,
     setItem: (key, value) => data.set(key, value),
   };
   const library = {id: 'test-library', profile: {}};
@@ -78,18 +79,24 @@ function fixture(transport, hooks = {}, apiResources = [{
     dialog, template, title, body, status, showDialog, closeDialog, storage,
     getLibrary: () => library, ...hooks,
   }, transport);
-  return {modal, controls, dialog, title, body, status, settings, storage, data, page, apiResources,
+  return {modal, controls, dialog, title, body, status, settings, storage, data, page, designResources,
     renderDialog: () => renderDialog?.()};
 }
 
-const configured = ({storage} = {}) => readAPIResources(storage).map(resource => ({
-  id: resource.id,
-  name: resource.name,
-  provider: resource.provider,
-  format: resource.provider === 'custom' ? resource.config.format : resource.provider,
-  endpointIdentity: imageEndpointIdentity(resource),
-  key: resource.config.key ?? '',
-}));
+const configured = ({storage} = {}) => readDesignAPIResources(storage).map(resource => {
+  const compatible = resource.provider.startsWith('custom-')
+    ? {...resource, provider: 'custom', config: {...resource.config, format: designResourceFormat(resource.provider)}}
+    : resource;
+  return {
+    id: resource.id,
+    name: resource.name,
+    provider: resource.provider,
+    format: designResourceFormat(resource.provider),
+    model: resource.config.model ?? '',
+    endpointIdentity: imageEndpointIdentity(compatible),
+    key: resource.config.key ?? '',
+  };
+});
 const listed = async () => ['assistant-1'];
 const submission = () => ({preventDefault() {}});
 
@@ -101,6 +108,31 @@ test('AI Autofill remembers only its resource and model in its own localStorage 
   assert.deepEqual(readAiFillSelection(storage), {resourceId: 'resource-2', model: 'assistant-3'});
   assert.deepEqual([...data.keys()], ['yue-atelier-v1', AI_FILL_SELECTION_KEY]);
   assert.equal(data.get('yue-atelier-v1'), 'existing cast');
+});
+
+test('legacy selection for an image resource is ignored and malformed selection remains overwriteable', async () => {
+  const {modal, controls, storage, data} = fixture({
+    getResources: configured,
+    getModels: async () => ['assistant-1', 'assistant-2', 'image-model'],
+  }, {}, [
+    {id: 'design-primary', name: 'Primary Design API', provider: 'openai', config: {key: 'design-key', model: 'assistant-1'}},
+    {id: 'image-api', name: 'Other Design API', provider: 'openai', config: {key: 'other-key', model: 'assistant-2'}},
+  ],
+  [{id: 'image-api', name: 'Image API', provider: 'openai', config: {key: 'image-key'}}]);
+  data.set(AI_FILL_SELECTION_KEY, JSON.stringify({resourceId: 'image-api', model: 'image-model'}));
+  modal.open();
+  await Promise.resolve();
+  assert.equal(controls.Resource.value, 'design-primary');
+  assert.equal(controls.Model.value, 'assistant-1');
+  controls.Resource.value = 'image-api';
+  controls.Resource.onchange();
+  await Promise.resolve();
+  assert.equal(controls.Model.value, 'assistant-2');
+  modal.close();
+
+  data.set(AI_FILL_SELECTION_KEY, '{malformed');
+  saveAiFillSelection('my-api', 'assistant-custom', storage);
+  assert.deepEqual(readAiFillSelection(storage), {resourceId: 'my-api', model: 'assistant-custom'});
 });
 
 test('opening without a usable resource shows Settings and does not fetch a model list', () => {
@@ -115,6 +147,16 @@ test('opening without a usable resource shows Settings and does not fetch a mode
   assert.equal(settings.focused, true);
   settings.onclick();
   assert.equal(dialog.open, false);
+});
+
+test('image resources alone do not make AI Fill available', () => {
+  const {modal, controls} = fixture({}, {
+    getModels: () => assert.fail('image resources must not trigger a design model request'),
+  }, [], [{id: 'image-api', name: 'Image API', provider: 'openai', config: {key: 'image-key'}}]);
+  modal.open();
+  assert.equal(controls.Unavailable.hidden, false);
+  assert.equal(controls.Form.hidden, true);
+  modal.close();
 });
 
 test('AI Autofill reviews rows before committing and adds the original file only on Apply', async () => {
@@ -156,6 +198,7 @@ test('AI Autofill reviews rows before committing and adds the original file only
   controls.Model.value = '';
   controls.Model.onchange();
   controls.ManualModel.value = 'custom-assistant';
+  controls.ManualModel.oninput();
   controls.Description.value = '  short hair ';
   controls.File.files = [original];
   controls.File.onchange();
@@ -227,15 +270,16 @@ test('a changed cast or library setting requires confirming the updated preview'
   assert.equal(dialog.open, false);
 });
 
-test('model picker restores a listed preference and falls back to first listed model', async () => {
+test('model picker restores a listed preference and retains an unavailable explicit model as typed input', async () => {
   const {modal, controls, storage} = fixture({
     getResources: configured,
-    getModels: async () => ['newest-model', 'older-model'],
+    getModels: async () => ['assistant-1', 'newest-model', 'older-model'],
   });
   saveAiFillSelection('my-api', 'removed-model', storage);
   modal.open();
   await Promise.resolve();
-  assert.equal(controls.Model.value, 'newest-model');
+  assert.equal(controls.Model.value, '');
+  assert.equal(controls.ManualModel.value, 'removed-model');
 
   modal.close();
   saveAiFillSelection('my-api', 'older-model', storage);
@@ -245,9 +289,59 @@ test('model picker restores a listed preference and falls back to first listed m
   modal.close();
 });
 
+test('saved resource model stays selected when catalog omits it or lookup fails', async () => {
+  for (const getModels of [async () => ['newest-model'], async () => { throw new Error('offline'); }]) {
+    const {modal, controls} = fixture({getResources: configured, getModels});
+    modal.open();
+    await Promise.resolve();
+    assert.equal(controls.Model.value, '');
+    assert.equal(controls.ManualModel.value, 'assistant-1');
+    modal.close();
+  }
+});
+
+test('each design resource remembers its own model override across switches and reopen', async () => {
+  const resources = [
+    {id: 'design-a', name: 'Design A', provider: 'openai', config: {key: 'key-a', model: 'assistant-a'}},
+    {id: 'design-b', name: 'Design B', provider: 'openai', config: {key: 'key-b', model: 'assistant-b'}},
+  ];
+  const {modal, controls, storage} = fixture({
+    getModels: async id => id === 'design-a' ? ['assistant-a', 'override-a'] : ['assistant-b', 'override-b'],
+  }, {}, resources);
+  modal.open();
+  await Promise.resolve();
+  assert.equal(controls.Model.value, 'assistant-a');
+
+  controls.Model.value = 'override-a';
+  controls.Model.onchange();
+  controls.Resource.value = 'design-b';
+  controls.Resource.onchange();
+  await Promise.resolve();
+  assert.equal(controls.Model.value, 'assistant-b');
+
+  controls.Model.value = 'override-b';
+  controls.Model.onchange();
+  controls.Resource.value = 'design-a';
+  controls.Resource.onchange();
+  await Promise.resolve();
+  assert.equal(controls.Model.value, 'override-a');
+  controls.Resource.value = 'design-b';
+  controls.Resource.onchange();
+  await Promise.resolve();
+  assert.equal(controls.Model.value, 'override-b');
+  assert.deepEqual(readAiFillSelection(storage), {resourceId: 'design-b', model: 'override-b'});
+  modal.close();
+
+  modal.open();
+  await Promise.resolve();
+  assert.equal(controls.Resource.value, 'design-b');
+  assert.equal(controls.Model.value, 'override-b');
+  modal.close();
+});
+
 test('resource changes during image preparation stop send, refresh models, and require another submit', async () => {
   const original = new File(['original'], 'reference.png', {type: 'image/png'});
-  const apiResources = [{id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'old-key'}}];
+  const apiResources = [{id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'old-key', model: 'assistant-1'}}];
   let lookups = 0;
   let requests = 0;
   let sent = 0;
@@ -288,6 +382,69 @@ test('resource changes during image preparation stop send, refresh models, and r
   assert.equal(lookups, 2);
   assert.equal(controls.Form.hidden, false);
   assert.equal(status.textContent, '所选接口配置已更改，请重新提交。');
+  modal.close();
+});
+
+test('design resource storage events refresh choices, preserve drafts, and require confirmation after identity change', async () => {
+  const designResources = [{
+    id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'old-key', model: 'assistant-1'},
+  }];
+  let lookups = 0;
+  const requests = [];
+  const {modal, controls, status, page} = fixture({
+    getResources: configured,
+    getModels: async () => {
+      lookups++;
+      return ['assistant-1'];
+    },
+    request: async input => {
+      requests.push(input);
+      return {hair: {id: '', zh: '', en: '', ja: ''}};
+    },
+  }, {}, designResources);
+
+  modal.open();
+  await Promise.resolve();
+  controls.Description.value = 'blue hair';
+  controls.Model.value = '';
+  controls.Model.onchange();
+  controls.ManualModel.value = 'draft-model';
+  controls.ManualModel.oninput();
+
+  designResources[0].name = 'Renamed API';
+  page.dispatch('storage', {key: DESIGN_API_RESOURCES_KEY});
+  assert.equal(controls.ManualModel.value, 'draft-model');
+  assert.equal(lookups, 1);
+
+  designResources[0].config.key = 'new-key';
+  page.dispatch('storage', {key: DESIGN_API_RESOURCES_KEY});
+  assert.equal(status.textContent, '所选接口配置已更改，请重新提交。');
+  await controls.Form.onsubmit(submission());
+  assert.equal(requests.length, 0);
+  await Promise.resolve();
+  assert.equal(controls.ManualModel.value, 'draft-model');
+
+  await controls.Form.onsubmit(submission());
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].expectedResourceIdentity.key, 'new-key');
+  assert.equal(requests[0].model, 'draft-model');
+  modal.close();
+});
+
+test('image resource storage events do not refresh design choices', async () => {
+  let lookups = 0;
+  const {modal, controls, page} = fixture({
+    getResources: configured,
+    getModels: async () => {
+      lookups++;
+      return ['assistant-1'];
+    },
+  });
+  modal.open();
+  await Promise.resolve();
+  page.dispatch('storage', {key: API_RESOURCES_KEY});
+  assert.equal(lookups, 1);
+  assert.equal(controls.Model.value, 'assistant-1');
   modal.close();
 });
 
@@ -355,7 +512,7 @@ test('missing-model and changed-library messages follow language at render time'
     const missingModel = fixture({
       getResources: configured,
       getModels: async () => [],
-    });
+    }, {}, [{id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'test-key'}}]);
     missingModel.modal.open();
     await Promise.resolve();
     await missingModel.controls.Form.onsubmit(submission());

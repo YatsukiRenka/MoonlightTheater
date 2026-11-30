@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {API_RESOURCES_KEY} from './api-resources.mjs';
+import {API_RESOURCES_KEY, DESIGN_API_RESOURCES_KEY, designResourceFormat} from './api-resources.mjs';
 import {
   AI_FILL_RESOURCE_CHANGED, aiFillModels, aiFillResources, buildAIFillDefinition, buildAIFillRequest,
   clearAIFillModelCache, parseAIFillResponse, prepareAIFillImage, requestAIFill,
@@ -14,7 +14,7 @@ const origin = 'https://moonlight.example';
 const jpegURL = 'data:image/jpeg;base64,dGVzdA==';
 
 function browserStorage(resources = []) {
-  const values = new Map([[API_RESOURCES_KEY, JSON.stringify(resources)]]);
+  const values = new Map([[DESIGN_API_RESOURCES_KEY, JSON.stringify(resources)]]);
   return {
     getItem: key => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, String(value)),
@@ -23,7 +23,13 @@ function browserStorage(resources = []) {
 }
 
 function savedResource(id, provider, config) {
-  return {id, provider, name: id, config};
+  const format = designResourceFormat(provider);
+  const model = config.model || (format === 'gemini' ? 'gemini-2.5-pro' : 'gpt-4o');
+  return {id, provider, name: id, config: {
+    ...config,
+    ...(provider.startsWith('custom-') && {format}),
+    model,
+  }};
 }
 
 function responseJSON(value) {
@@ -153,11 +159,12 @@ test('all three request shapes carry catalogue, strict schema, description, and 
   assert.deepEqual(responses.body.input[1].content[1], {type: 'input_image', image_url: jpegURL});
   assert.deepEqual(responses.body.text.format, {type: 'json_schema', name: 'character_sheet', strict: true, schema: definition.schema});
 
-  const chat = buildAIFillRequest({provider: 'custom', resource: {
-    format: 'openai', url: 'https://gateway.example/v1/images/generations', modelsURL: 'https://gateway.example/v1/models',
+  const chatURL = 'https://gateway.example:443/v1/chat/completions?tenant=moonlight';
+  const chat = buildAIFillRequest({provider: 'custom-openai', resource: {
+    format: 'openai', url: chatURL, key: 'custom-openai-key',
   }, model: 'fixture-model', definition, description, image: preparedImage, origin});
   assert.equal(chat.protocol, 'chat-completions');
-  assert.equal(chat.url, 'https://gateway.example/v1/chat/completions');
+  assert.equal(chat.url, chatURL);
   assert.deepEqual(chat.body.messages[1].content[1], {type: 'image_url', image_url: {url: jpegURL}});
   assert.deepEqual(chat.body.response_format.json_schema, {name: 'character_sheet', strict: true, schema: definition.schema});
 
@@ -167,8 +174,8 @@ test('all three request shapes carry catalogue, strict schema, description, and 
   assert.equal(gemini.url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent');
   assert.deepEqual(gemini.body.contents[0].parts[1], {inlineData: {mimeType: 'image/jpeg', data: 'dGVzdA=='}});
   assert.deepEqual(gemini.body.generationConfig, {responseMimeType: 'application/json', responseSchema: definition.geminiSchema});
-  const customGemini = buildAIFillRequest({provider: 'custom', resource: {
-    format: 'gemini', url: 'https://gateway.example/v1beta/models/{model}:generateContent',
+  const customGemini = buildAIFillRequest({provider: 'custom-gemini', resource: {
+    format: 'gemini', url: 'https://gateway.example/v1beta/models/{model}:generateContent', key: 'custom-gemini-key',
   }, model: 'fixture-model', definition, description, origin});
   assert.equal(customGemini.url, 'https://gateway.example/v1beta/models/fixture-model:generateContent');
 });
@@ -224,11 +231,13 @@ test('lists only supported resources and loads native OpenAI models with exclusi
     savedResource('openai', 'openai', {key: 'fixture-key'}),
     savedResource('gemini', 'gemini', {key: 'gemini-key'}),
     savedResource('oauth', 'gemini-oauth', {clientId: 'fixture.apps.googleusercontent.com', project: 'fixture-project'}),
-    savedResource('custom-openai', 'custom', {format: 'openai', url: 'https://gateway.example/v1/images/generations', modelsURL: 'https://gateway.example/v1/models'}),
-    savedResource('not-derivable', 'custom', {format: 'openai', url: 'https://gateway.example/images/create', modelsURL: 'https://gateway.example/v1/models'}),
+    savedResource('custom-openai', 'custom-openai', {url: 'https://gateway.example/v1/chat/completions', modelsURL: 'https://gateway.example/v1/models', key: 'custom-openai-key'}),
   ];
   const storage = browserStorage(resources);
-  assert.deepEqual(aiFillResources({storage, origin}).map(({id}) => id), ['openai', 'gemini', 'custom-openai']);
+  storage.setItem(API_RESOURCES_KEY, JSON.stringify([
+    {id: 'image-only', name: 'image-only', provider: 'openai', config: {key: 'image-key'}},
+  ]));
+  assert.deepEqual(aiFillResources({storage}).map(({id}) => id), ['openai', 'gemini', 'custom-openai']);
 
   let calls = 0;
   const send = async (url, request) => {
@@ -325,8 +334,8 @@ test('Gemini filters image-output models while custom OpenAI and Gemini lists ke
   clearAIFillModelCache();
   const resources = [
     savedResource('gemini', 'gemini', {key: 'gemini-key'}),
-    savedResource('custom-openai', 'custom', {format: 'openai', url: 'https://gateway.example/v1/images/generations', modelsURL: 'https://gateway.example/v1/models'}),
-    savedResource('custom-gemini', 'custom', {format: 'gemini', url: 'https://gateway.example/v1beta/models/{model}:generateContent'}),
+    savedResource('custom-openai', 'custom-openai', {url: 'https://gateway.example/v1/chat/completions', modelsURL: 'https://gateway.example/v1/models', key: 'custom-openai-key'}),
+    savedResource('custom-gemini', 'custom-gemini', {url: 'https://gateway.example/v1beta/models/{model}:generateContent', modelsURL: 'https://gateway.example/v1beta/models', key: 'custom-gemini-key'}),
   ];
   const storage = browserStorage(resources);
   let geminiPages = 0;
@@ -352,16 +361,26 @@ test('Gemini filters image-output models while custom OpenAI and Gemini lists ke
     assert.equal(url, 'https://gateway.example/v1/models');
     return responseJSON({data: [{id: 'gpt-4o'}, {id: 'gpt-image-2.6'}, {id: 'custom-id'}]});
   };
-  assert.deepEqual(await aiFillModels('custom-openai', {storage, origin, send: customOpenAISend}), ['gpt-4o', 'gpt-image-2.6', 'custom-id']);
+  assert.deepEqual(await aiFillModels('custom-openai', {storage, origin, send: customOpenAISend}), ['gpt-4o', 'custom-id']);
 
   const customGeminiSend = async url => {
     assert.equal(url, 'https://gateway.example/v1beta/models');
     return responseJSON({models: [
-      {name: 'models/gemini-text', created: 1},
-      {name: 'models/gemini-output-image', created: 2},
+      {name: 'models/gemini-text', created: 1, supportedGenerationMethods: ['generateContent']},
+      {name: 'models/gemini-output-image', created: 2, supportedGenerationMethods: ['generateContent'], outputModalities: ['IMAGE']},
     ]});
   };
-  assert.deepEqual(await aiFillModels('custom-gemini', {storage, origin, send: customGeminiSend}), ['gemini-output-image', 'gemini-text']);
+  assert.deepEqual(await aiFillModels('custom-gemini', {storage, origin, send: customGeminiSend}), ['gemini-text']);
+});
+
+test('custom design resources without a model-list URL remain available for typed model IDs', async () => {
+  clearAIFillModelCache();
+  const storage = browserStorage([savedResource('custom-openai', 'custom-openai', {
+    url: 'https://gateway.example/v1/chat/completions', key: 'design-key',
+  })]);
+  assert.deepEqual(await aiFillModels('custom-openai', {
+    storage, origin, send: () => assert.fail('custom resource without a list URL must not fetch'),
+  }), []);
 });
 
 test('refreshes cached model choices after resource key changes without putting key in cache key', async () => {
@@ -373,7 +392,7 @@ test('refreshes cached model choices after resource key changes without putting 
     return responseJSON({data: [{id: 'gpt-4o'}]});
   };
   await aiFillModels('openai', {storage, origin, send});
-  storage.setItem(API_RESOURCES_KEY, JSON.stringify([savedResource('openai', 'openai', {key: 'other-key'})]));
+  storage.setItem(DESIGN_API_RESOURCES_KEY, JSON.stringify([savedResource('openai', 'openai', {key: 'other-key'})]));
   await aiFillModels('openai', {storage, origin, send});
   assert.deepEqual(choices, ['Bearer first-key', 'Bearer other-key']);
 });
@@ -421,11 +440,11 @@ test('AI fill sends request to selected resource, maps answer, reports image rej
   await assert.rejects(pending, error => error.name === 'AbortError');
 });
 
-test('AI fill does not send when selected resource key or endpoint changed', async () => {
+test('AI fill does not send when selected design resource key, endpoint, or saved model changed', async () => {
   const openAIResource = savedResource('openai', 'openai', {key: 'first-key'});
   const storage = browserStorage([openAIResource]);
   const [selectedOpenAI] = aiFillResources({storage, origin});
-  storage.setItem(API_RESOURCES_KEY, JSON.stringify([
+  storage.setItem(DESIGN_API_RESOURCES_KEY, JSON.stringify([
     savedResource('openai', 'openai', {key: 'rotated-key'}),
   ]));
 
@@ -435,33 +454,51 @@ test('AI fill does not send when selected resource key or endpoint changed', asy
       id: selectedOpenAI.id,
       endpointIdentity: selectedOpenAI.endpointIdentity,
       key: selectedOpenAI.key,
+      model: selectedOpenAI.model,
     },
   }, {
     storage, origin,
     send: () => assert.fail('changed resource must not receive the fill request'),
   }), error => error.code === AI_FILL_RESOURCE_CHANGED);
 
-  storage.setItem(API_RESOURCES_KEY, JSON.stringify([]));
+  storage.setItem(DESIGN_API_RESOURCES_KEY, JSON.stringify([
+    savedResource('openai', 'openai', {key: 'first-key', model: 'gpt-4o-mini'}),
+  ]));
   await assert.rejects(requestAIFill({
     resourceId: 'openai', model: 'gpt-4o', profile: official, description: '蓝发',
     expectedResourceIdentity: {
       id: selectedOpenAI.id,
       endpointIdentity: selectedOpenAI.endpointIdentity,
       key: selectedOpenAI.key,
+      model: selectedOpenAI.model,
+    },
+  }, {
+    storage, origin,
+    send: () => assert.fail('changed saved model must not receive the fill request'),
+  }), error => error.code === AI_FILL_RESOURCE_CHANGED);
+
+  storage.setItem(DESIGN_API_RESOURCES_KEY, JSON.stringify([]));
+  await assert.rejects(requestAIFill({
+    resourceId: 'openai', model: 'gpt-4o', profile: official, description: '蓝发',
+    expectedResourceIdentity: {
+      id: selectedOpenAI.id,
+      endpointIdentity: selectedOpenAI.endpointIdentity,
+      key: selectedOpenAI.key,
+      model: selectedOpenAI.model,
     },
   }, {
     storage, origin,
     send: () => assert.fail('removed resource must not receive the fill request'),
   }), error => error.code === AI_FILL_RESOURCE_CHANGED);
 
-  const firstCustom = savedResource('custom', 'custom', {
-    format: 'openai', url: 'https://gateway.example/v1/images/generations',
+  const firstCustom = savedResource('custom', 'custom-openai', {
+    url: 'https://gateway.example/v1/chat/completions',
     modelsURL: 'https://gateway.example/v1/models', key: 'same-key',
   });
-  storage.setItem(API_RESOURCES_KEY, JSON.stringify([firstCustom]));
+  storage.setItem(DESIGN_API_RESOURCES_KEY, JSON.stringify([firstCustom]));
   const [selectedCustom] = aiFillResources({storage, origin});
-  storage.setItem(API_RESOURCES_KEY, JSON.stringify([savedResource('custom', 'custom', {
-    format: 'openai', url: 'https://other.example/v1/images/generations',
+  storage.setItem(DESIGN_API_RESOURCES_KEY, JSON.stringify([savedResource('custom', 'custom-openai', {
+    url: 'https://other.example/v1/chat/completions',
     modelsURL: 'https://other.example/v1/models', key: 'same-key',
   })]));
 
@@ -471,6 +508,7 @@ test('AI fill does not send when selected resource key or endpoint changed', asy
       id: selectedCustom.id,
       endpointIdentity: selectedCustom.endpointIdentity,
       key: selectedCustom.key,
+      model: selectedCustom.model,
     },
   }, {
     storage, origin,
