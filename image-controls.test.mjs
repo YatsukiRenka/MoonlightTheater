@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
-import {initializeImageControls} from './image-controls.mjs';
+import {imagePresentationAspectNoteModel, initializeImageControls} from './image-controls.mjs';
 import {createImagePreferences, setReferenceCharacterPrompt} from './image-preferences.mjs';
+import {lang, setLanguage, t} from './i18n.mjs';
 
 class MockElement {
   constructor(tagName = 'div') {
@@ -45,7 +46,7 @@ class MockElement {
     const visit = element => {
       for (const child of element.children) {
         if (selectors.includes(child.tagName)) found.push(child);
-        visit(child);
+        if (Array.isArray(child.children)) visit(child);
       }
     };
     visit(this);
@@ -98,6 +99,7 @@ function createHarness(t, initial) {
   const originalOption = Object.getOwnPropertyDescriptor(globalThis, 'Option');
   const ids = [
     'imageAdvanced', 'imageShapeField', 'imageCountField', 'imageAdjustments', 'imageAdvancedFields',
+    'imagePresentationAspectNote', 'imagePresentationAspectMessage', 'imageUsePresentationAspect',
     'imageAdvancedNote', 'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
     'imageReferenceList', 'imageReferenceStatus', 'imageEditLayer', 'imageEditType', 'imageLayerFile',
     'imageLayerLabel', 'imageLayerNote', 'imagePreset', 'imagePresetName', 'imagePresetStatus', 'applyImagePreset',
@@ -144,6 +146,145 @@ function beginPresetWrite(harness) {
   const operation = harness.elements.get('saveImagePreset').onclick();
   return {...harness.writes.shift(), operation};
 }
+
+test('presentation mismatch note covers each shape pair and translates in all three languages', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
+  const names = {
+    zh: {landscape: '横图', portrait: '竖图', square: '方图'},
+    en: {landscape: 'landscape', portrait: 'portrait', square: 'square'},
+    ja: {landscape: '横長', portrait: '縦長', square: '正方形'},
+  };
+  const actions = {
+    zh: {landscape: '改用横图尺寸', portrait: '改用竖图尺寸', square: '改用方图尺寸'},
+    en: {landscape: 'Use landscape size', portrait: 'Use portrait size', square: 'Use square size'},
+    ja: {landscape: '横長サイズに切り替え', portrait: '縦長サイズに切り替え', square: '正方形サイズに切り替え'},
+  };
+
+  for (const language of ['zh', 'en', 'ja']) {
+    setLanguage(language);
+    for (const presentation of Object.keys(names[language])) {
+      for (const selected of Object.keys(names[language])) {
+        if (presentation === selected) continue;
+        const model = imagePresentationAspectNoteModel(presentation, {
+          currentAspect: selected,
+          option: {key: 'size', value: '1536x1024'},
+        });
+        const expected = language === 'zh'
+          ? `当前展示形式是${names[language][presentation]}，所选尺寸是${names[language][selected]}。`
+          : language === 'en'
+            ? `Current presentation is ${names[language][presentation]}, while selected image size is ${names[language][selected]}.`
+            : `表示形式は${names[language][presentation]}ですが、選択中の画像サイズは${names[language][selected]}です。`;
+        assert.equal(model.hidden, false);
+        assert.equal(model.message, expected);
+        assert.equal(model.action, actions[language][presentation]);
+      }
+    }
+  }
+
+  setLanguage('zh');
+  const unavailable = imagePresentationAspectNoteModel('landscape', {
+    currentAspect: 'portrait',
+    option: undefined,
+  });
+  assert.equal(unavailable.hidden, false, 'mismatch stays visible without a fitting model size');
+  assert.equal(unavailable.action, '', 'no correction button appears without a fitting size');
+  const unknown = imagePresentationAspectNoteModel('landscape', {
+    currentAspect: undefined,
+    option: {key: 'size', value: '1536x1024'},
+  });
+  assert.equal(unknown.message, '当前展示形式是横图，所选尺寸方向无法确定。',
+    'unknown defaults and unresolved custom sizes are not described as model defaults');
+  assert.equal(imagePresentationAspectNoteModel(undefined, unavailable).hidden, true,
+    'note stays hidden without a presentation aspect');
+});
+
+test('the presentation-size toast is translated in zh, en, and ja', () => {
+  assert.equal(t('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'zh'),
+    '图像尺寸已随展示形式调整为 1536×1024。');
+  assert.equal(t('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'en'),
+    'Image size changed to 1536×1024 to match the presentation.');
+  assert.equal(t('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'ja'),
+    '表示形式に合わせて画像サイズを1536×1024に変更しました。');
+});
+
+test('drawer note updates with presentation and correction changes size once', async t => {
+  const initial = createImagePreferences({base: {size: '1024x1024'}});
+  const harness = createHarness(t, initial);
+  const {controls, elements, writes, document} = harness;
+  const note = elements.get('imagePresentationAspectNote');
+  const message = elements.get('imagePresentationAspectMessage');
+  const button = elements.get('imageUsePresentationAspect');
+
+  controls.setPresentationAspect('landscape');
+  assert.equal(note.hidden, true, 'note stays hidden before resource and model selection');
+  assert.equal(button.hidden, true, 'correction stays hidden without an image model');
+  assert.equal(await controls.matchPresentationAspect('landscape'), undefined);
+  assert.equal(writes.length, 0, 'presentation change leaves preferences alone without an image model');
+
+  controls.update('openai', 'openai', 'gpt-image-1.5', false);
+  assert.equal(note.hidden, false, 'note appears when selected square size mismatches landscape presentation');
+  assert.equal(message.textContent, '当前展示形式是横图，所选尺寸是方图。');
+  assert.equal(button.hidden, false, 'correction appears when model offers landscape size');
+  assert.equal(button.textContent, '改用横图尺寸');
+
+  const operation = button.onclick();
+  const pending = writes.shift();
+  const adjusted = pending.change(initial);
+  pending.resolve({preferences: adjusted, saved: true});
+  assert.equal(await operation, '1536×1024', 'caller receives localized-size-ready toast value');
+  assert.equal(note.hidden, true, 'note hides once selected size matches');
+  assert.equal(button.hidden, true, 'correction hides once no longer needed');
+  assert.ok(document.activeElement === elements.get('imageShapeField').querySelector('select'),
+    'focus moves to visible size control after correction button hides');
+});
+
+test('manual size chosen after correction stays in captured generation options', async t => {
+  const initial = createImagePreferences({base: {size: '1024x1024'}});
+  const harness = createHarness(t, initial);
+  const {controls, elements, writes} = harness;
+  controls.update('openai', 'openai', 'gpt-image-1.5', false);
+  controls.setPresentationAspect('landscape');
+
+  const correction = controls.matchPresentationAspect('landscape');
+  const correctionWrite = writes.shift();
+  const corrected = correctionWrite.change(initial);
+  correctionWrite.resolve({preferences: corrected, saved: true});
+  assert.equal(await correction, '1536×1024');
+
+  const size = elements.get('imageShapeField').querySelector('select');
+  size.value = '1024x1536';
+  size.oninput();
+  const manualWrite = writes.shift();
+  const manual = manualWrite.change(corrected);
+  manualWrite.resolve({preferences: manual, saved: true});
+
+  assert.equal(controls.capture().options.size, '1024x1536',
+    'generation captures later manual choice without applying presentation correction again');
+});
+
+test('generation can use the adjusted size before saving and a newer manual choice wins', async t => {
+  const initial = createImagePreferences({base: {size: '1024x1024'}});
+  const {controls, elements, writes} = createHarness(t, initial);
+  controls.update('openai', 'openai', 'gpt-image-1.5', false);
+
+  const correction = controls.matchPresentationAspect('landscape');
+  const correctionWrite = writes.shift();
+  assert.equal(controls.capture().options.size, '1536x1024');
+
+  const size = elements.get('imageShapeField').querySelector('select');
+  size.value = '1024x1536';
+  size.oninput();
+  const manualWrite = writes.shift();
+  const afterCorrection = correctionWrite.change(initial);
+  correctionWrite.resolve({preferences: afterCorrection, saved: true});
+  const afterManual = manualWrite.change(afterCorrection);
+  manualWrite.resolve({preferences: afterManual, saved: true});
+
+  assert.equal(await correction, undefined, 'the superseded correction has no toast');
+  assert.equal(afterManual.base.size, '1024x1536');
+  assert.equal(controls.capture().options.size, '1024x1536');
+});
 
 test('preference checkbox adopts committed state after a different setting is saved', async t => {
   const initial = createImagePreferences();

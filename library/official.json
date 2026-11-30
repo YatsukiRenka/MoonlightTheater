@@ -7540,6 +7540,7 @@
   },
   {
    "id": "avatar",
+   "aspect": "square",
    "name": {
     "zh": "角色头像",
     "en": "Character avatar",
@@ -7573,6 +7574,7 @@
   },
   {
    "id": "landscape_poster",
+   "aspect": "landscape",
    "name": {
     "zh": "横图单人海报",
     "en": "Landscape single-figure poster",
@@ -7584,6 +7586,7 @@
   },
   {
    "id": "portrait_poster",
+   "aspect": "portrait",
    "name": {
     "zh": "竖图单人海报",
     "en": "Portrait single-figure poster",

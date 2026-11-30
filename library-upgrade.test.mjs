@@ -43,6 +43,17 @@ test('untouched 0.1.0 library updates to exact 0.2.0 release', () => {
  assert.deepEqual(report.notCarriedOver, []);
 });
 
+test('official release update carries declared presentation aspects', () => {
+ const {profile} = mergeOfficialRelease(copy(oldRelease), oldRelease, newRelease);
+ assert.deepEqual(Object.fromEntries(profile.presentations
+  .filter(entry => Object.hasOwn(entry, 'aspect'))
+  .map(({id, aspect}) => [id, aspect])), {
+  landscape_poster: 'landscape',
+  portrait_poster: 'portrait',
+  avatar: 'square',
+ });
+});
+
 test('entry edits, outfit addition and deletion, and numeric settings survive update', () => {
  const userLibrary = copy(oldRelease);
  const outfitIds = new Set(newRelease.pools.outfit.map(entry => entry.id));

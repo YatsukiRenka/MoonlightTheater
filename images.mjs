@@ -280,7 +280,7 @@ export function mountImageHistoryFeed({
 }
 
 export function initializeImages(getPrompt, cloud, {
-  notify = () => {}, imageRatings = () => null, ratingForImage, onRateImage, canRate,
+  notify = () => {}, getPresentationAspect = () => undefined, imageRatings = () => null, ratingForImage, onRateImage, canRate,
 } = {}) {
   const byId = id => document.getElementById(id);
   const plate = byId('imageStudio');
@@ -658,6 +658,17 @@ export function initializeImages(getPrompt, cloud, {
     generate.disabled = !canGenerateImage(context, ready, model.value);
     promptRequired.textContent = t('请先生成提示词');
     promptRequired.hidden = hasGeneratedPrompt(context);
+    controls.setPresentationAspect(getPresentationAspect());
+  }
+
+  async function matchPresentationAspect(aspect) {
+    if (!availability?.has(resourceSelect.value) || !model.value) return;
+    try {
+      const size = await controls.matchPresentationAspect(aspect);
+      if (size) notify(() => t('图像尺寸已随展示形式调整为 {size}。', {size}));
+    } catch (error) {
+      notify(() => localizeAppError(error), 'error');
+    }
   }
 
   function refreshControls() {
@@ -1097,7 +1108,7 @@ export function initializeImages(getPrompt, cloud, {
   window.addEventListener('hashchange', () => {
     if (location.hash === '#settings') refreshAvailability();
   });
-  return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability,
+  return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability, matchPresentationAspect,
     getJobs: () => jobQueue.jobs,
     addReference: file => controls.addReference(file),
     subscribeJobEvents,

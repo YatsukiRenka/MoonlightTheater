@@ -290,6 +290,23 @@ export function studioCastSelection(state, profile) {
   return carryCastSlots(state, profile, profile, state.manualMaterials, {...selection, ...defaults}).selection;
 }
 
+export function castPresentation(state, profile) {
+  if (!state.current) return undefined;
+  const row = rowsFor(profile, 'studio').find(row => row.kind === 'presentation');
+  if (!row) return undefined;
+  const selection = studioCastSelection(state, profile);
+  const id = selection[row.id];
+  const manual = withArchivedManualMaterials(state.manualMaterials, state.archivedManualMaterials, selection, [row.id], profile);
+  const entry = materialChoices(profile, row.id, selection, manual).find(entry => entry.id === id);
+  return {row: row.id, id, aspect: profile.schemaVersion === 2 ? entry?.aspect : undefined};
+}
+
+export function changedCastPresentationAspect(previous, next) {
+  if (!next?.aspect) return undefined;
+  if (previous?.row === next.row && previous.id === next.id && previous.aspect === next.aspect) return undefined;
+  return next.aspect;
+}
+
 export function restoreHistoryCast(state, record, libraryProfile) {
   const source = Object.hasOwn(state.profiles, record.profileId) ? state.profiles[record.profileId] : undefined;
   state.current = structuredClone(record);

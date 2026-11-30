@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {applyCarriedLocks, archivedMaterialKey, captureCast, carryCastSlots, castRowsDiffer, migrateCurrentCast, missingLockedValues} from './cast-session.mjs';
+import {applyCarriedLocks, archivedMaterialKey, captureCast, carryCastSlots, castPresentation, castRowsDiffer,
+  changedCastPresentationAspect, migrateCurrentCast, missingLockedValues, restoreHistoryCast} from './cast-session.mjs';
 import {compatible, generate, renderPrompt, rowsFor, validate} from './engine.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
@@ -149,4 +150,44 @@ test('cast capture stores manual values only for rows in each record profile', (
   assert.deepEqual(Object.keys(snapshot.materials), ['hair', 'pose']);
   assert.deepEqual(snapshot.materials.hair.get('saved-hair'), {id: 'saved-hair', zh: '手作发型'});
   assert.deepEqual(snapshot.materials.pose.get('saved-pose'), {id: 'saved-pose', zh: '手作姿势'});
+});
+
+test('a cast presentation edit requests a size only when it changes to an entry with a shape', () => {
+  const selection = {presentation: 'white_fullbody'};
+  const state = {current: {profileId: 'official', selection}, profiles: {official}, manualMaterials: {}};
+  const current = () => castPresentation(state, official);
+
+  const before = current();
+  assert.equal(before.aspect, undefined);
+  for (const [id, aspect] of [['landscape_poster', 'landscape'], ['portrait_poster', 'portrait'], ['avatar', 'square']]) {
+    selection.presentation = id;
+    assert.equal(changedCastPresentationAspect(before, current()), aspect);
+    assert.equal(changedCastPresentationAspect(current(), current()), undefined);
+  }
+  const avatar = current();
+  selection.presentation = 'white_fullbody';
+  assert.equal(changedCastPresentationAspect(avatar, current()), undefined);
+});
+
+test('history restore uses the restored library and an applicable default uses the replacement library', () => {
+  const historical = structuredClone(official);
+  historical.presentations.find(entry => entry.id === 'avatar').aspect = 'portrait';
+  const state = {
+    current: {profileId: 'official', selection: {presentation: 'avatar'}},
+    profiles: {official, historical}, library: 'official', manualMaterials: {}, prefs: {}, locks: [],
+  };
+  const record = {profileId: 'historical', selection: {presentation: 'avatar'}, prompt: {en: 'Saved prompt'}};
+  const before = castPresentation(state, official);
+  restoreHistoryCast(state, record, official);
+  assert.equal(changedCastPresentationAspect(before, castPresentation(state, historical)), 'portrait');
+  assert.equal(state.current.prompt.en, record.prompt.en);
+
+  const replacement = structuredClone(official);
+  replacement.settings.defaultPresentation = 'landscape_poster';
+  state.current = {seed: 'R20', profileId: 'official', selection: {}};
+  const priorDefault = castPresentation(state, official);
+  const result = migrateCurrentCast(state, official, replacement, 'replacement', {}, {id: 'migrated', language: 'en', time: 2});
+  state.profiles.replacement = replacement;
+  state.current = result.current;
+  assert.equal(changedCastPresentationAspect(priorDefault, castPresentation(state, replacement)), 'landscape');
 });

@@ -25,7 +25,7 @@ import {tritone} from './moon-surface.mjs';
 import {focusPageHeading, setupAboutDialog, setupPageNavigation} from './masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castRowsDiffer,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
 import {castEntryText, castWeightLabel, mountCastEditor, namedChoicePresentation, paletteChoicePresentation, renderNamedChoice, renderPaletteChoice, swatches} from './cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
@@ -284,6 +284,11 @@ const libraryProfile=()=>localizedProfile(model.profiles[model.library]);
 const storedProfile=record=>Object.hasOwn(model.profiles,record?.profileId)
  ?localizedProfile(model.profiles[record.profileId]):libraryProfile();
 const characterProfile=()=>storedProfile(cur());
+const currentPresentation=()=>castPresentation(model,characterProfile());
+function matchChangedPresentation(previous){
+ const aspect=changedCastPresentationAspect(previous,currentPresentation());
+ if(aspect)void imageViews?.matchPresentationAspect(aspect);
+}
 function generatedPrompt(record,language){
  const profile=storedProfile(record);
  return record.prompt[language]??renderPrompt(profile,record.selection,language,manualFor(record.selection,model.manualMaterials,profile));
@@ -306,6 +311,7 @@ function updateLibraryState(state,profile,{replace=false,reuse=false,manual=stat
  let edit;
  if(previous&&replace&&(castRowsDiffer(source,profile)||previous.profileId!==id)){
   const language=lang;
+  const previousPresentation=castPresentation(state,source);
   const result=migrateCurrentCast(next,source,localizedProfile(profile),id,manual,{id:crypto.randomUUID(),time:Date.now(),language});
   next.current=result.current;
   next.active=id;
@@ -314,7 +320,7 @@ function updateLibraryState(state,profile,{replace=false,reuse=false,manual=stat
   const previousPromptUndo=localCast?promptUndo:null;
   const pending=previousPromptUndo?.language===language?previousPromptUndo.value:null;
   const undo=hasGeneratedPrompt(previous)?supersededPromptEdit(previous,result.current.prompt,language,pending):null;
-  edit={castId:result.current.id,redrawn:result.redrawn,source,undo:undo===null?null:{language,value:undo},
+  edit={castId:result.current.id,redrawn:result.redrawn,source,previousPresentation,undo:undo===null?null:{language,value:undo},
    previousPromptUndo,previousSimilar:localCast&&similar};
  }else if(!replace){
   archiveLockedLibraryValues(next,profile,[source,oldLibrary],slotIds(source));
@@ -328,6 +334,7 @@ function finishLibraryEdit(edit){
  promptUndo=edit.undo;
  renderCurrentPrompt();
  reportRedrawn(edit.redrawn,edit.source);
+ matchChangedPresentation(edit.previousPresentation);
 }
 async function saveLibrary(profile,{offer=null,accept=false,imported=false,...options}={}){
  const sourceId=model.library,sourceManual=model.manualMaterials;
@@ -513,6 +520,7 @@ function drawStudioCast(profile,seed,fixed,manual){
 function make(kind){
  const replaying=kind==='replay',seed=replaying?$('seed').value.trim():newSeed();
  if(!seed)throw Error(t('请先输入随机种子'));
+ const previousPresentation=currentPresentation();
  if(replaying){
   const restored=replaySavedCast(seed,cur(),model.history,model.profiles,fixed({selection:sel(),locks:lockedKeys()}));
   if(restored){
@@ -523,6 +531,7 @@ function make(kind){
    saveCurrent();
    draw('cast');
    announceCast();
+   matchChangedPresentation(previousPresentation);
    return;
   }
  }
@@ -543,6 +552,10 @@ function make(kind){
  if(Object.hasOwn(result.selection,'style'))pref.style=result.selection.style;
  commit(seed,result);
  if(migrated)reportRedrawn(context.redrawn,source);
+ const presentation=rowsFor(profile,'draw').find(row=>row.kind==='presentation');
+ if(previousPresentation&&presentation?.defaultSetting&&presentation.seeded===false&&!Object.hasOwn(f,presentation.id)){
+  matchChangedPresentation(previousPresentation);
+ }
 }
 const aiFillLibrary=()=>({id:model.library,profile:libraryProfile()});
 function prepareStudioAiFill(answer,library,previous){
@@ -651,6 +664,7 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
   const origin=origins?.get(key)??key;
   if(!Object.hasOwn(f,key)&&Object.hasOwn(sel(),origin)&&describeRow(source,origin))replaced.add(origin);
  }
+ const previousPresentation=currentPresentation();
  rememberCast(random?'reroll':'edit');
  model.manualMaterials=manual;
  if(archivedEntry)archive[archivedEntry.id]=archivedEntry;
@@ -671,6 +685,7 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
  }
  reportRedrawn([...replaced],source);
  notify(()=>castEditAdjustment(profile,changed));
+ matchChangedPresentation(previousPresentation);
 }
 function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile)){return materialChoices(profile,k,s,manual)}
 function entryText(k,s,entry,profile,manual=manualFor(s,model.manualMaterials,profile),language=lang,preferName=false){
@@ -1609,6 +1624,7 @@ $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;
  const record=model.history.find(entry=>entry.id===button.dataset.restore);
  if(!record)return;
+ const previousPresentation=currentPresentation();
  if(cur()?.id!==record.id)rememberCast('history-restore');
  else{promptDrafts.flush();clearEditReceipt()}
  restoreHistoryCast(model,record,libraryProfile());
@@ -1616,6 +1632,7 @@ $('records').onclick=event=>{
  similar=false;
  resetPromptZone();
  const saved=persist();draw('cast');announceCast();
+ matchChangedPresentation(previousPresentation);
  location.hash='studio';
  void saved.then(ok=>{
   if(!ok||cur().id!==record.id)return;
@@ -1718,6 +1735,7 @@ imageViews=initializeImages(()=>{
   castNo:formatSeed(seed,variant),castSnapshot:{id,seed,time,selection:{...selection}}};
 },cloudHistory,{
  notify,
+ getPresentationAspect:()=>currentPresentation()?.aspect,
  imageRatings:imageRatingsForHistory,
  ratingForImage(record,imageIndex){
   return feedbackForImageResult(imageRatingOwner(model,record),record.id,imageIndex)

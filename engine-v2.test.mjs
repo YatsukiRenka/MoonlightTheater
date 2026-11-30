@@ -63,6 +63,35 @@ test('schema 2 and schema 1 releases validate', () => {
   assert.equal(schemaOne.profileVersion, '0.1.0');
 });
 
+test('presentation aspects are optional enum values on the three intended official entries', () => {
+  const expected = {
+    landscape_poster: 'landscape',
+    portrait_poster: 'portrait',
+    avatar: 'square',
+  };
+  const declared = Object.fromEntries(official.presentations
+    .filter(entry => Object.hasOwn(entry, 'aspect'))
+    .map(({id, aspect}) => [id, aspect]));
+  assert.deepEqual(declared, expected);
+  const aspectIds = [];
+  const collectAspects = value => {
+    if (Array.isArray(value)) return value.forEach(collectAspects);
+    if (!value || typeof value !== 'object') return;
+    if (Object.hasOwn(value, 'id') && Object.hasOwn(value, 'aspect')) aspectIds.push(value.id);
+    Object.values(value).forEach(collectAspects);
+  };
+  collectAspects(official);
+  assert.deepEqual(new Set(aspectIds), new Set(Object.keys(expected)));
+
+  const withoutAspects = clone(official);
+  for (const entry of withoutAspects.presentations) delete entry.aspect;
+  assert.equal(validate(withoutAspects), withoutAspects);
+
+  for (const value of [undefined, null, 'wide', 'Landscape', 1, {}, []]) {
+    mutateOfficial(candidate => { candidate.presentations.find(entry => entry.id === 'avatar').aspect = value; });
+  }
+});
+
 test('schema 2 aiFill row declaration accepts booleans only', () => {
   for (const value of [true, false]) {
     const candidate = clone(official);

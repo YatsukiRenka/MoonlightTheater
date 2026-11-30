@@ -299,6 +299,8 @@ export function validate(profile) {
    if (!isText(entry.en) && !branchLabel) fail(label + '的编号或文字无效');
    if (declared && (!validOptionalField(entry, 'name', isLabel)
      || !validOptionalField(entry, 'ja', value => typeof value === 'string'))) fail(label + '的名称或日语文字无效');
+   if (declared && kind === 'presentation' && !validOptionalField(entry, 'aspect', value =>
+     ['landscape', 'portrait', 'square'].includes(value))) fail('Invalid presentation aspect');
    if (declared && kind === 'palette' && !validOptionalField(entry, 'colors', colors =>
      isRecord(colors) && colorRoles.every(role => validOptionalField(colors, role, validColor)))) fail('配色的颜色无效');
    checkPlaceholders(entry);

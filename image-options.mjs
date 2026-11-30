@@ -23,15 +23,13 @@ export function legacyImageOptions(format, aspect) {
   return format === 'openai' ? {size: legacySizes[aspect]} : {aspectRatio: legacyRatios[aspect]};
 }
 
+function sizeDimensions(value) {
+  if (typeof value !== 'string') return undefined;
+  const match = value.match(/^\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*$/i);
+  return match ? [Number(match[1]), Number(match[2])] : undefined;
+}
+
 export function imageOptionRatio(caps, values = {}, fallback = 1) {
-  const dimensions = value => {
-    if (typeof value !== 'string') return undefined;
-    const match = value.match(/^\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*$/i);
-    if (!match) return undefined;
-    const width = Number(match[1]);
-    const height = Number(match[2]);
-    return width > 0 && height > 0 ? width / height : undefined;
-  };
   const ratio = value => {
     if (typeof value !== 'string') return undefined;
     const match = value.match(/^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/);
@@ -42,9 +40,44 @@ export function imageOptionRatio(caps, values = {}, fallback = 1) {
   };
   const custom = Number(values.width) / Number(values.height);
   if (values.size === 'custom' && Number.isFinite(custom) && custom > 0) return custom;
-  const sizeRatio = dimensions(values.size);
+  const [width, height] = sizeDimensions(values.size) ?? [];
+  const sizeRatio = width > 0 && height > 0 ? width / height : undefined;
   const aspectRatio = ratio(values.aspectRatio);
   return (caps?.format === 'openai' ? sizeRatio ?? aspectRatio : aspectRatio ?? sizeRatio) ?? fallback;
+}
+
+function aspectOf(ratio) {
+  if (!Number.isFinite(ratio)) return undefined;
+  if (ratio === 1) return 'square';
+  return ratio > 1 ? 'landscape' : 'portrait';
+}
+
+export function imageAspectMatch(caps, values, aspect) {
+  if (!caps || !Object.hasOwn(legacySizes, aspect)) return null;
+  const pixels = caps.format === 'openai';
+  const key = pixels ? 'size' : 'aspectRatio';
+  const selected = pixels ? {size: values.size, width: values.width, height: values.height} : {aspectRatio: values.aspectRatio};
+  const currentAspect = aspectOf(imageOptionRatio(caps, selected, NaN));
+  if (currentAspect === aspect) return null;
+
+  const field = imageOptionFields(caps, values).find(field => field.key === key);
+  const candidates = (field?.values ?? []).map(([value]) => value)
+    .filter(value => aspectOf(imageOptionRatio(caps, {[key]: value}, NaN)) === aspect);
+  let value;
+  if (pixels) {
+    let smallestArea = Infinity;
+    for (const candidate of candidates) {
+      const [width, height] = sizeDimensions(candidate);
+      const area = width * height;
+      if (area >= smallestArea) continue;
+      value = candidate;
+      smallestArea = area;
+    }
+  } else {
+    const standard = legacyRatios[aspect];
+    value = candidates.includes(standard) ? standard : candidates[0];
+  }
+  return {currentAspect, option: value === undefined ? undefined : {key, value}};
 }
 
 export function imageCapabilities(provider, format, model) {

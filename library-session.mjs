@@ -71,6 +71,33 @@ function validateOrRepairProfile(profile) {
  }
 }
 
+function addMissingOfficialPresentationAspects(profile, official) {
+ if (profile?.schemaVersion !== 2 || profile.profileVersion !== official.profileVersion) return;
+ const officialRow = rowsFor(official).find(row => row.kind === 'presentation');
+ const profileRow = rowsFor(profile).find(row => row.kind === 'presentation' && row.id === officialRow?.id);
+ if (!officialRow || !profileRow || profileRow.collection !== officialRow.collection) return;
+
+ const officialEntries = nativeEntries(official, officialRow.id) ?? [];
+ const entriesById = new Map(officialEntries.filter(entry => Object.hasOwn(entry, 'aspect'))
+  .map(entry => [entry.id, entry]));
+ const profileEntries = nativeEntries(profile, profileRow.id);
+ if (!Array.isArray(profileEntries)) return;
+
+ let changed = false;
+ const migratedEntries = profileEntries.map(entry => {
+  const officialEntry = entriesById.get(entry.id);
+  if (!officialEntry || Object.hasOwn(entry, 'aspect')) return entry;
+  const baseline = {...officialEntry};
+  delete baseline.aspect;
+  if (!sameStoredModel(entry, baseline)) return entry;
+  changed = true;
+  return {...entry, aspect: officialEntry.aspect};
+ });
+ if (!changed) return;
+ profile[profileRow.collection] = migratedEntries;
+ validate(profile);
+}
+
 function carryPreferencesToProfile(prefs, profile) {
  const branches = nativeEntries(profile, 'branch') ?? [];
  if (prefs.branch && !branches.some(entry => entry.id === prefs.branch)) prefs.branch = '';
@@ -227,6 +254,14 @@ export function initializeLibraryModel(stored, official, {
   if (preferredUnreadableId) {
    onUnreadableProfile(structuredClone(invalidProfiles.get(preferredUnreadableId)), preferredUnreadableId);
   }
+ }
+
+ if (!Number.isInteger(model.presentationAspectMetadataVersion)
+  || model.presentationAspectMetadataVersion < 1) {
+  for (const profile of Object.values(model.profiles)) {
+   addMissingOfficialPresentationAspects(profile, official);
+  }
+  model.presentationAspectMetadataVersion = 1;
  }
 
  model.prefs ??= {

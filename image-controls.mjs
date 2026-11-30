@@ -1,11 +1,41 @@
 import {icon} from './icons.mjs';
 import {localizeAppError} from './app-errors.mjs';
-import {t} from './i18n.mjs';
-import {imageCapabilities, imageOptionFields, imageOptionRatio, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
+import {lang, t} from './i18n.mjs';
+import {imageAspectMatch, imageCapabilities, imageOptionFields, imageOptionRatio, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
 import {
   applyImagePreset, deleteImagePreset, renameImagePreset, resolveImagePreference, saveImagePreset,
   setReferenceCharacterPrompt, updateImagePreference,
 } from './image-preferences.mjs';
+
+const presentationAspectLabels = {landscape: '横图', portrait: '竖图', square: '方图'};
+const presentationAspectActions = {landscape: '改用横图尺寸', portrait: '改用竖图尺寸', square: '改用方图尺寸'};
+
+export function imagePresentationAspectNoteModel(aspect, mismatch) {
+  if (!Object.hasOwn(presentationAspectLabels, aspect) || !mismatch) {
+    return {hidden: true, message: '', action: ''};
+  }
+
+  const displayAspect = value => {
+    const label = t(presentationAspectLabels[value]);
+    return lang === 'en' ? label.toLowerCase() : label;
+  };
+  const presentation = displayAspect(aspect);
+  let message;
+  if (mismatch.currentAspect) {
+    message = t('当前展示形式是{presentation}，所选尺寸是{selected}。', {
+      presentation,
+      selected: displayAspect(mismatch.currentAspect),
+    });
+  } else {
+    message = t('当前展示形式是{presentation}，所选尺寸方向无法确定。', {presentation});
+  }
+
+  return {
+    hidden: false,
+    message,
+    action: mismatch.option ? t(presentationAspectActions[aspect]) : '',
+  };
+}
 
 const presetErrors = {
   'preset-name-required': '请填写预设名称。',
@@ -21,6 +51,9 @@ export function initializeImageControls(initialPreferences, mutate) {
   const adjustments = byId('imageAdjustments');
   const advancedFields = byId('imageAdvancedFields');
   const note = byId('imageAdvancedNote');
+  const presentationNote = byId('imagePresentationAspectNote');
+  const presentationMessage = byId('imagePresentationAspectMessage');
+  const usePresentationAspect = byId('imageUsePresentationAspect');
   const picker = byId('imageReferences');
   const add = byId('imageAddReference');
   const referenceControls = byId('imageReferenceControls');
@@ -50,6 +83,10 @@ export function initializeImageControls(initialPreferences, mutate) {
   let presetStatusMessage = '';
   let presetStatusError = false;
   let noticeMessage = '';
+  let presentationAspect;
+  let presentationVersion = 0;
+  let aspectMatchRequest = 0;
+  let manualSizeRevision = 0;
   let latestChange = 0;
   let pendingChanges = 0;
   let deferredPreferences = null;
@@ -71,6 +108,7 @@ export function initializeImageControls(initialPreferences, mutate) {
     }
     input.oninput = () => {
       if (disabled) return;
+      if (['size', 'aspectRatio', 'width', 'height'].includes(field.key)) manualSizeRevision++;
       const modelKey = key, capabilities = caps, option = input.value;
       const change = latest => updateImagePreference(latest, modelKey, field.key, option, capabilities);
       preferences = change(preferences);
@@ -108,6 +146,77 @@ export function initializeImageControls(initialPreferences, mutate) {
     });
     adjustments.textContent = changes.length ? t('已调整：{changes}', {changes: changes.join(t('、'))}) : '';
     adjustments.hidden = !changes.length;
+    renderPresentationAspectNote();
+  }
+
+  function renderPresentationAspectNote() {
+    const mismatch = imageAspectMatch(caps, current, presentationAspect);
+    const model = imagePresentationAspectNoteModel(presentationAspect, mismatch);
+    presentationNote.hidden = model.hidden;
+    presentationMessage.textContent = model.message;
+    usePresentationAspect.hidden = !model.action;
+    usePresentationAspect.textContent = model.action;
+  }
+
+  function setPresentationAspect(aspect) {
+    const nextAspect = Object.hasOwn(presentationAspectLabels, aspect) ? aspect : undefined;
+    if (nextAspect !== presentationAspect) presentationVersion++;
+    presentationAspect = nextAspect;
+    renderPresentationAspectNote();
+  }
+
+  function focusSizeControl() {
+    const target = size.querySelector('.fs-trigger') ?? size.querySelector('select');
+    target?.focus({preventScroll: true});
+  }
+
+  async function applyPresentationAspect(aspect, {focusAfter = false} = {}) {
+    setPresentationAspect(aspect);
+    const aspectRevision = presentationVersion;
+    const sizeRevision = manualSizeRevision;
+    const requestedAspect = presentationAspect;
+    const modelKey = key;
+    const modelCaps = caps;
+    const initialMatch = imageAspectMatch(modelCaps, current, requestedAspect);
+    if (!modelKey || !modelCaps || !initialMatch?.option) {
+      if (focusAfter) focusSizeControl();
+      return undefined;
+    }
+
+    const request = ++aspectMatchRequest;
+    preferences = updateImagePreference(preferences, modelKey, initialMatch.option.key,
+      initialMatch.option.value, modelCaps);
+    renderCurrentSettings();
+    if (focusAfter) focusSizeControl();
+
+    let appliedOption;
+    const change = latest => {
+      appliedOption = undefined;
+      if (request !== aspectMatchRequest
+        || sizeRevision !== manualSizeRevision || modelKey !== key || modelCaps !== caps) return latest;
+
+      const latestValues = resolveImagePreference(latest, modelKey, modelCaps, items.length > 0).values;
+      const latestMatch = imageAspectMatch(modelCaps, latestValues, requestedAspect);
+      if (!latestMatch?.option) return latest;
+
+      const option = latestMatch.option;
+      if (Object.is(latestValues[option.key], option.value)) return latest;
+      appliedOption = option;
+      return updateImagePreference(latest, modelKey, option.key, option.value, modelCaps);
+    };
+
+    try {
+      const result = await commitChange(change);
+      if (!result) return undefined;
+      renderCurrentSettings();
+      if (!appliedOption || request !== aspectMatchRequest || aspectRevision !== presentationVersion
+        || sizeRevision !== manualSizeRevision || modelKey !== key || modelCaps !== caps) return undefined;
+      const committedValues = resolveImagePreference(result.preferences, modelKey, modelCaps, items.length > 0).values;
+      if (!Object.is(committedValues[appliedOption.key], appliedOption.value)) return undefined;
+      return String(appliedOption.value).replace(/x/i, '×');
+    } finally {
+      renderPresentationAspectNote();
+    }
   }
 
   function renderSettings() {
@@ -356,6 +465,8 @@ export function initializeImageControls(initialPreferences, mutate) {
     preferences = change(preferences);
     void commitChange(change).catch(showPresetError);
   });
+  usePresentationAspect.onclick = () => applyPresentationAspect(presentationAspect, {focusAfter: true})
+    .catch(showPresetError);
   layerType.onchange = () => {
     layerFile.value = '';
     renderLayerUpload();
@@ -369,6 +480,8 @@ export function initializeImageControls(initialPreferences, mutate) {
       }
       refreshAdoptedPreferences(readLatest());
     },
+    setPresentationAspect,
+    matchPresentationAspect(aspect) { return applyPresentationAspect(aspect); },
     refreshLanguage() {
       const active = document.activeElement;
       const fields = [size, count, advancedFields].flatMap(container =>

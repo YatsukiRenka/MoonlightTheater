@@ -937,4 +937,19 @@ export const dictionary = {
   '轻盈空灵': ['Light and ethereal', '軽やかで透明感'],
   '古典知性与中性': ['Classic, intellectual, androgynous', 'クラシカル・知的・中性的'],
   '冷艳成熟': ['Cool and mature', 'クールで大人っぽい'],
+  '改用横图尺寸': ['Use landscape size', '横長サイズに切り替え'],
+  '改用竖图尺寸': ['Use portrait size', '縦長サイズに切り替え'],
+  '改用方图尺寸': ['Use square size', '正方形サイズに切り替え'],
+  '当前展示形式是{presentation}，所选尺寸是{selected}。': [
+    'Current presentation is {presentation}, while selected image size is {selected}.',
+    '表示形式は{presentation}ですが、選択中の画像サイズは{selected}です。',
+  ],
+  '当前展示形式是{presentation}，所选尺寸方向无法确定。': [
+    'Current presentation is {presentation}, while selected image size has no known orientation.',
+    '表示形式は{presentation}ですが、選択中の画像サイズの向きは不明です。',
+  ],
+  '图像尺寸已随展示形式调整为 {size}。': [
+    'Image size changed to {size} to match the presentation.',
+    '表示形式に合わせて画像サイズを{size}に変更しました。',
+  ],
 };

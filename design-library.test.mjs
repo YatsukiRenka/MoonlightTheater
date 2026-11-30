@@ -35,6 +35,19 @@ test('schema 2 design library export and replace import preserve its declaration
   assert.deepEqual(exported.legacy, officialProfile.legacy);
   assert.deepEqual(exported.palettes[0].colors, officialProfile.palettes[0].colors);
   assert.equal(exported.palettes[0].hairColors[0].hex, officialProfile.palettes[0].hairColors[0].hex);
+  assert.deepEqual(exported.presentations.map(({id, aspect}) => [id, aspect]),
+    officialProfile.presentations.map(({id, aspect}) => [id, aspect]));
+});
+
+test('schema 2 presentation aspects survive import replace and merge', () => {
+  const exported = exportDesignLibrary(officialProfile, {});
+  const replaced = importDesignLibrary(officialProfile, {}, exported, 'replace').profile;
+  assert.deepEqual(replaced.presentations, officialProfile.presentations);
+
+  const current = cloneProfile(officialProfile);
+  for (const entry of current.presentations) delete entry.aspect;
+  const merged = importDesignLibrary(current, {}, exported, 'merge').profile;
+  assert.deepEqual(merged.presentations, officialProfile.presentations);
 });
 
 test('schema 2 import copies an unweighted color row through its palette', () => {

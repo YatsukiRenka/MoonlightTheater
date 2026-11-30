@@ -158,6 +158,49 @@ test('new model starts with official 0.2.0 library and its declared rows', () =>
  assert.equal(model.profiles.initial.palettes.length, official.palettes.length);
 });
 
+test('same-version stock presentations gain aspect metadata once without changing casts or custom entries', () => {
+ const stock = copy(official);
+ for (const entry of stock.presentations) delete entry.aspect;
+ stock.presentations.find(entry => entry.id === 'avatar').aspect = 'portrait';
+ stock.presentations.find(entry => entry.id === 'portrait_poster').zh += ' edited';
+ stock.presentations.push({
+  id: 'custom-presentation', zh: 'Custom picture', en: 'Custom picture', ja: 'Custom picture',
+ });
+ const current = {
+  id: 'aspect-migration-cast',
+  profileId: 'initial',
+  profileVersion: official.profileVersion,
+  selection: {presentation: 'landscape_poster'},
+  prompt: {zh: 'Saved prompt', en: 'Saved prompt'},
+ };
+ const stored = {
+  schemaVersion: 1,
+  profiles: {initial: stock},
+  library: 'initial',
+  active: 'initial',
+  history: [copy(current)],
+  current,
+  locks: [],
+  prefs: {branch: '', style: stock.settings.defaultStyle, exploration: stock.settings.exploration},
+ };
+ const migrated = initializeLibraryModel(stored, official);
+ const presentations = migrated.profiles.initial.presentations;
+
+ assert.equal(presentations.find(entry => entry.id === 'landscape_poster').aspect, 'landscape');
+ assert.equal(presentations.find(entry => entry.id === 'avatar').aspect, 'portrait');
+ assert.equal(presentations.find(entry => entry.id === 'portrait_poster').aspect, undefined);
+ assert.equal(presentations.find(entry => entry.id === 'custom-presentation').aspect, undefined);
+ assert.equal(migrated.presentationAspectMetadataVersion, 1);
+ assert.deepEqual(migrated.current, current);
+ assert.deepEqual(migrated.history, [current]);
+
+ const aspectlessImport = copy(official);
+ for (const entry of aspectlessImport.presentations) delete entry.aspect;
+ migrated.profiles.initial = importDesignLibrary(official, {}, aspectlessImport, 'replace').profile;
+ const reloaded = initializeLibraryModel(copy(migrated), official);
+ assert.equal(reloaded.profiles.initial.presentations.find(entry => entry.id === 'landscape_poster').aspect, undefined);
+});
+
 function unavailableHistoryRecord(id, profileId, profileVersion) {
  return {id, seed: '1234ABCD', profileId, profileVersion,
   prompt: {zh: `中文提示词 ${id}`, en: `Saved prompt ${id}`, ja: `保存済みプロンプト ${id}`}};

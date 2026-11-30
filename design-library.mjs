@@ -108,7 +108,7 @@ function fillMissingJapanese(local, incoming) {
 function fillMissingOptionalFields(local, incoming, profile) {
   let merged = fillMissingJapanese(local, incoming);
   if (profile.schemaVersion !== 2) return merged;
-  for (const field of ['name', 'hex', 'colors']) {
+  for (const field of ['name', 'hex', 'colors', 'aspect']) {
     if (!Object.hasOwn(merged, field) && Object.hasOwn(incoming, field)) {
       if (merged === local) merged = {...local};
       merged[field] = incoming[field];
@@ -153,7 +153,7 @@ function stripUnknownMaterialFields(profile) {
       });
     } else if (row.kind !== 'color' && !row.weighted) {
       safeProfile[row.collection] = copyEntries(nativeEntries(profile, row.id), [
-        'id', 'zh', 'en', 'ja', ...(schemaTwo ? ['name'] : []),
+        'id', 'zh', 'en', 'ja', ...(schemaTwo ? ['name', ...(row.kind === 'presentation' ? ['aspect'] : [])] : []),
       ]);
     }
   }

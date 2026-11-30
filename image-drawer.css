@@ -125,6 +125,13 @@
   .image-drawer-messages > :not([hidden], :empty) { margin: .25rem 0; }
   .image-drawer-messages > p { overflow-wrap: anywhere; }
 
+  #imagePresentationAspectNote {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 .5rem;
+  }
+
   .image-drawer-messages,
   .image-advanced-scroll { margin-inline-end: max(1.75rem, calc(var(--margin) - 1rem)); }
 
