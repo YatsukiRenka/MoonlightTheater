@@ -11,6 +11,7 @@ import {
   materialChoices,
   pool,
   promptValue,
+  replaceColorPlaceholders,
   renderPrompt,
   rowShortName,
   rowsFor,
@@ -23,6 +24,26 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const official = readJson('./library/official.json');
 const profile = validate(clone(official));
 const schemaOne = validate(readJson('./library/releases/0.1.0.json'));
+
+test('visible cast text replaces colour placeholders in all languages and keeps defined fallbacks', () => {
+  const streak = profile.pools.streak.find(entry => entry.zh.includes('{accent}'));
+  const palette = profile.palettes.find(entry => entry.id === 'strawberry');
+  const selection = {palette: palette.id, streak: streak.id};
+
+  for (const language of ['zh', 'en', 'ja']) {
+    const expected = streak[language].replaceAll('{accent}', localizedText(palette.colors.accent, language));
+    assert.equal(replaceColorPlaceholders(profile, selection, streak[language], language), expected);
+    assert.equal(promptValue(profile, selection, 'streak', language), expected);
+  }
+
+  const unknownPalette = {...selection, palette: 'missing-palette'};
+  assert.equal(replaceColorPlaceholders(profile, unknownPalette, streak.zh, 'zh'),
+    streak.zh.replaceAll('{accent}', localizedText(profile.placeholders.accent, 'zh')));
+  const manualPalette = {...selection, palette: 'manual-palette'};
+  assert.equal(replaceColorPlaceholders(profile, manualPalette, streak.en, 'en', {
+    palette: [{id: 'manual-palette', zh: '自定义配色', en: 'Custom palette'}],
+  }), streak.en.replaceAll('{accent}', localizedText(profile.placeholders.accent, 'en')));
+});
 
 function expectInvalid(candidate) {
   assert.throws(() => validate(candidate), error => {

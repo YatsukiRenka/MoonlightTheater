@@ -1,4 +1,4 @@
-import {materialChoices, nativeEntries, rowFor, rowsFor, validate} from './engine.mjs';
+import {localizedText, materialChoices, nativeEntries, rowFor, rowShortName, rowsFor, validate} from './engine.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
 import {lang, materialText, t} from './i18n.mjs';
 import {localizeAppError} from './app-errors.mjs';
@@ -35,6 +35,14 @@ class RequiredLegwearWeightError extends Error {
   }
 }
 
+class LocalizedLibraryMessage extends Error {
+  constructor(message, parameters) {
+    const translate = language => parameters ? t(message, parameters(language), language) : localizedText(message, language);
+    super(translate('zh'));
+    this.translate = translate;
+  }
+}
+
 export function containedScrollTop(currentScrollTop, containerTop, containerHeight, elementTop, elementBottom, inset = 8) {
   const visibleTop = containerTop + inset;
   const visibleBottom = containerTop + containerHeight - inset;
@@ -63,11 +71,15 @@ export function libraryRuleDescriptors(profile) {
     fixedLibraryRuleDescriptors[0],
     ...optionalRows.map(row => ({
       key: row.probability,
-      label: row.probabilityLabel,
+      label: row.probabilityLabel ?? row.label,
       explanation: row.probabilityExplanation,
     })),
     fixedLibraryRuleDescriptors[1],
   ];
+}
+
+function libraryMaterialText(profile, category, entry, language = lang) {
+  return (profile.schemaVersion === 2 ? rowShortName(profile, category, entry, language) : '') || materialText(entry, language);
 }
 
 export function parseMaterialWeight(raw) {
@@ -119,8 +131,13 @@ function sameTagSelection(left, right) {
     && left.length === right.length && left.every(tag => right.includes(tag));
 }
 
-export function secondaryMaterialText(entry, language = lang) {
+export function secondaryMaterialText(entry, language = lang, profile, category) {
   if (!entry) return '';
+  if (profile?.schemaVersion === 2 && category && entry.name) {
+    const primary = rowShortName(profile, category, entry, language);
+    const secondary = rowShortName(profile, category, entry, language === 'en' ? 'zh' : 'en');
+    return secondary !== primary ? secondary : '';
+  }
   const primary = language === 'zh' ? entry.zh : language === 'ja' ? entry.ja || entry.en || entry.zh : entry.en || entry.zh;
   const secondary = language === 'zh' ? entry.en
     : language === 'ja' && entry.ja ? entry.en || entry.zh
@@ -201,13 +218,65 @@ function nativeMaterialArray(profile, category, selection) {
   return {entries};
 }
 
-function validateLibraryProfile(profile, category, selection) {
+function validateLibraryProfile(profile, category, selection, previousProfile) {
+  if (profile.schemaVersion === 2) {
+    try {
+      assertDeclaredRuleChoicesAvailable(profile, previousProfile);
+    } catch (error) {
+      if (error instanceof LocalizedLibraryMessage) throw error;
+      // Let the engine report malformed profiles with its existing validation messages.
+    }
+  }
   const checked = validate(profile);
   if (isColorCategory(profile, category)) {
+    const row = rowFor(profile, category);
     const {entries} = nativeMaterialArray(profile, category, selection);
-    if (!entries.some(entry => materialWeight(entry) > 0)) throw new Error(t('至少保留一项正权重素材。'));
+    if (!row.probability && !entries.some(entry => materialWeight(entry) > 0)) throw new Error(t('至少保留一项正权重素材。'));
   }
   return checked;
+}
+
+function ruleAllowsLibraryEntry(rule, id) {
+  if (rule.when?.row === rule.row && !rule.when.ids.includes(id)) return true;
+  return rule.allow ? rule.allow.includes(id) : !rule.deny.includes(id);
+}
+
+function ruleAllowsNull(rule, row) {
+  if (!row.probability) return false;
+  if (!rule.checkNull) return true;
+  return rule.allow ? rule.allow.includes(null) : !rule.deny.includes(null);
+}
+
+function hasPositiveAllowedEntry(profile, rule, row, selection) {
+  const entries = nativeEntries(profile, row.id, selection) ?? [];
+  return entries.some(entry =>
+    materialWeight(entry) > 0 && ruleAllowsLibraryEntry(rule, materialKey(entry)));
+}
+
+function assertDeclaredRuleChoicesAvailable(profile, previousProfile) {
+  for (const [ruleIndex, rule] of (profile.rules?.compatibility ?? []).entries()) {
+    const row = rowFor(profile, rule.row);
+    if (!row) continue;
+
+    const triggers = rule.when && rule.when.row !== rule.row
+      ? rule.when.ids.map(id => ({[rule.when.row]: id}))
+      : [{}];
+    const palettes = row.kind === 'color' ? nativeEntries(profile, row.source) ?? [] : [null];
+    for (const trigger of triggers) {
+      for (const palette of palettes) {
+        if (palette && Object.hasOwn(trigger, row.source) && trigger[row.source] !== palette.id) continue;
+        const selection = palette ? {...trigger, [row.source]: palette.id} : trigger;
+        if (hasPositiveAllowedEntry(profile, rule, row, selection)) continue;
+        if (ruleAllowsNull(rule, row)) {
+          const previousRule = previousProfile?.rules?.compatibility?.[ruleIndex];
+          const previousRow = previousProfile && rowFor(previousProfile, rule.row);
+          if (!previousRule || !previousRow
+            || !hasPositiveAllowedEntry(previousProfile, previousRule, previousRow, selection)) continue;
+        }
+        throw new LocalizedLibraryMessage(rule.message);
+      }
+    }
+  }
 }
 
 function requiredLegwearOutfits(profile, manual, selection, lockedOutfit, candidate) {
@@ -385,7 +454,7 @@ export function editLibraryMaterial(profile, manual, category, id, selection, fi
     entry.ja = '';
   }
   if (preferredTags !== undefined) entry.preferredTags = preferredTags;
-  return {profile: validateLibraryProfile(nextProfile, category, selection), manual: nextManual, removedEntries: []};
+  return {profile: validateLibraryProfile(nextProfile, category, selection, profile), manual: nextManual, removedEntries: []};
 }
 
 export function addLibraryMaterial(profile, manual, category, selection, options = {}) {
@@ -426,8 +495,12 @@ export function addLibraryMaterial(profile, manual, category, selection, options
       weight: weightValue,
       tags: [],
     };
-    for (const colorRow of rowsFor(profile).filter(item => item.kind === 'color')) {
+    for (const colorRow of rowsFor(profile).filter(item => item.kind === 'color' && item.source === row.id)) {
       entry[colorRow.collection] = clone(nativeEntries(nextProfile, colorRow.id, {[colorRow.source]: paletteId}));
+    }
+    if (profile.schemaVersion === 2) {
+      const selectedPalette = entries.find(item => item.id === paletteId);
+      if (selectedPalette?.colors) entry.colors = clone(selectedPalette.colors);
     }
   } else if (row.kind === 'color') {
     entry = {zh: zh.trim(), en: translated, ja: ja.trim()};
@@ -439,7 +512,7 @@ export function addLibraryMaterial(profile, manual, category, selection, options
   }
   if (!entry.ja) delete entry.ja;
   entries.push(entry);
-  return {profile: validateLibraryProfile(nextProfile, category, selection), manual: nextManual, entry, source: 'profile'};
+  return {profile: validateLibraryProfile(nextProfile, category, selection, profile), manual: nextManual, entry, source: 'profile'};
 }
 
 export function setLibraryMaterialWeight(profile, manual, category, id, selection, raw, lockedOutfit) {
@@ -457,7 +530,7 @@ export function setLibraryMaterialWeight(profile, manual, category, id, selectio
   }
   assertRequiredLegwearAvailable(profile, manual, category, id, selection, lockedOutfit, entry, parsed.value);
   entry.weight = parsed.value;
-  return {profile: validateLibraryProfile(nextProfile, category, selection), manual: nextManual, weight: parsed.value};
+  return {profile: validateLibraryProfile(nextProfile, category, selection, profile), manual: nextManual, weight: parsed.value};
 }
 
 export function deleteLibraryMaterial(profile, manual, category, id, selection) {
@@ -481,14 +554,15 @@ export function deleteLibraryMaterial(profile, manual, category, id, selection) 
   if (index < 0) throw new Error(t('找不到要删除的素材。'));
   const row = rowFor(profile, category);
   if (entries.length === 1 && !row?.probability) {
-    throw new Error(t('{label}至少保留一项。请先添加其他选项，再删除此项。', {label: t(row.label)}));
+    throw new LocalizedLibraryMessage('{label}至少保留一项。请先添加其他选项，再删除此项。',
+      language => ({label: localizedText(row.label, language)}));
   }
   // The library has no control for changing the defaults, so point to the edit that is possible.
   if (row?.defaultSetting && profile.settings?.[row.defaultSetting] === id) {
-    throw new Error(t(row.defaultDeleteMessage));
+    throw new LocalizedLibraryMessage(row.defaultDeleteMessage);
   }
   const [entry] = entries.splice(index, 1);
-  validateLibraryProfile(nextProfile, category, selection);
+  validateLibraryProfile(nextProfile, category, selection, profile);
   return {
     profile: nextProfile,
     manual: nextManual,
@@ -523,7 +597,7 @@ export function undoLibraryDeletion(profile, manual, undo) {
   const selection = isColorCategory(nextProfile, undo.category)
     ? {[rowFor(nextProfile, undo.category).source]: undo.paletteId}
     : {};
-  return {profile: validateLibraryProfile(nextProfile, undo.category, selection), manual: nextManual};
+  return {profile: validateLibraryProfile(nextProfile, undo.category, selection, profile), manual: nextManual};
 }
 
 function makeButton(text, className, action, doc) {
@@ -651,6 +725,7 @@ function errorMessage(error) {
 
 function localizeLibraryError(error, language) {
   const message = errorMessage(error);
+  if (error instanceof LocalizedLibraryMessage) return error.translate(language);
   if (!message.startsWith('词库配置有误：')) return localizeAppError(error, {language});
   if (message.includes('没有正权重候选')) return t('至少保留一项正权重素材。', {}, language);
   if (message.includes('兼容规则引用了不存在的')) {
@@ -670,6 +745,9 @@ function showError(element, error, language) {
     const separator = language === 'en' ? ', ' : '、';
     const outfits = error.outfits.map(entry => materialText(entry, language)).join(separator);
     element.textContent = t('「{outfits}」需要这项袜装，权重必须大于 0。', {outfits}, language);
+  } else if (error instanceof LocalizedLibraryMessage) {
+    libraryErrors.set(element, error);
+    element.textContent = error.translate(language);
   } else {
     libraryErrors.delete(element);
     element.textContent = localizeLibraryError(error, language);
@@ -711,7 +789,7 @@ export function mountLibraryPage({
 }) {
   const doc = index.ownerDocument;
   const compact = doc.defaultView.matchMedia(COMPACT_QUERY);
-  let activeCategory = 'branch';
+  let activeCategory;
   let editId = null;
   let adding = false;
   let deleteId = null;
@@ -747,15 +825,17 @@ export function mountLibraryPage({
 
   function rebuildIndex(profile) {
     const rows = rowsFor(profile, 'library');
-    const signature = JSON.stringify(rows.map(row => [row.id, row.label]));
+    const declaredGroups = profile.schemaVersion === 2 ? profile.groups : [];
+    const language = getLanguage();
+    const signature = JSON.stringify([rows.map(row => [row.id, row.label, row.group]), declaredGroups, language]);
     if (signature === indexedRows) return {changed: false, activeCategoryRemoved: false, activeCategoryLabelChanged: false};
     const focusedCategory = doc.activeElement?.dataset?.libraryCategory;
     const nextCategories = [...rows.map(row => row.id), 'rules'];
     const activeCategoryRemoved = !nextCategories.includes(activeCategory);
-    const nextLabels = new Map(rows.map(row => [row.id, row.label]));
+    const nextLabels = new Map(rows.map(row => [row.id, localizedText(row.label, language)]));
     const activeCategoryLabelChanged = activeCategory !== 'rules'
       && !activeCategoryRemoved && indexedLabels.get(activeCategory) !== nextLabels.get(activeCategory);
-    for (const button of index.querySelectorAll('[data-library-category]')) indexResizeObserver.unobserve?.(button);
+    for (const item of index.children) if (item !== indicator) indexResizeObserver.unobserve?.(item);
     availableCategories = nextCategories;
     indexedRows = signature;
     indexedLabels = nextLabels;
@@ -765,11 +845,26 @@ export function mountLibraryPage({
       button.className = 'link library-index-link';
       button.dataset.libraryCategory = category;
       button.setAttribute('aria-pressed', 'false');
-      button.textContent = t(category === 'rules' ? '生成规则' : rowFor(profile, category).label);
+      button.textContent = localizedText(category === 'rules' ? '生成规则' : rowFor(profile, category).label, language);
       return button;
     });
-    index.replaceChildren(...buttons, indicator);
-    for (const button of buttons) indexResizeObserver.observe(button);
+    const indexItems = [];
+    const groups = new Map(declaredGroups.map(group => [group.id, group]));
+    const shownGroups = new Set();
+    for (const [rowIndex, row] of rows.entries()) {
+      const group = groups.get(row.group);
+      if (group && !shownGroups.has(group.id)) {
+        const caption = doc.createElement('span');
+        caption.className = 'library-index-group';
+        caption.textContent = localizedText(group.label, language);
+        indexItems.push(caption);
+        shownGroups.add(group.id);
+      }
+      indexItems.push(buttons[rowIndex]);
+    }
+    indexItems.push(buttons.at(-1));
+    index.replaceChildren(...indexItems, indicator);
+    for (const item of indexItems) indexResizeObserver.observe(item);
     if (activeCategoryRemoved) {
       activeCategory = rows[0]?.id || 'rules';
       editId = null;
@@ -781,7 +876,7 @@ export function mountLibraryPage({
     }
     if (focusedCategory) {
       const focusCategory = availableCategories.includes(focusedCategory) ? focusedCategory : activeCategory;
-      buttons.find(button => button.dataset.libraryCategory === focusCategory)?.focus({preventScroll: true});
+      buttons.find(button => button.dataset.libraryCategory === focusCategory)?.focus();
     }
     updateIndexScrollState();
     return {changed: true, activeCategoryRemoved, activeCategoryLabelChanged};
@@ -900,13 +995,9 @@ export function mountLibraryPage({
       .map(field => [field.key, libraryErrors.get(field.error) || field.error.dataset.errorMessage]));
     const rowErrors = [...materials.querySelectorAll('[data-row-error]')]
       .filter(error => !error.hidden && error.dataset.errorMessage)
-      .map(error => ({row: error.closest('tr'), message: error.dataset.errorMessage}));
+      .map(error => ({row: error.closest('tr'), message: libraryErrors.get(error) || error.dataset.errorMessage}));
 
     index.setAttribute('aria-label', t('设计库分类'));
-    for (const button of index.querySelectorAll('[data-library-category]')) {
-      const row = rowFor(getProfile(), button.dataset.libraryCategory);
-      button.textContent = t(row ? row.label : '生成规则');
-    }
     buildIndexAndContents();
 
     for (const field of fields) {
@@ -941,19 +1032,19 @@ export function mountLibraryPage({
     section.className = 'library-material-section';
     const heading = doc.createElement('h2');
     heading.id = 'libraryMaterialHeading';
-    heading.textContent = t(row.label);
+    heading.textContent = localizedText(row.label, getLanguage());
     section.append(heading);
     const paletteId = row.kind === 'color' ? selection[row.source] : undefined;
     if (paletteId) {
       const label = doc.createElement('label');
       label.className = 'settinglabel library-palette';
-      label.textContent = t(rowFor(profile, row.source).label);
+      label.textContent = localizedText(rowFor(profile, row.source).label, language);
       const select = doc.createElement('select');
       select.dataset.libraryPalette = '';
       for (const palette of nativeEntries(profile, row.source)) {
         const option = doc.createElement('option');
         option.value = palette.id;
-        option.textContent = materialText(palette);
+        option.textContent = libraryMaterialText(profile, row.source, palette, language);
         select.append(option);
       }
       select.value = paletteId;
@@ -1005,9 +1096,9 @@ export function mountLibraryPage({
       materialCell.setAttribute('role', 'rowheader');
       materialCell.className = 'library-material-name';
       const name = doc.createElement('span');
-      name.textContent = materialText(entry);
+      name.textContent = libraryMaterialText(profile, category, entry, language);
       materialCell.append(name);
-      const secondaryText = secondaryMaterialText(entry, language);
+      const secondaryText = secondaryMaterialText(entry, language, profile, category);
       if (secondaryText && secondaryText !== name.textContent) {
         const secondary = doc.createElement('small');
         secondary.className = 'library-material-secondary';
@@ -1037,7 +1128,7 @@ export function mountLibraryPage({
         input.dataset.libraryWeight = '';
         input.dataset.materialId = id;
         input.dataset.category = category;
-        input.setAttribute('aria-label', t('{name}权重', {name: materialText(entry)}));
+        input.setAttribute('aria-label', t('{name}权重', {name: libraryMaterialText(profile, category, entry, language)}));
         const error = doc.createElement('span');
         error.className = 'library-inline-error';
         error.dataset.weightError = '';
@@ -1150,7 +1241,7 @@ export function mountLibraryPage({
       label.className = 'field library-rule-field';
       const labelText = doc.createElement('span');
       labelText.className = 'field-label';
-      labelText.textContent = t('{label}（%）', {label: t(descriptor.label)});
+      labelText.textContent = t('{label}（%）', {label: localizedText(descriptor.label, getLanguage())});
       const input = doc.createElement('input');
       input.type = 'text';
       input.inputMode = 'decimal';
@@ -1165,7 +1256,7 @@ export function mountLibraryPage({
       const explanation = doc.createElement('p');
       explanation.className = 'library-rule-explanation';
       explanation.id = `library-help-${descriptor.key}`;
-      explanation.textContent = t(descriptor.explanation);
+      explanation.textContent = localizedText(descriptor.explanation, getLanguage());
       const feedback = doc.createElement('span');
       feedback.className = 'library-field-feedback';
       feedback.dataset.ruleFeedback = '';

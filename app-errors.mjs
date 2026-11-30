@@ -1,6 +1,6 @@
 import {dictionary} from './i18n-dict.mjs';
 import {lang, messagePlaceholder, t} from './i18n.mjs';
-import {rowsFor} from './engine.mjs';
+import {localizedText, rowsFor} from './engine.mjs';
 
 const messageCache = new Map();
 const atomCache = new Map();
@@ -57,6 +57,11 @@ function localizedValue(value, language) {
 function safeParameter(name, value, context, depth) {
   if (['message', 'error', 'detail'].includes(name)) return localizedMessage(value, context, depth + 1);
   if (localizedValue(value, context.language)) return value;
+  if (name === 'label' && context.profile?.schemaVersion === 2) {
+    const row = rowsFor(context.profile).find(candidate =>
+      ['zh', 'en', 'ja'].some(language => localizedText(candidate.label, language) === value));
+    if (row) return localizedText(row.label, context.language);
+  }
   if (name === 'labels' && value.split(/[,，、/]+/u).every(label => localizedValue(label.trim(), context.language))) return value;
   if (['n', 'count', 'prompts', 'images', 'size', 'status', 'limit', 'length', 'index', 'percent', 'min', 'max', 'step'].includes(name)
       && numberLike(value)) return value;
@@ -96,9 +101,6 @@ function engineMessage(message, context) {
 
   if (message === '没有可选风格') return translate('设计库没有可用的风格分支。');
 
-  const label = rowsFor(context.profile).find(row => message === `${row.label}仅有一个候选`)?.label;
-  if (label) return translate('{label}只有一个候选。', {label: translate(label)});
-
   if (message.includes('没有兼容的其他候选')
       || message.includes('暂无兼容候选')
       || message.includes('请调整或解锁相关项。')) {
@@ -108,9 +110,48 @@ function engineMessage(message, context) {
   return null;
 }
 
+function singleCandidateMessage(message, context) {
+  let rows;
+  try {
+    rows = rowsFor(context.profile);
+  } catch {
+    return null;
+  }
+  const row = rows.find(candidate => message === `${localizedText(candidate.label, 'zh')}仅有一个候选`);
+  if (!row) return null;
+  return context.translate('{label}只有一个候选。', {
+    label: localizedText(row.label, context.language),
+  });
+}
+
+function schemaTwoProfileMessage(message, context) {
+  const profile = context.profile;
+  if (profile?.schemaVersion !== 2) return null;
+
+  for (const rule of profile.rules?.compatibility ?? []) {
+    const translations = ['zh', 'en', 'ja'].map(language => localizedText(rule.message, language));
+    if (translations.includes(message)) {
+      return localizedText(rule.message, context.language);
+    }
+    if (message === `${localizedText(rule.message, 'zh')}，请调整或解锁相关项。`) {
+      return context.translate('{message}，请调整或解锁相关项。', {
+        message: localizedText(rule.message, context.language),
+      });
+    }
+  }
+
+  return null;
+}
+
 function localizedMessage(message, context, depth) {
   const fallback = context.translate('操作失败，请重试。');
   if (depth > 4 || typeof message !== 'string' || !message.trim()) return fallback;
+
+  const profileMessage = schemaTwoProfileMessage(message, context);
+  if (profileMessage !== null) return profileMessage;
+
+  const singleCandidate = singleCandidateMessage(message, context);
+  if (singleCandidate !== null) return singleCandidate;
 
   const engine = engineMessage(message, context);
   if (engine) return engine;
@@ -119,9 +160,10 @@ function localizedMessage(message, context, depth) {
 
 /** Convert caught errors to localized text before placing them in the UI. */
 export function localizeAppError(error, options = {}) {
+  const language = options.language ?? lang;
   const context = {
-    translate: options.translate ?? t,
-    language: options.language ?? lang,
+    translate: options.translate ?? ((text, params) => t(text, params, language)),
+    language,
     libraryImport: options.libraryImport === true,
     profile: options.profile,
   };

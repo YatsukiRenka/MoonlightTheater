@@ -5,7 +5,8 @@ import {initializeImageControls} from './image-controls.mjs';
 import {createImagePreferences} from './image-preferences.mjs';
 
 class TestElement {
-  constructor() {
+  constructor(tagName = 'div') {
+    this.tagName = tagName.toUpperCase();
     this.children = [];
     this.listeners = new Map();
     this.attributes = new Map();
@@ -26,6 +27,8 @@ class TestElement {
     this.scrollHeight = 100;
     this.offsetWidth = 200;
   }
+
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
 
   addEventListener(type, listener) {
     const listeners = this.listeners.get(type) ?? [];
@@ -88,15 +91,21 @@ class TestElement {
 }
 
 class TestOption {
+  tagName = 'OPTION';
+
   constructor(text, value) {
     this.text = text;
     this.value = String(value);
     this.disabled = false;
     this.selected = false;
   }
+
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
 }
 
 class TestSelect extends TestElement {
+  constructor() { super('select'); }
+
   get options() { return this.children; }
   get value() { return this.options.find(option => option.selected)?.value ?? ''; }
   set value(value) {
@@ -123,7 +132,7 @@ function installDom(t, elements) {
   const document = {
     activeElement: null,
     observers: [],
-    createElement(tag) { return tag === 'select' ? new TestSelect() : new TestElement(); },
+    createElement(tag) { return tag === 'select' ? new TestSelect() : new TestElement(tag); },
     getElementById(id) { return elements.get(id); },
   };
   class TestMutationObserver {
@@ -268,7 +277,7 @@ test('type-ahead in the open list focuses the matching enabled option until Ente
   assert.equal(select.value, 'art');
   key('Enter', 200);
   assert.equal(select.value, 'gemini');
-  assert.equal(document.activeElement, trigger);
+  assert.ok(document.activeElement === trigger, 'focus returns to the select trigger');
   disposeSelect(select);
 });
 

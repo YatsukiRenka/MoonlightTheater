@@ -73,9 +73,10 @@ export const CRATERS = (() => {
 })();
 
 const hex = color => {
-  const match = /^#([0-9a-f]{6})$/i.exec(String(color ?? '').trim());
+  const match = /^#(?:([0-9a-f]{6})(?:[0-9a-f]{2})?|([0-9a-f]{3})[0-9a-f]?)$/i.exec(String(color ?? '').trim());
   if (!match) return null;
-  const value = parseInt(match[1], 16);
+  const rgb = match[1] ?? [...match[2]].map(channel => channel + channel).join('');
+  const value = parseInt(rgb, 16);
   return [value >> 16 & 255, value >> 8 & 255, value & 255];
 };
 const luminance = ([red, green, blue]) => .2126 * red + .7152 * green + .0722 * blue;

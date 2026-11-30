@@ -94,6 +94,10 @@ test('the palette becomes a tritone sorted by luminance', () => {
   assert.deepEqual(tritone(['#9b3557', '#fff3e0', '#f2a9c6']), tones);
 });
 
+test('the moon accepts the short and alpha hex forms a library palette can declare', () => {
+  assert.deepEqual(tritone(['#123', '#987f', '#ccddeeff']), tritone(['#112233', '#998877', '#ccddee']));
+});
+
 test('palettes without three swatches use the silver fallback', () => {
   const silver = tritone([]);
   for (const colors of [undefined, null, ['#fff'], ['red', 'blue', 'green'], ['#123456', '#abcdef']]) {

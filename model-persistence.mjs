@@ -217,6 +217,61 @@ function unionKeyedRecords(primary = {}, secondary = {}, mergeValue = value => c
   return result;
 }
 
+function preferenceRevisions(model) {
+  return plainRecord(model?.prefsRevisionByKey) ? model.prefsRevisionByKey : {};
+}
+
+function validPreferenceRevision(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+// A writer can carry a stale value for a preference that it did not change.
+// Use each key's change revision when recovering from a same-revision collision.
+function mergePreferences(primary, secondary) {
+  const primaryPrefs = plainRecord(primary?.prefs) ? primary.prefs : {};
+  const secondaryPrefs = plainRecord(secondary?.prefs) ? secondary.prefs : {};
+  const primaryRevisions = preferenceRevisions(primary);
+  const secondaryRevisions = preferenceRevisions(secondary);
+  const keys = new Set([
+    ...Object.keys(primaryPrefs), ...Object.keys(secondaryPrefs),
+    ...Object.keys(primaryRevisions), ...Object.keys(secondaryRevisions),
+  ]);
+  const prefs = {};
+  const prefsRevisionByKey = {};
+
+  for (const key of keys) {
+    const primaryRevision = validPreferenceRevision(primaryRevisions[key]);
+    const secondaryRevision = validPreferenceRevision(secondaryRevisions[key]);
+    const secondaryHasNewerValue = secondaryRevision !== null
+      && (primaryRevision === null || secondaryRevision > primaryRevision);
+    const onlySecondaryHasUnversionedValue = primaryRevision === null && secondaryRevision === null
+      && !has(primaryPrefs, key) && has(secondaryPrefs, key);
+    const useSecondary = secondaryHasNewerValue || onlySecondaryHasUnversionedValue;
+
+    const sourcePrefs = useSecondary ? secondaryPrefs : primaryPrefs;
+    if (has(sourcePrefs, key)) prefs[key] = clone(sourcePrefs[key]);
+    const revision = useSecondary ? secondaryRevision : primaryRevision;
+    if (revision !== null) prefsRevisionByKey[key] = revision;
+  }
+
+  return {prefs, prefsRevisionByKey};
+}
+
+function recordPreferenceChanges(model, previous) {
+  const basePrefs = plainRecord(previous?.prefs) ? previous.prefs : {};
+  const localPrefs = plainRecord(model.prefs) ? model.prefs : {};
+  const revisions = {...preferenceRevisions(model)};
+  const keys = new Set([...Object.keys(basePrefs), ...Object.keys(localPrefs)]);
+  for (const key of keys) {
+    if (has(basePrefs, key) === has(localPrefs, key)
+      && (!has(basePrefs, key) || equal(basePrefs[key], localPrefs[key]))) continue;
+    // A removed preference still needs a revision so it cannot reappear after a collision.
+    revisions[key] = model.storageRevision;
+  }
+  if (Object.keys(revisions).length) model.prefsRevisionByKey = revisions;
+  else delete model.prefsRevisionByKey;
+}
+
 function unionHistory(primary = [], secondary = [], combineFeedback = false) {
   const records = new Map(primary.map(record => [record.id, clone(record)]));
   for (const record of secondary) {
@@ -244,6 +299,13 @@ export function mergeCommittedModels(primary, secondary, {combineConcurrent = fa
   const mergeConcurrent = combineConcurrent || (primaryRevision === secondaryRevision
     && primary?.storageWriter && secondary?.storageWriter && primary.storageWriter !== secondary.storageWriter);
   const result = {...clone(older ?? {}), ...clone(latest ?? {})};
+  if (mergeConcurrent) {
+    const mergedPreferences = mergePreferences(latest, older);
+    result.prefs = mergedPreferences.prefs;
+    if (Object.keys(mergedPreferences.prefsRevisionByKey).length) {
+      result.prefsRevisionByKey = mergedPreferences.prefsRevisionByKey;
+    } else delete result.prefsRevisionByKey;
+  }
   result.history = mergeConcurrent ? unionHistory(latest?.history, older?.history, true) : clone(latest?.history ?? []);
   result.profiles = mergeConcurrent ? unionKeyedRecords(latest?.profiles, older?.profiles) : clone(latest?.profiles ?? {});
   result.archivedManualMaterials = mergeConcurrent
@@ -377,6 +439,7 @@ export async function writeModelRevision({storage, key, base, local, locks, writ
       if (afterMerge) Object.assign(merged, afterMerge(merged));
       merged.storageRevision = Math.max(base?.storageRevision ?? 0, local?.storageRevision ?? 0,
         latest?.storageRevision ?? 0) + 1;
+      recordPreferenceChanges(merged, current);
       merged.storageWriter = writerId;
       const serialized = JSON.stringify(merged);
       storage.setItem(key, serialized);
@@ -398,12 +461,14 @@ export async function mutateModelRevision({storage, key, locks, writerId, knownM
       const current = concurrent ? mergeCommittedModels(latest, knownModel, {combineConcurrent: true}) : latest;
       const mutation = mutate(clone(current));
       if (!plainRecord(mutation?.model)) throw new TypeError('Model mutation must return a model');
+      if (mutation.skipWrite === true) return {model: latest, result: mutation.result, committed: false};
       const next = mutation.commit === false ? clone(concurrent ? current : latest) : mutation.model;
       if (afterMerge) Object.assign(next, afterMerge(next));
       if (mutation.commit === false && !concurrent && sameStoredModel(next, latest)) {
         return {model: latest, result: mutation.result, committed: false};
       }
       next.storageRevision = (latest.storageRevision ?? 0) + 1;
+      recordPreferenceChanges(next, current);
       next.storageWriter = writerId;
       const serialized = JSON.stringify(next);
       storage.setItem(key, serialized);

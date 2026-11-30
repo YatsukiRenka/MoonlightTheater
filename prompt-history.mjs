@@ -54,6 +54,17 @@ function profileRows(records, profiles) {
   return [...rows.values()];
 }
 
+function backupRows(profiles) {
+  const rows = new Map();
+  for (const profile of [undefined, ...profiles.values()]) {
+    for (const row of rowsFor(profile)) {
+      const existing = rows.get(row.id);
+      if (!existing || (!existing.probability && row.probability)) rows.set(row.id, row);
+    }
+  }
+  return [...rows.values()];
+}
+
 export function hasGeneratedPrompt(cast) {
   return Boolean(cast && cast.generated !== false);
 }
@@ -107,6 +118,7 @@ function copyPreset(entry, weightField) {
 
 function copyProfile(value) {
   const profile = validate(validateLibraryWeights(value, {archived: true}));
+  if (profile.schemaVersion === 2) return structuredClone(profile);
   const rows = rowsFor(profile);
   const directRows = rowsFor(profile, 'draw').filter(row => row.kind !== 'pool' && row.kind !== 'color');
   const colorRows = rows.filter(row => row.kind === 'color');
@@ -135,12 +147,18 @@ function copyProfile(value) {
   return result;
 }
 
-function copySelection(value, profile) {
+export function copyStoredSelection(value, profile) {
   if (!plainRecord(value)) fail();
+  if (!profile) {
+    return Object.fromEntries(Object.entries(value).filter(([key, id]) =>
+      validRatingId(key) && /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_.-]*$/u.test(key)
+      && (id === null || validId(id))));
+  }
   const rows = rowsFor(profile);
-  const selection = pick(value, rows.map(row => row.id));
+  const rowsById = new Map(rows.map(row => [row.id, row]));
+  const selection = pick(value, [...rowsById.keys()]);
   for (const [key, id] of Object.entries(selection)) {
-    if (typeof id !== 'string' && !(id === null && rowFor(profile, key)?.probability)) fail();
+    if (typeof id !== 'string' && !(id === null && rowsById.get(key)?.probability)) fail();
   }
   return selection;
 }
@@ -171,7 +189,7 @@ function copyFeedback(value, record, target = value?.target === 'image' ? 'image
   const feedback = {rating: value.rating, target,
     note: typeof value.note === 'string' ? value.note.slice(0, 500) : '',
     time: Number.isFinite(value.time) ? value.time : record.time,
-    selection: copySelection(value.selection ?? record.selection, profile)};
+    selection: copyStoredSelection(value.selection ?? record.selection, profile)};
   if (typeof value.imageResultId === 'string' && validId(value.imageResultId)) {
     feedback.imageResultId = migrateImageJobResultId(value.imageResultId);
   }
@@ -205,7 +223,8 @@ function copyImageFeedbackByResult(value, record, profile) {
 
 function copyImageRatingOwner(value, profile) {
   if (!plainRecord(value) || !validRatingId(value.id) || !shortText(value.seed) || !Number.isFinite(value.time)) fail();
-  const owner = {id: value.id, seed: value.seed, time: value.time, selection: copySelection(value.selection, profile)};
+  const owner = {id: value.id, seed: value.seed, time: value.time,
+    selection: copyStoredSelection(value.selection, profile)};
   if (value.language !== undefined) owner.language = copyLanguage(value.language);
   const imageFeedbackByResult = copyImageFeedbackByResult(value.imageFeedbackByResult, owner, profile);
   if (imageFeedbackByResult) owner.imageFeedbackByResult = imageFeedbackByResult;
@@ -220,16 +239,16 @@ function copyImageRatingOwner(value, profile) {
   return owner;
 }
 
-function storedImageFeedback(record) {
+function storedImageFeedback(record, profile) {
   const documented = plainRecord(record?.feedback) && !Object.hasOwn(record.feedback, 'rating') ? record.feedback : {};
   const targets = {...documented, ...record?.feedbackByTarget};
-  if (feedbackRatings.includes(targets.image?.rating)) return copyFeedback(targets.image, record, 'image');
+  if (feedbackRatings.includes(targets.image?.rating)) return copyFeedback(targets.image, record, 'image', profile);
   const legacy = record?.feedback;
-  return legacy?.target === 'image' ? copyFeedback(legacy, record, 'image') : undefined;
+  return legacy?.target === 'image' ? copyFeedback(legacy, record, 'image', profile) : undefined;
 }
 
-function imageFeedbackByResultForRecord(record) {
-  const legacy = storedImageFeedback(record) ?? copyFeedback(record?.legacyImageFeedback, record, 'image');
+function imageFeedbackByResultForRecord(record, profile) {
+  const legacy = storedImageFeedback(record, profile) ?? copyFeedback(record?.legacyImageFeedback, record, 'image', profile);
   if (!legacy?.imageResultId || !Number.isSafeInteger(legacy.imageIndex) || legacy.imageIndex < 0) {
     return migrateImageFeedbackByResult(record?.imageFeedbackByResult);
   }
@@ -263,7 +282,7 @@ function copyParentCast(value, profile) {
     algorithmVersion: value.algorithmVersion ?? 1,
     profileId: value.profileId,
     profileVersion: value.profileVersion,
-    selection: copySelection(value.selection, profile),
+    selection: copyStoredSelection(value.selection, profile),
     prompt: copyPrompt(value.prompt),
   };
   if (value.language !== undefined) parent.language = copyLanguage(value.language);
@@ -276,7 +295,7 @@ function copyRecord(value, profile, parentProfile) {
       || !plainRecord(value.prompt) || typeof value.prompt.zh !== 'string' || typeof value.prompt.en !== 'string') fail();
   const entry = {
     id: value.id, profileId: value.profileId, seed: value.seed, time: value.time,
-    algorithmVersion: 1, selection: copySelection(value.selection, profile), prompt: copyPrompt(value.prompt),
+    algorithmVersion: 1, selection: copyStoredSelection(value.selection, profile), prompt: copyPrompt(value.prompt),
     edits: copyPromptEdits(value.edits),
   };
   const editTimes = copyPromptEditTimes(value.editTimes);
@@ -476,8 +495,9 @@ export function imageRatingOwner(state, image) {
   const cast = ratingOwnerRecord(state.current, state.history, 'image', id);
   const archived = Object.hasOwn(owners, id) ? owners[id] : null;
   if (cast && archived) {
+    const profile = profileForRecord(cast, state.profiles);
     const imageFeedbackByResult = mergeImageFeedbackByResult(
-      imageFeedbackByResultForRecord(cast), imageFeedbackByResultForRecord(archived));
+      imageFeedbackByResultForRecord(cast, profile), imageFeedbackByResultForRecord(archived, profile));
     return {...archived, ...cast, imageFeedbackByResult};
   }
   if (cast || archived) return cast ?? archived;
@@ -488,9 +508,10 @@ export function imageRatingOwner(state, image) {
   return {id, seed: snapshot.seed, time, selection: {...snapshot.selection}};
 }
 
-function archiveImageRatingOwner(record) {
-  const legacy = storedImageFeedback(record) ?? copyFeedback(record.legacyImageFeedback, record, 'image');
-  const imageFeedbackByResult = imageFeedbackByResultForRecord(record);
+function archiveImageRatingOwner(record, profile) {
+  const legacy = storedImageFeedback(record, profile)
+    ?? copyFeedback(record.legacyImageFeedback, record, 'image', profile);
+  const imageFeedbackByResult = imageFeedbackByResultForRecord(record, profile);
   return {id: record.id, seed: record.seed, time: record.time, selection: record.selection,
     ...(record.language !== undefined && {language: record.language}),
     ...(Object.keys(imageFeedbackByResult).length && {imageFeedbackByResult}),
@@ -508,7 +529,7 @@ export function saveImageResultFeedback(state, owner, imageRecord, imageIndex, f
   const index = state.history.findIndex(record => record.id === owner.id);
   const owners = state.imageRatingOwners ??= {};
   if (index < 0) {
-    const archived = archiveImageRatingOwner(updated);
+    const archived = archiveImageRatingOwner(updated, profileForRecord(owner, state.profiles));
     if (!imageRecord.castId && owner.prompt) {
       archived.prompt = owner.prompt;
       archived.edits = owner.edits;
@@ -530,13 +551,14 @@ export function trimPromptHistory(state, limit) {
   const imageRatingOwners = {...state.imageRatingOwners};
   for (const record of state.history) {
     if (retainedIds.has(record.id) || !validRatingId(record.id)) continue;
-    const owner = archiveImageRatingOwner(record);
+    const profile = profileForRecord(record, state.profiles);
+    const owner = archiveImageRatingOwner(record, profile);
     if (!owner.imageFeedbackByResult && !owner.legacyImageFeedback) continue;
     const existing = imageRatingOwners[record.id];
     if (!existing) imageRatingOwners[record.id] = owner;
     else {
       const batches = mergeImageFeedbackByResult(
-        imageFeedbackByResultForRecord(owner), imageFeedbackByResultForRecord(existing));
+        imageFeedbackByResultForRecord(owner, profile), imageFeedbackByResultForRecord(existing, profile));
       imageRatingOwners[record.id] = {...owner, ...existing,
         ...(Object.keys(batches).length ? {imageFeedbackByResult: batches} : {})};
     }
@@ -653,8 +675,8 @@ export function validatePromptBackup(backup) {
   }
   const records = backup.records.map(record => copyRecord(record, profileForRecord(record, profiles),
     profileForRecord(record.parentCast, profiles)));
-  const knownRows = profileRows(records, profiles);
-  const rowsById = new Map((knownRows.length ? knownRows : rowsFor()).map(row => [row.id, row]));
+  const knownRows = backupRows(profiles);
+  const rowsById = new Map(knownRows.map(row => [row.id, row]));
   const manualMaterials = new Map();
   const manualBySlot = {};
   for (const [slot, entries] of Object.entries(backup.manualMaterials)) {

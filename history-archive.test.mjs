@@ -127,6 +127,50 @@ test('archives retain image rating ownership and original slots after a prompt w
   assert.throws(() => createHistoryArchive({prompts, images: [{...input, images: [image, svg], imageIndices: [2, 2]}]}), /格式无效/);
 });
 
+test('detached image snapshots retain well-formed keys regardless of known libraries', async () => {
+  const profile = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
+  const castId = 'detached-schema-2-cast';
+  const expectedSelection = {
+    ...generate(profile, 'detached-schema-2-cast').selection,
+    customRow: 'custom-entry',
+    nullableCustomRow: null,
+    'custom-color.2': '淡い 桜色',
+    '髪飾り': 'silver',
+  };
+  const selection = {
+    ...expectedSelection,
+    ['x'.repeat(129)]: 'too-long-key',
+    tooLongValue: 'x'.repeat(129),
+    'invalid\nkey': 'invalid-key',
+    'invalid key': 'invalid-key',
+    invalidValue: 7,
+  };
+  const snapshot = {id: castId, seed: record.seed, time: record.time, selection};
+  const prompts = {records: [], profiles: {}, manualMaterials: {}};
+  const detachedImage = {...record, id: 'detached-schema-2-image', castId, castSnapshot: snapshot};
+
+  const archiveWithoutLibrary = createHistoryArchive({prompts, images: [detachedImage]});
+  const otherPrompts = {...prompts, records: [{id: 'other-cast', profileId: 'official'}], profiles: {official: profile}};
+  const archiveWithUnrelatedLibrary = createHistoryArchive({prompts: otherPrompts, images: [detachedImage]});
+  const restoredWithoutLibrary = await readHistoryArchive(archiveWithoutLibrary);
+  const restoredWithUnrelatedLibrary = await readHistoryArchive(archiveWithUnrelatedLibrary);
+
+  assert.deepEqual(restoredWithoutLibrary.images[0].castSnapshot.selection, expectedSelection);
+  assert.deepEqual(restoredWithUnrelatedLibrary.images[0].castSnapshot.selection, expectedSelection);
+});
+
+test('image snapshots still filter keys by their linked cast profile', async () => {
+  const profile = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
+  const castId = 'profiled-image-cast';
+  const selection = {...generate(profile, castId).selection, customRow: 'custom-entry'};
+  const prompts = {records: [{id: castId, profileId: 'official'}], profiles: {official: profile}, manualMaterials: {}};
+  const relatedImage = {...record, id: 'profiled-image', castId,
+    castSnapshot: {id: castId, seed: record.seed, time: record.time, selection}};
+  const restored = await readHistoryArchive(createHistoryArchive({prompts, images: [relatedImage]}));
+
+  assert.deepEqual(restored.images[0].castSnapshot.selection, generate(profile, castId).selection);
+});
+
 test('image backup preserves catalogue variants and remains compatible with records without them', async () => {
   const variant = {...record, id: 'variant-image', castNo: 'SEED42·2'};
   const archive = createHistoryArchive({prompts, images: [variant, record]});

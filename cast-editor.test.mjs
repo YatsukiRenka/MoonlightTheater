@@ -1,7 +1,40 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {castEditorKeyAction, castPopoverHorizontalBounds, castPopoverViewport, castSheetBottomInset, castSheetTabOrder,
-  castSheetTabWrap, filterCastChoices, moveCastEditorActive, prefillManualEditor} from './cast-editor.mjs';
+import {castEditorKeyAction, castEntryText, castPopoverHorizontalBounds, castPopoverViewport, castSheetBottomInset, castSheetTabOrder,
+  castSheetTabWrap, filterCastChoices, moveCastEditorActive, paletteChoicePresentation, prefillManualEditor, renderPaletteChoice} from './cast-editor.mjs';
+import {localizedText, validate} from './engine.mjs';
+
+class MockElement {
+  constructor(tagName) {
+    this.tagName = tagName;
+    this.className = '';
+    this.title = '';
+    this.textContent = '';
+    this.style = {};
+    this.children = [];
+    this.attributes = new Map();
+    this.classes = new Set();
+    this.classList = {
+      add: name => this.classes.add(name),
+      contains: name => this.classes.has(name),
+    };
+  }
+
+  append(...children) {
+    this.children.push(...children);
+  }
+
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+  }
+
+  [Symbol.for('nodejs.util.inspect.custom')]() {
+    return '<' + this.tagName + '>';
+  }
+}
+
+const displayProfile = validate(JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')));
 
 const choices = [
   {id: 'white-bob', zh: '白色短发', en: 'white bob', ja: '白髪のボブ'},
@@ -37,6 +70,102 @@ test('editor search resolves synthetic choice labels for every page language', (
 
   for (const query of ['自动', 'Automatic', '自動']) {
     assert.deepEqual(filterCastChoices([automatic], query, displayText).map(choice => choice.id), [null]);
+  }
+});
+
+test('palette choices expose localized names, swatches, and searchable long descriptions', () => {
+  const palette = {
+    id: 'quiet-lake',
+    name: {zh: '静湖', en: 'Quiet lake', ja: '静かな湖'},
+    zh: '浅湖蓝与奶白，少量金色点缀',
+    en: 'pale lake blue and ivory with small gold accents',
+    ja: '淡い湖の青とアイボリーに、少量の金色',
+    colors: {
+      main: {hex: '#a1c7d7'},
+      sub: {hex: '#f5f0e4'},
+      accent: {hex: '#c7a654'},
+    },
+  };
+  const present = (choice, language) => paletteChoicePresentation(choice, language, (item, lang) => item[lang]);
+  const displayText = (choice, language) => present(choice, language)?.name ?? choice[language];
+
+  assert.deepEqual(present(palette, 'en'), {
+    name: 'Quiet lake',
+    description: palette.en,
+    inks: ['#a1c7d7', '#f5f0e4', '#c7a654'],
+  });
+  assert.equal(displayText(palette, 'ja'), '静かな湖');
+  assert.deepEqual(filterCastChoices([palette], '静かな', displayText), [palette]);
+  assert.deepEqual(filterCastChoices([palette], 'gold accents', displayText), [palette]);
+  assert.deepEqual(present({...palette, colors: {main: palette.colors.main}}, 'en').inks,
+    ['#a1c7d7', 'transparent', 'transparent']);
+  assert.equal(paletteChoicePresentation({id: 'plain', zh: '旧配色'}, 'zh'), null);
+});
+
+test('palette option markup includes shared swatches, localized name, and long description', () => {
+  const palette = {
+    id: 'quiet-lake',
+    name: {zh: '静湖', en: 'Quiet lake', ja: '静かな湖'},
+    zh: '浅湖蓝与奶白，少量金色点缀',
+    en: 'pale lake blue and ivory with small gold accents',
+    ja: '淡い湖の青とアイボリーに、少量の金色',
+    colors: {
+      main: {hex: '#a1c7d7'},
+      sub: {hex: '#f5f0e4'},
+      accent: {hex: '#c7a654'},
+    },
+  };
+  const previousDocument = globalThis.document;
+  globalThis.document = {createElement: tagName => new MockElement(tagName)};
+  try {
+    const option = new MockElement('div');
+    const name = new MockElement('span');
+    name.textContent = 'Quiet lake';
+    const presentation = paletteChoicePresentation(palette, 'en', (choice, language) => choice[language]);
+
+    assert.equal(renderPaletteChoice(option, name, presentation), true);
+    assert.ok(option.classList.contains('cast-editor__option--palette'));
+    assert.equal(option.title, palette.en);
+    assert.equal(option.attributes.get('aria-description'), palette.en);
+    assert.equal(option.children.length, 2);
+    assert.equal(option.children[0].className, 'swatches');
+    assert.equal(option.children[0].attributes.get('aria-hidden'), 'true');
+    assert.equal(option.children[0].children.length, 3);
+    assert.equal(option.children[0].children[0].style.backgroundColor, '#a1c7d7');
+    assert.equal(option.children[0].children[1].style.backgroundColor, '#f5f0e4');
+    assert.equal(option.children[0].children[2].style.backgroundColor, '#c7a654');
+    assert.equal(option.children[1].className, 'cast-editor__palette-copy');
+    assert.ok(option.children[1].children[0] === name, 'palette option keeps its localized name');
+    assert.equal(option.children[1].children[0].textContent, 'Quiet lake');
+    assert.equal(option.children[1].children[1].className, 'cast-editor__palette-description');
+    assert.equal(option.children[1].children[1].textContent, palette.en);
+
+    const plainOption = new MockElement('div');
+    assert.equal(renderPaletteChoice(plainOption, name, null), false);
+    assert.equal(plainOption.children.length, 0);
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test('cast entry display replaces streak placeholders with selected palette names in every language', () => {
+  const entry = displayProfile.pools.streak.find(item => item.id === 'bangs_streak');
+  const palette = displayProfile.palettes.find(item => item.id === 'strawberry');
+  const selection = {palette: palette.id, streak: entry.id};
+
+  assert.ok(entry.zh.includes('{accent}'));
+  for (const language of ['zh', 'en', 'ja']) {
+    const shown = castEntryText({
+      key: 'streak',
+      selection,
+      entry,
+      profile: displayProfile,
+      language,
+      preferName: true,
+    });
+    const expected = entry[language].replaceAll('{accent}', localizedText(palette.colors.accent, language));
+    assert.equal(shown, expected, language);
   }
 });
 

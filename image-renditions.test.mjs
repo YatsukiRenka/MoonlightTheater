@@ -24,8 +24,10 @@ function stubBrowser(t, width, height, {webp = true, decodeError} = {}) {
   };
   const entries = {
     Image: class {
+      tagName = 'IMG';
       naturalWidth = width;
       naturalHeight = height;
+      [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
       decode() { return decodeError ? Promise.reject(decodeError) : Promise.resolve(); }
       removeAttribute(name) { cleared.push(name); }
     },

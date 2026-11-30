@@ -1,0 +1,485 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import {applyCarriedLocks, castChange, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback} from './cast-session.mjs';
+import {importDesignLibrary} from './design-library.mjs';
+import {formatSeed} from './ephemeris.mjs';
+import {mutateModelRevision, readStoredModel} from './model-persistence.mjs';
+import {
+ applyLibraryRelease,
+ applyLibrarySave,
+ checkLibraryRelease,
+ declineLibraryRelease,
+ initializeLibraryModel,
+ pruneLibrarySnapshots,
+ saveLibrarySnapshot,
+} from './library-session.mjs';
+import {generate, nativeEntries, renderPrompt, rowsFor, validate} from './engine.mjs';
+import {applyPromptDrafts} from './prompt-drafts.mjs';
+import {feedbackForTarget, makePromptBackup, mergePromptBackup, validatePromptBackup} from './prompt-history.mjs';
+
+const [official, oldRelease] = await Promise.all([
+ readFile(new URL('./library/official.json', import.meta.url), 'utf8').then(JSON.parse),
+ readFile(new URL('./library/releases/0.1.0.json', import.meta.url), 'utf8').then(JSON.parse),
+]);
+
+function copy(value) {
+ return structuredClone(value);
+}
+
+function modelStorage(initial) {
+ let serialized = JSON.stringify(initial);
+ return {
+  getItem() { return serialized; },
+  setItem(_key, value) { serialized = value; },
+ };
+}
+
+function japaneseFree(value) {
+ if (Array.isArray(value)) return value.map(japaneseFree);
+ if (!value || typeof value !== 'object') return value;
+ return Object.fromEntries(Object.entries(value)
+  .filter(([key]) => key !== 'ja')
+  .map(([key, entry]) => [key, japaneseFree(entry)]));
+}
+
+function liveModelFixture() {
+ const profile = japaneseFree(oldRelease);
+ const selection = {
+  style: 'clean_cel',
+  branch: 'elegant',
+  presentation: 'white_fullbody',
+  palette: 'strawberry',
+  hairColor: '奶油金',
+  eyeColor: '莓红',
+  silhouette: 'petite',
+  face: 'oval',
+  hair: 'long_straight',
+  expression: 'sleepy',
+  outfit: 'qipao',
+  nonhuman: null,
+  headAccessory: null,
+  legwear: 'white_tights',
+  footwear: 'lace_boot',
+  prop: null,
+  pose: 'side',
+ };
+ const prompt = Object.fromEntries(['zh', 'en'].map(language => [
+  language, renderPrompt(oldRelease, selection, language),
+ ]));
+ const current = {
+  id: 'ca5e5a75-d70e-4e82-8704-9196af1c2cf8',
+  time: 1795623887261,
+  seed: 'DDC745DF',
+  algorithmVersion: 1,
+  profileVersion: '0.1.0',
+  profileId: 'initial',
+  selection,
+  prompt,
+  edits: {zh: prompt.zh},
+  editTimes: {zh: 1796030834363},
+ };
+ return {
+  schemaVersion: 1,
+  profiles: {initial: profile},
+  active: 'initial',
+  prefs: {branch: '', style: 'clean_cel', exploration: 0.18, lang: 'zh'},
+  history: [copy(current)],
+  current,
+  locks: [],
+  manualMaterials: {},
+  library: 'initial',
+  archivedManualMaterials: {},
+  storageRevision: 3,
+  storageWriter: '0beb2ee5-785c-4562-82e1-e73c528e37c8',
+ };
+}
+
+function storedModel(profile = oldRelease) {
+ return initializeLibraryModel({
+  schemaVersion: 1,
+  profiles: {initial: copy(profile)},
+  library: 'initial',
+  active: 'initial',
+  prefs: {branch: '', style: profile.settings.defaultStyle, exploration: profile.settings.exploration},
+  history: [],
+  current: null,
+  locks: [],
+  manualMaterials: {},
+  imageRatingOwners: {},
+ }, official);
+}
+
+async function offerFor(model) {
+ return checkLibraryRelease(model, official, async version => {
+  assert.equal(version, oldRelease.profileVersion);
+  return copy(oldRelease);
+ });
+}
+
+function applyWithCarriedCast(model, offer) {
+ return applyLibraryRelease(model, offer, official, {
+  save(state, profile) {
+   const source = state.profiles[state.current.profileId];
+   const id = saveLibrarySnapshot(state, profile, {id: 'official-0.2.0'});
+   const migrated = migrateCurrentCast(state, source, profile, id, state.manualMaterials,
+    {id: 'current-under-new-release', language: 'zh', time: 1796030835000});
+   state.current = migrated.current;
+   state.active = id;
+   applyCarriedLocks(state, migrated.locks, migrated.current.selection);
+   pruneLibrarySnapshots(state);
+   return migrated;
+  },
+ });
+}
+
+function editOldOnlyRows(profile) {
+ for (const rowId of ['hair', 'pose', 'face']) {
+  const entry = nativeEntries(profile, rowId)[0];
+  entry.en += ' edited';
+ }
+ profile.pools.outfit[0].weight += 0.25;
+}
+
+test('new model starts with official 0.2.0 library and its declared rows', () => {
+ const model = initializeLibraryModel(null, official);
+
+ assert.equal(model.schemaVersion, 1);
+ assert.equal(model.profiles.initial, official);
+ assert.equal(model.profiles.initial.profileVersion, '0.2.0');
+ assert.equal(rowsFor(model.profiles.initial).length, 23);
+ assert.equal(model.profiles.initial.groups.length, 6);
+ assert.equal(model.profiles.initial.palettes.length, 85);
+});
+
+test('older stored models acquire library pointer from active profile', () => {
+ const legacy = liveModelFixture();
+ delete legacy.library;
+ legacy.locks = ['branch', 'hair'];
+
+ const model = initializeLibraryModel(legacy, official);
+
+ assert.equal(model.library, 'initial');
+ assert.equal(model.active, 'initial');
+ assert.equal(model.profiles.initial.profileVersion, '0.1.0');
+ assert.equal(model.prefs.branch, legacy.current.selection.branch);
+ assert.deepEqual(model.locks, ['hair']);
+});
+
+test('live 0.1.0 model applies untouched release and keeps history and old snapshot byte-for-byte', async () => {
+ const live = liveModelFixture();
+ const historyBefore = JSON.stringify(live.history);
+ const oldProfileBefore = JSON.stringify(live.profiles[live.library]);
+ const model = initializeLibraryModel(live, official);
+ const offer = await offerFor(model);
+ assert.equal(offer.report.changed, false);
+
+ const result = applyWithCarriedCast(model, offer);
+
+ assert.equal(result.commit, true);
+ assert.equal(model.current.selection.hairLength, 'long');
+ assert.equal(model.current.selection.hairTexture, 'straight');
+ assert.equal(model.current.selection.streak, null);
+ assert.equal(model.current.seed, live.current.seed);
+ assert.equal(formatSeed(model.current.seed, model.current.variant), 'DDC745DF');
+ assert.equal(model.current.profileId, model.library);
+ assert.equal(model.profiles[model.library].profileVersion, '0.2.0');
+ assert.equal(JSON.stringify(model.history), historyBefore);
+ assert.equal(JSON.stringify(model.profiles.initial), oldProfileBefore);
+ assert.ok(model.profiles.initial, 'history still references old library snapshot');
+});
+
+for (const action of ['rating', 'prompt edit', 'slot edit']) {
+ test(`a carried cast's ${action} survives a roll, reload and backup round trip`, async () => {
+  const model = initializeLibraryModel(liveModelFixture(), official);
+  if (action === 'slot edit') {
+   const root = model.current;
+   Object.assign(model, castChange(model, {...root, id: 'previous-variant', time: root.time + 1}, true));
+  }
+  const previous = model.current;
+  const historyBefore = JSON.stringify(model.history);
+  applyWithCarriedCast(model, await offerFor(model));
+
+  const carried = model.current;
+  const profile = model.profiles[model.library];
+  assert.equal(JSON.stringify(model.history), historyBefore);
+  assert.equal(formatSeed(carried.seed, carried.variant), formatSeed(previous.seed, previous.variant));
+  assert.deepEqual(carried.parentCast, previous.parentCast);
+  let checkAction;
+  if (action === 'rating') {
+   saveCastDesignFeedback(model, carried, {rating: '喜欢', target: 'design', note: 'Carried cast',
+    time: carried.time + 1, selection: carried.selection});
+   checkAction = record => assert.equal(feedbackForTarget(record, 'design').note, 'Carried cast');
+  } else if (action === 'prompt edit') {
+   applyPromptDrafts(model, [{castId: carried.id, language: 'en', value: 'Edited carried prompt', updatedAt: carried.time + 1}]);
+   checkAction = record => assert.equal(record.edits.en, 'Edited carried prompt');
+  } else {
+   const footwear = profile.pools.footwear.find(entry => entry.id !== carried.selection.footwear).id;
+   const selection = generate(profile, carried.seed, {fixed: {...carried.selection, footwear}}).selection;
+   const edited = editCastRecord(profile, model.library, selection, model.manualMaterials,
+    {id: 'carried-slot-edit', seed: carried.seed, language: 'zh', time: carried.time + 1});
+   Object.assign(model, castChange(model, edited, true));
+   assert.equal(model.history.find(record => record.id === carried.id), carried);
+   checkAction = record => {
+    assert.equal(record.variant, previous.variant + 1);
+    assert.equal(record.selection.footwear, footwear);
+   };
+  }
+  const savedId = model.current.id;
+  const roll = editCastRecord(profile, model.library, generate(profile, 'NEXT').selection, model.manualMaterials,
+   {id: 'next-roll', seed: 'NEXT', language: 'zh', time: carried.time + 2});
+  Object.assign(model, castChange(model, roll));
+  const reloaded = initializeLibraryModel(JSON.parse(JSON.stringify(model)), official);
+  assert.equal(reloaded.current.id, roll.id);
+  checkAction(reloaded.history.find(record => record.id === savedId));
+
+  const backup = validatePromptBackup(JSON.parse(JSON.stringify(makePromptBackup(reloaded))));
+  const imported = mergePromptBackup(initializeLibraryModel(null, official), backup, 10);
+  checkAction(imported.patch.history.find(record => record.id === savedId));
+ });
+}
+
+test('edited library waits for acceptance and reports old-only edits after merge', async () => {
+ const edited = copy(oldRelease);
+ editOldOnlyRows(edited);
+ validate(edited);
+ const model = storedModel(edited);
+ const offer = await offerFor(model);
+ assert.equal(offer.report.changed, true);
+ let saveCalls = 0;
+
+ const waiting = applyLibraryRelease(model, offer, official, {
+  save() { saveCalls++; },
+ });
+ assert.equal(waiting.commit, false);
+ assert.equal(saveCalls, 0);
+ assert.equal(model.library, 'initial');
+
+ const accepted = applyLibraryRelease(model, offer, official, {
+  accept: true,
+  save(state, profile) {
+   saveCalls++;
+   saveLibrarySnapshot(state, profile, {id: 'accepted-0.2.0'});
+  },
+ });
+ assert.equal(accepted.commit, true);
+ assert.equal(saveCalls, 1);
+ assert.deepEqual(new Set(accepted.result.report.notCarriedOver.map(entry => entry.row)),
+  new Set(['hair', 'pose', 'face']));
+ assert.equal(model.profiles[model.library].profileVersion, '0.2.0');
+ const outfit = edited.pools.outfit[0];
+ assert.equal(model.profiles[model.library].pools.outfit.find(entry => entry.id === outfit.id).weight, outfit.weight);
+});
+
+test('declined version stays available as an offer and applies only after explicit acceptance', async () => {
+ const edited = copy(oldRelease);
+ editOldOnlyRows(edited);
+ const model = storedModel(edited);
+ const offer = await offerFor(model);
+
+ const decline = declineLibraryRelease(model, offer, official);
+ assert.equal(decline.commit, true);
+ assert.equal(model.prefs.declinedLibraryVersion, '0.2.0');
+ const stillAvailable = await offerFor(model);
+ assert.ok(stillAvailable);
+ assert.equal(stillAvailable.declined, true);
+
+ const skipped = applyLibraryRelease(model, stillAvailable, official, {save() {
+  assert.fail('declined version must not auto apply');
+ }});
+ assert.equal(skipped.commit, false);
+ const accepted = applyLibraryRelease(model, stillAvailable, official, {
+  accept: true,
+  save(state, profile) { saveLibrarySnapshot(state, profile, {id: 'manual-accept'}); },
+ });
+ assert.equal(accepted.commit, true);
+});
+
+test('declining an explicit offer persists even when imported release has no edits', async () => {
+ const model = storedModel();
+ const offer = await offerFor(model);
+ assert.equal(offer.report.changed, false);
+
+ const decline = declineLibraryRelease(model, offer, official);
+
+ assert.equal(decline.commit, true);
+ assert.equal(model.prefs.declinedLibraryVersion, '0.2.0');
+ assert.equal((await offerFor(model)).declined, true);
+});
+
+test('missing release leaves old library intact for later retry', async () => {
+ const model = storedModel();
+ const before = copy(model);
+ const offer = await checkLibraryRelease(model, official, async () => {
+  throw new Error('offline');
+ });
+
+ assert.equal(offer, null);
+ assert.deepEqual(model, before);
+ assert.equal((await offerFor(model)).version, '0.2.0');
+});
+
+test('two simultaneous model transactions create one library snapshot', async () => {
+ const initial = storedModel();
+ const offer = await offerFor(initial);
+ const storage = modelStorage(initial);
+ let lockTail = Promise.resolve();
+ const locks = {
+  request(_name, _options, callback) {
+   const queued = lockTail.then(callback);
+   lockTail = queued.then(() => undefined, () => undefined);
+   return queued;
+  },
+ };
+ let snapshotCount = 0;
+ const apply = writerId => mutateModelRevision({
+  storage,
+  key: 'model',
+  locks,
+  writerId,
+  knownModel: initial,
+  mutate(latest) {
+   return applyLibraryRelease(latest, offer, official, {
+    save(state, profile) {
+     snapshotCount++;
+     saveLibrarySnapshot(state, profile, {id: `updated-${snapshotCount}`});
+    },
+   });
+  },
+ });
+
+ const [first, second] = await Promise.all([apply('tab-1'), apply('tab-2')]);
+ const saved = readStoredModel(storage, 'model');
+ assert.equal(snapshotCount, 1);
+ assert.equal(saved.profiles[saved.library].profileVersion, '0.2.0');
+ assert.equal(saved.storageRevision, 1);
+ assert.equal(Number(first.committed) + Number(second.committed), 1);
+ assert.equal([first, second].filter(transaction => transaction.result !== null).length, 1);
+});
+
+test('ordinary save refuses a stale source inside the lock and returns the newer library', async () => {
+ const tab = storedModel();
+ const edit = copy(tab.profiles[tab.library]);
+ edit.pools.outfit[0].weight += 0.25;
+ const storage = modelStorage(tab);
+ const otherTab = initializeLibraryModel(null, official);
+ const newer = copy(official);
+ newer.pools.hairLength[0].en += ' edited in the other tab';
+ saveLibrarySnapshot(otherTab, newer, {id: 'other-tab-library'});
+ pruneLibrarySnapshots(otherTab);
+ otherTab.storageRevision = 1;
+ let insideLock = false;
+ const result = await mutateModelRevision({storage, key: 'model', knownModel: tab, writerId: 'stale-tab',
+  locks: {request(_name, _options, mutate) {
+   storage.setItem('model', JSON.stringify(otherTab));
+   insideLock = true;
+   return mutate();
+  }},
+  mutate(latest) {
+   assert.ok(insideLock);
+   return applyLibrarySave(latest, tab.library, edit, {save() { assert.fail('stale library save must not run'); }});
+  },
+ });
+
+ assert.equal(result.committed, false);
+ assert.equal(result.result.stale, true);
+ assert.deepEqual(result.model, otherTab);
+ assert.deepEqual(readStoredModel(storage, 'model'), otherTab);
+});
+
+test('an explicit import persists its decision so another tab leaves the update available for manual acceptance', async () => {
+ const tab = initializeLibraryModel(null, official);
+ const {profile} = importDesignLibrary(official, tab.manualMaterials, oldRelease, 'replace');
+ const storage = modelStorage(tab);
+ const imported = await mutateModelRevision({storage, key: 'model', knownModel: tab, writerId: 'importing-tab',
+  mutate: latest => applyLibrarySave(latest, tab.library, profile, {replace: true, importedFor: official.profileVersion,
+   save: (model, profile) => saveLibrarySnapshot(model, profile, {id: 'imported-old-release'}),
+  }),
+ });
+ assert.equal(imported.committed, true);
+
+ const otherTab = initializeLibraryModel(readStoredModel(storage, 'model'), official);
+ const offer = await offerFor(otherTab);
+ assert.equal(offer.report.changed, false);
+ assert.equal(offer.declined, true);
+ assert.equal(otherTab.prefs.declinedLibraryVersion, official.profileVersion);
+ const automatic = applyLibraryRelease(otherTab, offer, official, {
+  save() { assert.fail('imported choice must survive in another tab'); },
+ });
+ assert.equal(automatic.commit, false);
+ const manual = applyLibraryRelease(otherTab, offer, official, {accept: true,
+  save: (state, profile) => saveLibrarySnapshot(state, profile, {id: 'manually-updated'}),
+ });
+ assert.equal(manual.commit, true);
+});
+
+test('library update undo restores the cast read under the write lock', async () => {
+ const tab = initializeLibraryModel(liveModelFixture(), official);
+ const offer = await offerFor(tab);
+ const storage = modelStorage(tab);
+ const otherTab = copy(tab);
+ otherTab.current = {...otherTab.current, id: 'cast-while-waiting', seed: 'LOCKED', generated: false};
+ otherTab.locks = ['hair'];
+ otherTab.storageRevision++;
+ const transaction = await mutateModelRevision({storage, key: 'model', knownModel: tab, writerId: 'update-tab',
+  locks: {request(_name, _options, mutate) {
+   storage.setItem('model', JSON.stringify(otherTab));
+   return mutate();
+  }},
+  mutate: state => applyWithCarriedCast(state, offer),
+ });
+
+ const {model, result} = transaction;
+ assert.equal(model.current.seed, otherTab.current.seed);
+ restoreCapturedCast(model, result.checkpoint);
+ assert.deepEqual(model.current, otherTab.current);
+ assert.deepEqual(model.locks, otherTab.locks);
+ assert.equal(model.library, 'official-0.2.0');
+});
+
+test('prepared library update cannot overwrite a changed source with the same snapshot ID', async () => {
+ const tab = storedModel();
+ const offer = await offerFor(tab);
+ const changed = copy(tab);
+ changed.profiles[tab.library].pools.outfit[0].weight += 0.25;
+ const result = applyLibraryRelease(changed, offer, official, {accept: true,
+  save() { assert.fail('offer must be verified against source content'); },
+ });
+ assert.equal(result.commit, false);
+ assert.equal(result.result, null);
+});
+
+test('reapplying after old-tab rollback reuses existing release snapshot', async () => {
+ const model = storedModel();
+ const firstOffer = await offerFor(model);
+ applyLibraryRelease(model, firstOffer, official, {
+  save(state, profile) {
+   saveLibrarySnapshot(state, profile, {id: 'first-update'});
+  },
+ });
+
+ model.library = 'initial';
+ const retryOffer = await offerFor(model);
+ applyLibraryRelease(model, retryOffer, official, {
+  save(state, profile) {
+   saveLibrarySnapshot(state, profile, {id: 'duplicate-update', reuse: true});
+  },
+ });
+
+ assert.equal(model.library, 'first-update');
+ assert.equal(Object.values(model.profiles).filter(profile => profile.profileVersion === '0.2.0').length, 1);
+});
+
+test('snapshot pruning retains cast, history, and parent profile references', () => {
+ const model = storedModel();
+ model.profiles.unused = copy(oldRelease);
+ model.profiles.parent = copy(oldRelease);
+ model.profiles.history = copy(oldRelease);
+ model.current = {profileId: 'current', parentCast: {profileId: 'parent'}};
+ model.history = [{profileId: 'history'}];
+ model.profiles.current = copy(oldRelease);
+
+ pruneLibrarySnapshots(model);
+
+ assert.deepEqual(Object.keys(model.profiles).sort(), ['current', 'history', 'initial', 'parent']);
+});

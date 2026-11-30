@@ -1,4 +1,7 @@
 import {icon} from './icons.mjs';
+import {localizedText, pool, replaceColorPlaceholders, rowShortName} from './engine.mjs';
+import {matchesBuiltInText} from './ephemeris.mjs';
+import {materialText} from './i18n.mjs';
 
 const normalize = value => String(value ?? '').normalize('NFKC').trim().toLowerCase();
 const languages = ['zh', 'en', 'ja'];
@@ -65,6 +68,60 @@ export function prefillManualEditor(
   return {value, english: english && english !== value.trim() ? english : ''};
 }
 
+export function paletteChoicePresentation(choice, language, description = item => item?.[language] || '') {
+  if (!choice?.colors || typeof choice.colors !== 'object') return null;
+  const name = localizedText(choice.name, language);
+  const detail = description(choice, language);
+  return {
+    name: name || detail,
+    description: detail,
+    inks: ['main', 'sub', 'accent'].map(role => choice.colors[role]?.hex ?? 'transparent'),
+  };
+}
+
+export function castEntryText({key, selection, entry, profile, manual, language, preferName = false, schemaOneBase}) {
+  if (!entry) return '';
+  let value = materialText(entry, language);
+  if (preferName && (profile.schemaVersion === 2 || schemaOneBase
+    && matchesBuiltInText(entry, pool(schemaOneBase, key, selection)?.find(choice => choice.id === entry.id)))) {
+    value = rowShortName(profile, key, entry, language) || value;
+  }
+  return replaceColorPlaceholders(profile, selection, value, language, manual);
+}
+
+export function swatches(inks) {
+  const strip = document.createElement('span');
+  strip.className = 'swatches';
+  for (const ink of inks) {
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.backgroundColor = ink;
+    strip.append(swatch);
+  }
+  return strip;
+}
+
+export function renderPaletteChoice(option, name, presentation) {
+  if (!presentation) return false;
+  option.classList.add('cast-editor__option--palette');
+  option.title = presentation.description;
+  if (presentation.description) option.setAttribute('aria-description', presentation.description);
+
+  const colors = swatches(presentation.inks);
+  colors.setAttribute('aria-hidden', 'true');
+  const copy = document.createElement('span');
+  copy.className = 'cast-editor__palette-copy';
+  copy.append(name);
+  if (presentation.description && presentation.description !== presentation.name) {
+    const detail = document.createElement('span');
+    detail.className = 'cast-editor__palette-description';
+    detail.textContent = presentation.description;
+    copy.append(detail);
+  }
+  option.append(colors, copy);
+  return true;
+}
+
 let editorSequence = 0;
 
 function makeElement(tag, className, text) {
@@ -110,6 +167,7 @@ export function mountCastEditor({
   getLabel = () => label,
   t = text => text,
   displayText = choice => choice.zh,
+  renderChoice,
   englishText = choice => choice?.en || '',
   weightLabel = choice => choice.weightLabel || '',
   manualTextLimit = 240,
@@ -248,7 +306,7 @@ export function mountCastEditor({
       option.setAttribute('aria-selected', String(selectedChoice(choice, current, isAuto)));
       const name = makeElement('span', 'cast-editor__option-name', displayText(choice));
       const share = weightLabel(choice);
-      option.append(name);
+      if (!renderChoice?.(choice, activeLanguage, option, name)) option.append(name);
       if (share) {
         if (share.endsWith('%')) option.append(makeElement('span', 'vh', t('权重占比')));
         option.append(makeElement('span', 'cast-editor__weight', share));

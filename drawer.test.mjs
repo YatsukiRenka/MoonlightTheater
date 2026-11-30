@@ -29,10 +29,10 @@ test('the drawer skips unavailable fields and only tabs to the current radio cho
 test('closing restores focus to the opener or its replacement after a table update', () => {
   const original = {isConnected: true};
   const replacement = {isConnected: true};
-  assert.equal(drawerFocusTarget(original, replacement), original);
-  assert.equal(drawerFocusTarget(() => replacement), replacement);
+  assert.ok(drawerFocusTarget(original, replacement) === original, 'use the connected opener');
+  assert.ok(drawerFocusTarget(() => replacement) === replacement, 'resolve the opener callback');
   original.isConnected = false;
-  assert.equal(drawerFocusTarget(original, () => replacement), replacement);
+  assert.ok(drawerFocusTarget(original, () => replacement) === replacement, 'use the replacement for the detached opener');
   replacement.disabled = true;
-  assert.equal(drawerFocusTarget(original, replacement), undefined);
+  assert.ok(drawerFocusTarget(original, replacement) === undefined, 'skip the disabled replacement');
 });

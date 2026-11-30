@@ -1,5 +1,5 @@
-import {rowsFor} from './engine.mjs';
-import {t} from './i18n.mjs';
+import {localizedText, rowsFor} from './engine.mjs';
+import {lang, t} from './i18n.mjs';
 
 export const manualTextLimit = 240;
 export const archivedManualMaterialKey = (key, id) => JSON.stringify([key, id]);
@@ -30,21 +30,44 @@ export function resolveManualMaterial(choices, text, translation = '', language 
   return {entry, created: true};
 }
 
-export function importManualMaterials(current, imported, profile = undefined) {
+export function importManualMaterials(
+  current,
+  imported,
+  profile = undefined,
+  knownProfiles = profile ? [profile] : [],
+  {preserveIds = false} = {},
+) {
   if (imported === undefined) return current;
   if (!imported || typeof imported !== 'object' || Array.isArray(imported)) throw new Error(t('导入的手动条目格式无效。'));
   const result = {...current};
-  for (const {id: key, label} of rowsFor(profile)) {
+  const usedIds = new Set(Object.values(result).flat().map(entry => entry?.id).filter(Boolean));
+  const knownRows = new Map();
+  for (const row of rowsFor()) knownRows.set(row.id, row);
+  for (const knownProfile of knownProfiles) {
+    for (const row of rowsFor(knownProfile)) knownRows.set(row.id, row);
+  }
+  if (profile) {
+    for (const row of rowsFor(profile)) knownRows.set(row.id, row);
+  }
+  for (const [key, {label}] of knownRows) {
     if (!Object.hasOwn(imported, key)) continue;
-    if (!Array.isArray(imported[key])) throw new Error(t('{label}的手动条目格式无效。', {label: t(label)}));
+    if (!Array.isArray(imported[key])) throw new Error(t('{label}的手动条目格式无效。', {label: localizedText(label, lang)}));
     const list = [...(current[key] || [])];
     for (const item of imported[key]) {
       if (typeof item?.zh !== 'string' || typeof item.en !== 'string') {
-        throw new Error(t('{label}的手动条目文字无效。', {label: t(label)}));
+        throw new Error(t('{label}的手动条目文字无效。', {label: localizedText(label, lang)}));
       }
       const candidate = resolveManualMaterial(list, item.zh, item.en);
       if (candidate.created) {
-        list.push(typeof item.ja === 'string' ? {...candidate.entry, ja: item.ja} : candidate.entry);
+        const entry = typeof item.ja === 'string' ? {...candidate.entry, ja: item.ja} : candidate.entry;
+        const importedId = item.id;
+        if (preserveIds && typeof importedId === 'string' && importedId.startsWith('manual-')
+          && importedId.length > 7 && importedId.length <= 256 && importedId.trim() === importedId
+          && !/[\u0000-\u001f\u007f]/u.test(importedId) && !usedIds.has(importedId)) {
+          entry.id = importedId;
+        }
+        usedIds.add(entry.id);
+        list.push(entry);
       } else if (!candidate.updated && typeof item.ja === 'string' && typeof candidate.entry.ja !== 'string') {
         const index = list.indexOf(candidate.entry);
         if (index >= 0) list[index] = {...candidate.entry, ja: item.ja};

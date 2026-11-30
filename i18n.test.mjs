@@ -5,6 +5,13 @@ import {dictionary} from './i18n-dict.mjs';
 import {createDocumentTranslator, initialLanguage, materialText, t, translateMixedLabel} from './i18n.mjs';
 import {readingOffset, readingPosition} from './prefs.mjs';
 
+test('a library write conflict asks the user to repeat the change in every language', () => {
+  const message = '设计库已在其他标签页更改。请重新进行此修改。';
+  assert.equal(t(message, {}, 'zh'), message);
+  assert.equal(t(message, {}, 'en'), 'The library changed in another tab. Please repeat your change.');
+  assert.equal(t(message, {}, 'ja'), '別のタブでライブラリが変更されました。もう一度変更してください。');
+});
+
 test('English counts inflect for one and other; Chinese and Japanese keep their own forms', () => {
   for (const [key, english, japanese] of [
     ['已生成 {n} 张图片。', ['Generated 0 images.', 'Generated 1 image.', 'Generated 2 images.'], '{n} 枚の画像を生成しました。'],
@@ -64,7 +71,12 @@ test('mixed Chinese labels isolate Latin words for tracking without separating t
     replaceChildren(...parts) { this.parts = parts; },
   };
   translateMixedLabel(element, '已获授权的 JavaScript 来源', 'zh');
-  assert.deepEqual(element.parts, ['已获授权的 ', {className: 'latin-fragment', textContent: 'JavaScript'}, ' 来源']);
+  assert.equal(element.parts.length, 3);
+  assert.equal(element.parts[0], '已获授权的 ');
+  assert.deepEqual(Object.keys(element.parts[1]).sort(), ['className', 'textContent']);
+  assert.equal(element.parts[1].className, 'latin-fragment');
+  assert.equal(element.parts[1].textContent, 'JavaScript');
+  assert.equal(element.parts[2], ' 来源');
   translateMixedLabel(element, '已获授权的 JavaScript 来源', 'en');
   assert.equal(element.textContent, 'Authorized JavaScript origin');
   translateMixedLabel(element, '已获授权的 JavaScript 来源', 'ja');

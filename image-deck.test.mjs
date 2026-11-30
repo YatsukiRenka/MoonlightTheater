@@ -19,6 +19,9 @@ class Element {
 
   constructor(tag) { this.tag = tag; }
 
+  get tagName() { return this.tag.toUpperCase(); }
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
+
   setClass(name, enabled) {
     const names = new Set(this.className.split(/\s+/).filter(Boolean));
     if (enabled) names.add(name);
@@ -191,7 +194,7 @@ test('viewer shows the note column only for a rated frame and keeps undo beside 
   assert.equal(saveButton.type, 'submit');
   rateButton(ratingContainer, '喜欢').click();
   assert.equal(viewerControls.note.hidden, false);
-  assert.equal(feedback.querySelector('[data-rate-action="note"]'), null);
+  assert.ok(feedback.querySelector('[data-rate-action="note"]') === null, 'no note action is rendered');
   assert.ok(feedback.querySelector('[data-rate-action="undo"]'));
   input.value = 'New note';
   input.oninput();
@@ -239,7 +242,7 @@ test('open viewer instances keep ratings and notes synchronized', t => {
   assert.equal(noteInput.value, 'Keep the star map');
 
   rateButton(first.ratingContainer, '喜欢').onclick();
-  assert.equal(feedback, null);
+  assert.ok(feedback === null, 'no feedback panel is rendered');
   assert.equal(rateButton(first.ratingContainer, '喜欢').getAttribute('aria-pressed'), 'false');
   assert.equal(rateButton(second.ratingContainer, '喜欢').getAttribute('aria-pressed'), 'false');
 });
@@ -272,9 +275,9 @@ test('an unchanged deck update preserves an open note draft and its focus', asyn
 
   deck.updateRecord({...record, metrics: {totalTokens: 3}});
 
-  assert.equal(descendants(container).find(element => element.tag === 'img'), image);
+  assert.ok(descendants(container).find(element => element.tag === 'img') === image, 'keep the existing image node');
   assert.equal(input.value, 'draft in progress');
-  assert.equal(document.activeElement, input);
+  assert.ok(document.activeElement === input, 'keep focus on the note input');
   assert.equal(descendants(container).find(element => element.tag === 'form').hidden, false);
 });
 
@@ -363,7 +366,7 @@ test('Download follows local and cloud source changes by frame index', async t =
   deck.updateRecord(cloudRecord);
   assert.equal(link.hidden, true);
   assert.equal(cloudLink.hidden, false);
-  assert.equal(document.activeElement, cloudLink);
+  assert.ok(document.activeElement === cloudLink, 'focus moves to the cloud link');
   const download = cloudLink.onclick();
   await Promise.resolve();
 
@@ -388,7 +391,7 @@ test('Download follows local and cloud source changes by frame index', async t =
   });
   assert.equal(link.hidden, false);
   assert.equal(cloudLink.hidden, true);
-  assert.equal(document.activeElement, link);
+  assert.ok(document.activeElement === link, 'focus returns to the original-size link');
 
   assert.equal(requests.filter(request => request.tier === 'original').length, 1);
   assert.equal(body.downloadLog.length, 1);
@@ -435,7 +438,7 @@ test('a note draft stays bound to its frame while that frame leaves and returns'
 
   deck.updateRecord({...record, images: [frames[0]], imageIndices: [0]});
   assert.equal(noteForm.hidden, true);
-  assert.notEqual(document.activeElement, noteInput);
+  assert.ok(document.activeElement !== noteInput, 'focus leaves the old note input');
   noteForm.onsubmit({preventDefault() {}});
   assert.equal(writes.length, 0);
 
@@ -548,7 +551,7 @@ test('unchanged frame snapshots reuse mounted URL, changed source identity revok
 
   deck.dispose();
   assert.ok(created.every(({url}) => revoked.includes(url)));
-  assert.equal(deck.element.parentNode, undefined);
+  assert.ok(deck.element.parentNode === undefined, 'the disposed deck has no parent');
 });
 
 test('viewer deck requires controls and selects feed frames without local navigation', async t => {
@@ -573,8 +576,8 @@ test('viewer deck requires controls and selects feed frames without local naviga
   });
   const {deck, container} = mountViewerDeck(t, record);
 
-  assert.equal(deck.element.parentNode, container);
-  assert.equal(deck.stage.parentNode, deck.element);
+  assert.ok(deck.element.parentNode === container, 'the deck is attached to the container');
+  assert.ok(deck.stage.parentNode === deck.element, 'the stage is inside the deck');
   assert.equal(deck.element.classList.contains('image-deck-preview'), true);
   assert.equal('caption' in deck, false);
   assert.equal(descendants(container).some(element => element.classList.contains('image-deck-nav')), false);
@@ -610,7 +613,7 @@ test('a retiring deck refresh cannot hide the next deck’s note control', t => 
   oldDeck.deck.refreshRating(0);
 
   assert.equal(oldDeck.viewerControls.note.hidden, false);
-  assert.equal(oldDeck.viewerControls.note.children[0], nextNoteForm);
+  assert.ok(oldDeck.viewerControls.note.children[0] === nextNoteForm, 'keep the form for the newly opened note');
 });
 
 test('refreshLanguage updates viewer labels and image alt text', t => {

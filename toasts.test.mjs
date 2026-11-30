@@ -89,7 +89,8 @@ test('a visible error toast and its live text retranslate in place', () => {
   const originalAnnouncement = assertive.children[0];
   message = '保存に失敗しました';
   notify.refreshLanguage();
-  assert.deepEqual(stack.children, [originalToast]);
+  assert.equal(stack.children.length, 1);
+  assert.ok(stack.children[0] === originalToast, 'language refresh keeps the existing toast');
   assert.equal(originalToast.children[1].textContent, message);
   assert.equal(originalAnnouncement.textContent, message);
 });

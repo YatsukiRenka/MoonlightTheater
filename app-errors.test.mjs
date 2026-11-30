@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {generate, pool} from './engine.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 
 const translate = language => (source, params) => t(source, params, language);
+const official = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
+
+function violatingSelection(profile, rule) {
+  const selection = {[rule.when.row]: rule.when.ids[0]};
+  const candidates = pool(profile, rule.row, selection) ?? [];
+  const target = rule.deny
+    ? candidates.find(entry => rule.deny.includes(entry.id))?.id ?? rule.deny[0]
+    : rule.checkNull
+      ? null
+      : candidates.find(entry => !rule.allow.includes(entry.id))?.id ?? '__unsupported__';
+  selection[rule.row] = target;
+  return selection;
+}
 
 test('maps the engine single-candidate error and its attribute label in every language', () => {
   const expected = {
@@ -28,6 +43,76 @@ test('translates engine configuration and compatibility errors', () => {
     'The library has no available style branch.');
   assert.equal(localizeAppError(new Error('当前服装与头饰冲突，请调整或解锁相关项。'), {language: 'en', translate: en}),
     'The current library conflicts with this cast. Adjust its settings or check its materials.');
+});
+
+test('localizes schema 2 compatibility messages from the profile', () => {
+  const message = {zh: '当前素材规则冲突', en: 'This material rule conflicts.', ja: 'この素材ルールは競合しています。'};
+  const profile = {schemaVersion: 2, rules: {compatibility: [{message}]}};
+
+  for (const language of ['zh', 'en', 'ja']) {
+    assert.equal(localizeAppError(new Error(message.zh), {
+      profile,
+      language,
+      translate: translate(language),
+    }), message[language]);
+  }
+});
+
+test('localizes schema 2 object row labels in single-candidate engine errors', () => {
+  const label = {zh: '测试类别', en: 'Sample category', ja: 'テスト分類'};
+  const profile = {
+    schemaVersion: 2,
+    groups: [{id: 'group', label}],
+    rows: [{id: 'category', label, group: 'group', draw: 0}],
+  };
+
+  for (const language of ['zh', 'en', 'ja']) {
+    const expected = translate(language)('{label}只有一个候选。', {label: label[language]});
+    assert.equal(localizeAppError(new Error(`${label.zh}仅有一个候选`), {
+      profile,
+      language,
+      translate: translate(language),
+    }), expected);
+  }
+});
+
+test('localizes schema 2 rule errors thrown by generate with translated suffix', () => {
+  const rule = official.rules.compatibility[0];
+  const selection = violatingSelection(official, rule);
+  let failure;
+  try {
+    generate(official, 'invalid-rule-selection', {fixed: selection});
+  } catch (error) {
+    failure = error;
+  }
+
+  assert.ok(failure instanceof Error);
+  assert.equal(failure.message, `${rule.message.zh}，请调整或解锁相关项。`);
+  for (const language of ['zh', 'en', 'ja']) {
+    const expected = translate(language)('{message}，请调整或解锁相关项。', {message: rule.message[language]});
+    assert.equal(localizeAppError(failure, {
+      profile: official,
+      language,
+    }), expected);
+  }
+});
+
+test('preserves schema 2 row labels in translated error parameters', () => {
+  const label = {zh: '测试类别', en: 'Sample category', ja: 'テスト分類'};
+  const profile = {
+    schemaVersion: 2,
+    groups: [{id: 'group', label}],
+    rows: [{id: 'category', label, group: 'group', draw: 0}],
+  };
+
+  for (const language of ['zh', 'en', 'ja']) {
+    const source = translate(language)('当前设计库没有可用的{label}，请选择其他素材。', {label: label[language]});
+    assert.equal(localizeAppError(new Error(source), {
+      profile,
+      language,
+      translate: translate(language),
+    }), source);
+  }
 });
 
 test('localizes library deletion guards in every supported language', () => {

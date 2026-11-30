@@ -1,7 +1,8 @@
 import {appendGeneratedCast, hasGeneratedPrompt, withFeedbackForTarget} from './prompt-history.mjs';
-import {materialChoices, rowFor, rowsFor} from './engine.mjs';
+import {compatible, generate, materialChoices, pool, renderPrompt, rowFor, rowsFor} from './engine.mjs';
 import {deriveCast} from './ephemeris.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
+import {carrySelectionWithOrigins} from './selection-migration.mjs';
 
 const castChanges = new Set(['roll', 'reroll', 'edit', 'unlock-all', 'history-restore']);
 export const castUndoLimit = 32;
@@ -11,7 +12,86 @@ export function castChange(state, cast, editing = false) {
   const generated = editing && hasGeneratedPrompt(state.current);
   const lineage = generated ? deriveCast(state.current, state.history) : {};
   const current = {...cast, generated, ...lineage};
-  return {current, history: appendGeneratedCast(state.history, current)};
+  const history = generated ? appendGeneratedCast(state.history, state.current) : state.history;
+  return {current, history: appendGeneratedCast(history, current)};
+}
+
+export function saveCastDesignFeedback(state, record, feedback) {
+  const updated = withFeedbackForTarget(record, 'design', feedback);
+  const index = state.history.findIndex(entry => entry.id === record.id);
+  if (index >= 0) state.history[index] = updated;
+  if (state.current?.id === record.id) {
+    state.current = updated;
+    state.history = appendGeneratedCast(state.history, updated);
+  } else if (index < 0) return false;
+  return true;
+}
+
+export function castRowsDiffer(source, target) {
+  const sourceRows = rowsFor(source, 'studio');
+  const targetRows = rowsFor(target, 'studio');
+  return sourceRows.length !== targetRows.length || sourceRows.some((row, index) => {
+    const other = targetRows[index];
+    return row.id !== other.id || row.kind !== other.kind || row.source !== other.source;
+  });
+}
+
+export function carryCastSlots(state, source, target, manual = state.manualMaterials, selection = state.current.selection) {
+  const archive = state.archivedManualMaterials;
+  const keys = rowsFor(target, 'draw').map(row => row.id).filter(key => isCastSlotLocked(state, key)
+    || !findArchivedMaterial(archive, key, selection[key])?.archivedFromLibrary);
+  const effectiveManual = withArchivedManualMaterials(manual, archive, selection, keys, target);
+  const {selection: carried, origins} = carrySelectionWithOrigins(selection, source, target, effectiveManual);
+  const selectionForTarget = Object.create(null);
+  const locks = [];
+  const kept = new Set();
+  const rejected = new Set();
+  // A newer rule may reject a combination that was valid in the old library. Keep locks first,
+  // then the other compatible values in draw order, so only the rejected rows are redrawn.
+  const ordered = rowsFor(target, 'draw').filter(row => Object.hasOwn(carried, row.id));
+  const isCarriedLock = id => origins.has(id) && isCastSlotLocked(state, origins.get(id));
+  ordered.sort((a, b) => Number(isCarriedLock(b.id)) - Number(isCarriedLock(a.id)));
+  for (const {id} of ordered) {
+    const origin = origins.get(id);
+    if (compatible(target, {...selectionForTarget, [id]: carried[id]}, effectiveManual)) {
+      if (origin !== undefined) rejected.add(origin);
+      origins.delete(id);
+      continue;
+    }
+    selectionForTarget[id] = carried[id];
+    if (origin !== undefined) kept.add(origin);
+    if (isCarriedLock(id)) locks.push(id);
+  }
+  const redrawn = rowsFor(source, 'studio')
+    .filter(({id}) => Object.hasOwn(selection, id) && (!kept.has(id) || rejected.has(id))).map(({id}) => id);
+  return {selection: {...selectionForTarget}, origins, locks, redrawn, manual: effectiveManual};
+}
+
+export function applyCarriedLocks(state, locks, selection) {
+  state.locks = locks.filter(key => key !== 'branch' && key !== 'style');
+  state.prefs.branch = locks.includes('branch') ? selection.branch : '';
+  if (Object.hasOwn(selection, 'style')) state.prefs.style = selection.style;
+  if (locks.includes('style')) delete state.prefs.styleAuto;
+  else state.prefs.styleAuto = true;
+}
+
+export function editCastRecord(profile, profileId, selection, manual, {id, seed, language, time}) {
+  const prompt = Object.fromEntries(['zh', 'en', 'ja'].map(lang => [lang, renderPrompt(profile, selection, lang, manual)]));
+  return {id, time, seed, algorithmVersion: 1, profileVersion: profile.profileVersion, profileId,
+    selection: {...selection}, prompt, edits: {}, language};
+}
+
+export function migrateCurrentCast(state, source, target, profileId, manual, metadata) {
+  const previous = state.current;
+  const carried = carryCastSlots(state, source, target, manual);
+  const {selection} = generate(target, previous.seed, {fixed: carried.selection, manual: carried.manual, exploration: state.prefs.exploration});
+  const current = editCastRecord(target, profileId, selection, carried.manual, {...metadata, seed: previous.seed});
+  // A library-only change gets its own record ID but does not advance the catalogue number.
+  current.generated = hasGeneratedPrompt(previous);
+  for (const key of ['variant', 'variantCount', 'parentCast']) {
+    if (Object.hasOwn(previous, key)) current[key] = previous[key];
+  }
+  return {current, locks: carried.locks, redrawn: carried.redrawn};
 }
 
 export function createPromptGeneration({getState, generate, onGenerated, onOpen, onBusy, onError, now = Date.now}) {
@@ -89,13 +169,15 @@ export function findArchivedMaterial(archive, key, id) {
   return legacy && (!legacy.category || legacy.category === key) ? legacy : undefined;
 }
 
-export function withArchivedManualMaterials(manual, archive, selection, keys) {
+export function withArchivedManualMaterials(manual, archive, selection, keys, profile) {
   if (!archive) return manual;
   const selected = {...manual};
   for (const key of keys) {
     const id = selection[key];
     if (id == null) continue;
     const entry = findArchivedMaterial(archive, key, id);
+    if (entry?.archivedFromLibrary && profile
+      && pool(profile, key, selection, selected)?.some(item => item.id === id)) continue;
     if (entry && !manual[key]?.some(item => item.id === entry.id)) {
       selected[key] = [...(manual[key] ?? []), entry];
     }

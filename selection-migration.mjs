@@ -64,11 +64,25 @@ function transferSelection(selection = {}, sourceProfile, targetProfile, manual)
 
   // A valid direct match takes precedence over a legacy replacement for the same row.
   applyShared(true);
+
+  // A target-only optional row must stay empty unless a legacy mapping carried it.
+  // Leaving it absent would let generate() roll it at its normal probability.
+  for (const targetRow of targetRows) {
+    if (targetRow.probability && !sourceById.has(targetRow.id)
+        && !Object.hasOwn(targetSelection, targetRow.id)) {
+      targetSelection[targetRow.id] = null;
+    }
+  }
+
   return {selection: {...targetSelection}, origins};
 }
 
+export function carrySelectionWithOrigins(selection, sourceProfile, targetProfile, manual = {}) {
+  return transferSelection(selection, sourceProfile, targetProfile, manual);
+}
+
 export function carrySelection(selection, sourceProfile, targetProfile, manual = {}) {
-  return transferSelection(selection, sourceProfile, targetProfile, manual).selection;
+  return carrySelectionWithOrigins(selection, sourceProfile, targetProfile, manual).selection;
 }
 
 export function carryLocks(locks, selection, sourceProfile, targetProfile, manual = {}) {

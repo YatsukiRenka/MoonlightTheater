@@ -60,6 +60,7 @@ test('prompt ledger renders row header, cast, style, time, rating, and restore i
     setAttribute(name, value) { this.attributes[name] = value; }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
+    [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
   }
 
   const previousDocument = globalThis.document;

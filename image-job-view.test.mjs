@@ -8,6 +8,7 @@ import {ImageJobQueue} from './image-jobs.mjs';
 import {createImageJobHistorySaver} from './images.mjs';
 
 class TestElement {
+  tagName = 'div';
   children = [];
   dataset = {};
   classList = {toggle() {}};
@@ -16,6 +17,8 @@ class TestElement {
   listeners = new Map();
   hidden = false;
   textContent = '';
+
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
 
   append(...children) {
     for (const child of children) child.parent = this;
@@ -199,24 +202,27 @@ test('partial and completed image stacks use shared source keys and open at the 
   assert.equal(entry.openButton.tagName, 'button');
   assert.equal(entry.openButton.hidden, false);
   click(entry.openButton);
-  assert.deepEqual(opened[0], {jobId: job.id, frameIndex: 0, opener: entry.openButton});
+  assert.deepEqual(Object.keys(opened[0]).sort(), ['frameIndex', 'jobId', 'opener']);
+  assert.equal(opened[0].jobId, job.id);
+  assert.equal(opened[0].frameIndex, 0);
+  assert.ok(opened[0].opener === entry.openButton, 'the open button is the viewer opener');
 
   view.setRecord(job.id, {...record, time: 5});
-  assert.equal(entry.frameImages.get(0).img, firstFrame.img);
+  assert.ok(entry.frameImages.get(0).img === firstFrame.img, 'record refresh keeps the displayed image');
   assert.equal(entry.frameImages.get(0).url, firstFrame.url);
   assert.equal(created.length, 2);
   assert.deepEqual(revoked, []);
 
   view.update({...job, status: 'completed', hasUnsavedFrames: false}, '', false, record);
   const promoted = view.promote(job.id);
-  assert.equal(promoted, entry);
+  assert.ok(promoted === entry, 'promotion reuses the live job entry');
   assert.equal(entry.promoted, true);
   assert.equal(firstFrame.transferred, true);
   view.warn(job.id, '无法保存到 History。');
   assert.equal(byClass(messages, 'image-job-message').textContent, '无法保存到 History。');
   view.update({...job, status: 'completed', hasUnsavedFrames: false}, '', false,
     {...record, time: 10});
-  assert.equal(entry.frameImages.get(0).img, firstFrame.img);
+  assert.ok(entry.frameImages.get(0).img === firstFrame.img, 'updates keep the promoted image');
   assert.equal(revoked.length, 0);
   assert.equal(messages.hidden, false);
 });
@@ -239,7 +245,7 @@ test('streamed previews update their URL by source identity and disappear on ter
   const preview = entry.frameImages.get(0);
   const oldURL = preview.url;
   view.update({...job, frames: [{...job.frames[0], partial: new Blob(['two'], {type: 'image/png'})}]});
-  assert.equal(entry.frameImages.get(0).img, preview.img);
+  assert.ok(entry.frameImages.get(0).img === preview.img, 'streaming updates reuse the preview node');
   assert.notEqual(entry.frameImages.get(0).url, oldURL);
   assert.deepEqual(revoked, [oldURL]);
   assert.equal(created.length, 2);
@@ -561,7 +567,7 @@ test('cleared History loses its confirmation after an unsuccessful save and the 
   assert.equal(notice.textContent, '未保存的原图将被丢弃。');
   assert.equal(notice.hidden, false);
   assert.equal(discard.hidden, false);
-  assert.equal(document.activeElement, keep);
+  assert.ok(document.activeElement === keep, 'the retry confirmation focuses the safe choice');
 });
 
 test('a released batch stays out of cleared History after a capacity increase and reload, and removes immediately', async t => {
@@ -648,11 +654,11 @@ test('remove confirmation focuses Keep and removal moves focus to the next card 
   const firstActions = byClass(list.children[0], 'image-job-actions');
   const [, , removeFirst, discardFirst, keepFirst] = firstActions.children;
   click(removeFirst);
-  assert.equal(document.activeElement, keepFirst);
+  assert.ok(document.activeElement === keepFirst, 'focus starts on the first safe choice');
   click(discardFirst);
   assert.equal(list.children.length, 1);
   const nextActions = byClass(list.children[0], 'image-job-actions');
-  assert.equal(document.activeElement, nextActions.children[0]);
+  assert.ok(document.activeElement === nextActions.children[0], 'focus moves to the next job action');
 
   const finalJob = {...second, status: 'partial', hasUnsavedFrames: true, frames: [{index: 0, status: 'completed'}]};
   knownJobs.set(second.id, finalJob);
@@ -660,11 +666,11 @@ test('remove confirmation focuses Keep and removal moves focus to the next card 
   const lastActions = byClass(list.children[0], 'image-job-actions');
   const [, , removeLast, discardLast, keepLast] = lastActions.children;
   click(removeLast);
-  assert.equal(document.activeElement, keepLast);
+  assert.ok(document.activeElement === keepLast, 'focus moves to the last safe choice');
   generate.disabled = true;
   click(discardLast);
   assert.equal(list.children.length, 0);
-  assert.equal(document.activeElement, drawer);
+  assert.ok(document.activeElement === drawer, 'focus falls back to the drawer');
 });
 
 test('retry rejection preserves partial count and frame reason', async t => {

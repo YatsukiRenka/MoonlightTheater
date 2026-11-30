@@ -224,7 +224,7 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
 
   handleClick({target: findClass(dialog, 'image-viewer-shell')});
   assert.equal(viewer.isOpen, false);
-  assert.equal(doc.activeElement, opener);
+  assert.ok(doc.activeElement === opener, 'closing returns focus to the opener');
   const other = {...record, id: 'other', images: [image('other')]};
   assert.equal(viewer.open({frames: [{record}, {record: other}], record, frameIndex: 0}), true);
   findClass(doc.body, 'is-previous').listeners.get('click')[0]();
@@ -232,7 +232,7 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
   assert.equal(findClass(doc.body, 'image-viewer-rating').children.length, 1);
   findClass(doc.body, close.className).listeners.get('click')[0]();
   assert.equal(viewer.isOpen, false);
-  assert.equal(doc.activeElement, opener);
+  assert.ok(doc.activeElement === opener, 'reopening and closing still returns focus to the opener');
 });
 
 test('optional prompt stays above note and follows stepped or replaced records', () => {
@@ -253,7 +253,8 @@ test('optional prompt stays above note and follows stepped or replaced records',
   let promptText = findClass(prompt, 'image-viewer-prompt-text');
   const note = findClass(side, 'image-viewer-note');
 
-  assert.deepEqual(side.children, [prompt, note]);
+  assert.equal(side.children.length, 2);
+  assert.ok(side.children[0] === prompt && side.children[1] === note, 'the prompt sits before the note');
   assert.equal(promptTitle.textContent, t('提示词', {n: 1}));
   assert.equal(promptText.textContent, first.prompt);
   assert.equal(promptText.lang, 'en');
@@ -269,15 +270,16 @@ test('optional prompt stays above note and follows stepped or replaced records',
   assert.equal(promptTitle.textContent, t('提示词', {n: 1}));
 
   viewer.update([{record: withoutPrompt}]);
-  assert.equal(findClass(side, 'image-viewer-prompt'), null);
-  assert.deepEqual(side.children, [note]);
+  assert.ok(findClass(side, 'image-viewer-prompt') === null, 'no prompt element remains for a record without a prompt');
+  assert.equal(side.children.length, 1);
+  assert.ok(side.children[0] === note, 'the note is the only remaining element');
   viewer.close();
 
   const withoutPromptOption = createImageViewer({document: doc, mountDeck: mountTestDeck(doc)});
   assert.equal(withoutPromptOption.open({frames: [{record: first}], record: first}), true);
   dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
   side = findClass(dialog, 'image-viewer-side');
-  assert.equal(findClass(side, 'image-viewer-prompt'), null);
+  assert.ok(findClass(side, 'image-viewer-prompt') === null, 'the prompt element is absent when disabled');
   assert.equal(side.children.length, 1);
   withoutPromptOption.close();
 });
@@ -297,13 +299,16 @@ test('viewer calls onClose once after each successful close and focus restoratio
 
   assert.equal(viewer.open({frames: [{record}], record}), true);
   assert.equal(viewer.close(), true);
-  assert.deepEqual(closeEvents, [opener]);
+  assert.equal(closeEvents.length, 1);
+  assert.ok(closeEvents[0] === opener, 'the close callback receives the opener');
   assert.equal(viewer.close(), false);
-  assert.deepEqual(closeEvents, [opener]);
+  assert.equal(closeEvents.length, 1);
+  assert.ok(closeEvents[0] === opener, 'the close callback still has the original opener');
 
   assert.equal(viewer.open({frames: [{record}], record}), true);
   assert.equal(viewer.close(), true);
-  assert.deepEqual(closeEvents, [opener, opener]);
+  assert.equal(closeEvents.length, 2);
+  assert.ok(closeEvents.every(element => element === opener), 'both callbacks receive the opener');
 });
 
 test('viewer order groups batches in feed order, sorts frames, and deduplicates a completed job batch', () => {
@@ -464,12 +469,13 @@ test('viewer restores focus to opener, then same-record fallback when opener lea
   const drawer = {isConnected: true, focus: options => focused.push(['drawer', options])};
   let requestedId;
 
-  assert.equal(restoreImageViewerFocus(opener, () => drawer, 'record-a'), opener);
+  assert.ok(restoreImageViewerFocus(opener, () => drawer, 'record-a') === opener, 'focus stays with the connected opener');
   opener.isConnected = false;
-  assert.equal(restoreImageViewerFocus(opener, recordId => {
+  const target = restoreImageViewerFocus(opener, recordId => {
     requestedId = recordId;
     return promotedCard;
-  }, 'record-a'), promotedCard);
+  }, 'record-a');
+  assert.ok(target === promotedCard, 'focus moves to the promoted card');
   assert.equal(requestedId, 'record-a');
   assert.deepEqual(focused, [
     ['opener', {preventScroll: true}], ['card', {preventScroll: true}],

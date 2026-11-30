@@ -31,11 +31,32 @@ export function placeIndicator(container, {instant = false} = {}) {
 export function watchIndicator(container) {
   if (!container?.querySelector(':scope > .indicator')) return;
   const settle = () => placeIndicator(container, {instant: true});
-  new MutationObserver(() => placeIndicator(container))
-    .observe(container, {subtree: true, attributeFilter: ['aria-current', 'aria-pressed', 'aria-selected', 'aria-checked']});
   const resize = new ResizeObserver(settle);
   resize.observe(container);
-  for (const item of container.children) if (!item.classList.contains('indicator')) resize.observe(item);
+  const observedItems = new Set();
+  const observeItems = () => {
+    const currentItems = new Set([...container.children].filter(item => !item.classList.contains('indicator')));
+    for (const item of observedItems) {
+      if (currentItems.has(item)) continue;
+      resize.unobserve?.(item);
+      observedItems.delete(item);
+    }
+    for (const item of currentItems) {
+      if (observedItems.has(item)) continue;
+      resize.observe(item);
+      observedItems.add(item);
+    }
+  };
+  observeItems();
+  new MutationObserver(() => {
+    observeItems();
+    placeIndicator(container);
+  }).observe(container, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['aria-current', 'aria-pressed', 'aria-selected', 'aria-checked'],
+  });
   container.ownerDocument.fonts?.ready.then(settle);
   settle();
 }

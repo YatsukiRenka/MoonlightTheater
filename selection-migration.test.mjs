@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {availableSelection, generate} from './engine.mjs';
-import {carryLocks, carrySelection} from './selection-migration.mjs';
+import {availableSelection, generate, rowsFor} from './engine.mjs';
+import {carryLocks, carrySelection, carrySelectionWithOrigins} from './selection-migration.mjs';
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const oldRelease = read('./library/releases/0.1.0.json');
@@ -14,7 +14,7 @@ test('every built-in hair, pose and face entry maps to valid schema 2 entries', 
     for (const entry of oldRelease.pools[rowId]) {
       const expected = replacements[rowId][entry.id];
       const carried = carrySelection({[rowId]: entry.id}, oldRelease, newRelease);
-      assert.deepEqual(carried, expected, `${rowId}.${entry.id}`);
+      assert.deepEqual(carried, {...expected, streak: null}, `${rowId}.${entry.id}`);
       for (const [targetRow, targetId] of Object.entries(expected)) {
         assert.ok(newRelease.pools[targetRow].some(item => item.id === targetId), `${targetRow}.${targetId}`);
       }
@@ -38,6 +38,7 @@ test('all 42 old palette colour names map into their matching schema 2 palettes'
         assert.deepEqual(carrySelection({palette: palette.id, [row]: color.zh}, oldRelease, newRelease), {
           palette: palette.id,
           [row]: mapped,
+          streak: null,
         });
       }
     }
@@ -62,12 +63,44 @@ test('unmapped user hair entry is omitted while shared manual entry is preserved
   const manual = {outfit: [manualOutfit]};
   const carried = carrySelection({hair: 'user_hair', outfit: manualOutfit.id}, source, newRelease, manual);
 
-  assert.deepEqual(carried, {outfit: manualOutfit.id});
+  assert.deepEqual(carried, {outfit: manualOutfit.id, streak: null});
 });
 
 test('native color value is dropped when target has no selected palette', () => {
   const color = oldRelease.palettes[0].hairColors[0].zh;
-  assert.deepEqual(carrySelection({hairColor: color}, oldRelease, newRelease), {});
+  assert.deepEqual(carrySelection({hairColor: color}, oldRelease, newRelease), {streak: null});
+});
+
+test('target-only optional rows stay null unless a legacy mapping carries them', () => {
+  const sourceRows = rowsFor(oldRelease);
+  const targetOnlyOptionalRows = rowsFor(newRelease).filter(row => row.probability
+    && !sourceRows.some(sourceRow => sourceRow.id === row.id));
+  assert.ok(targetOnlyOptionalRows.length > 0);
+
+  const carried = carrySelection({}, oldRelease, newRelease);
+  for (const row of targetOnlyOptionalRows) assert.equal(carried[row.id], null, row.id);
+});
+
+test('shared optional rows preserve null and their valid source value', () => {
+  const sharedOptionalRow = rowsFor(oldRelease).find(row => row.probability
+    && rowsFor(newRelease).some(targetRow => targetRow.id === row.id));
+  assert.ok(sharedOptionalRow);
+
+  assert.equal(carrySelection({[sharedOptionalRow.id]: null}, oldRelease, newRelease)[sharedOptionalRow.id], null);
+
+  const oldEntries = oldRelease.pools[sharedOptionalRow.collection];
+  const targetEntries = newRelease.pools[sharedOptionalRow.collection];
+  const value = targetEntries.find(entry => oldEntries.some(oldEntry => oldEntry.id === entry.id))?.id;
+  assert.ok(value);
+  assert.equal(carrySelection({[sharedOptionalRow.id]: value}, oldRelease, newRelease)[sharedOptionalRow.id], value);
+});
+
+test('carrySelectionWithOrigins identifies only rows whose values came from source rows', () => {
+  const {selection, origins} = carrySelectionWithOrigins({hair: 'long_straight'}, oldRelease, newRelease);
+
+  assert.equal(selection.streak, null);
+  assert.equal(origins.get('hairLength'), 'hair');
+  assert.equal(origins.has('streak'), false);
 });
 
 test('shared color can follow a palette supplied by a source-only row mapping', () => {
@@ -86,6 +119,7 @@ test('shared color can follow a palette supplied by a source-only row mapping', 
     hairColor: mappedColor,
     viewAngle: 'front',
     action: 'relaxed',
+    streak: null,
   });
 });
 
@@ -110,6 +144,7 @@ test('replacement lock follows source lineage when replacement overlaps a shared
     outfit: 'hoodie',
     viewAngle: 'front',
     action: 'relaxed',
+    streak: null,
   });
   assert.deepEqual(carryLocks(['pose', 'outfit'], selection, oldRelease, target), ['viewAngle', 'action', 'outfit']);
 });

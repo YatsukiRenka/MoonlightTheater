@@ -7,6 +7,34 @@ const cast = (id, time = 1, extra = {}) => ({id, time, seed: id, prompt: {zh: id
 const model = (history = [], extra = {}) => ({schemaVersion: 1, history, current: history.at(-1) ?? null,
   profiles: {}, prefs: {exploration: .5}, locks: [], manualMaterials: {}, imageRatingOwners: {}, ...extra});
 
+async function writePreferenceBranch(base, prefs, writerId) {
+  let serialized = JSON.stringify(base);
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => { serialized = value; },
+  };
+  return writeModelRevision({storage, key: 'history', base,
+    local: {...structuredClone(base), prefs}, writerId});
+}
+
+async function concurrentLibraryDecision() {
+  const base = model([], {prefs: {exploration: .5}, storageRevision: 5, storageWriter: 'base-tab'});
+  let serialized = JSON.stringify(base);
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => { serialized = value; },
+  };
+  const {model: declined} = await mutateModelRevision({
+    storage, key: 'history', knownModel: base, writerId: 'decline-tab',
+    mutate(current) {
+      current.prefs.declinedLibraryVersion = '0.2.0';
+      return {model: current, commit: true};
+    },
+  });
+  const exploration = await writePreferenceBranch(base, {...base.prefs, exploration: .8}, 'exploration-tab');
+  return {declined, exploration};
+}
+
 test('failed cast save preserves the live roll and retries it with the next queued lock', async () => {
   const first = cast('original');
   const next = cast('rolled', 2);
@@ -202,6 +230,66 @@ test('same-revision fallback collision keeps newer prompt edit text with its tim
   assert.equal(merged.history[0].editTimes.en, 200);
   assert.equal(merged.current.edits.en, 'newer');
   assert.equal(merged.current.editTimes.en, 200);
+});
+
+test('same-revision preference collision preserves independent values', async () => {
+  const {declined, exploration} = await concurrentLibraryDecision();
+  let serialized = JSON.stringify(exploration), writes = 0;
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => { writes++; serialized = value; },
+  };
+
+  const saved = await mutateModelRevision({storage, key: 'history', writerId: 'repair-tab', knownModel: declined,
+    mutate: current => ({model: current, commit: false})});
+
+  assert.equal(saved.committed, true);
+  assert.equal(saved.model.prefs.exploration, .8);
+  assert.equal(saved.model.prefs.declinedLibraryVersion, '0.2.0');
+  assert.equal(writes, 1);
+});
+
+test('same-revision preference merge keeps independent changes in either input order', async () => {
+  const {declined, exploration} = await concurrentLibraryDecision();
+
+  for (const [primary, secondary] of [[declined, exploration], [exploration, declined]]) {
+    const merged = mergeCommittedModels(primary, secondary, {combineConcurrent: true});
+
+    assert.equal(merged.prefs.declinedLibraryVersion, '0.2.0');
+    assert.equal(merged.prefs.exploration, .8);
+  }
+});
+
+test('same-revision legacy preference collisions keep primary values and fill missing values', () => {
+  const primary = model([], {prefs: {exploration: .8}, storageRevision: 5, storageWriter: 'primary-tab'});
+  const secondary = model([], {prefs: {exploration: .5, declinedLibraryVersion: '0.2.0'},
+    storageRevision: 5, storageWriter: 'secondary-tab'});
+
+  const merged = mergeCommittedModels(primary, secondary, {combineConcurrent: true});
+
+  assert.equal(merged.prefs.exploration, .8);
+  assert.equal(merged.prefs.declinedLibraryVersion, '0.2.0');
+});
+
+test('skipWrite rejects mutation without repairing or post-processing a collision', async () => {
+  const known = model([], {storageRevision: 5, storageWriter: 'known-tab'});
+  const latest = model([], {storageRevision: 5, storageWriter: 'latest-tab'});
+  let serialized = JSON.stringify(latest), writes = 0, afterMergeCalls = 0;
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => { writes++; serialized = value; },
+  };
+
+  const result = await mutateModelRevision({storage, key: 'history', writerId: 'local-tab', knownModel: known,
+    afterMerge: () => { afterMergeCalls++; return {prefs: {exploration: .9}}; },
+    mutate: current => ({model: current, result: 'stale', skipWrite: true})});
+
+  assert.equal(result.result, 'stale');
+  assert.equal(result.committed, false);
+  assert.deepEqual(result.model, latest);
+  assert.equal(writes, 0);
+  assert.equal(afterMergeCalls, 0);
+  assert.equal(serialized, JSON.stringify(latest));
 });
 
 test('untimed legacy prompt edits keep existing three-way deletion behavior', () => {

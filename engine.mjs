@@ -627,6 +627,19 @@ export function generate(profile, seed, {fixed = {}, history = [], exploration =
 
 const colorPlaceholder = /\{(main|sub|accent)\}/g;
 
+export function replaceColorPlaceholders(profile, selection, value, lang, manual) {
+ if (typeof value !== 'string' || !value.includes('{')) return value;
+ const model = modelFor(profile);
+ if (model.schemaVersion === 1) return value;
+ const paletteRow = model.palette;
+ const paletteId = paletteRow && valueAt(selection, paletteRow.id);
+ const palette = paletteRow && !manualEntry(manual, paletteRow.id, paletteId)
+  ? get(storedEntries(profile, paletteRow), paletteId)
+  : undefined;
+ return value.replace(colorPlaceholder, (match, role) =>
+  localizedText(palette?.colors?.[role] ?? profile.placeholders?.[role], lang) || match);
+}
+
 export function promptValue(profile, selection, key, lang, manual) {
  const model = modelFor(profile);
  const row = model.byId.get(key);
@@ -640,14 +653,7 @@ export function promptValue(profile, selection, key, lang, manual) {
   value = localizedText(entry.zh, lang);
  }
  if (typeof value !== 'string') return '';
- if (model.schemaVersion === 1 || !value.includes('{')) return value;
- const paletteRow = model.palette;
- const paletteId = paletteRow && valueAt(selection, paletteRow.id);
- const palette = paletteRow && !manualEntry(manual, paletteRow.id, paletteId)
-  ? get(storedEntries(profile, paletteRow), paletteId)
-  : undefined;
- return value.replace(colorPlaceholder, (match, role) =>
-  localizedText(palette?.colors?.[role] ?? profile.placeholders?.[role], lang) || match);
+ return replaceColorPlaceholders(profile, selection, value, lang, manual);
 }
 
 function renderPart(profile, model, selection, part, lang, manual) {

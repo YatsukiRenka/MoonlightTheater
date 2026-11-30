@@ -4,7 +4,96 @@ import test from 'node:test';
 import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
 
 const sourceProfile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+const officialProfile = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
 const cloneProfile = profile => JSON.parse(JSON.stringify(profile));
+
+test('schema 2 design library export and replace import preserve its declaration and colors', () => {
+  const manualMaterials = {
+    hair: [{id: 'manual-legacy', zh: 'Manual legacy hair', en: 'Manual legacy hair', manual: true}],
+    unknownUiRow: [{zh: 'Ignored row', en: 'Ignored row'}],
+  };
+  const exported = exportDesignLibrary(officialProfile, manualMaterials, officialProfile.settings.exploration);
+  const imported = importDesignLibrary(officialProfile, {}, exported, 'replace');
+
+  assert.deepEqual(imported.profile, officialProfile);
+  assert.deepEqual(imported.skippedRows, []);
+  assert.deepEqual(imported.manual.hair, manualMaterials.hair);
+  assert.equal(imported.manual.unknownUiRow, undefined);
+  assert.deepEqual(exported.groups, officialProfile.groups);
+  assert.deepEqual(exported.rows, officialProfile.rows);
+  assert.deepEqual(exported.promptLayout, officialProfile.promptLayout);
+  assert.deepEqual(exported.placeholders, officialProfile.placeholders);
+  assert.deepEqual(exported.legacy, officialProfile.legacy);
+  assert.deepEqual(exported.palettes[0].colors, officialProfile.palettes[0].colors);
+  assert.equal(exported.palettes[0].hairColors[0].hex, officialProfile.palettes[0].hairColors[0].hex);
+});
+
+test('schema 2 import copies an unweighted color row through its palette', () => {
+  const profile = cloneProfile(officialProfile);
+  profile.rows.find(row => row.kind === 'color').weighted = false;
+  const file = exportDesignLibrary(profile, {});
+
+  const imported = importDesignLibrary(profile, {}, file, 'replace');
+
+  assert.deepEqual(imported.profile, profile);
+  const palette = imported.profile.palettes[0];
+  const colorRow = imported.profile.rows.find(row => row.kind === 'color');
+  assert.deepEqual(palette[colorRow.collection], profile.palettes[0][colorRow.collection]);
+});
+
+test('merge of a library with different rows imports common collections and reports skipped row IDs', () => {
+  const incoming = cloneProfile(officialProfile);
+  incoming.pools.outfit.push({
+    id: 'imported-outfit',
+    zh: 'Imported outfit zh',
+    en: 'Imported outfit',
+    weight: 2,
+    tags: [],
+  });
+  const result = importDesignLibrary(sourceProfile, {}, incoming, 'merge', [sourceProfile, officialProfile]);
+
+  assert.ok(result.profile.pools.outfit.some(entry => entry.id === 'imported-outfit'));
+  assert.ok(result.skippedRows.includes('faceShape'));
+  assert.ok(result.skippedRows.includes('hairLength'));
+  assert.ok(result.skippedRows.includes('streak'));
+  assert.equal(result.skippedRows.includes('outfit'), false);
+});
+
+test('a schema 1 export merges shared rows without importing materials for retired rows', () => {
+  const incoming = cloneProfile(sourceProfile);
+  incoming.pools.outfit.push({id: 'old-outfit', zh: '旧衣装', en: 'Legacy outfit', weight: 2, tags: []});
+  const localManual = {hair: [{id: 'manual-kept', zh: '保留旧发型', en: 'Kept hairstyle', manual: true}]};
+  const file = exportDesignLibrary(incoming, {hair: [{zh: '跳过旧发型', en: 'Skipped hairstyle'}]});
+  const imported = importDesignLibrary(officialProfile, localManual, file, 'merge');
+
+  assert.ok(imported.profile.pools.outfit.some(entry => entry.id === 'old-outfit'));
+  assert.deepEqual(new Set(imported.skippedRows), new Set(['face', 'hair', 'pose']));
+  assert.deepEqual(imported.manual, localManual);
+});
+
+test('palette merge maps shared color rows to the target collection and supplies required colors', () => {
+  const incoming = cloneProfile(officialProfile);
+  const row = incoming.rows.find(item => item.id === 'hairColor');
+  row.collection = 'alternateHairColors';
+  row.probability = 'hairColorProbability';
+  incoming.settings.hairColorProbability = 0.4;
+  for (const palette of incoming.palettes) {
+    palette.alternateHairColors = palette.hairColors;
+    delete palette.hairColors;
+  }
+  const prototype = incoming.palettes[1];
+  incoming.palettes.push({...prototype, id: 'palette-with-colors'},
+    {...prototype, id: 'palette-without-colors', alternateHairColors: []});
+
+  const {profile, skippedRows} = importDesignLibrary(officialProfile, {}, incoming, 'merge');
+  const withColors = profile.palettes.find(palette => palette.id === 'palette-with-colors');
+  const withoutColors = profile.palettes.find(palette => palette.id === 'palette-without-colors');
+
+  assert.deepEqual(skippedRows, []);
+  assert.deepEqual(withColors.hairColors, prototype.alternateHairColors);
+  assert.equal(Object.hasOwn(withColors, 'alternateHairColors'), false);
+  assert.deepEqual(withoutColors.hairColors, officialProfile.palettes[0].hairColors);
+});
 
 test('library imports discard fields unsupported by each material type', () => {
   const current = cloneProfile(sourceProfile);

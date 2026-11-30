@@ -1,3 +1,5 @@
+import {appendGeneratedCast} from './prompt-history.mjs';
+
 const checkpointPrefix = 'moonlight-prompt-draft-v1:';
 const languages = ['zh', 'en', 'ja'];
 
@@ -31,6 +33,9 @@ export function applyPromptDrafts(model, drafts) {
         ? record.editTimes : {};
       record.edits = {...edits, [draft.language]: draft.value};
       record.editTimes = {...editTimes, [draft.language]: draft.updatedAt};
+    }
+    if (model.current?.id === draft.castId) {
+      model.history = appendGeneratedCast(model.history ?? [], model.current);
     }
     changed = true;
   }

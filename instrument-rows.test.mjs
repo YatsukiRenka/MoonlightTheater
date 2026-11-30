@@ -118,8 +118,8 @@ test('setting star orbit follows profile rows and rebuilds without replacing the
   assert.equal(instrument.setKeys(changedKeys), true);
   assert.equal(instrument.setKeys(changedKeys), false);
   assert.deepEqual(fixture.dial.querySelector('.moon-orbit').querySelectorAll('.star').map(star => star.dataset.key), changedKeys);
-  assert.equal(fixture.dial.querySelector('.moon-orbit'), orbit);
-  assert.equal(fixture.dial.querySelector('.moon-bezel-spin'), bezel);
+  assert.ok(fixture.dial.querySelector('.moon-orbit') === orbit, 'updating the stars keeps the orbit element');
+  assert.ok(fixture.dial.querySelector('.moon-bezel-spin') === bezel, 'updating the stars keeps the bezel element');
   assert.equal(fixture.getPlateRenders(), plateRenders);
   assert(fixture.dial.querySelector('.moon-orbit').querySelectorAll('.star').find(star => star.dataset.key === 'hair').classList.contains('is-active'));
   assert(fixture.dial.querySelector('.moon-orbit').querySelectorAll('.star').find(star => star.dataset.key === 'hair').classList.contains('is-fixed'));

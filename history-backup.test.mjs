@@ -4,6 +4,7 @@ import {initializeHistoryBackup} from './history-backup.mjs';
 import {defaultHistoryLimits, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
 
 class ElementStub {
+  tagName = 'ELEMENT';
   value = '';
   min = '';
   disabled = false;
@@ -12,6 +13,8 @@ class ElementStub {
   focusCount = 0;
   attributes = new Map();
   classList = {toggle() {}};
+
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
 
   get valueAsNumber() {
     return this.value === '' ? NaN : Number(this.value);
@@ -247,7 +250,7 @@ test('background sync marks controls busy while allowing progress and restores f
   assert.equal(cloudEnabled.attributes.get('aria-busy'), 'true');
   assert.equal(elements.get('driveHistoryActions').attributes.get('aria-busy'), 'true');
   assert.equal(backupDialog.attributes.has('aria-busy'), false);
-  assert.equal(document.activeElement, backupClose);
+  assert.ok(document.activeElement === backupClose, 'focus moves to the backup close button while saving');
   assert.equal(elements.get('driveHistoryStatus').attributes.get('aria-live'), 'polite');
 
   finishRestore({added: 0, removed: 0, limited: false, unavailable: 0});
@@ -255,7 +258,7 @@ test('background sync marks controls busy while allowing progress and restores f
 
   assert.equal(cloudEnabled.disabled, false);
   assert.equal(cloudEnabled.attributes.has('aria-busy'), false);
-  assert.equal(document.activeElement, cloudEnabled);
+  assert.ok(document.activeElement === cloudEnabled, 'focus returns to the cloud backup control');
 });
 
 test('manual optimization reports retryable batches without saying zero images were replaced', async t => {

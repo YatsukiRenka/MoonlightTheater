@@ -9,6 +9,12 @@ import {dictionary} from './i18n-dict.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
 
+test('recent cast descriptions support profiles with fewer than two lead rows', () => {
+  const translate = (text, {details}) => text.replace('{details}', details);
+  assert.equal(describeRecentCast(translate, true, 'Nº 12', []).description, 'Nº 12');
+  assert.equal(describeRecentCast(translate, true, 'Nº 12', ['波浪发']).description, 'Nº 12 · 波浪发');
+});
+
 test('a palette with edited copy cannot use the original palette label', () => {
   const original = profile.palettes[0];
   assert.equal(matchesBuiltInText({...original, weight: 7}, original), true);

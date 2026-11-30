@@ -1,7 +1,6 @@
 import {t} from './i18n.mjs';
 import {safeExternalLink} from './image-url.mjs';
-import {rowFor, rowsFor} from './engine.mjs';
-import {profilesByCastId} from './prompt-history.mjs';
+import {copyStoredSelection, profilesByCastId} from './prompt-history.mjs';
 const encoder = new TextEncoder();
 const archiveMagic = 'MLHIST01';
 const encryptedMagic = 'MLHENC01';
@@ -137,9 +136,10 @@ function imageOwnership(value, profile) {
   if (castSnapshot !== undefined) {
     if (!isObject(castSnapshot) || !castId || castSnapshot.id !== castId || castSnapshot.seed !== value.seed
       || !isObject(castSnapshot.selection) || (castSnapshot.time !== undefined && !validNumber(castSnapshot.time))) throw invalidArchive();
-    const rows = rowsFor(profile);
-    const selection = fields(castSnapshot.selection, rows.map(row => row.id));
-    if (Object.entries(selection).some(([slot, id]) => typeof id !== 'string' && !(id === null && rowFor(profile, slot)?.probability))) {
+    let selection;
+    try {
+      selection = copyStoredSelection(castSnapshot.selection, profile);
+    } catch {
       throw invalidArchive();
     }
     metadata.castSnapshot = {...fields(castSnapshot, ['id', 'seed', 'time']), selection};
@@ -186,7 +186,8 @@ function historyMetadata(snapshot, mapImage) {
   if (!isObject(snapshot) || !Array.isArray(snapshot.images) || snapshot.images.length > 1000) throw invalidArchive();
   const prompts = promptMetadata(snapshot.prompts);
   const castProfiles = profilesByCastId(prompts.records, prompts.profiles);
-  return {prompts, images: snapshot.images.map(group => imageGroup(group, mapImage, castId => castProfiles.get(castId)))};
+  return {prompts, images: snapshot.images.map(group =>
+    imageGroup(group, mapImage, castId => castProfiles.get(castId)))};
 }
 
 function checkBlob(blob, min, max = Number.MAX_SAFE_INTEGER) {

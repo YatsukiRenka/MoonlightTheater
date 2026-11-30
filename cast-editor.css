@@ -92,6 +92,38 @@
 
   .cast-editor__option-name { min-width: 0; overflow-wrap: anywhere; }
 
+  .cast-editor__option--palette {
+    justify-content: flex-start;
+    min-height: var(--h-l);
+  }
+
+  .cast-editor__option--palette .swatches {
+    display: inline-flex;
+    flex: 0 0 auto;
+  }
+
+  .cast-editor__option--palette .swatch {
+    width: .75rem;
+    height: .75rem;
+    border: 0;
+    box-shadow: 0 0 0 1px var(--paper), inset 0 0 0 1px var(--swatch-outline);
+  }
+
+  .cast-editor__option--palette .swatch + .swatch { margin-inline-start: -.1875rem; }
+
+  .cast-editor__palette-copy {
+    display: grid;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .cast-editor__palette-description {
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    line-height: var(--lh-label);
+    overflow-wrap: anywhere;
+  }
+
   .cast-editor__weight {
     flex: 0 0 auto;
     color: var(--ink-3);

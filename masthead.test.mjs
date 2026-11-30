@@ -289,19 +289,19 @@ test('About dialog returns focus to its opener or a visible replacement after re
 
   sheetOpener.fire('click');
   dialog.fire('close');
-  assert.equal(focus.at(-1).element, sheetOpener);
+  assert.ok(focus.at(-1).element === sheetOpener, 'focus returns to the opener in the menu sheet');
   assert.deepEqual(focus.at(-1).options, {preventScroll: true});
 
   sheetOpener.fire('click');
   sheetOpener.rendered = false;
   dialog.fire('close');
-  assert.equal(focus.at(-1).element, footerOpener);
+  assert.ok(focus.at(-1).element === footerOpener, 'focus falls back to the visible footer opener');
 
   footerOpener.fire('click');
   footerOpener.rendered = false;
   menuToggle.rendered = true;
   dialog.fire('close');
-  assert.equal(focus.at(-1).element, menuToggle);
+  assert.ok(focus.at(-1).element === menuToggle, 'focus falls back to the menu button');
   assert.equal(dialog.showCount, 3);
 });
 
@@ -328,7 +328,7 @@ test('skip focuses main without following its fragment on each routed page', () 
     skip.fire('click', event);
     if (!event.defaultPrevented) win.location.hash = '#main';
     assert.equal(win.location.hash, hash);
-    assert.equal(doc.activeElement, main);
+    assert.ok(doc.activeElement === main, 'navigation focuses main content');
     assert.equal(sheet.hidden, true);
   }
 });
@@ -340,7 +340,7 @@ test('activating the current menu link closes the sheet and restores focus to th
   sheet.fire('click', {target: link});
   assert.equal(sheet.hidden, true);
   assert.equal(main.inert, false);
-  assert.equal(doc.activeElement, toggle);
+  assert.ok(doc.activeElement === toggle, 'closing the menu returns focus to its button');
 });
 
 test('when measured labels fit, closing the menu restores focus to the visible current nav link', () => {
@@ -350,7 +350,7 @@ test('when measured labels fit, closing the menu restores focus to the visible c
   closeForNavigation();
   assert.equal(sheet.hidden, true);
   assert.equal(main.inert, false);
-  assert.equal(doc.activeElement, navLink);
+  assert.ok(doc.activeElement === navLink, 'focus follows the current navigation link');
   assert.deepEqual(navLink.focusOptions, {preventScroll: true});
 });
 
@@ -365,7 +365,7 @@ test('language changes refresh an open menu name without closing it or moving fo
   assert.notEqual(toggle.attributes['aria-label'], previousLabel);
   assert.equal(toggle.attributes['aria-expanded'], 'true');
   assert.equal(sheet.hidden, false);
-  assert.equal(doc.activeElement, toggle);
+  assert.ok(doc.activeElement === toggle, 'language change keeps focus on the menu button');
   setLanguage(previousLanguage);
 
   toggle.fire('click');
@@ -581,5 +581,5 @@ test('a menu link to another page can navigate and the destination heading can r
   }};
   focusPageHeading({querySelector: selector => selector === 'h1' ? heading : null});
   assert.equal(heading.tabIndex, -1);
-  assert.equal(doc.activeElement, heading);
+  assert.ok(doc.activeElement === heading, 'the page heading receives focus');
 });

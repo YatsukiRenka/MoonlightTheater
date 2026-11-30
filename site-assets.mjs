@@ -2,10 +2,11 @@
 // checks that each page, stylesheet and module only references files on this list.
 export const assets = [
   'index.html', 'privacy.html', 'terms.html', 'favicon.svg', 'profile.json', 'boot.js', 'boot-curtain.js', 'boot-controller.mjs', 'boot-state.mjs',
+  'library/official.json', 'library/releases/0.1.0.json',
   'tokens.css', 'base.css', 'style.css', 'components.css', 'pages.css', 'studio.css', 'cast-editor.css',
   'library.css', 'history.css', 'settings.css', 'backup.css', 'sky.css', 'image-drawer.css',
   'image-feed.css', 'image-job-card.css', 'image-viewer.css',
-  'app.mjs', 'app-errors.mjs', 'browser-compat.mjs', 'live-region.mjs', 'image-url.mjs', 'instrument.mjs', 'ephemeris.mjs', 'engine.mjs', 'icons.mjs', 'images.mjs',
+  'app.mjs', 'app-errors.mjs', 'library-update-dialog.mjs', 'browser-compat.mjs', 'live-region.mjs', 'image-url.mjs', 'instrument.mjs', 'ephemeris.mjs', 'engine.mjs', 'icons.mjs', 'images.mjs',
   'pointer-reading.mjs',
   'cast-editor.mjs', 'cast-session.mjs', 'studio-layout.mjs', 'model-persistence.mjs', 'storage-locks.mjs',
   'image-settings.mjs', 'image-client.mjs', 'api-resources.mjs', 'image-history.mjs', 'image-usage.mjs', 'manual-materials.mjs',
@@ -14,6 +15,7 @@ export const assets = [
   'image-feed.mjs', 'image-viewer.mjs',
   'history-limits.mjs', 'history-archive.mjs', 'history-backup.mjs', 'prompt-drafts.mjs', 'prompt-history.mjs', 'google-oauth.mjs', 'drive-history.mjs', 'image-file.mjs',
   'library-page.mjs', 'history-page.mjs', 'drawer.mjs', 'moving-indicator.mjs', 'toasts.mjs',
+  'library-session.mjs', 'library-upgrade.mjs', 'selection-migration.mjs',
   'cloud-history.mjs', 'cloud-image-store.mjs', 'image-renditions.mjs', 'vendor/noble-sha256.mjs',
   'prefs.mjs', 'theme-transition.mjs', 'masthead.mjs', 'i18n.mjs', 'i18n-dict.mjs', 'fancy-select.mjs', 'moon-gl.mjs', 'moon-surface.mjs', 'gl-kit.mjs',
   'assets/grain.svg', 'assets/banner.webp',

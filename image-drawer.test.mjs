@@ -151,7 +151,7 @@ test('edge handle state follows queued and running jobs, then a terminal event u
   assert.equal(handleDot.hidden, true);
   controller.dispose();
   assert.equal(sendJobEvent, null);
-  assert.equal(focused, drawer);
+  assert.ok(focused === drawer, 'focus moves to the drawer');
 });
 
 test('outside-click decision treats drawer menus, dialogs, and handle as owned targets', () => {
@@ -203,7 +203,7 @@ test('outside click is prevented and stopped before later page handlers', () => 
   assert.equal(click.defaultPrevented, true);
   assert.equal(pageAction, false);
   assert.equal(controller.isOpen, false);
-  assert.equal(active, handle);
+  assert.ok(active === handle, 'focus returns to the drawer handle');
   controller.dispose();
 });
 
@@ -259,7 +259,9 @@ test('the tab rides the same layer as the drawer through opening, resizing, and 
   const handle = makeElement(layer);
   const controller = initializeImageDrawer({drawer, grip, handle, storage: null});
 
-  assert.deepEqual(body.children, [main, layer, footer]);
+  assert.equal(body.children.length, 3);
+  assert.ok(body.children[0] === main && body.children[1] === layer && body.children[2] === footer,
+    'the drawer layer sits between main and the footer');
   assert.equal(layer.dataset.imageDrawerState, 'closed');
   assert.equal(handle.attributes.get('aria-expanded'), 'false');
   assert.equal(layer.style.properties.get('--image-drawer-share'), '0.3');
@@ -270,14 +272,15 @@ test('the tab rides the same layer as the drawer through opening, resizing, and 
     frames.delete(id);
     frame();
   }
-  assert.deepEqual(layer.children, [drawer, handle]);
+  assert.equal(layer.children.length, 2);
+  assert.ok(layer.children[0] === drawer && layer.children[1] === handle, 'the drawer precedes its handle');
   assert.equal(drawer.hidden, false);
   assert.equal(layer.dataset.imageDrawerState, 'open');
   assert.equal(handle.attributes.get('aria-expanded'), 'true');
 
   grip.dispatchEvent(Object.assign(new Event('keydown', {cancelable: true}), {key: 'End'}));
   assert.equal(layer.style.properties.get('--image-drawer-share'), '0.6');
-  assert.equal(handle.parentElement, layer);
+  assert.ok(handle.parentElement === layer, 'the handle remains inside the drawer layer');
 
   handle.dispatchEvent(new Event('click'));
   assert.equal(layer.dataset.imageDrawerState, 'closing');
@@ -285,7 +288,7 @@ test('the tab rides the same layer as the drawer through opening, resizing, and 
   layer.dispatchEvent(Object.assign(new Event('transitionend'), {propertyName: 'translate'}));
   assert.equal(layer.dataset.imageDrawerState, 'closed');
   assert.equal(drawer.hidden, true);
-  assert.equal(handle.parentElement, layer);
+  assert.ok(handle.parentElement === layer, 'the handle remains inside the layer after closing');
   assert.equal(handle.attributes.get('aria-expanded'), 'false');
   controller.dispose();
 });
@@ -319,25 +322,25 @@ test('either opener focuses the sheet and Escape returns focus to a visible open
   }
 
   promptButton.dispatchEvent(new Event('click'));
-  assert.equal(active, drawer);
+  assert.ok(active === drawer, 'opening the drawer focuses it');
   assert.equal(promptButton.attributes.get('aria-expanded'), 'true');
   modal = true;
   assert.equal(escape(), false);
   assert.equal(controller.isOpen, true);
   modal = false;
   assert.equal(escape(), true);
-  assert.equal(active, promptButton);
+  assert.ok(active === promptButton, 'closing returns focus to the prompt button');
   assert.equal(drawer.hidden, true);
 
   handle.dispatchEvent(new Event('click'));
-  assert.equal(active, drawer);
+  assert.ok(active === drawer, 'reopening the drawer focuses it');
   assert.equal(escape(), true);
-  assert.equal(active, handle);
+  assert.ok(active === handle, 'closing returns focus to the handle');
 
   promptButton.dispatchEvent(new Event('click'));
   promptButton.inert = true;
   assert.equal(escape(), true);
-  assert.equal(active, handle);
+  assert.ok(active === handle, 'focus falls back to the handle');
   assert.equal(stage.dataset.imageDrawer, 'closed');
 });
 
@@ -378,11 +381,11 @@ test('the close button in the drawer closes it as the handle does', () => {
   assert.equal(controller.isOpen, false);
   assert.equal(drawer.hidden, true);
   assert.equal(closed, 1);
-  assert.equal(active, promptButton);
+  assert.ok(active === promptButton, 'focus returns to the prompt button after closing');
   assert.equal(stage.dataset.imageDrawer, 'closed');
   assert.equal(handle.attributes.get('aria-expanded'), 'false');
 
   handle.dispatchEvent(new Event('click'));
   closeButton.dispatchEvent(new Event('click'));
-  assert.equal(active, handle);
+  assert.ok(active === handle, 'focus returns to the handle after closing');
 });

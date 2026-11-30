@@ -1,4 +1,4 @@
-import {rowsFor, rowFor as describeRow, rowPromptOmitted, pool, materialChoices, availableSelection, generate, validate, promptValue, renderPrompt, withBuiltInJapanese} from './engine.mjs';
+import {rowsFor, rowFor as describeRow, rowPromptOmitted, rowShortName, localizedText, pool, materialChoices, availableSelection, generate, validate, promptValue, renderPrompt, withBuiltInJapanese} from './engine.mjs';
 import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
@@ -7,7 +7,7 @@ import {mountLibraryPage} from './library-page.mjs';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {readHistoryLimits} from './history-limits.mjs';
-import {feedbackForImageResult, feedbackForTarget, hasGeneratedPrompt, imageRatingOwner, makePromptBackup, mergePromptBackup, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, withFeedbackForTarget} from './prompt-history.mjs';
+import {feedbackForImageResult, feedbackForTarget, hasGeneratedPrompt, imageRatingOwner, makePromptBackup, mergePromptBackup, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory} from './prompt-history.mjs';
 import {filterPromptHistory, findImageRating, findImageRatings, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {watchIndicator} from './moving-indicator.mjs';
 import {setupDrawer} from './drawer.mjs';
@@ -21,34 +21,38 @@ import {mountSky} from './sky.mjs';
 import {COMPACT_QUERY, promptFocusDestination, studioPromptState} from './studio-layout.mjs';
 import {tritone} from './moon-surface.mjs';
 import {setupAboutDialog, setupPageNavigation} from './masthead.mjs';
-import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, hasRerollCandidate, matchesBuiltInText, phraseRange, releaseCastLocks, replaySavedCast,
+import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, hasRerollCandidate, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {archiveLockedLibraryValues,canRollCast,captureCast,castChange,castLocksChanged,createCastSession,createPromptGeneration,isArchivedLockedValue,isCastSlotLocked,missingLockedValues,restoreCapturedCast,restoreHistoricalStyle,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
-import {mountCastEditor} from './cast-editor.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castLocksChanged,castRowsDiffer,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,restoreCapturedCast,restoreHistoricalStyle,saveCastDesignFeedback,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
+import {castEntryText, mountCastEditor, paletteChoicePresentation, renderPaletteChoice, swatches} from './cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
+import {createLibraryUpdateActions} from './library-update-dialog.mjs';
 import {setLiveRegionText} from './live-region.mjs';
 import {applyPromptDrafts,createPromptDrafts} from './prompt-drafts.mjs';
 import {onImageHistoryEviction} from './image-history.mjs';
 import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
+import {applyLibraryRelease, applyLibrarySave, checkLibraryRelease, declineLibraryRelease, initializeLibraryModel, normalizeLibraryModel, pruneLibrarySnapshots, saveLibrarySnapshot} from './library-session.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
 import './fancy-select.mjs';
 const bootCurtain=startBootCurtain();
-const $=id=>document.getElementById(id),storage='yue-atelier-v1',base=validate(await (await fetch('./profile.json')).json());
+const $=id=>document.getElementById(id),storage='yue-atelier-v1';
+async function readProfile(url){
+ const response=await fetch(url);
+ if(!response.ok)throw Error(`Library request failed (${response.status})`);
+ return validate(await response.json());
+}
+const base=await readProfile('./library/official.json');
 const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const label=(key,profile=characterProfile())=>{
  const row=describeRow(profile,key);
- return row?t(row.label):'';
+ return localizedText(row?.label,lang);
 };
-const colors={strawberry:['#fff3e0','#f2a9c6','#9b3557'],soda:['#afd6ea','#fff3de','#283d64'],lilac:['#cbb4de','#fffaee','#684d78'],mint:['#bde2cd','#fff8e9','#ebd993'],ink_rose:['#2e2935','#c77e9b','#fff5de'],porcelain:['#faf5e4','#39363f','#c9af73'],apricot:['#f5e5a7','#f5c2a1','#afcbdf'],navy:['#343e5e','#dedee0','#b58567'],black_red:['#302d34','#f2efeb','#c64a47'],pearl:['#faf4ec','#cfc2df','#dbc89e'],pop_coral:['#f18e7c','#b6d8e7','#404050'],forest:['#7bb9af','#f5e6c9','#60493e']};
-let model,storedModel;try{model=JSON.parse(localStorage.getItem(storage));if(model?.schemaVersion===1)storedModel=structuredClone(model)}catch{}
-if(!model||model.schemaVersion!==1)model={schemaVersion:1,profiles:{initial:base},active:'initial',prefs:{branch:'',style:base.settings.defaultStyle,exploration:base.settings.exploration},history:[],current:null,locks:[]};
-model.manualMaterials ??= {};
-model.imageRatingOwners ??= {};
-model.library ??= model.active;
-model.active = model.current?.profileId ?? model.library;
-validate(model.profiles[model.library]);
+const schemaOneColors={strawberry:['#fff3e0','#f2a9c6','#9b3557'],soda:['#afd6ea','#fff3de','#283d64'],lilac:['#cbb4de','#fffaee','#684d78'],mint:['#bde2cd','#fff8e9','#ebd993'],ink_rose:['#2e2935','#c77e9b','#fff5de'],porcelain:['#faf5e4','#39363f','#c9af73'],apricot:['#f5e5a7','#f5c2a1','#afcbdf'],navy:['#343e5e','#dedee0','#b58567'],black_red:['#302d34','#f2efeb','#c64a47'],pearl:['#faf4ec','#cfc2df','#dbc89e'],pop_coral:['#f18e7c','#b6d8e7','#404050'],forest:['#7bb9af','#f5e6c9','#60493e']};
+let storedModel={};
+try{const saved=readStoredModel(localStorage,storage);if(saved.schemaVersion===1)storedModel=saved}catch{}
+const model=initializeLibraryModel(storedModel,base);
 const pref=model.prefs;
 let scheduledModel=structuredClone(storedModel??{});
 const modelWriterId=crypto.randomUUID(),modelLocks=globalThis.navigator?.locks;
@@ -69,23 +73,19 @@ const slotIdsForState=state=>rowsFor(state.profiles?.[state.current?.profileId]?
 const changedSlotIds=(previous,next)=>[...new Set([...slotIdsForState(previous),...slotIdsForState(next)])];
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
 const cur=()=>model.current,sel=()=>cur().selection;
-// Branch and style keep their locks in the prefs, as before: a pinned branch (empty means auto), and a
-// style that stays pinned unless pref.styleAuto is set. Every other lock is listed in model.locks.
-if(model.locks.includes('branch')&&!pref.branch&&cur())pref.branch=cur().selection.branch;
-const startupProfile=model.profiles[model.current?.profileId]??model.profiles[model.library];
-model.locks=model.locks.filter(key=>!describeRow(startupProfile,key)?.preferenceLock);
 const isLocked=k=>isCastSlotLocked(model,k);
 const lockedKeys=()=>slotIds().filter(isLocked);
 const castLockedKeys=()=>lockedKeys().filter(key=>describeRow(characterProfile(),key)?.kind!=='style');
 const setLock=(key,locked)=>setCastLock(model,key,locked);
 const castSession=createCastSession();
 function manualFor(selection, manual=model.manualMaterials, profile=characterProfile()) {
- return withArchivedManualMaterials(manual,model.archivedManualMaterials,selection,slotIds(profile));
+ return withArchivedManualMaterials(manual,model.archivedManualMaterials,selection,slotIds(profile),profile);
 }
 const notify=mountToasts($('toastStack'),{polite:$('toastPolite'),assertive:$('toastAssertive')});
 onWebLocksUnavailable(()=>notify(()=>t('此环境无法安全地跨标签页保存，请只在一个标签页中修改。'),'warning'));
 const notifyStorageFailure=()=>notify(()=>t('浏览器存储空间不足，当前修改仅在本页保留'),'error');
 function applyStoredModel(next){
+ normalizeLibraryModel(next);
  for(const key of Object.keys(model))if(!Object.hasOwn(next,key))delete model[key];
  Object.assign(model,next);
  for(const key of Object.keys(pref))if(!Object.hasOwn(next.prefs??{},key))delete pref[key];
@@ -96,12 +96,42 @@ function syncLockControls(){
  updateRows();
  instrument.locks(lockedKeys());
 }
+function refreshMergedModel(previous,{refreshLibrary=true}={}){
+ const oldCast=previous.current;
+ const oldCastProfile=previous.profiles?.[oldCast?.profileId]??previous.profiles?.[previous.library];
+ const newCastProfile=model.profiles[cur()?.profileId]??model.profiles[model.library];
+ const castProfileChanged=!sameStoredModel(oldCastProfile,newCastProfile);
+ const libraryChanged=previous.library!==model.library
+  ||!sameStoredModel(previous.profiles?.[previous.library],model.profiles[model.library]);
+ const libraryViewChanged=libraryChanged||!sameStoredModel(previous.manualMaterials,model.manualMaterials)
+  ||!sameStoredModel(previous.prefs,model.prefs);
+ const locksChanged=castLocksChanged(changedSlotIds(previous,model),previous,model);
+ if(!sameStoredModel(oldCast,cur())||castProfileChanged){
+  const castChanged=oldCast?.id!==cur()?.id;
+  if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;rateUndo=null;clearEditReceipt()}
+  const libraryEdit=oldCast?.seed===cur()?.seed&&oldCast?.profileId!==cur()?.profileId;
+  if((castChanged&&!libraryEdit)||hasGeneratedPrompt(oldCast)!==hasGeneratedPrompt(cur()))resetPromptZone();
+  draw(castChanged?'restore':'none');
+  if(!castChanged&&(castProfileChanged||oldCast.seed!==cur().seed||oldCast.selection.palette!==sel().palette)){
+   instrument.cast({seed:cur().seed,colors:paletteInks(characterProfile(),sel()),kind:'restore'});
+  }
+ }else if(libraryViewChanged||locksChanged)syncLockControls();
+ if(libraryViewChanged){
+  if(currentPage==='library'&&refreshLibrary)libraryPage.refresh();
+  else libraryPage.refreshIndex();
+ }
+ enrichSchemaOneProfiles();
+ if(libraryChanged)libraryDidChange();
+ else syncLibraryUpdateControl();
+ if(currentPage==='history'&&(!sameStoredModel(previous.history,model.history)
+  ||!sameStoredModel(previous.imageRatingOwners,model.imageRatingOwners)))refreshHistory();
+}
 function enqueueModelWrite(previous,next,version){
  const write=modelWriteTail.then(async()=>{
   const saved=await modelWriter.write(previous,next);
   const local=structuredClone(model);
   applyStoredModel(mergeModelChanges(next,local,saved));
-  if(castLocksChanged(changedSlotIds(local,model),local,model))syncLockControls();
+  refreshMergedModel(local);
   if(version===scheduledWriteVersion)scheduledModel=saved;
   modelChannel?.postMessage(saved);
   return saved;
@@ -118,19 +148,21 @@ function queueCurrentModel(){
 async function persist(){
  try{return Boolean(await queueCurrentModel())}catch{storageFailure();return false}
 }
-async function transactStoredModel(mutate){
+async function transactStoredModel(mutate,afterMerge=trimStoredHistory,{refreshLibrary=true}={}){
  const beforeMutation=structuredClone(model);
  const version=++writeVersion;scheduledWriteVersion=version;
  const operation=modelWriteTail.then(async()=>{
   const transaction=await mutateModelRevision({storage:localStorage,key:storage,locks:modelLocks,writerId:modelWriterId,
-   knownModel:modelWriter.committed,afterMerge:trimStoredHistory,mutate(latest){
-    const rebased=modelWriter.rebase(latest),mutation=mutate(rebased);
-    return !sameStoredModel(rebased,latest)&&mutation.commit===false?{...mutation,commit:true}:mutation;
+   knownModel:modelWriter.committed,afterMerge,mutate(latest){
+    const rebased=modelWriter.rebase(latest);
+    const candidate=rebased.schemaVersion===1?normalizeLibraryModel(rebased):initializeLibraryModel(rebased,base);
+    const mutation=mutate(candidate);
+    return !mutation.skipWrite&&!sameStoredModel(candidate,latest)&&mutation.commit===false?{...mutation,commit:true}:mutation;
    }});
   modelWriter.acknowledge(transaction.model);
   const local=structuredClone(model);
   applyStoredModel(mergeModelChanges(beforeMutation,local,transaction.model));
-  if(castLocksChanged(changedSlotIds(local,model),local,model))syncLockControls();
+  refreshMergedModel(local,{refreshLibrary});
   if(version===scheduledWriteVersion)scheduledModel=transaction.model;
   if(transaction.committed)modelChannel?.postMessage(transaction.model);
   return transaction.result;
@@ -147,6 +179,7 @@ function receiveStoredModel(incoming,previousValue){
   const local=structuredClone(model),persisted=modelWriter.committed;
   const latest=readStoredModel(localStorage,storage);
   if(latest.schemaVersion!==1)return;
+  latest.library??=latest.active;
   let previousModel;
   let previousMatches=false;
   if(previousValue){try{previousModel=JSON.parse(previousValue);previousMatches=sameStoredModel(previousModel,persisted)}catch{}}
@@ -165,40 +198,16 @@ function receiveStoredModel(incoming,previousValue){
    :confirmedCollision&&incomingCollision
    ?mergeCommittedModels(latest,mergeCommittedModels(persisted,incoming,{combineConcurrent:true}),{combineConcurrent:true})
    :mergeCommittedModels(latest,persisted,{combineConcurrent:latestCollision});
-  const beforeCurrent=local.current;
-  const beforeLibrary=local.library,beforeProfile=local.profiles?.[local.library];
   const merged=mergeModelChanges(persisted,local,union);
   const rebased=confirmedCollision?{...merged,...trimPromptHistory(merged,readHistoryLimits().promptCount)}:merged;
-  applyStoredModel(rebased);
-  const externalCurrent=rebased.current;
   const mergeVersion=writeVersion;
   const saved=sameStoredModel(rebased,latest)?latest:await writeModelRevision({storage:localStorage,key:storage,base:latest,local:rebased,locks:modelLocks,writerId:modelWriterId,
    afterMerge:trimStoredHistory});
   modelWriter.acknowledge(saved);
-  applyStoredModel(mergeModelChanges(rebased,structuredClone(model),saved));
+  applyStoredModel(mergeModelChanges(local,structuredClone(model),saved));
   if(writeVersion===mergeVersion)scheduledModel=saved;
   if(!sameStoredModel(saved,latest))modelChannel?.postMessage(saved);
-  const currentChanged=!sameStoredModel(beforeCurrent,externalCurrent);
-  const instrumentChanged=beforeCurrent?.seed!==externalCurrent?.seed
-   ||beforeCurrent?.selection?.palette!==externalCurrent?.selection?.palette;
-  const libraryChanged=beforeLibrary!==model.library||!sameStoredModel(beforeProfile,model.profiles?.[model.library])
-   ||!sameStoredModel(local.manualMaterials,model.manualMaterials)||!sameStoredModel(local.prefs,model.prefs);
-  const locksChanged=castLocksChanged(changedSlotIds(local,model),local,model);
-  const historyChanged=!sameStoredModel(local.history,model.history)||!sameStoredModel(local.imageRatingOwners,model.imageRatingOwners);
-  if(currentChanged&&model.current?.id===externalCurrent?.id){
-   const castChanged=beforeCurrent?.id!==externalCurrent?.id;
-   if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;rateUndo=null;clearEditReceipt()}
-   if(castChanged||hasGeneratedPrompt(beforeCurrent)!==hasGeneratedPrompt(cur()))resetPromptZone();
-   draw(castChanged?'restore':'none');
-   if(!castChanged&&instrumentChanged)instrument.cast({seed:cur().seed,colors:named(colors,sel().palette)||[],kind:'restore'});
-  }else if(libraryChanged||locksChanged){
-   syncLockControls();
-  }
-  if(libraryChanged){
-   if(currentPage==='library')libraryPage.refresh();
-   else libraryPage.refreshIndex();
-  }
-  if(currentPage==='history'&&historyChanged)refreshHistory();
+  refreshMergedModel(local);
  });
  const handled=operation.catch(()=>storageFailure());
  modelWriteTail=handled.then(()=>undefined);
@@ -222,11 +231,31 @@ promptDrafts.recover((castId,language)=>{
  return hasGeneratedPrompt(record)?(record.editTimes?.[language]??record.time):null;
 });
 function profileId(){return 'profile-'+newSeed()}
+const releaseRequests=new Map();
+function loadRelease(version){
+ if(!/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version??''))return Promise.reject(Error('Invalid library release version'));
+ if(!releaseRequests.has(version)){
+  const url=version==='0.1.0'?'./library/releases/0.1.0.json':`./library/releases/${version}.json`;
+  releaseRequests.set(version,readProfile(url).catch(error=>{releaseRequests.delete(version);throw error}));
+ }
+ return releaseRequests.get(version);
+}
 const localizedProfiles=new WeakMap();
+let schemaOneBase,schemaOneRequested=false;
 function localizedProfile(profile){
- if(profile===base)return base;
- if(!localizedProfiles.has(profile))localizedProfiles.set(profile,withBuiltInJapanese(profile,base));
+ if(profile?.schemaVersion!==1||!schemaOneBase)return profile;
+ if(!localizedProfiles.has(profile))localizedProfiles.set(profile,withBuiltInJapanese(profile,schemaOneBase));
  return localizedProfiles.get(profile);
+}
+function enrichSchemaOneProfiles(){
+ if(schemaOneRequested||!Object.values(model.profiles).some(profile=>profile.schemaVersion===1))return;
+ schemaOneRequested=true;
+ void loadRelease('0.1.0').then(profile=>{
+  schemaOneBase=profile;
+  if(characterProfile().schemaVersion===1)draw();
+  if(currentPage==='library'&&libraryProfile().schemaVersion===1)libraryPage.refresh();
+  if(currentPage==='history'&&historyIndex===0)records();
+ },()=>{});
 }
 const libraryProfile=()=>localizedProfile(model.profiles[model.library]);
 const storedProfile=record=>localizedProfile(model.profiles[record?.profileId]??model.profiles[model.library]);
@@ -238,39 +267,200 @@ function generatedPrompt(record,language){
 async function generateCastPrompt(record){
  return Object.fromEntries(['zh','en','ja'].map(language=>[language,generatedPrompt(record,language)]));
 }
-function storeLibrary(profile){
- model.library=profileId();model.profiles[model.library]=profile;
+function updateLibraryState(state,profile,{replace=false,reuse=false,manual=state.manualMaterials,exploration=state.prefs.exploration}={}){
+ const previous=state.current;
+ const oldLibrary=state.profiles[state.library];
+ const source=localizedProfile(state.profiles[previous?.profileId]??oldLibrary);
+ const archive={...state.archivedManualMaterials};
+ const next={...state,profiles:{...state.profiles},prefs:{...state.prefs,exploration},manualMaterials:manual,archivedManualMaterials:archive};
+ if(manual!==state.manualMaterials){
+  for(const [row,entries] of Object.entries(state.manualMaterials)){
+   for(const entry of entries)if(!manual[row]?.some(other=>other.id===entry.id))archive[entry.id]=entry;
+  }
+ }
+ const id=saveLibrarySnapshot(next,profile,{id:profileId(),reuse});
+ let edit;
+ if(previous&&replace&&(castRowsDiffer(source,profile)||previous.profileId!==id)){
+  const language=lang;
+  const result=migrateCurrentCast(next,source,localizedProfile(profile),id,manual,{id:crypto.randomUUID(),time:Date.now(),language});
+  next.current=result.current;
+  next.active=id;
+  applyCarriedLocks(next,result.locks,result.current.selection);
+  const localCast=cur()?.id===previous.id;
+  const previousPromptUndo=localCast?promptUndo:null;
+  const pending=previousPromptUndo?.language===language?previousPromptUndo.value:null;
+  const undo=hasGeneratedPrompt(previous)?supersededPromptEdit(previous,result.current.prompt,language,pending):null;
+  edit={castId:result.current.id,redrawn:result.redrawn,source,undo:undo===null?null:{language,value:undo},
+   previousPromptUndo,previousSimilar:localCast&&similar};
+ }else if(!replace){
+  archiveLockedLibraryValues(next,profile,[source,oldLibrary],slotIds(source));
+ }
+ pruneLibrarySnapshots(next);
+ Object.assign(state,next);
+ return edit;
 }
-function pruneProfiles(){
- const used=new Set([model.library,...[cur(),...model.history].flatMap(entry=>[entry?.profileId,entry?.parentCast?.profileId])]);
- for(const id of Object.keys(model.profiles))if(!used.has(id))delete model.profiles[id];
+function finishLibraryEdit(edit){
+ if(!edit||cur().id!==edit.castId)return;
+ promptUndo=edit.undo;
+ renderCurrentPrompt();
+ reportRedrawn(edit.redrawn,edit.source);
 }
-function saveLibrary(profile){
- archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],slotIds(characterProfile()));
- storeLibrary(profile);pruneProfiles();
- const saved=persist();
- updateRows();libraryPage.refreshIndex();
- return saved;
+async function saveLibrary(profile,{offer=null,accept=false,imported=false,...options}={}){
+ const sourceId=model.library,sourceManual=model.manualMaterials;
+ if(offer||options.replace)promptDrafts.flush();
+ try{
+  const result=await transactStoredModel(latest=>{
+   if(offer)return applyLibraryRelease(latest,offer,base,{
+    accept,save:(state,merged)=>updateLibraryState(state,merged,{replace:true,reuse:true}),
+   });
+   return applyLibrarySave(latest,sourceId,profile,{
+    replace:options.replace,importedFor:imported?base.profileVersion:undefined,
+    save(state,nextProfile){
+     const manual=options.manual?mergeModelChanges({manualMaterials:sourceManual},{manualMaterials:options.manual},
+      {manualMaterials:state.manualMaterials}).manualMaterials:state.manualMaterials;
+     return updateLibraryState(state,nextProfile,{...options,manual});
+    },
+   });
+  },null,{refreshLibrary:Boolean(offer)});
+  if(result?.stale){
+   libraryPage.refresh();
+   notify(()=>t('设计库已在其他标签页更改。请重新进行此修改。'),'warning');
+   return false;
+  }
+  const edit=result?.saveResult;
+  if(edit&&cur()?.id===edit.castId){
+   castSession.remember('edit',{...result.checkpoint,similar:edit.previousSimilar,promptUndo:edit.previousPromptUndo});
+   renderRecentCasts();
+   finishLibraryEdit(edit);
+  }
+  return offer?result:Boolean(result);
+ }catch(error){
+  if(offer)throw error;
+  storageFailure();
+  return false;
+ }
 }
-function fixed(){
- const s=cur()?.selection||{};
- const f=Object.fromEntries(model.locks.filter(key=>Object.hasOwn(s,key)).map(key=>[key,s[key]]));
- if(pref.branch)f.branch=pref.branch;
- if(!pref.styleAuto)f.style=pref.style;
+let libraryOffer,releaseCheck=0,releaseDialog;
+function syncLibraryUpdateControl(){
+ const control=$('libraryUpdate');
+ const offer=libraryOffer?.sourceId===model.library?libraryOffer:null;
+ control.hidden=!offer;
+ if(offer)control.textContent=t('更新至 {version}',{version:offer.version});
+}
+function libraryDidChange(){
+ const request=++releaseCheck;
+ libraryOffer=null;
+ syncLibraryUpdateControl();
+ void checkLibraryRelease(model,base,loadRelease).then(offer=>{
+  if(!offer||request!==releaseCheck)return;
+  libraryOffer=offer;
+  syncLibraryUpdateControl();
+  if(!offer.declined){
+   if(offer.report.changed)offerLibraryUpdateWhenReady(offer);
+   else return acceptLibraryUpdate(offer,false);
+  }
+ }).catch(error=>showError(()=>localizeAppError(error,{profile:libraryProfile()})));
+}
+function offerLibraryUpdateWhenReady(offer){
+ if(libraryOffer!==offer||pref.declinedLibraryVersion===offer.version)return;
+ const open=document.querySelector('dialog[open]');
+ if(open)open.addEventListener('close',()=>offerLibraryUpdateWhenReady(offer),{once:true});
+ else showLibraryUpdate();
+}
+const upgradeSectionLabels={rules:'生成规则',settings:'设置',note:'设计库说明',schemaVersion:'文件格式版本',
+ profileVersion:'设计库版本',groups:'分组',rows:'设计库分类',promptLayout:'提示词结构',placeholders:'占位文本',legacy:'旧版转换规则'};
+function upgradeLossText(report,source,release){
+ source=localizedProfile(source);
+ const entries=new Map();
+ for(const {row,id,palette,section} of report.notCarriedOver){
+  const heading=row?label(row,source)||label(row,base)||row:t(upgradeSectionLabels[section]);
+  const entry=row&&[source,release,base].flatMap(profile=>{
+   const paletteRow=describeRow(profile,row)?.source;
+   return pool(profile,row,palette&&paletteRow?{[paletteRow]:palette}:{})??[];
+  }).find(item=>item.id===id);
+  const text=entry?rowShortName(source,row,entry,lang)||materialText(entry):id;
+  if(!entries.has(heading))entries.set(heading,new Set());
+  if(text)entries.get(heading).add(text);
+ }
+ return [...entries].map(([heading,names])=>names.size?t('{row}（{entries}）',{row:heading,entries:[...names].join(t('、'))}):heading).join(' · ');
+}
+async function acceptLibraryUpdate(offer,accept){
+ const result=await saveLibrary(null,{offer,accept});
+ if(!result)return;
+ const {version,report,sourceProfile}=result;
+ notify(()=>report.notCarriedOver.length
+  ?t('设计库已更新至 {version}。未能保留的修改：{changes}。',{version,changes:upgradeLossText(report,sourceProfile,offer.release)})
+  :t('设计库已更新至 {version}。',{version}),report.notCarriedOver.length?'warning':'success');
+}
+async function declineLibraryUpdate(offer){
+ try{await transactStoredModel(latest=>declineLibraryRelease(latest,offer,base),null)}
+ catch{storageFailure()}
+}
+function showLibraryUpdate(opener){
+ const offer=libraryOffer;
+ if(!offer||offer.sourceId!==model.library||$('dialog').open)return;
+ const decision={offer,decided:false};
+ releaseDialog=decision;
+ showDialog(()=>{
+  $('dtitle').textContent=t('更新至 {version}',{version:offer.version});
+  $('dbody').innerHTML='<p>'+esc(t('官方设计库已有新版本。可保留的修改会随更新一起转入。'))+'</p>';
+  $('dbody').append(createLibraryUpdateActions(document,t));
+ },opener);
+ $('dbody').onclick=async event=>{
+  const mode=event.target.closest('[data-mode]')?.dataset.mode;
+  if(!mode||decision.decided)return;
+  decision.decided=true;
+  if(mode==='decline'){
+   closeDialog();
+   await declineLibraryUpdate(offer);
+   return;
+  }
+  $('dbody').setAttribute('aria-busy','true');
+  try{
+   await acceptLibraryUpdate(offer,true);
+   if($('dialog').open&&releaseDialog===decision)closeDialog();
+  }catch(error){
+   decision.decided=false;
+   showError(()=>localizeAppError(error,{profile:libraryProfile()}));
+  }finally{
+   if(releaseDialog===decision)$('dbody').removeAttribute('aria-busy');
+  }
+ };
+}
+function editContext(manual=model.manualMaterials){
+ const source=characterProfile(),target=libraryProfile(),selection=cur()?.selection??{};
+ const migrated=castRowsDiffer(source,target);
+ return {source,target,migrated,...(migrated
+  ?carryCastSlots(model,source,target,manual,selection)
+  :{selection,locks:lockedKeys()})};
+}
+function slotEditContext(key,context=editContext()){
+ return context.migrated&&!describeRow(context.target,key)
+  ?{target:context.source,selection:sel(),locks:lockedKeys()}
+  :context;
+}
+function fixed(context=editContext()){
+ const s=context?.selection??cur()?.selection??{};
+ const keys=context?.locks??(cur()?lockedKeys():[]);
+ const f=Object.fromEntries(keys.filter(key=>Object.hasOwn(s,key)).map(key=>[key,s[key]]));
+ if(!context?.migrated){
+  const profile=context?.target??characterProfile();
+  if(pref.branch&&describeRow(profile,'branch'))f.branch=pref.branch;
+  if(!pref.styleAuto&&pref.style&&describeRow(profile,'style'))f.style=pref.style;
+ }
  return f;
 }
 // kind: 'cast' for a new cast, 'edit' for a changed slot.
 function commit(seed,result,kind='cast',key,{lock=false}={}){
  const previous=cur(),profileId=result.profileId??model.library,profile=localizedProfile(model.profiles[profileId]);
  const s=result.selection,manual=manualFor(s,model.manualMaterials,profile);
- const localized=Object.fromEntries(['zh','en','ja'].map(language=>[language,renderPrompt(profile,s,language,manual)]));
+ const record=editCastRecord(profile,profileId,s,manual,{id:crypto.randomUUID(),seed,language:lang,time:Date.now()});
  const editing=kind==='edit';
  const pending=promptUndo?.language===lang?promptUndo.value:null;
- const undo=editing&&hasGeneratedPrompt(previous)?supersededPromptEdit(previous,localized,lang,pending):null;
+ const undo=editing&&hasGeneratedPrompt(previous)?supersededPromptEdit(previous,record.prompt,lang,pending):null;
  promptUndo=undo===null?null:{language:lang,value:undo};
  model.active=profileId;
- Object.assign(model,castChange(model,{id:crypto.randomUUID(),time:Date.now(),seed,algorithmVersion:1,profileVersion:profile.profileVersion,
-  profileId,selection:{...s},prompt:localized,edits:{},language:lang},editing));
+ Object.assign(model,castChange(model,record,editing));
  if(lock)setLock(key,true);
  Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
  showPromptGenerationError(null);
@@ -286,9 +476,8 @@ function commit(seed,result,kind='cast',key,{lock=false}={}){
 function make(kind){
  const replaying=kind==='replay',seed=replaying?$('seed').value.trim():newSeed();
  if(!seed)throw Error(t('请先输入随机种子'));
- const selected=fixed();
  if(replaying){
-  const restored=replaySavedCast(seed,cur(),model.history,model.profiles,selected);
+  const restored=replaySavedCast(seed,cur(),model.history,model.profiles,fixed({selection:sel(),locks:lockedKeys()}));
   if(restored){
    rememberCast('roll');
    model.current=restored;model.active=restored.profileId;
@@ -300,12 +489,13 @@ function make(kind){
    return;
   }
  }
- const profile=libraryProfile();
- archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],slotIds(characterProfile()));
+ const context=editContext(),{source,target:profile,migrated}=context;
+ const selected=fixed(context);
+ if(!migrated)archiveLockedLibraryValues(model,profile,[source,model.profiles[model.library]],slotIds(source));
  const manual=manualFor(selected,model.manualMaterials,profile),f=availableSelection(profile,selected,manual);
- const unavailableLocks=missingLockedValues(model,selected,f,characterProfile());
+ const unavailableLocks=migrated?context.locks.filter(key=>!Object.hasOwn(f,key)):missingLockedValues(model,selected,f,source);
  if(unavailableLocks.length){
-  notify(()=>t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,characterProfile())).join(t('、'))}),'warning');
+  notify(()=>t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,profile)).join(t('、'))}),'warning');
   return;
  }
  for(const row of rowsFor(profile,'draw')){
@@ -315,65 +505,115 @@ function make(kind){
  const options={fixed:f,manual,exploration:pref.exploration};
  const result=drawWithSimilarity(profile,seed,options,model.history,castSession.drawHistory());
  rememberCast('roll');
+ if(migrated)applyCarriedLocks(model,context.locks,result.selection);
  if(!f.branch)pref.branch='';
- pref.style=result.selection.style;
+ if(Object.hasOwn(result.selection,'style'))pref.style=result.selection.style;
  commit(seed,result);
+ if(migrated)reportRedrawn(context.redrawn,source);
 }
-function slotSelection(k,value,manual){
- const selected={...sel()};
+function slotSelection(k,value,manual,context){
+ const {target,selection,locks}=context;
+ const selected={...selection};
  delete selected[k];
- if(k==='palette'&&!manualFor({palette:value},manual,libraryProfile()).palette?.some(entry=>entry.id===value)){
-  for(const row of rowsFor(libraryProfile(),'studio')){
-   if(row.kind==='color'&&row.source==='palette'&&!model.locks.includes(row.id))delete selected[row.id];
+ if(describeRow(target,k)?.kind==='palette'&&!manualFor({[k]:value},manual,target)[k]?.some(entry=>entry.id===value)){
+  for(const row of rowsFor(target,'studio')){
+   if(row.kind==='color'&&row.source===k&&!locks.includes(row.id))delete selected[row.id];
   }
  }
  return selected;
 }
+function legacyChoices(key,{source,target},selection,manual){
+ const version=source.profileVersion;
+ const replacements=Object.hasOwn(target.legacy??{},version)?target.legacy[version].rows?.[key]:undefined;
+ return (pool(source,key,selection,manual)??[]).filter(entry=>Object.hasOwn(replacements??{},entry.id));
+}
+function reportRedrawn(keys,profile){
+ if(keys?.length)notify(()=>t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:keys.map(key=>label(key,profile)).join(t('、'))}));
+}
+function legacySlotEdit(key,value,random,manual,context){
+ const {source,target}=context;
+ let selection={...sel(),[key]:value};
+ if(random){
+  const sourceContext={target:source,selection:sel(),locks:lockedKeys()};
+  const fixed=slotSelection(key,null,manual,sourceContext);
+  const effective=manualFor(fixed,manual,source);
+  const row=describeRow(source,key);
+  const choices=legacyChoices(key,context,sel(),effective);
+  const legacyProfile=row.kind==='pool'?{...source,pools:{...source.pools,[row.collection]:choices}}:source;
+  selection=generate(legacyProfile,newSeed(),{fixed:availableSelection(source,fixed,effective),manual:effective,
+   exploration:pref.exploration,exclude:{[key]:sel()[key]}}).selection;
+ }
+ const carried=carryCastSlots(model,source,target,manual,selection);
+ const changed=[...carried.origins].filter(([,origin])=>origin===key).map(([id])=>id);
+ if(!changed.length)throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(key,source)}));
+ return {carried,changed};
+}
 function setSlot(k,value,random=false,manual=model.manualMaterials,message='',archivedEntry){
  if(random&&isLocked(k))throw Error(t('请先解锁{label}',{label:label(k)}));
- if(!random&&value===sel()[k]&&manual===model.manualMaterials){
+ const context=editContext(manual),{source,target:profile,migrated}=context;
+ if(!migrated&&!random&&value===sel()[k]&&manual===model.manualMaterials){
   if(isLocked(k))return;
   rememberCast('edit');
   setLock(k,true);persist();draw('edit',[k]);
   showEditReceipt(k,true,message);
   return;
  }
- const profile=libraryProfile(),s=sel(),selected=slotSelection(k,value,manual);
- archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],slotIds(characterProfile()));
- if(!random)selected[k]=value;
+ const foreign=migrated&&!describeRow(profile,k);
+ const legacy=foreign?legacySlotEdit(k,value,random,manual,context):null;
+ const keys=legacy?.changed??[k];
+ const selected=legacy?legacy.carried.selection:slotSelection(k,value,manual,context);
+ if(!migrated)archiveLockedLibraryValues(model,profile,[source,model.profiles[model.library]],slotIds(source));
+ if(!legacy&&!random)Object.defineProperty(selected,k,{value,enumerable:true,writable:true,configurable:true});
  const effectiveManual=manualFor(selected,manual,profile),f=availableSelection(profile,selected,effectiveManual);
- const unavailableLocks=missingLockedValues(model,selected,f,characterProfile());
- if(unavailableLocks.length)throw Error(t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,characterProfile())).join(t('、'))}));
- if(!random&&!Object.hasOwn(f,k))throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(k)}));
- const result=generate(profile,newSeed(),{fixed:f,manual:effectiveManual,exploration:pref.exploration,exclude:random?{[k]:s[k]}:{}});
- const replaced=slotIds(profile).filter(key=>Object.hasOwn(selected,key)&&!Object.hasOwn(f,key));
+ const locks=legacy?.carried.locks??context.locks;
+ const unavailableLocks=migrated?locks.filter(key=>Object.hasOwn(selected,key)&&!Object.hasOwn(f,key)):missingLockedValues(model,selected,f,source);
+ if(unavailableLocks.length)throw Error(t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,profile)).join(t('、'))}));
+ if(!random&&!keys.every(key=>Object.hasOwn(f,key)))throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(k,source)}));
+ const result=generate(profile,migrated&&!random?cur().seed:newSeed(),{fixed:f,manual:effectiveManual,
+  exploration:pref.exploration,exclude:random&&!legacy?{[k]:context.selection[k]}:{}});
+ const origins=legacy?.carried.origins??context.origins;
+ const replaced=new Set(legacy?.carried.redrawn??context.redrawn);
+ for(const key of Object.keys(selected)){
+  const origin=origins?.get(key)??key;
+  if(!Object.hasOwn(f,key)&&Object.hasOwn(sel(),origin)&&describeRow(source,origin))replaced.add(origin);
+ }
  rememberCast(random?'reroll':'edit');
  model.manualMaterials=manual;
  if(archivedEntry)(model.archivedManualMaterials??=Object.create(null))[archivedEntry.id]=archivedEntry;
+ if(migrated)applyCarriedLocks(model,random?locks:[...new Set([...locks,...keys])],result.selection);
  if(describeRow(profile,k)?.kind==='style'&&random)pref.style=result.selection[k];
  // The catalogue number stays: an edited slot is a variant of the same cast.
- const saved=commit(cur().seed,result,'edit',k,{lock:!random});
- if(random)announce(t('已重抽{label}：{value}',{label:label(k),value:short(k,sel())}));
+ const [receiptKey]=keys;
+ const saved=commit(cur().seed,result,'edit',receiptKey,{lock:!random});
+ if(random)announce(t('已重抽{label}：{value}',{label:label(k,source),value:keys.map(key=>short(key,sel())).join(' · ')}));
  else {
   const castId=cur().id;
-  showEditReceipt(k,true);
-  if(message)void saved.then(ok=>{if(ok&&cur().id===castId&&editReceipt?.key===k)showEditReceipt(k,true,message)});
+  showEditReceipt(receiptKey,true);
+  if(message)void saved.then(ok=>{if(ok&&cur().id===castId&&editReceipt?.key===receiptKey)showEditReceipt(receiptKey,true,message)});
  }
- if(replaced.length)notify(()=>t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(key=>label(key,profile)).join(t('、'))}));
+ reportRedrawn([...replaced],source);
 }
 function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile)){return materialChoices(profile,k,s,manual)}
-function labelFor(k,s,profile=characterProfile(),manual){return materialText(choicesFor(k,s,profile,manual).find(e=>e.id===s[k]))||t('无')}
-const named=(dict,id)=>Object.hasOwn(dict,id)?dict[id]:undefined;
-function short(k,s,profile=characterProfile(),manual){
- const id=s[k];
- const names=describeRow(profile,k)?.shortNames;
- const name=names&&named(names,id);
- const entry=choicesFor(k,s,profile,manual).find(choice=>choice.id===id);
- if(name&&matchesBuiltInText(entry,pool(base,k,s)?.find(choice=>choice.id===id)))return t(name);
- return materialText(entry)||t('无');
+function entryText(k,s,entry,profile,manual=manualFor(s,model.manualMaterials,profile),language=lang,preferName=false){
+ return castEntryText({key:k,selection:s,entry,profile,manual,language,preferName,schemaOneBase});
 }
-const swatches=id=>'<span class="swatches">'+(named(colors,id)||[]).map(color=>'<span class="swatch" style="background:'+color+'"></span>').join('')+'</span>';
-
+function labelFor(k,s,profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile)){
+ const entry=choicesFor(k,s,profile,manual).find(choice=>choice.id===s[k]);
+ return entryText(k,s,entry,profile,manual)||t('无');
+}
+const named=(dict,id)=>Object.hasOwn(dict,id)?dict[id]:undefined;
+function short(k,s,profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile)){
+ const entry=choicesFor(k,s,profile,manual).find(choice=>choice.id===s[k]);
+ return entryText(k,s,entry,profile,manual,lang,true)||t('无');
+}
+function paletteInks(profile,selection,manual){
+ const palette=rowsFor(profile).find(row=>row.kind==='palette');
+ if(!palette)return [];
+ const id=selection[palette.id];
+ const entry=choicesFor(palette.id,selection,profile,manual).find(option=>option.id===id);
+ if(entry?.colors)return ['main','sub','accent'].map(role=>entry.colors[role]?.hex).filter(Boolean);
+ return profile.schemaVersion===1?named(schemaOneColors,id)??[]:[];
+}
 // ---------- Studio: the instrument and the ephemeris ----------
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 let instrument,shownSelection=null,similar=false,reading=null,rateUndo=null,
@@ -382,8 +622,12 @@ function announce(message){
  setLiveRegionText($('castStatus'),message,{repeat:true});
 }
 function announceCast(){
- const s=sel(),[first,second,third]=leadSlotIds(characterProfile()).slice(0,3).map(key=>short(key,s));
- announce(t('新角色 {number}：{first}、{second}、{third}',{number:catalogueNumber(cur()),first,second,third}));
+ const s=sel(),values=leadSlotIds(characterProfile()).slice(0,3).map(key=>short(key,s));
+ const number=catalogueNumber(cur());
+ if(values.length===3){
+  const [first,second,third]=values;
+  announce(t('新角色 {number}：{first}、{second}、{third}',{number,first,second,third}));
+ }else announce([t('新角色 {number}',{number}),...values].join(' · '));
 }
 function rememberCast(change){
  promptDrafts.flush();
@@ -495,7 +739,7 @@ function draw(kind,editedKeys=[]){
  renderRecentCasts();
  $('similarNote').hidden=!similar;
  renderCurrentPrompt(motion);
- if(motion!=='none')instrument.cast({seed:cur().seed,colors:named(colors,s.palette)||[],kind:motion});
+ if(motion!=='none')instrument.cast({seed:cur().seed,colors:paletteInks(profile,s),kind:motion});
  instrument.locks(lockedKeys());
  if(motion==='edit'||motion==='restore')changed.forEach(key=>instrument.ping(key));
  shownSelection={...s};
@@ -510,16 +754,16 @@ function renderRecentCasts(){
   const number=catalogueNumber(record);
   item.className='recent-cast';
   trigger.className='recent-cast-trigger';
-  const {dark,light}=tritone(named(colors,record.selection.palette));
+  const profile=snapshot?localizedProfile(snapshot.profiles[record.profileId]??model.profiles[model.library]):characterProfile();
+  const material=snapshot?Object.fromEntries(Object.entries(snapshot.materials).map(([slot,entries])=>[slot,[...entries.values()]])):undefined;
+  const {dark,light}=tritone(paletteInks(profile,record.selection,material));
   trigger.style.setProperty('--cast-ink-dark',`rgb(${light.join(', ')})`);
   trigger.style.setProperty('--cast-ink-light',`rgb(${dark.join(', ')})`);
   const phase=phaseLitPath(phaseOf(record.seed));
   trigger.innerHTML='<svg class="phase-glyph" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path d="'+phase+'"/><circle cx="50" cy="50" r="46"/></svg>';
   item.append(trigger);
-  const profile=snapshot?localizedProfile(snapshot.profiles[record.profileId]??model.profiles[model.library]):characterProfile();
-  const material=snapshot?Object.fromEntries(Object.entries(snapshot.materials).map(([slot,entries])=>[slot,[...entries.values()]])):undefined;
-  const [first,second]=leadSlotIds(profile).slice(0,2).map(slot=>short(slot,record.selection,profile,material));
-  const {description,accessibleName}=describeRecentCast(t,current,number,[first,second]);
+  const values=leadSlotIds(profile).slice(0,2).map(slot=>short(slot,record.selection,profile,material));
+  const {description,accessibleName}=describeRecentCast(t,current,number,values);
   if(current){
    trigger.tabIndex=0;
    trigger.setAttribute('role','img');
@@ -572,9 +816,12 @@ function createStudioRow(k){
 // Reuse row nodes by id so profile row changes retain stable controls and focus.
 function syncRows(profile=characterProfile()){
  const body=$('castRows');
- const descriptors=rowsFor(profile,'studio'),ids=descriptors.map(row=>row.id);
- const layout=JSON.stringify(descriptors.map(row=>[row.id,Boolean(row.lead)]));
+ const descriptors=rowsFor(profile,'studio');
+ const groups=profile.schemaVersion===2?profile.groups:null;
+ const layout=JSON.stringify([groups?.map(group=>group.id),descriptors.map(row=>[row.id,row.group,Boolean(row.lead)])]);
  if(studioRowLayout===layout)return false;
+ const grouped=groups?.map(group=>[group.id,descriptors.filter(row=>row.group===group.id)]);
+ const ids=(grouped?grouped.flatMap(([,rows])=>rows):descriptors).map(row=>row.id);
 
  const existing=[...body.querySelectorAll('tr[data-key]')];
  const active=document.activeElement;
@@ -582,9 +829,8 @@ function syncRows(profile=characterProfile()){
  const editorPanel=document.querySelector('.cast-editor[data-key]');
  const editorKey=editorPanel?.dataset.key;
  const focusKey=focusedRow?.dataset.key??(editorPanel?.contains(active)?editorKey:undefined);
- const focusAttribute=['data-edit','data-lock','data-roll'].find(attribute=>active?.hasAttribute?.(attribute));
- const focusValue=focusAttribute&&active.getAttribute(focusAttribute);
- const oldIndex=existing.findIndex(row=>row===focusedRow);
+ const oldIndex=existing.findIndex(row=>row.dataset.key===focusKey);
+ instrument.setKeys(ids);
  const pointer=pointerReading.current();
  if([pointer.targetKey,pointer.readingKey].some(key=>key!==null&&!ids.includes(key)))resetPointerReading();
 
@@ -593,43 +839,32 @@ function syncRows(profile=characterProfile()){
   castEditor=null;
  }
 
- const byKey=new Map(existing.map(row=>[row.dataset.key,row]));
- const children=[];
- const split=descriptors.findIndex(row=>!row.lead);
- for(let index=0;index<descriptors.length;index++){
-  if(index===split){
-   let group=body.querySelector('tr.group');
-   if(!group){
-    group=document.createElement('tr');
-    group.className='group';
-    group.setAttribute('role','row');
-    group.innerHTML='<th colspan="4" scope="colgroup" role="rowheader"></th>';
-   }
-   children.push(group);
-  }
-  const {id}=descriptors[index];
-  children.push(byKey.get(id)??createStudioRow(id));
- }
+ const existingByKey=new Map(existing.map(row=>[row.dataset.key,row]));
+ const byKey=new Map(descriptors.map(({id})=>[id,existingByKey.get(id)??createStudioRow(id)]));
+ const groupRow=id=>{
+  const group=document.createElement('tr');
+  group.className='group';
+  group.dataset.group=id;
+  group.setAttribute('role','row');
+  group.innerHTML='<th colspan="4" scope="colgroup" role="rowheader"></th>';
+  return group;
+ };
+ const children=grouped?grouped.flatMap(([group,rows])=>[groupRow(group),...rows.map(row=>byKey.get(row.id))]):descriptors
+  .flatMap((row,index)=>!row.lead&&(index===0||descriptors[index-1].lead)?[groupRow(''),byKey.get(row.id)]:[byKey.get(row.id)]);
  body.replaceChildren(...children);
  studioRowLayout=layout;
 
- if(focusKey&&document.activeElement!==active){
-  const retainedRow=ids.includes(focusKey)
-   ?[...body.querySelectorAll('tr[data-key]')].find(row=>row.dataset.key===focusKey)
-   :null;
-  const control=retainedRow&&focusAttribute
-   ?[...retainedRow.querySelectorAll('button')].find(button=>button.getAttribute(focusAttribute)===focusValue)
-   :null;
-  const replacement=control??body.querySelectorAll('tr[data-key]')[Math.max(0,Math.min(oldIndex,ids.length-1))]?.querySelector('.val');
+ if(focusKey){
+  const row=byKey.get(focusKey)??body.querySelectorAll('tr[data-key]')[Math.max(0,Math.min(oldIndex,ids.length-1))];
+  const replacement=row?.querySelector('.val');
   (replacement??$('seedButton')).focus({preventScroll:true});
  }
  return true;
 }
 function updateRows(motion='none',changed=[],profile=characterProfile()){
- syncRows(profile);
- const ids=slotIds(profile);
- instrument?.setKeys(ids);
- const s=sel(),library=libraryProfile(),manual=manualFor(s,model.manualMaterials,profile);
+ const rebuilt=syncRows(profile);
+ const s=sel(),context=editContext(),manual=manualFor(s,model.manualMaterials,profile);
+ const inks=paletteInks(profile,s,manual);
  const rows=[...$('castRows').querySelectorAll('tr[data-key]')];
  const animate=(motion==='cast'||motion==='edit'||motion==='restore')&&!reduced();
  // Sample in-flight effects together before changing any rows.
@@ -643,23 +878,26 @@ function updateRows(motion='none',changed=[],profile=characterProfile()){
   row.classList.toggle('is-locked',locked);
   row.querySelector('.val').title=labelFor(k,s,profile);
   const text=row.querySelector('.val-text'),parts=[short(k,s,profile)];
-  if(k==='palette'&&named(colors,s.palette))parts.push(document.createRange().createContextualFragment(swatches(s.palette)));
+  if(describeRow(profile,k)?.kind==='palette'&&inks.length)parts.push(swatches(inks));
   if(k==='branch'&&!locked){const tag=document.createElement('span');tag.className='auto-tag';tag.textContent=t('自动');parts.push(tag)}
   text.replaceChildren(...parts);
   const archivedNote=row.querySelector('.archived-note');
   const archivedLocked=isArchivedLockedValue(model,k);
-  const availableInLibrary=archivedLocked&&materialChoices(library,k,s,model.manualMaterials).some(entry=>entry.id===s[k]);
+  const availableInLibrary=archivedLocked&&materialChoices(context.target,k,context.selection,model.manualMaterials).some(entry=>entry.id===s[k]);
   archivedNote.hidden=!archivedLocked||availableInLibrary;
   if(!archivedNote.hidden)archivedNote.textContent=t('素材已从设计库删除');
   const lock=row.querySelector('[data-lock]'),roll=row.querySelector('[data-roll]');
   lock.setAttribute('aria-pressed',locked);
   lock.setAttribute('aria-label',t('锁定{label}',{label:name}));lock.title=lock.getAttribute('aria-label');
   roll.setAttribute('aria-label',t('重抽{label}',{label:name}));
-  const rerollSelection=slotSelection(k,null,model.manualMaterials);
-  const rerollManual=manualFor(rerollSelection,model.manualMaterials,library);
-  const rerollFixed=availableSelection(library,rerollSelection,rerollManual);
-  const canReroll=hasRerollCandidate(library,k,rerollFixed,rerollManual,s[k]);
-  const candidates=pool(library,k,rerollFixed,rerollManual)??[];
+  const edit=slotEditContext(k,context),target=edit.target;
+  const rerollSelection=slotSelection(k,null,model.manualMaterials,edit);
+  const rerollManual=manualFor(rerollSelection,model.manualMaterials,target);
+  const rerollFixed=availableSelection(target,rerollSelection,rerollManual);
+  const historicalOnly=edit!==context;
+  const candidates=historicalOnly?legacyChoices(k,context,edit.selection,rerollManual):pool(target,k,rerollFixed,rerollManual)??[];
+  const canReroll=(!historicalOnly||candidates.some(entry=>entry.id!==s[k]&&(entry.weight??1)>0))
+   &&hasRerollCandidate(target,k,rerollFixed,rerollManual,edit.selection[k]);
   const reason=!canReroll
    ?t(candidates.length===1?'{label}只有一个候选。':'没有其他可用候选',{label:name})
    :locked?t('请先解锁{label}',{label:name}):'';
@@ -667,16 +905,17 @@ function updateRows(motion='none',changed=[],profile=characterProfile()){
   if(reason)roll.setAttribute('aria-description',reason);
   else roll.removeAttribute('aria-description');
   roll.title=reason||roll.getAttribute('aria-label');
-  row.querySelector('.odds-value').textContent=formatShare(weightShare(library,k,s,manual))??t('固定');
+  row.querySelector('.odds-value').textContent=formatShare(weightShare(context.migrated?profile:context.target,k,s,manual))??t('固定');
   updateEditReceipt(row);
   if(motion==='restore'&&changed.includes(k))replay(roll,'spin');
  }
  animated.forEach(({text,from},index)=>develop(text,motion==='cast'?360+45*index:0,from));
- const group=$('castRows').querySelector('tr.group th');
- if(group)group.textContent=t('其余设定');
+ const groupLabels=new Map(profile.schemaVersion===2?profile.groups.map(group=>[group.id,group.label]):[['','其余设定']]);
+ for(const group of $('castRows').querySelectorAll('tr.group'))group.firstElementChild.textContent=localizedText(groupLabels.get(group.dataset.group),lang);
  $('unlock').hidden=!castLockedKeys().length;
  $('unlock').title=t(isLocked('style')?'解锁角色设定，保留画风锁定':'全部解锁');
  updateRollState();
+ if(rebuilt)syncReading(true);
 }
 // The prompt develops with the new cast and keeps the current row's phrase in view.
 function setPromptZone(requested){
@@ -768,13 +1007,7 @@ function selectedRating(record=ratingRecord()){
  return record?feedbackForTarget(record,'design'):null;
 }
 function updateRatingRecord(record,feedback){
- if(!record)return false;
- const updated=withFeedbackForTarget(record,'design',feedback);
- if(record.id===cur().id){model.current=updated;return saveCurrent()}
- const index=model.history.findIndex(entry=>entry.id===record.id);
- if(index<0)return false;
- model.history[index]=updated;
- return persist();
+ return record&&saveCastDesignFeedback(model,record,feedback)?persist():false;
 }
 function renderRating(pulse){
  const record=ratingRecord(),feedback=selectedRating(record);
@@ -820,21 +1053,37 @@ function choose(key,opener) {
  const wasOpen=opener.getAttribute('aria-expanded')==='true';
  castEditor?.close();
  if(wasOpen)return;
- const selection=sel(),profile=libraryProfile(),manual=manualFor(selection,model.manualMaterials,profile);
- const currentProfile=characterProfile(),currentManual=manualFor(selection,model.manualMaterials,currentProfile);
- const recent=[...(manual[key]||[])].reverse();
- const entries=[...recent,...(pool(profile,key,selection,manual)??[])];
+ const context=editContext(),slot=slotEditContext(key,context),{selection,target:profile}=slot;
+ const manual=manualFor(selection,model.manualMaterials,profile);
+ const currentProfile=characterProfile(),currentSelection=sel(),currentManual=manualFor(currentSelection,model.manualMaterials,currentProfile);
+ const recent=slot===context?[...(manual[key]||[])].reverse():[];
+ const entries=slot===context?[...recent,...(pool(profile,key,selection,manual)??[])]:legacyChoices(key,context,selection,manual);
+ if(slot!==context&&!entries.length)throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(key,currentProfile)}));
  const choices=[...entries];
  if(key==='branch')choices.unshift({id:null,zh:'自动',auto:true});
  if(describeRow(profile,key)?.probability)choices.unshift({id:null,zh:'无'});
- const current=choicesFor(key,selection,currentProfile,currentManual).find(entry=>entry.id===selection[key])
-  ?? (selection[key]===null?{id:null}:undefined);
+ const current=choicesFor(key,currentSelection,currentProfile,currentManual).find(entry=>entry.id===currentSelection[key])
+  ?? (currentSelection[key]===null?{id:null}:undefined);
  const englishText=choice=>choice?.en||named(dictionary,choice?.zh)?.[0]||'';
+ const displayChoice=(choice,language)=>{
+  const candidate={...selection,[key]:choice?.id};
+  return entryText(key,candidate,choice,profile,manual,language);
+ };
+ const displayText=(choice,language=lang)=>{
+  if(choice?.id===null)return t(choice.zh,undefined,language);
+  const palette=describeRow(profile,key)?.kind==='palette'&&paletteChoicePresentation(choice,language,displayChoice);
+  return palette?.name||displayChoice(choice,language);
+ };
  const editor=mountCastEditor({trigger:opener,row:opener.closest('tr'),key,label:label(key,currentProfile),choices,current,
   language:lang,getLanguage:()=>lang,getLabel:()=>label(key,currentProfile),
   isAuto:key==='branch'&&!isLocked(key),t,englishText,manualTextLimit,
   getHorizontalBoundary:()=>$('studio').dataset.imageDrawer==='open'?opener.closest('.settings-zone').getBoundingClientRect():null,
-  displayText:(choice,language=lang)=>choice?.id===null?t(choice.zh,undefined,language):materialText(choice,language),
+  displayText,
+  renderChoice:(choice,language,option,name)=>{
+   const presentation=describeRow(profile,key)?.kind==='palette'
+    ?paletteChoicePresentation(choice,language,displayChoice):null;
+   return renderPaletteChoice(option,name,presentation);
+  },
   weightLabel:choice=>choice.auto?'':formatShare(weightShare(profile,key,{...selection,[key]:choice.id},manual))??t('固定'),
   onChoose(choice){
    if(!choice.auto){setSlot(key,choice.id);return}
@@ -874,7 +1123,10 @@ function historySearchText(record){
  const selection=record.selection,manual=manualFor(selection,model.manualMaterials,profile);
  const values=slotIds(profile).flatMap(key=>{
   const entry=choicesFor(key,selection,profile,manual).find(item=>item.id===selection[key]);
-  return [entry?.zh,entry?.en,entry?.ja,short(key,selection,profile,manual)];
+  return ['zh','en','ja'].flatMap(language=>[
+   entryText(key,selection,entry,profile,manual,language),
+   entryText(key,selection,entry,profile,manual,language,true),
+  ]);
  });
  return [catalogueNumber(record),promptHistorySearchText(record,model.profiles),...values].join(' ');
 }
@@ -1224,6 +1476,7 @@ $('exportConfig').onclick=()=>{
  dl('moonlight-theater-design-library.json',exportDesignLibrary(libraryProfile(),model.manualMaterials,pref.exploration));
 };
 $('import').onclick=()=>$('file').click();
+$('libraryUpdate').onclick=event=>showLibraryUpdate(event.currentTarget);
 $('file').onchange=async()=>{
  const file=$('file').files[0];
  $('file').value='';
@@ -1236,33 +1489,25 @@ $('file').onchange=async()=>{
    $('dtitle').textContent=t('选择导入方式');
    $('dbody').innerHTML='<p class="note">'+esc(file.name)+'</p><div class="import-modes">'
     +'<div><button type="button" class="copy" data-mode="merge">'+esc(t('合并设计库'))+'</button><p>'+esc(t('新增素材与手动条目，重复项保留本地版本。当前角色、偏好和锁定项会保留。'))+'</p></div>'
-    +'<div><button type="button" class="secondary" data-mode="replace">'+esc(t('替换设计库'))+'</button><p>'+esc(t('改用文件里的素材、设置与手动条目，并抽取一个新角色。历史记录会保留。'))+'</p></div></div>';
+    +'<div><button type="button" class="secondary" data-mode="replace">'+esc(t('替换设计库'))+'</button><p>'+esc(t('改用文件里的素材、设置与手动条目。当前角色会随设计库转换，历史记录会保留。'))+'</p></div></div>';
   },$('import'));
   $('dbody').onclick=event=>{
    const mode=event.target.closest('[data-mode]')?.dataset.mode;
    if(!mode)return;
    attempt(()=>{
-    const {profile,manual}=importDesignLibrary(libraryProfile(),model.manualMaterials,incoming,mode,Object.values(model.profiles));
-    let saved;
-    if(mode==='merge'){
-     model.manualMaterials=manual;
-     saved=saveLibrary(profile);
-     draw();
-    }else{
-     const seed=newSeed(),presentation=rowsFor(profile,'draw').find(row=>row.kind==='presentation');
-     const fixed=presentation?{[presentation.id]:seededPreset(profile,presentation.id,seed)}:{};
-     const result=drawWithSimilarity(profile,seed,{fixed},
-      model.history,castSession.drawHistory());
-     rememberCast('roll');
-     model.archivedManualMaterials??=Object.create(null);
-     for(const entry of Object.values(model.manualMaterials).flat())model.archivedManualMaterials[entry.id]=entry;
-     model.manualMaterials=manual;
-     storeLibrary(profile);
-     pref.branch='';pref.style=profile.settings.defaultStyle;pref.exploration=profile.settings.exploration;model.locks=[];
-     saved=commit(seed,result);
-    }
-    libraryPage.refresh({clearUndo:true});closeDialog();
-    void saved.then(ok=>{if(ok)notify(()=>t(mode==='merge'?'已合并设计库':'已替换设计库'),'success')});
+    const {profile,manual,skippedRows=[]}=importDesignLibrary(libraryProfile(),model.manualMaterials,incoming,mode,Object.values(model.profiles));
+    const replace=mode==='replace';
+    const dormant=replace?Object.fromEntries(Object.entries(model.manualMaterials).filter(([row])=>!describeRow(profile,row))):{};
+    const saved=saveLibrary(profile,{replace,manual:{...dormant,...manual},imported:true,
+     ...(replace&&{exploration:profile.settings.exploration})});
+    closeDialog();
+    void saved.then(ok=>{
+     if(!ok)return;
+     libraryPage.refresh({clearUndo:true});
+     notify(()=>skippedRows.length
+      ?t('已合并设计库。已跳过分类：{rows}。',{rows:skippedRows.map(key=>label(key,incoming)).join(t('、'))})
+      :t(replace?'已替换设计库':'已合并设计库'),skippedRows.length?'warning':'success');
+    });
    },{libraryImport:true});
   };
  }catch(error){showError(()=>t('导入失败：{message}',{message:localizeAppError(error,{libraryImport:true,profile:libraryProfile()})}))}
@@ -1290,7 +1535,11 @@ const dialog=$('dialog');
 $('close').onclick=closeDialog;
 dialog.onclose=()=>{
  if(dialog.open)return;
+ if(releaseDialog&&!releaseDialog.decided)void declineLibraryUpdate(releaseDialog.offer);
+ releaseDialog=null;
+ $('dbody').removeAttribute('aria-busy');
  $('dbody').onclick=null;
+ if(dialogOpener===$('libraryUpdate')&&dialogOpener.hidden)dialogOpener=$('import');
  const active=document.activeElement;
  if(dialogOpener===$('import')||!active||active===document.body||dialog.contains(active)){
   if(dialogOpener?.matches('button')&&dialogOpener.isConnected)dialogOpener.focus();
@@ -1317,9 +1566,9 @@ else{
 }
 const libraryPage=mountLibraryPage({
  index:$('libraryIndex'),materials:$('libraryMaterials'),rules:$('libraryRules'),
- getProfile:libraryProfile,getManual:()=>model.manualMaterials,getSelection:sel,getExploration:()=>pref.exploration,
+ getProfile:libraryProfile,getManual:()=>model.manualMaterials,getSelection:()=>editContext().selection,getExploration:()=>pref.exploration,
  getLockedOutfit:()=>fixed().outfit,
- getBuiltInBranch:id=>base.branches.find(branch=>branch.id===id),
+ getBuiltInBranch:id=>(libraryProfile().schemaVersion===1?schemaOneBase??base:base).branches.find(branch=>branch.id===id),
  saveProfile:saveLibrary,
  saveManual(manual,removedEntries=[]){
   const archived=model.archivedManualMaterials??=Object.create(null);
@@ -1465,6 +1714,7 @@ onLanguageChange(()=>{
  castEditor?.refreshLanguage();
  instrument.refreshLanguage();
  libraryPage.refreshLanguage();
+ syncLibraryUpdateControl();
  imageViews.refreshLanguage();
  imageDrawer.refreshLanguage();
  backupView?.refreshLanguage?.();
@@ -1500,6 +1750,8 @@ setupPageNavigation(page,document,window,(anchor,{focus})=>{
  return false;
 });
 bootCurtain.milestone('app');
+enrichSchemaOneProfiles();
+libraryDidChange();
 const initialEyepiece=document.querySelector('#sky .aperture').getBoundingClientRect();
 const compactEyepieceOutside=window.matchMedia(COMPACT_QUERY).matches
  &&(initialEyepiece.right<=0||initialEyepiece.left>=innerWidth);

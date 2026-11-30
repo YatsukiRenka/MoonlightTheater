@@ -14,6 +14,8 @@ import {t as translateText} from './i18n.mjs';
 import {mountImageHistoryFeed} from './images.mjs';
 
 class TestElement {
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
+
   constructor(tagName, ownerDocument) {
     this.tagName = tagName.toUpperCase();
     this.ownerDocument = ownerDocument;
@@ -271,7 +273,7 @@ test('unchanged source identity keeps mounted image and URL through record repla
   assert.equal(created.length, 4);
   assert.deepEqual(revoked, []);
   for (const [index, frame] of second) {
-    assert.equal(frame.img, originalImages.get(index));
+    assert.ok(frame.img === originalImages.get(index), 'reuse the unchanged frame element');
     assert.equal(frame.url, originalUrls.get(index));
   }
 
@@ -282,8 +284,8 @@ test('unchanged source identity keeps mounted image and URL through record repla
   const third = reconcileImageFeedFrames(replaced, second, options);
   assert.equal(created.length, 5);
   assert.deepEqual(revoked, [originalUrls.get(1)]);
-  assert.equal(third.get(0).img, originalImages.get(0));
-  assert.notEqual(third.get(1).img, originalImages.get(1));
+  assert.ok(third.get(0).img === originalImages.get(0), 'reuse the first frame element');
+  assert.ok(third.get(1).img !== originalImages.get(1), 'replace the changed frame element');
 
   const cloudChanged = {
     ...replaced,
@@ -365,9 +367,10 @@ test('partial job promotes into one History button while keeping its image nodes
   t.after(() => feed.dispose());
 
   feed.update({jobs, history: [initialRecord], records});
-  assert.deepEqual(container.children, [jobNode]);
+  assert.equal(container.children.length, 1);
+  assert.ok(container.children[0] === jobNode, 'the live job is the only tile');
   assert.equal(feed.entries.filter(entry => entry.resultId === 'batch-1').length, 1);
-  assert.equal(feed.getCard('batch-1'), stack);
+  assert.ok(feed.getCard('batch-1') === stack, 'the live job supplies the batch card');
 
   const completedRecord = {
     ...initialRecord,
@@ -394,20 +397,20 @@ test('partial job promotes into one History button while keeping its image nodes
 
   const button = container.children[0];
   assert.equal(button.tagName, 'BUTTON');
-  assert.equal(document.activeElement, button);
+  assert.ok(document.activeElement === button, 'the promoted batch keeps focus');
   assert.equal(viewEntry.promoted, true);
   assert.equal(frameImages.size, 0);
-  assert.equal(button.children[0].children[0], firstImage);
-  assert.equal(button.children[0].children[1], secondImage);
+  assert.ok(button.children[0].children[0] === firstImage, 'the promotion keeps the first image node');
+  assert.ok(button.children[0].children[1] === secondImage, 'the promotion keeps the second image node');
   assert.deepEqual(revoked, []);
   assert.equal(feed.frames.length, 2);
   assert.equal(feed.batches.length, 1);
-  assert.equal(feed.getCard('batch-1'), button);
+  assert.ok(feed.getCard('batch-1') === button, 'the promoted button is now the batch card');
 
   feed.update({jobs, history: [completedRecord, completedRecord], records});
   assert.equal(container.children.length, 1);
-  assert.equal(container.children[0], button);
-  assert.equal(button.children[0].children[0], firstImage);
+  assert.ok(container.children[0] === button, 'a repeated update keeps the promoted button');
+  assert.ok(button.children[0].children[0] === firstImage, 'a repeated update keeps the first image node');
   assert.deepEqual(revoked, []);
 
   feed.update({jobs, history: [], records});
@@ -602,10 +605,10 @@ test('History opens only matching feed frames and holds their order until a rati
   assert.deepEqual(tileIds(), [newer.id, older.id]);
   assert.deepEqual(counts.at(-1), [4, 2]);
   assert.equal(options.showPrompt, true);
-  assert.equal(options.focusFallback('missing-record'), pressedFilter);
+  assert.ok(options.focusFallback('missing-record') === pressedFilter, 'missing records fall back to the selected filter');
   const originalTile = container.children[0];
   originalTile.listeners.get('click')();
-  assert.equal(opened.opener, originalTile);
+  assert.ok(opened.opener === originalTile, 'the clicked tile is the viewer opener');
   assert.equal(opened.record, newer);
   assert.equal(opened.frameIndex, 0);
   assert.deepEqual(frameIds(opened.frames), [[newer.id, 0], [newer.id, 1], [older.id, 0]]);
@@ -617,14 +620,14 @@ test('History opens only matching feed frames and holds their order until a rati
   assert.equal(refreshedFrames.length, 0);
   const replacement = {...newer, prompt: 'Forest at night'};
   history.update([older, wrongQuery, unrated, replacement], criteria);
-  assert.equal(container.children[0], originalTile);
+  assert.ok(container.children[0] === originalTile, 'refresh keeps the original tile');
   assert.deepEqual(frameIds(refreshedFrames.at(-1)), frameIds(opened.frames));
   assert.equal(refreshedFrames.at(-1)[0].record, replacement);
 
   viewer.close();
   assert.deepEqual(tileIds(), [older.id]);
   assert.deepEqual(counts.at(-1), [4, 1]);
-  assert.equal(document.activeElement, pressedFilter);
+  assert.ok(document.activeElement === pressedFilter, 'focus returns to the selected filter');
   assert.equal(revokeUrl.mock.callCount(), 2);
 
   ratings.set(unrated.id, 'like');
@@ -658,17 +661,17 @@ test('the feed anchors its scroll on the nearest ancestor that really scrolls', 
   const panel = element(page, 'auto');
   const feed = element(panel);
   // Wide: the panel around the feed scrolls.
-  assert.equal(feedScroller(feed), panel);
+  assert.ok(feedScroller(feed) === panel, 'use the feed panel as scroller');
   // Compact: the panel no longer scrolls, the page does.
   styles.set(panel, 'visible');
-  assert.equal(feedScroller(feed), page);
+  assert.ok(feedScroller(feed) === page, 'use the page as scroller');
   // Nothing scrolls: the root.
   styles.set(page, 'hidden');
-  assert.equal(feedScroller(feed), root);
+  assert.ok(feedScroller(feed) === root, 'fall back to the root scroller');
   // The drawer's own scroller wins when the feed sits in one.
   const drawerScroll = element(page, 'auto');
   const drawerFeed = {...element(drawerScroll), closest: selector => selector === '.image-feed-scroll' ? drawerScroll : null};
-  assert.equal(feedScroller(drawerFeed), drawerScroll);
+  assert.ok(feedScroller(drawerFeed) === drawerScroll, 'use the drawer scroller');
   // Without computed styles the parent is used, as before.
-  assert.equal(feedScroller({parentElement: panel, ownerDocument: {}, closest: () => null}), panel);
+  assert.ok(feedScroller({parentElement: panel, ownerDocument: {}, closest: () => null}) === panel, 'use the nearest fallback scroll container');
 });

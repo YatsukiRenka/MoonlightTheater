@@ -1,9 +1,88 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {captureCast, missingLockedValues} from './cast-session.mjs';
+import {applyCarriedLocks, archivedMaterialKey, captureCast, carryCastSlots, castRowsDiffer, migrateCurrentCast, missingLockedValues} from './cast-session.mjs';
+import {generate, renderPrompt, rowsFor, validate} from './engine.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+const official = validate(JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')));
+
+function legacyCast() {
+  const seed = 'DDC745DF';
+  const selection = generate(profile, seed).selection;
+  const prompt = Object.fromEntries(['zh', 'en', 'ja'].map(language => [language, renderPrompt(profile, selection, language)]));
+  return {id: 'original', time: 1, seed, profileId: 'old', profileVersion: '0.1.0', selection, prompt,
+    edits: {en: 'Hand-edited prompt'}, language: 'en'};
+}
+
+test('a restored 17-row cast retains its prompt and converts its selected values on a slot edit', () => {
+  const current = legacyCast();
+  const original = structuredClone(current);
+  const state = {current, locks: ['hair'], manualMaterials: {}, prefs: {branch: '', styleAuto: true}};
+
+  assert.equal(rowsFor(profile, 'studio').length, 17);
+  assert.equal(castRowsDiffer(profile, official), true);
+  const carried = carryCastSlots(state, profile, official);
+  const hair = official.legacy['0.1.0'].rows.hair[current.selection.hair];
+  const replacement = official.pools.footwear.find(entry => entry.id !== carried.selection.footwear).id;
+  const edited = generate(official, current.seed, {fixed: {...carried.selection, footwear: replacement}}).selection;
+
+  assert.deepEqual(current, original);
+  assert.equal(current.edits.en, 'Hand-edited prompt');
+  assert.equal(Object.keys(edited).length, 23);
+  for (const [row, id] of Object.entries(hair)) assert.equal(edited[row], id);
+  assert.deepEqual(edited, {...carried.selection, footwear: replacement});
+  assert.deepEqual(new Set(carried.locks), new Set(Object.keys(hair)));
+  assert.deepEqual(carried.redrawn, []);
+});
+
+test('library replacement keeps the original record and redraws retired custom values by source row', () => {
+  const current = legacyCast();
+  current.selection.hair = 'custom-hair';
+  const manualMaterials = {hair: [{id: 'custom-hair', zh: '手作发型', en: 'custom hair'}]};
+  const state = {current, history: [current], locks: ['hair', 'footwear'], manualMaterials,
+    prefs: {branch: '', style: current.selection.style, exploration: 0.18}};
+  const original = JSON.stringify(current);
+
+  const result = migrateCurrentCast(state, profile, official, 'release', manualMaterials,
+    {id: 'edited', language: 'en', time: 2});
+  applyCarriedLocks(state, result.locks, result.current.selection);
+
+  assert.equal(result.current.seed, current.seed);
+  assert.equal(result.current.profileId, 'release');
+  assert.equal(result.current.variant, undefined);
+  assert.equal(result.current.parentCast, undefined);
+  assert.equal(result.current.prompt.en, renderPrompt(official, result.current.selection, 'en'));
+  assert.deepEqual(result.redrawn, ['hair']);
+  assert.deepEqual(state.locks, ['footwear']);
+  assert.equal(JSON.stringify(state.history[0]), original);
+  assert.equal(state.manualMaterials, manualMaterials);
+});
+
+test('carry keeps a locked archived value on a surviving row and prefers a native target value', () => {
+  const current = legacyCast();
+  current.selection.outfit = 'qipao';
+  const source = structuredClone(profile);
+  const target = structuredClone(official);
+  source.pools.outfit = source.pools.outfit.filter(entry => entry.id !== 'qipao');
+  target.pools.outfit = target.pools.outfit.filter(entry => entry.id !== 'qipao');
+  const archivedOutfit = {id: 'qipao', zh: '旧款旗袍', en: 'archived cheongsam', archivedFromLibrary: true};
+  const state = {current, history: [current], locks: ['outfit'], manualMaterials: {},
+    archivedManualMaterials: {[archivedMaterialKey('outfit', 'qipao')]: archivedOutfit},
+    prefs: {branch: '', style: current.selection.style, exploration: 0.18}};
+  const metadata = {id: 'carried', language: 'en', time: 2};
+
+  const fallback = migrateCurrentCast(state, source, target, 'target', state.manualMaterials, metadata);
+  assert.equal(fallback.current.selection.outfit, 'qipao');
+  assert.ok(fallback.locks.includes('outfit'));
+  assert.ok(fallback.current.prompt.en.includes(archivedOutfit.en));
+
+  const native = migrateCurrentCast(state, source, official, 'target', state.manualMaterials, metadata);
+  assert.equal(native.current.selection.outfit, 'qipao');
+  assert.ok(native.locks.includes('outfit'));
+  assert.equal(native.current.prompt.en, renderPrompt(official, native.current.selection, 'en'));
+  assert.ok(!native.current.prompt.en.includes(archivedOutfit.en));
+});
 
 test('locked-value warnings use profile rows and preserve selection order', () => {
   const state = {

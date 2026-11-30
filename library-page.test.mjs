@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {generate, materialChoices, renderPrompt, rowsFor, withBuiltInJapanese} from './engine.mjs';
+import {generate, localizedText, materialChoices, nativeEntries, renderPrompt, rowsFor, withBuiltInJapanese} from './engine.mjs';
 import {
   deleteLibraryMaterial,
   addLibraryMaterial,
@@ -9,6 +9,7 @@ import {
   editLibraryMaterial,
   libraryEditFields,
   libraryMaterialSelection,
+  libraryRuleDescriptors,
   materialShares,
   mountLibraryPage,
   parseMaterialWeight,
@@ -24,7 +25,20 @@ import {
 import {materialText, setLanguage, t} from './i18n.mjs';
 
 const sourceProfile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+const officialProfile = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
 const cloneProfile = () => JSON.parse(JSON.stringify(sourceProfile));
+const cloneOfficialProfile = () => JSON.parse(JSON.stringify(officialProfile));
+
+test('schema 2 rule labels fall back to their rows and short names accept either text format', () => {
+  const profile = cloneOfficialProfile();
+  const optional = profile.rows.find(row => row.id === 'streak');
+  delete optional.probabilityLabel;
+  assert.equal(libraryRuleDescriptors(profile).find(rule => rule.key === optional.probability).label, optional.label);
+
+  const palette = {...profile.palettes[0], name: '发型'};
+  assert.equal(secondaryMaterialText(palette, 'ja', profile, 'palette'), t('发型', undefined, 'en'));
+  assert.equal(secondaryMaterialText(profile.palettes[0], 'en', profile, 'palette'), profile.palettes[0].name.zh);
+});
 
 test('library headings stay within their internal scroll region', () => {
   assert.equal(containedScrollTop(80, 100, 300, 92, 110), 64);
@@ -42,6 +56,7 @@ class TestElement {
     this.attributes = new Map();
     this.listeners = new Map();
     this.style = {};
+    this.scrollTop = 0;
     this.className = '';
     this._text = '';
     this.classList = {
@@ -50,6 +65,8 @@ class TestElement {
       contains: name => this.getClasses().includes(name),
     };
   }
+
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
 
   getClasses() { return this.className.split(/\s+/u).filter(Boolean); }
   setClasses(names) { this.className = [...new Set(names)].join(' '); }
@@ -193,6 +210,79 @@ class TestFormData {
   get(name) { return this.form.querySelector(`[name="${name}"]`)?.value ?? null; }
 }
 
+test('schema 2 library index follows row and group declarations and keeps focus visible after rebuilds', () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    let language = 'en';
+    let profile = cloneOfficialProfile();
+    const doc = new TestDocument();
+    const index = doc.createElement('nav');
+    const materials = doc.createElement('div');
+    const rules = doc.createElement('div');
+    const library = mountLibraryPage({
+      index,
+      materials,
+      rules,
+      getProfile: () => profile,
+      getManual: () => ({}),
+      getSelection: () => ({palette: profile.palettes[0].id}),
+      getExploration: () => profile.settings.exploration,
+      getLanguage: () => language,
+      saveProfile: () => true,
+      saveManual: () => true,
+      saveExploration: () => true,
+    });
+
+    const categories = index.querySelectorAll('[data-library-category]');
+    assert.deepEqual(categories.map(button => button.dataset.libraryCategory), [
+      ...profile.rows.map(row => row.id),
+      'rules',
+    ]);
+    assert.equal(categories[0].textContent, localizedText(profile.rows[0].label, language));
+    assert.equal(categories[0].getAttribute('aria-pressed'), 'true');
+    const captions = index.children.filter(child => child.classList.contains('library-index-group'));
+    assert.deepEqual(captions.map(caption => caption.textContent), profile.groups.map(group => localizedText(group.label, language)));
+
+    library.show('action');
+    index.querySelector('[data-library-category="action"]').focus();
+    profile = {
+      ...profile,
+      groups: profile.groups.map((group, index) => index === 0
+        ? {...group, label: {...group.label, en: 'Colour group'}}
+        : group),
+    };
+    assert.equal(library.refreshIndex(), true);
+    assert.equal(doc.activeElement.dataset.libraryCategory, 'action');
+    assert.equal(index.children.find(child => child.classList.contains('library-index-group')).textContent, 'Colour group');
+
+    language = 'ja';
+    library.refreshLanguage();
+    assert.equal(doc.activeElement.dataset.libraryCategory, 'action');
+    assert.equal(index.children.find(child => child.classList.contains('library-index-group')).textContent, profile.groups[0].label.ja);
+
+    profile = {...profile, rows: profile.rows.filter(row => row.id !== 'action')};
+    assert.equal(library.refreshIndex(), true);
+    assert.equal(doc.activeElement.dataset.libraryCategory, profile.rows[0].id);
+
+    profile = {...cloneProfile(), groups: 'ignored schema 1 field'};
+    assert.equal(library.refreshIndex(), true);
+    assert.equal(index.children.some(child => child.classList.contains('library-index-group')), false);
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
 test('category changes scroll the outer Library in compact and the material view in wide', () => {
   const savedGlobals = {
     CSS: globalThis.CSS,
@@ -247,6 +337,129 @@ test('category changes scroll the outer Library in compact and the material view
       assert.equal(library.scrollTop, compact ? 59 : 11);
       assert.equal(view.scrollTop, compact ? 17 : 165);
     }
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
+test('first library group caption remains visible at the top of the wide index scroller', () => {
+  const stylesheet = readFileSync(new URL('./library.css', import.meta.url), 'utf8');
+  const declarationsFor = (selector, occurrence = 0) => {
+    let selectorStart = -1;
+    let searchStart = 0;
+    for (let index = 0; index <= occurrence; index++) {
+      selectorStart = stylesheet.indexOf(selector, searchStart);
+      assert.ok(selectorStart >= 0, `CSS rule exists for ${selector}`);
+      searchStart = selectorStart + selector.length;
+    }
+    const blockStart = stylesheet.indexOf('{', selectorStart);
+    const blockEnd = stylesheet.indexOf('}', blockStart);
+    const declarations = new Map();
+    for (const declaration of stylesheet.slice(blockStart + 1, blockEnd).split(';')) {
+      const separator = declaration.indexOf(':');
+      if (separator < 0) continue;
+      declarations.set(declaration.slice(0, separator).trim(), declaration.slice(separator + 1).trim());
+    }
+    return declarations;
+  };
+  const wideMask = declarationsFor('.library-index[data-scrollable="true"]');
+  const wideGroup = declarationsFor('.library-index-group:first-child {');
+  const compactGroup = declarationsFor('.library-index-group:first-child {', 1);
+  const gradient = wideMask.get('mask-image') ?? '';
+  const gradientStart = gradient.indexOf('(');
+  const gradientEnd = gradient.lastIndexOf(')');
+  const gradientStops = gradientStart >= 0 && gradientEnd > gradientStart
+    ? gradient.slice(gradientStart + 1, gradientEnd).split(',')
+    : [];
+  assert.equal(gradientStops[1]?.trim().split(' ')[0], 'black', 'wide index mask stays opaque at its top edge');
+  assert.equal(wideGroup.get('scroll-snap-align'), 'start');
+  assert.equal(compactGroup.get('scroll-snap-align'), 'none');
+
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    const profile = cloneOfficialProfile();
+    const doc = new TestDocument();
+    doc.defaultView.matchMedia = () => ({matches: false});
+    const index = doc.createElement('nav');
+    const materials = doc.createElement('div');
+    const rules = doc.createElement('div');
+    mountLibraryPage({
+      index,
+      materials,
+      rules,
+      getProfile: () => profile,
+      getManual: () => ({}),
+      getSelection: () => ({palette: profile.palettes[0].id}),
+      getExploration: () => profile.settings.exploration,
+      getLanguage: () => 'zh',
+      saveProfile: () => true,
+      saveManual: () => true,
+      saveExploration: () => true,
+    });
+
+    assert.equal(index.children[0].className, 'library-index-group');
+    assert.equal(index.children[0].textContent, localizedText(profile.groups[0].label, 'zh'));
+    assert.equal(index.children[1].dataset.libraryCategory, profile.rows[0].id);
+    assert.equal(index.scrollTop, 0);
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
+test('equal active row labels do not rebuild an open library editor', () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    let profile = cloneOfficialProfile();
+    const doc = new TestDocument();
+    const index = doc.createElement('nav');
+    const materials = doc.createElement('div');
+    const rules = doc.createElement('div');
+    const library = mountLibraryPage({
+      index,
+      materials,
+      rules,
+      getProfile: () => profile,
+      getManual: () => ({}),
+      getSelection: () => ({palette: profile.palettes[0].id}),
+      getExploration: () => profile.settings.exploration,
+      getLanguage: () => 'en',
+      saveProfile: () => true,
+      saveManual: () => true,
+      saveExploration: () => true,
+    });
+    library.show('silhouette');
+    let row = materials.querySelector('tr[data-category="silhouette"]');
+    materials.dispatch('click', row.querySelector('[data-library-action="edit"]'));
+    const form = materials.querySelector('[data-library-form="edit"]');
+    assert.ok(form);
+
+    profile = JSON.parse(JSON.stringify(profile));
+    profile.groups.find(group => group.id === 'body').label.en = 'Body group';
+    assert.equal(library.refreshIndex(), true);
+    row = materials.querySelector('tr[data-category="silhouette"]');
+    assert.ok(row.querySelector('[data-library-form="edit"]') === form, 'the open editor keeps its form element');
   } finally {
     for (const [name, value] of Object.entries(savedGlobals)) {
       if (value === undefined) delete globalThis[name];
@@ -426,6 +639,44 @@ test('required outfits keep their sole legwear choice available for ordinary and
   const legacyInvalid = cloneProfile();
   legacyInvalid.pools.legwear.find(entry => entry.id === 'none').weight = 0;
   assert.doesNotThrow(() => setLibraryMaterialWeight(legacyInvalid, {}, 'outfit', requiredIds[0], {}, '4'));
+});
+
+test('schema 2 edits preserve positive-weight choices allowed by active rules', () => {
+  const profile = cloneOfficialProfile();
+  const rule = profile.rules.compatibility.find(candidate => candidate.row === 'legwear'
+    && candidate.when?.ids.includes('tailcoat'));
+  assert.ok(rule);
+
+  assert.throws(
+    () => setLibraryMaterialWeight(profile, {}, 'legwear', 'none', {outfit: 'tailcoat'}, '0'),
+    {message: rule.message.zh},
+  );
+  assert.throws(
+    () => deleteLibraryMaterial(profile, {}, 'legwear', 'none', {outfit: 'tailcoat'}),
+    {message: rule.message.zh},
+  );
+  assert.equal(nativeEntries(profile, 'legwear').find(entry => entry.id === 'none').weight, 2);
+});
+
+test('schema 2 edit guard uses declared rules for any target row', () => {
+  const profile = cloneOfficialProfile();
+  const candidate = nativeEntries(profile, 'headAccessory')[0];
+  const message = {
+    zh: '当前服装要求保留可用头饰',
+    en: 'This outfit needs an available head accessory',
+    ja: '現在の服装には使用可能な頭飾りが必要です',
+  };
+  profile.rules.compatibility.push({
+    when: {row: 'outfit', ids: ['tailcoat']},
+    row: 'headAccessory',
+    allow: [candidate.id],
+    message,
+  });
+
+  assert.throws(
+    () => setLibraryMaterialWeight(profile, {}, 'headAccessory', candidate.id, {outfit: 'tailcoat'}, '0'),
+    {message: message.zh},
+  );
 });
 
 test('required legwear weight explanation names outfits and survives language changes', async () => {
@@ -610,7 +861,7 @@ test('branch add/edit form exposes translated keyboard-operable tag checkboxes a
       assert.equal(form.querySelector('legend').textContent, t('偏好标签（选填）', undefined, language));
       assert.equal(form.querySelector('[data-branch-tag="sweet"]').checked, true);
       assert.equal(translatedCool.checked, true);
-      assert.strictEqual(doc.activeElement, translatedCool);
+      assert.ok(doc.activeElement === translatedCool, 'language change keeps focus on the matching tag');
       assert.equal(form.querySelector('[data-branch-tag="sweet"]').parentElement.textContent, t('甜美', undefined, language));
     }
 
@@ -864,7 +1115,7 @@ test('a refused library deletion hides confirmation and leaves cancel beside its
 
     materials.dispatch('click', row.querySelector('[data-library-action="confirm-delete"]'));
     row = materials.querySelector(`tr[data-category="style"][data-material-id="${defaultStyle.id}"]`);
-    assert.equal(row.querySelector('[data-library-action="confirm-delete"]'), null);
+    assert.ok(row.querySelector('[data-library-action="confirm-delete"]') === null, 'the refused deletion closes its confirmation');
     assert.ok(row.querySelector('[data-library-action="cancel-delete"]'));
     const reason = row.querySelector('[data-row-error]');
     assert.equal(reason.hidden, false);

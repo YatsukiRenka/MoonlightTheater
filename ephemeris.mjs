@@ -22,7 +22,7 @@ export function seedRollState(seedOpen, canRoll, attempted = false) {
 }
 
 export function describeRecentCast(translate, current, number, values) {
-  const description = translate('{number} · {first} · {second}', {
+  const description = values.length < 2 ? [number, ...values].join(' · ') : translate('{number} · {first} · {second}', {
     number,
     first: values[0],
     second: values[1],

@@ -17,6 +17,9 @@ class BootElement extends EventTarget {
     this.open = false;
   }
 
+  get tagName() { return this.localName.toUpperCase(); }
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
+
   setAttribute(name, value) {
     this.attributes.set(name, value);
     if (name === 'open') this.open = true;
@@ -416,13 +419,13 @@ test('a module startup error lifts curtain and focuses localized reload dialog',
   assert.equal(message.textContent, 'アプリを起動できませんでした。');
   assert.equal(reload.textContent, '再読み込み');
   assert.equal(reload.focused, true);
-  assert.equal(boot.document.activeElement, reload);
+  assert.ok(boot.document.activeElement === reload, 'focus moves to the reload button');
   reload.dispatchEvent(new Event('click'));
   assert.equal(boot.reloads, 1);
   const cancel = boot.simulateEscape(dialog);
   assert.equal(cancel.defaultPrevented, false);
   assert.equal(dialog.open, false);
-  assert.equal(boot.document.activeElement, boot.body);
+  assert.ok(boot.document.activeElement === boot.body, 'focus returns to the body');
 
   boot.emit('error', {target: script});
   assert.equal(boot.body.children.length, 1);
@@ -454,7 +457,7 @@ test('an unhandled startup rejection lifts curtain and focuses reload dialog', (
   const [dialog] = boot.body.children;
   assert.equal(boot.curtainHides, 1);
   assert.equal(dialog.modal, true);
-  assert.equal(boot.document.activeElement, dialog.children[1]);
+  assert.ok(boot.document.activeElement === dialog.children[1], 'focus stays on the dialog action');
 });
 
 test('a module failure before DOMContentLoaded waits for the body and opens focused dialog', () => {
@@ -467,7 +470,7 @@ test('a module failure before DOMContentLoaded waits for the body and opens focu
 
   const [dialog] = boot.body.children;
   assert.equal(dialog.modal, true);
-  assert.equal(boot.document.activeElement, dialog.children[1]);
+  assert.ok(boot.document.activeElement === dialog.children[1], 'focus returns to the dialog action');
 });
 
 test('focus returns to reload after curtain teardown or parsing steals it', () => {
@@ -477,11 +480,11 @@ test('focus returns to reload after curtain teardown or parsing steals it', () =
   const reload = dialog.children[1];
 
   boot.flushAnimationFrames();
-  assert.equal(boot.document.activeElement, reload);
+  assert.ok(boot.document.activeElement === reload, 'focus is on the reload button');
 
   boot.document.activeElement = boot.body;
   boot.completeDom();
-  assert.equal(boot.document.activeElement, reload);
+  assert.ok(boot.document.activeElement === reload, 'focus stays on the reload button');
 });
 
 test('a startup error uses saved English before translation modules load', () => {
