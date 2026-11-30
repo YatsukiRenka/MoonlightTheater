@@ -220,6 +220,8 @@ export const dictionary = {
   '素材权重必须是非负有限数值。': ['Material weights must be finite, nonnegative numbers.', '素材の重みには 0 以上の有限の数値を指定してください。'],
   '日文素材（选填）': ['Japanese text (optional)', '日本語のテキスト（任意）'],
   '设计库没有可用的风格分支。': ['The library has no available style branch.', 'ライブラリに利用できるスタイル分岐がありません。'],
+  '配色不存在': ['Palette not found', '配色が見つかりません'],
+  '配色不包含当前{label}': ['The palette does not include the selected {label}', '配色に選択された{label}が含まれていません'],
   '当前设计库与角色设定不兼容，请调整设定或检查素材。': ['The current library conflicts with this cast. Adjust its settings or check its materials.', '現在のライブラリとキャラクター設定に互換性がありません。設定を調整するか素材を確認してください。'],
   '操作失败，请重试。': ['The operation failed. Try again.', '操作に失敗しました。もう一度お試しください。'],
   '请选择导入方式。': ['Choose an import mode.', '読み込み方法を選んでください。'],

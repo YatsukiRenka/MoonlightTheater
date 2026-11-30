@@ -65,5 +65,8 @@ test('schema 1 derives view orders without adding fields to profile data', () =>
   assert.deepEqual(rowsFor(profile, 'draw').slice(0, 6).map(row => row.id), ['branch', 'style', 'presentation', 'palette', 'hairColor', 'eyeColor']);
   assert.deepEqual(rowsFor(profile).filter(row => row.kind === 'pool').map(row => row.collection), Object.keys(profile.pools));
   assert.equal(JSON.stringify(profile), before);
-  assert.throws(() => validate({...profile, schemaVersion: 2, rows: []}), {message: '词库配置有误：版本不兼容'});
+  const extended = {...profile, rows: [{id: 'ignored'}], promptLayout: [['ignored']]};
+  assert.equal(validate(extended), extended);
+  assert.deepEqual(rowsFor(extended), rowsFor(profile));
+  assert.throws(() => validate({...profile, schemaVersion: 3}), {message: '词库配置有误：版本不兼容'});
 });

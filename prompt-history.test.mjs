@@ -236,6 +236,23 @@ test('retention keeps scoped archived library values referenced by current and p
   assert.equal(Object.hasOwn(trimmed.archivedManualMaterials, staleKey), false);
 });
 
+test('retention keeps scoped archived values referenced by stored keys outside the profile rows', () => {
+  const current = record('current-unknown-row-value', 5, {
+    selection: {...generate(profile, 'current-unknown-row-value').selection, legacyHairLayer: 'archived-hair-layer',
+      legacyAccessory: 'manual-unknown-row'},
+  });
+  const archiveKey = archivedManualMaterialKey('legacyHairLayer', 'archived-hair-layer');
+  const local = state({current, history: [current], archivedManualMaterials: {
+    [archiveKey]: {id: 'archived-hair-layer', zh: '归档发层', en: 'Archived hair layer', archivedFromLibrary: true},
+    'manual-unknown-row': {id: 'manual-unknown-row', zh: '归档配饰', en: 'Archived accessory'},
+  }});
+
+  const trimmed = trimPromptHistory(local, 0);
+
+  assert.equal(trimmed.archivedManualMaterials[archiveKey].en, 'Archived hair layer');
+  assert.equal(trimmed.archivedManualMaterials['manual-unknown-row'].en, 'Archived accessory');
+});
+
 test('archived built-in values export, validate and merge back with scoped IDs', () => {
   const sourceProfile = structuredClone(profile);
   const removedHair = sourceProfile.pools.hair.pop();

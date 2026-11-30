@@ -543,14 +543,12 @@ export function trimPromptHistory(state, limit) {
   }
   const records = referencedRecords({...state, history});
   const usedProfiles = new Set([state.library, ...records.flatMap(record => [record.profileId, record.parentCast?.profileId])]);
-  const usedManual = new Set(records.flatMap(record => [
-    ...selectionValues(record.selection, profileForRecord(record, state.profiles)),
-    ...selectionValues(record.parentCast?.selection, profileForRecord(record.parentCast, state.profiles)),
-  ]));
-  const usedScopedManual = new Set(records.flatMap(record => [record, record.parentCast].filter(Boolean)
-    .flatMap(cast => selectionEntries(cast.selection, profileForRecord(cast, state.profiles))
-      .filter(([, id]) => typeof id === 'string')
-      .map(([key, id]) => archivedManualMaterialKey(key, id)))));
+  const storedSelectionEntries = records.flatMap(record => [record, record.parentCast].filter(Boolean)
+    .flatMap(cast => Object.entries(cast.selection ?? {})));
+  const usedManual = new Set(storedSelectionEntries.map(([, id]) => id));
+  const usedScopedManual = new Set(storedSelectionEntries
+    .filter(([, id]) => typeof id === 'string')
+    .map(([key, id]) => archivedManualMaterialKey(key, id)));
   const profiles = Object.fromEntries(Object.entries(state.profiles).filter(([id]) => usedProfiles.has(id)));
   const archivedManualMaterials = Object.fromEntries(Object.entries(state.archivedManualMaterials ?? {}).filter(([id, entry]) =>
     entry?.archivedFromLibrary ? usedScopedManual.has(id) : usedManual.has(id)));

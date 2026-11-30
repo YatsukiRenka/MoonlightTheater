@@ -154,6 +154,7 @@ export function phraseRange(text, phrase) {
 export function seededPreset(profile, key, seed) {
   const row = rowFor(profile, key);
   if (!row?.defaultSetting) return undefined;
+  if (row.seeded === false) return profile.settings[row.defaultSetting];
   const entries = pool(profile, row.id, {});
   if (!Array.isArray(entries) || !entries.length) return undefined;
   return entries[Math.floor(rngFor(`${seed}|${key}`)() * entries.length)].id;
@@ -165,8 +166,7 @@ export function seededStyle(profile, seed) {
   return seededPreset(profile, 'style', seed);
 }
 
-// Presentation is a preset too, so the engine otherwise returns only its default. Roll it from the
-// seed when the slot is unlocked; this keeps replays stable and lets custom libraries vary it.
+// An unlocked presentation follows its row's preset policy, so replays stay stable.
 export function seededPresentation(profile, seed) {
   return seededPreset(profile, 'presentation', seed);
 }
