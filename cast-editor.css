@@ -12,10 +12,11 @@
   .cast-editor {
     position: fixed;
     z-index: 80;
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: .5rem;
     width: min(30rem, calc(100vw - 1rem));
-    max-height: min(34rem, calc(100dvh - 1rem));
+    max-height: min(32.5rem, var(--cast-editor-available-height, calc(100dvh - 1rem)));
     padding: .75rem;
     overflow: hidden;
     border: 1px solid var(--line-2);
@@ -33,7 +34,7 @@
 
   .cast-editor[popover] { inset: auto; margin: 0; }
 
-  .cast-editor__search-label { display: block; min-width: 0; }
+  .cast-editor__search-label { display: block; flex: none; min-width: 0; }
 
   .cast-editor__search {
     display: block;
@@ -57,9 +58,11 @@
   }
 
   .cast-editor__options {
+    flex: auto;
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
+    scrollbar-width: thin;
   }
 
   .cast-editor__option {
@@ -142,6 +145,7 @@
   }
 
   .cast-editor__empty {
+    flex: none;
     margin: 0;
     padding: .75rem .625rem;
     color: var(--ink-3);
@@ -149,10 +153,11 @@
     line-height: 1.5;
   }
 
-  .cast-editor__error { margin: 0; color: var(--error); }
+  .cast-editor__error { flex: none; margin: 0; color: var(--error); }
 
   .cast-editor__manual {
     display: grid;
+    flex: auto;
     gap: .625rem;
     min-width: 0;
     min-height: 0;
@@ -244,8 +249,6 @@
 
   .cast-editor[data-sheet="true"]:not([open]) { display: none; }
 
-  .cast-editor[data-sheet="true"][open] { display: flex; flex-direction: column; }
-
   .cast-editor[data-sheet="true"]::backdrop {
     transition: opacity var(--t2) var(--ease);
   }
@@ -271,11 +274,15 @@
     height: var(--h-l);
   }
 
-  .cast-editor[data-sheet="true"] .cast-editor__search-label { flex: none; }
-
   .cast-editor[data-sheet="true"] .cast-editor__option { min-height: var(--h-l); }
 
   .cast-editor[data-sheet="true"] .cast-editor__manual { padding: .375rem; }
+
+  @media (max-width: 59.999em) {
+    .cast-editor[data-sheet="true"] {
+      max-height: min(max(72dvh, 12rem), var(--sheet-viewport-height, 100dvh));
+    }
+  }
 
   @starting-style {
     .cast-editor[data-sheet="true"][open] {

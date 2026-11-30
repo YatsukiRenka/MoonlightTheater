@@ -63,6 +63,18 @@ test('schema 2 and schema 1 releases validate', () => {
   assert.equal(schemaOne.profileVersion, '0.1.0');
 });
 
+test('schema 2 aiFill row declaration accepts booleans only', () => {
+  for (const value of [true, false]) {
+    const candidate = clone(official);
+    candidate.rows.find(row => row.id === 'silhouette').aiFill = value;
+    assert.equal(validate(candidate).rows.find(row => row.id === 'silhouette').aiFill, value);
+  }
+
+  mutateOfficial(candidate => {
+    candidate.rows.find(row => row.id === 'silhouette').aiFill = 'false';
+  });
+});
+
 test('localizedText handles zh keys and three-language objects', () => {
   const branchText = official.branches[0].zh;
   assert.equal(localizedText(branchText, 'zh'), branchText);

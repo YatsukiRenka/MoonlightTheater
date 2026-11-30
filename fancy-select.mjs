@@ -13,12 +13,21 @@ let repositionListening = false;
 function place(state) {
   const {trigger, menu} = state;
   const rect = trigger.getBoundingClientRect();
-  const below = innerHeight - rect.bottom;
-  const height = Math.min(menu.scrollHeight, 320);
-  const openUp = below < height + 16 && rect.top > below;
-  menu.style.minWidth = `${rect.width}px`;
-  menu.style.left = `${Math.min(rect.left, innerWidth - menu.offsetWidth - 8)}px`;
-  menu.style.top = openUp ? `${Math.max(8, rect.top - height - 6)}px` : `${rect.bottom + 6}px`;
+  const visual = globalThis.visualViewport;
+  const viewportTop = visual?.offsetTop ?? 0;
+  const topEdge = viewportTop + 8;
+  const bottomEdge = viewportTop + (visual?.height ?? innerHeight) - 8;
+  const belowTop = Math.max(topEdge, rect.bottom + 6);
+  const aboveBottom = Math.min(bottomEdge, rect.top - 6);
+  const below = Math.max(0, bottomEdge - belowTop);
+  const above = Math.max(0, aboveBottom - topEdge);
+  menu.style.minWidth = `${Math.min(rect.width, Math.max(0, innerWidth - 16))}px`;
+  menu.style.setProperty('--select-available-height', `${Math.max(below, above)}px`);
+  const {height} = menu.getBoundingClientRect();
+  const openUp = below < height && above > below;
+  menu.style.setProperty('--select-available-height', `${openUp ? above : below}px`);
+  menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${openUp ? aboveBottom - height : belowTop}px`;
   menu.dataset.side = openUp ? 'up' : 'down';
 }
 
@@ -26,10 +35,14 @@ function syncRepositionListeners() {
   if (openMenus.size && !repositionListening) {
     addEventListener('resize', repositionOpenMenus);
     addEventListener('scroll', repositionOpenMenus, scrollOptions);
+    globalThis.visualViewport?.addEventListener('resize', repositionOpenMenus);
+    globalThis.visualViewport?.addEventListener('scroll', repositionOpenMenus);
     repositionListening = true;
   } else if (!openMenus.size && repositionListening) {
     removeEventListener('resize', repositionOpenMenus);
     removeEventListener('scroll', repositionOpenMenus, scrollOptions);
+    globalThis.visualViewport?.removeEventListener('resize', repositionOpenMenus);
+    globalThis.visualViewport?.removeEventListener('scroll', repositionOpenMenus);
     repositionListening = false;
   }
 }
@@ -38,10 +51,19 @@ function options(state) {
   return Array.from(state.menu.querySelectorAll('[role="option"]'));
 }
 
+function revealOption(menu, option) {
+  const {top, bottom} = option.getBoundingClientRect();
+  const visibleTop = menu.getBoundingClientRect().top + menu.clientTop;
+  const visibleBottom = visibleTop + menu.clientHeight;
+  if (top < visibleTop) menu.scrollTop -= visibleTop - top;
+  else if (bottom > visibleBottom) menu.scrollTop += bottom - visibleBottom;
+}
+
 function focusOption(state, option) {
   if (!option) return;
   for (const item of options(state)) item.tabIndex = item === option ? 0 : -1;
-  option.focus({preventScroll: false});
+  option.focus({preventScroll: true});
+  revealOption(state.menu, option);
 }
 
 function handleTypeAhead(state, event, items, current, focus) {
@@ -155,12 +177,17 @@ export function disposeDetachedSelects() {
   }
 }
 
-function repositionOpenMenus() {
+function repositionOpenMenus(event) {
   for (const state of openMenus) {
     if (state.select.isConnected === false) {
       disposeSelect(state.select);
     } else if (state.menu.matches(':popover-open')) {
+      if (event?.target === state.menu) continue;
       place(state);
+      const focused = document.activeElement;
+      if (event?.type === 'resize' && focused?.role === 'option' && state.menu.contains(focused)) {
+        revealOption(state.menu, focused);
+      }
     } else {
       openMenus.delete(state);
     }
@@ -233,6 +260,7 @@ export function enhanceSelect(select) {
   const open = () => {
     if (trigger.disabled) return;
     menu.showPopover();
+    place(state);
     const items = enabledOptions(state);
     focusOption(state, items.find(item => item.getAttribute('aria-selected') === 'true') ?? items[0]);
   };
@@ -264,7 +292,6 @@ export function enhanceSelect(select) {
     if (isOpen) {
       openMenus.add(state);
       syncRepositionListeners();
-      place(state);
     } else {
       openMenus.delete(state);
       syncRepositionListeners();

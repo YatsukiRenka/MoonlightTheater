@@ -141,10 +141,11 @@ function selectedChoice(choice, current, isAuto) {
   return choice.id === current?.id;
 }
 
-export function castPopoverViewport(viewportHeight, mainBounds) {
+export function castPopoverViewport(viewportHeight, mainBounds, viewportTop = 0) {
+  const viewportBottom = viewportTop + viewportHeight;
   return {
-    top: Math.max(0, mainBounds?.top ?? 0),
-    bottom: Math.min(viewportHeight, mainBounds?.bottom ?? viewportHeight),
+    top: Math.max(viewportTop, mainBounds?.top ?? viewportTop),
+    bottom: Math.min(viewportBottom, mainBounds?.bottom ?? viewportBottom),
   };
 }
 
@@ -272,6 +273,19 @@ export function mountCastEditor({
   let closed = false;
   let openingFrame = 0;
 
+  const revealActive = () => {
+    const active = listbox.children[activeIndex];
+    if (!active || listbox.hidden) return;
+    const optionBounds = active.getBoundingClientRect();
+    const listBounds = listbox.getBoundingClientRect();
+    const optionTop = optionBounds.top - listBounds.top + listbox.scrollTop;
+    const optionBottom = optionTop + active.offsetHeight;
+    const visibleTop = listbox.scrollTop;
+    const visibleBottom = visibleTop + listbox.clientHeight;
+    if (optionTop < visibleTop) listbox.scrollTop = optionTop;
+    else if (optionBottom > visibleBottom) listbox.scrollTop = optionBottom - listbox.clientHeight;
+  };
+
   const updateActive = () => {
     const active = listbox.children[activeIndex];
     if (active) search.setAttribute('aria-activedescendant', active.id);
@@ -279,16 +293,7 @@ export function mountCastEditor({
     for (const [index, option] of [...listbox.children].entries()) {
       option.classList.toggle('is-active', index === activeIndex);
     }
-    if (active) {
-      const optionBounds = active.getBoundingClientRect();
-      const listBounds = listbox.getBoundingClientRect();
-      const optionTop = optionBounds.top - listBounds.top + listbox.scrollTop;
-      const optionBottom = optionTop + active.offsetHeight;
-      const visibleTop = listbox.scrollTop;
-      const visibleBottom = visibleTop + listbox.clientHeight;
-      if (optionTop < visibleTop) listbox.scrollTop = optionTop;
-      else if (optionBottom > visibleBottom) listbox.scrollTop = optionBottom - listbox.clientHeight;
-    }
+    revealActive();
   };
 
   const renderChoices = () => {
@@ -340,7 +345,8 @@ export function mountCastEditor({
     }
     const viewportWidth = window.innerWidth;
     const rowBounds = row.getBoundingClientRect();
-    const viewport = castPopoverViewport(window.innerHeight, main?.getBoundingClientRect());
+    const visual = window.visualViewport;
+    const viewport = castPopoverViewport(visual?.height ?? window.innerHeight, main?.getBoundingClientRect(), visual?.offsetTop);
     const horizontal = castPopoverHorizontalBounds(viewportWidth, getHorizontalBoundary());
     if (rowBounds.bottom <= viewport.top || rowBounds.top >= viewport.bottom
       || rowBounds.right <= 0 || rowBounds.left >= viewportWidth || horizontal.width === 0) {
@@ -348,16 +354,20 @@ export function mountCastEditor({
       return;
     }
     const bounds = trigger.getBoundingClientRect();
-    const below = Math.max(0, viewport.bottom - bounds.bottom - 8);
-    const above = Math.max(0, bounds.top - viewport.top - 8);
-    const available = Math.min(520, Math.max(below, above));
-    panel.style.maxHeight = `${available}px`;
+    const topEdge = viewport.top + 8;
+    const bottomEdge = viewport.bottom - 8;
+    const belowTop = Math.max(topEdge, bounds.bottom);
+    const aboveBottom = Math.min(bottomEdge, bounds.top);
+    const below = Math.max(0, bottomEdge - belowTop);
+    const above = Math.max(0, aboveBottom - topEdge);
+    panel.style.setProperty('--cast-editor-available-height', `${Math.max(below, above)}px`);
     panel.style.maxWidth = `${horizontal.width}px`;
     const panelBounds = panel.getBoundingClientRect();
     const placeAbove = below < panelBounds.height && above > below;
-    const top = placeAbove ? bounds.top - panelBounds.height : bounds.bottom;
+    panel.style.setProperty('--cast-editor-available-height', `${placeAbove ? above : below}px`);
+    const top = placeAbove ? aboveBottom - panelBounds.height : belowTop;
     const left = Math.max(horizontal.left, Math.min(bounds.left, horizontal.right - panelBounds.width));
-    panel.style.top = `${Math.max(viewport.top + 8, top)}px`;
+    panel.style.top = `${top}px`;
     panel.style.left = `${left}px`;
   };
 
@@ -416,6 +426,8 @@ export function mountCastEditor({
     manualError.dataset.errorMessage = (typeof error === 'string' ? error : error?.message) || '操作失败，请重试。';
     manualError.hidden = false;
     manualError.textContent = onError(error);
+    positionPanel();
+    if (!closed) revealActive();
   }
 
   const onDocumentClick = event => {
@@ -539,8 +551,12 @@ export function mountCastEditor({
   });
   panel.addEventListener('keydown', onPanelKeydown);
   const {signal} = listeners;
-  window.addEventListener('resize', positionPanel, {signal});
-  window.visualViewport?.addEventListener('resize', positionPanel, {signal});
+  const resizePanel = () => {
+    positionPanel();
+    if (!closed) revealActive();
+  };
+  window.addEventListener('resize', resizePanel, {signal});
+  window.visualViewport?.addEventListener('resize', resizePanel, {signal});
   window.visualViewport?.addEventListener('scroll', positionPanel, {signal});
 
   if (coarse) {

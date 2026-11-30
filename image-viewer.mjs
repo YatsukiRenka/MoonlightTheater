@@ -1,4 +1,4 @@
-import {icon} from './icons.mjs';
+import {glyph, icon} from './icons.mjs';
 import {lang, t} from './i18n.mjs';
 import {money} from './image-usage.mjs';
 import {hasCloudImageFrame, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
@@ -284,7 +284,6 @@ export function createImageViewer({
   canRate = () => true,
   focusFallback,
   onClose,
-  showPrompt = false,
   isUploading = () => false,
   mountDeck: mountDeckView = mountImageDeck,
 } = {}) {
@@ -303,6 +302,7 @@ export function createImageViewer({
   let original;
   let bottomRow;
   let copyButton;
+  let copyStatus;
   let copyState;
   let copyReset;
   let rating;
@@ -412,24 +412,40 @@ export function createImageViewer({
 
   function renderPrompt() {
     const frame = currentFrame();
-    const text = showPrompt ? frame?.record.prompt : null;
+    const text = frame?.record.prompt;
     if (typeof text !== 'string' || !text.trim()) {
+      if (prompt?.contains(doc.activeElement)) title.focus({preventScroll: true});
       if (prompt) prompt.remove();
       prompt = undefined;
       promptTitle = undefined;
       promptText = undefined;
+      copyButton = undefined;
+      copyStatus = undefined;
       side.classList.remove('has-prompt');
       return;
     }
 
     if (!prompt) {
       prompt = viewerElement(doc, 'div', 'prompt');
+      const heading = viewerElement(doc, 'div', 'prompt-heading');
       promptTitle = viewerElement(doc, 'h3', 'prompt-title');
       promptTitle.classList.add('image-viewer-details-title');
+      copyButton = viewerElement(doc, 'button', 'prompt-copy');
+      copyButton.classList.add('icon-btn', 'sm');
+      copyButton.type = 'button';
+      const copyIcon = viewerElement(doc, 'span', 'prompt-copy-icon');
+      copyIcon.classList.add('copy-icon');
+      copyIcon.innerHTML = glyph('copy');
+      copyButton.append(copyIcon);
+      copyStatus = viewerElement(doc, 'span', 'prompt-copy-status');
+      copyStatus.setAttribute('role', 'status');
+      copyStatus.setAttribute('aria-live', 'polite');
       promptText = viewerElement(doc, 'div', 'prompt-text');
-      prompt.append(promptTitle, promptText);
+      heading.append(promptTitle, copyButton, copyStatus);
+      prompt.append(heading, promptText);
       side.insertBefore(prompt, note);
       side.classList.add('has-prompt');
+      copyButton.addEventListener('click', copyStoredPrompt);
     }
 
     promptTitle.textContent = t('提示词', {n: 1});
@@ -451,9 +467,12 @@ export function createImageViewer({
   }
 
   function updateCopyLabel() {
-    const prompt = currentFrame()?.record.prompt;
-    copyButton.disabled = typeof prompt !== 'string' || !prompt;
-    copyButton.textContent = t(copyState ?? '复制提示词');
+    if (!copyButton || !copyStatus) return;
+    const label = t('复制提示词');
+    copyButton.setAttribute('aria-label', label);
+    copyButton.title = label;
+    copyButton.classList.toggle('is-done', copyState === '已复制');
+    copyStatus.textContent = copyState ? t(copyState) : '';
   }
 
   function resetCopyState() {
@@ -493,9 +512,9 @@ export function createImageViewer({
       title.focus({preventScroll: true});
     }
     refreshSyncState();
-    updateCopyLabel();
     renderDetails();
     renderPrompt();
+    updateCopyLabel();
   }
 
   function disposeDeck() {
@@ -549,6 +568,8 @@ export function createImageViewer({
     prompt = undefined;
     promptTitle = undefined;
     promptText = undefined;
+    copyButton = undefined;
+    copyStatus = undefined;
     dialog = doc.createElement('dialog');
     dialog.className = 'image-viewer';
     dialog.setAttribute('aria-labelledby', 'imageViewerTitle');
@@ -576,12 +597,8 @@ export function createImageViewer({
 
     bottomRow = viewerElement(doc, 'div', 'bottom');
     const ratingLine = viewerElement(doc, 'div', 'rating-line');
-    copyButton = viewerElement(doc, 'button', 'copy');
-    copyButton.classList.add('pill', 'sm');
-    copyButton.type = 'button';
-    copyButton.setAttribute('aria-live', 'polite');
     rating = viewerElement(doc, 'div', 'rating');
-    ratingLine.append(copyButton, rating);
+    ratingLine.append(rating);
     feedback = viewerElement(doc, 'div', 'feedback');
     bottomRow.append(ratingLine, feedback);
     download = viewerElement(doc, 'div', 'download');
@@ -607,7 +624,6 @@ export function createImageViewer({
     shell.append(title, stageRegion, topRow, sheet, previousButton, nextButton, closeButton);
     dialog.append(shell);
 
-    copyButton.addEventListener('click', copyStoredPrompt);
     closeButton.addEventListener('click', close);
     previousButton.addEventListener('click', () => step(-1));
     nextButton.addEventListener('click', () => step(1));

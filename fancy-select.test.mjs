@@ -11,7 +11,7 @@ class TestElement {
     this.listeners = new Map();
     this.attributes = new Map();
     this.dataset = {};
-    this.style = {setProperty() {}};
+    this.style = {setProperty(name, value) { this[name] = value; }};
     this.classes = new Set();
     this.classList = {
       add: name => this.classes.add(name),
@@ -24,7 +24,9 @@ class TestElement {
     this.afterElements = [];
     this.isConnected = true;
     this.open = false;
-    this.scrollHeight = 100;
+    this.scrollTop = 0;
+    this.clientTop = 1;
+    this.clientHeight = 38;
     this.offsetWidth = 200;
   }
 
@@ -48,6 +50,7 @@ class TestElement {
 
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
+  contains(child) { return child === this || this.children.includes(child); }
   get childElementCount() { return this.children.length; }
   after(...elements) { this.afterElements = elements; }
   closest(selector) { return selector === '[role="option"]' && this.role === 'option' ? this : null; }
@@ -60,12 +63,12 @@ class TestElement {
     this.attributes.delete(name);
     if (name === 'id') this.id = '';
   }
-  focus() { globalThis.document.activeElement = this; }
+  focus(options) { globalThis.document.activeElement = this; this.focusOptions = options; }
   hidePopover() { this.open = false; }
   showPopover() { this.open = true; }
   matches(selector) { return selector === ':popover-open' && this.open; }
   remove() { this.removed = true; }
-  getBoundingClientRect() { return {left: 20, right: 220, top: 200, bottom: 240, width: 200}; }
+  getBoundingClientRect() { return {left: 20, right: 220, top: 200, bottom: 240, width: 200, height: 40}; }
 
   set innerHTML(value) {
     this.parts = new Map();
@@ -128,7 +131,7 @@ class TestSelect extends TestElement {
   }
 }
 
-function installDom(t, elements) {
+function installDom(t, elements, visualViewport) {
   const document = {
     activeElement: null,
     observers: [],
@@ -159,6 +162,7 @@ function installDom(t, elements) {
     },
     innerHeight: 800,
     innerWidth: 1200,
+    visualViewport,
   };
   const previous = new Map(Object.keys(values).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   for (const [name, value] of Object.entries(values)) {
@@ -301,6 +305,54 @@ test('type-ahead in the open list focuses the matching enabled option until Ente
   assert.equal(select.value, 'gemini');
   assert.ok(document.activeElement === trigger, 'focus returns to the select trigger');
   disposeSelect(select);
+});
+
+test('a long select menu fits in a short viewport and scrolls the selected and keyboard-focused options into view', t => {
+  const select = new TestSelect();
+  t.after(() => disposeSelect(select));
+  const visualViewport = Object.assign(new EventTarget(), {height: 390, offsetTop: 0});
+  installDom(t, new Map(), visualViewport);
+  globalThis.innerHeight = 390;
+  select.append(...Array.from({length: 24}, (_, index) => new TestOption(`Choice ${index}`, `choice-${index}`)));
+  select.selectedIndex = 17;
+  enhanceSelect(select);
+  const [trigger, menu] = select.afterElements;
+  trigger.getBoundingClientRect = () => ({left: 20, right: 220, top: 175, bottom: 215, width: 200, height: 40});
+  menu.getBoundingClientRect = () => {
+    const top = parseFloat(menu.style.top) || 0;
+    const height = Math.min(320, parseFloat(menu.style['--select-available-height']) || Infinity);
+    return {top, bottom: top + height, height};
+  };
+  Object.defineProperty(menu, 'clientHeight', {get: () => menu.getBoundingClientRect().height - 2});
+  menu.children.forEach((option, index) => {
+    option.getBoundingClientRect = () => {
+      const top = menu.getBoundingClientRect().top + menu.clientTop + index * 40 - menu.scrollTop;
+      return {top, bottom: top + 40};
+    };
+  });
+
+  trigger.dispatchEvent({type: 'click'});
+  menu.dispatchEvent({type: 'toggle', newState: 'open'});
+
+  const {top, bottom} = menu.getBoundingClientRect();
+  assert.ok(top >= 215 && bottom < innerHeight, 'menu fits on the side where it opens');
+  assert.equal(document.activeElement.dataset.value, 'choice-17');
+  assert.equal(document.activeElement.focusOptions.preventScroll, true);
+  assert.ok(menu.scrollTop > 0, 'selected option scrolls the menu on open');
+  assert.ok(document.activeElement.getBoundingClientRect().bottom < bottom);
+
+  const initialScrollTop = menu.scrollTop;
+  menu.dispatchEvent({type: 'keydown', key: 'ArrowDown', preventDefault() {}});
+  assert.equal(document.activeElement.dataset.value, 'choice-18');
+  assert.ok(menu.scrollTop > initialScrollTop);
+  assert.ok(document.activeElement.getBoundingClientRect().bottom < bottom);
+
+  visualViewport.height = 280;
+  visualViewport.offsetTop = 60;
+  visualViewport.dispatchEvent(new Event('resize'));
+  const resizedBottom = menu.getBoundingClientRect().bottom;
+  assert.ok(resizedBottom < 340, 'menu stays above the visual viewport edge');
+  assert.ok(document.activeElement.getBoundingClientRect().bottom < resizedBottom, 'focused option stays visible');
 });
 
 test('a pointer click on an open trigger closes it without reopening the menu', t => {

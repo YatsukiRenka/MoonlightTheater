@@ -279,7 +279,7 @@ function catalogueRow(profile, row, rows) {
 }
 
 export function buildAIFillDefinition(profile) {
-  const rows = rowsFor(profile).filter(row => !row.defaultSetting);
+  const rows = rowsFor(profile).filter(row => !row.defaultSetting && row.aiFill !== false);
   const schema = outputSchema(profile, rows);
   const catalogue = rows.map(row => catalogueRow(profile, row, rows)).join('\n');
   return Object.freeze({rows, schema, geminiSchema: geminiSchema(schema), catalogue,

@@ -349,7 +349,8 @@
   .fs-menu {
     position: fixed;
     inset: auto;
-    max-height: 20rem;
+    max-width: calc(100vw - 1rem);
+    max-height: min(20rem, var(--select-available-height, calc(100dvh - 1rem)));
     overflow: auto;
     overscroll-behavior: contain;
     padding: .375rem;

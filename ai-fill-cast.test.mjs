@@ -56,6 +56,22 @@ test('AI-filled rows become fixed values, custom text becomes manual material, a
   assert.equal(session.restore(), null);
 });
 
+test('aiFill false rows ignore model answers and stay absent from the prepared result', () => {
+  const rowId = 'silhouette';
+  const profileWithOptOut = {
+    ...profile,
+    rows: profile.rows.map(row => row.id === rowId ? {...row, aiFill: false} : row),
+  };
+  const prepared = prepareAiFill(profileWithOptOut, {
+    [rowId]: empty(profile.pools.silhouette[0].id),
+  });
+
+  assert.equal(Object.hasOwn(prepared.fixed, rowId), false);
+  assert.equal(prepared.aiLocks.includes(rowId), false);
+  assert.equal(prepared.preview.some(candidate => candidate.row.id === rowId), false);
+  assert.equal(prepared.materialChanges.some(change => change.row === rowId), false);
+});
+
 test('a conflict between model values drops target row and keeps its trigger row', () => {
   const prepared = prepareAiFill(profile, {
     outfit: empty('hoodie'),

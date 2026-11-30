@@ -326,12 +326,6 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   pointer-events: auto;
 }
 
-.image-viewer-copy {
-  flex: 0 0 auto;
-  min-inline-size: 7rem;
-  text-align: center;
-}
-
 .image-viewer .image-viewer-rating,
 .image-viewer .image-viewer-rating .image-rating {
   min-inline-size: 0;
@@ -433,16 +427,38 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   flex: 0 1 auto;
   flex-direction: column;
   gap: .65rem;
-  overflow: hidden;
+  max-block-size: 50%;
+}
+
+.image-viewer-prompt-heading {
+  display: flex;
+  min-inline-size: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: .35rem;
 }
 
 .image-viewer-prompt-title {
   flex: 0 0 auto;
+  margin: 0;
+}
+
+.image-viewer-prompt-copy {
+  flex: 0 0 auto;
+}
+
+.image-viewer-prompt-copy-status {
+  min-inline-size: 0;
+  color: var(--viewer-muted);
+  font-size: var(--fs-0, .75rem);
+  line-height: 1.25;
 }
 
 .image-viewer-prompt-text {
   min-block-size: 0;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
+  max-block-size: 100%;
+  overflow: auto;
   color: var(--viewer-ink);
   font-size: var(--fs-0, .75rem);
   line-height: 1.4;
@@ -760,7 +776,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
     transform: none;
   }
 
-  /* Its rows: the rating, the status, then 复制提示词 beside 下载原图, the details, the note, the prompt. */
+  /* Its rows: the rating, the status, the download, details, note, then prompt. */
   .image-viewer-sheet {
     display: grid;
     grid-area: 3 / 1;
@@ -785,8 +801,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   .image-viewer .image-viewer-rating { grid-column: 1 / -1; order: 1; }
   .image-viewer-feedback { grid-column: 1 / -1; order: 2; justify-content: flex-start; white-space: normal; }
   .image-viewer-feedback:empty { display: none; }
-  .image-viewer-copy { order: 3; }
-  .image-viewer-download { order: 3; }
+  .image-viewer-download { grid-column: 2; order: 3; }
   .image-viewer-details { grid-column: 1 / -1; order: 4; margin-block-start: .5rem; }
   .image-viewer-side { grid-column: 1 / -1; order: 5; }
 
@@ -796,8 +811,6 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   }
 
   .image-viewer-details-body,
-  .image-viewer-prompt,
-  .image-viewer-prompt-text,
   .image-viewer-note,
   .image-viewer-side.has-prompt .image-viewer-note {
     max-block-size: none;
@@ -807,6 +820,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   .image-viewer-side { pointer-events: auto; }
   .image-viewer-note { order: -1; margin-block-start: 0; justify-content: flex-start; }
   .image-viewer-prompt-text { font-size: var(--fs-2, .9375rem); line-height: 1.6; }
+  .image-viewer-prompt { max-block-size: min(40dvh, 24rem); }
 }
 
 /* A phone on its side: the picture beside the sheet. */

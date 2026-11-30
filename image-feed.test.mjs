@@ -10,6 +10,7 @@ import {
   reconcileImageFeedFrames,
 } from './image-feed.mjs';
 import {imageFrameSourceKey} from './image-deck.mjs';
+import {createImageViewer} from './image-viewer.mjs';
 import {t as translateText} from './i18n.mjs';
 import {mountImageHistoryFeed} from './images.mjs';
 
@@ -33,9 +34,11 @@ class TestElement {
     this.hidden = false;
     this.disabled = false;
     this.connected = false;
+    this.open = false;
     this.classList = {
       contains: value => this.className.split(/\s+/).includes(value),
       add: value => { if (!this.classList.contains(value)) this.className += ` ${value}`; },
+      remove: value => { this.className = this.className.split(/\s+/).filter(item => item && item !== value).join(' '); },
       toggle: (value, force = !this.classList.contains(value)) => {
         this.className = this.className.split(/\s+/).filter(item => item && item !== value).join(' ');
         if (force) this.className += ` ${value}`;
@@ -85,6 +88,9 @@ class TestElement {
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
   addEventListener(name, listener) { this.listeners.set(name, listener); }
   focus() { this.ownerDocument.activeElement = this; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  querySelectorAll() { return []; }
   getClientRects() { return this.isConnected ? [{}] : []; }
   getBoundingClientRect() { return {top: 10, bottom: 110, left: 0, right: 100, width: 100, height: 100}; }
   contains(target) { return this === target || this.children.some(child => child.contains(target)); }
@@ -116,10 +122,12 @@ class TestElement {
 function installFeedDom(t) {
   const document = {
     activeElement: null,
-    documentElement: {lang: 'en'},
+    documentElement: {lang: 'en', clientWidth: 1280, clientHeight: 720},
     createElement: tag => new TestElement(tag, document),
     createElementNS: (_namespace, tag) => new TestElement(tag, document),
   };
+  document.body = new TestElement('body', document);
+  document.body.connected = true;
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const previousComputedStyle = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle');
@@ -148,6 +156,41 @@ function image(contents, type = 'image/png') {
 
 function batch(id, time, images = [image(id)]) {
   return {id, time, seed: id, model: 'model', images};
+}
+
+function findClass(root, className) {
+  if (root.classList.contains(className)) return root;
+  for (const child of root.children) {
+    const match = findClass(child, className);
+    if (match) return match;
+  }
+  return null;
+}
+
+function mountViewerDeck(document) {
+  return (container, _record, {viewerControls}) => {
+    const element = document.createElement('figure');
+    const stage = document.createElement('div');
+    const card = document.createElement('div');
+    const mountedImage = document.createElement('img');
+    card.className = 'image-deck-card';
+    card.dataset.position = 'front';
+    mountedImage.naturalWidth = 200;
+    mountedImage.naturalHeight = 300;
+    card.append(mountedImage);
+    stage.append(card);
+    stage.querySelector = selector => selector.endsWith(' img') ? mountedImage : card;
+    viewerControls.note.hidden = true;
+    element.append(stage);
+    container.append(element);
+    return {
+      element,
+      stage,
+      dispose() { element.remove(); },
+      selectFrame() { return true; },
+      updateRecord() {},
+    };
+  };
 }
 
 test('feed keeps active jobs first and sorts each section newest first', () => {
@@ -240,6 +283,35 @@ test('viewer frames follow feed order, frame index order, and exclude unfinished
     ['partial-result', 0], ['partial-result', 2],
     ['history-result', 0], ['history-result', 1],
   ]);
+});
+
+test('drawer feed opens shared viewer with stored prompt and heading copy action', t => {
+  const document = installFeedDom(t);
+  t.mock.method(URL, 'createObjectURL', () => 'blob:feed-viewer');
+  t.mock.method(URL, 'revokeObjectURL', () => {});
+  const scroller = new TestElement('div', document);
+  scroller.className = 'image-feed-scroll';
+  scroller.clientHeight = 300;
+  scroller.connected = true;
+  const container = new TestElement('div', document);
+  container.className = 'image-feed';
+  scroller.append(container);
+  const record = {...batch('feed-prompt', 40), prompt: 'Feed prompt', language: 'en'};
+  const viewer = createImageViewer({document, mountDeck: mountViewerDeck(document)});
+  const feed = mountImageFeed({
+    container,
+    onOpen: options => viewer.open(options),
+  });
+
+  feed.update({jobs: [], history: [record]});
+  container.children[0].listeners.get('click')();
+  const dialog = document.body.children.find(child => child.classList.contains('image-viewer'));
+  assert.equal(findClass(dialog, 'image-viewer-prompt-text').textContent, record.prompt);
+  assert.ok(findClass(dialog, 'image-viewer-prompt-copy'), 'the drawer feed opens prompt with copy action');
+  assert.ok(findClass(dialog, 'image-viewer-copy') === null, 'the rating row has no prompt copy action');
+
+  viewer.close();
+  feed.dispose();
 });
 
 test('unchanged source identity keeps mounted image and URL through record replacement', () => {
@@ -564,22 +636,17 @@ test('History opens only matching feed frames and holds their order until a rati
   ]);
   let options;
   let opened;
+  let actualViewer;
   const refreshedFrames = [];
   const counts = [];
   const viewer = {
-    isOpen: false,
+    get isOpen() { return Boolean(actualViewer?.isOpen); },
     open(request) {
       opened = request;
-      this.isOpen = true;
-      document.activeElement = new TestElement('h2', document);
+      return actualViewer.open(request);
     },
-    update(frames) { refreshedFrames.push(frames); },
-    close() {
-      if (!this.isOpen) return;
-      this.isOpen = false;
-      options.focusFallback(opened.record.id).focus();
-      options.onClose();
-    },
+    update(frames) { refreshedFrames.push(frames); actualViewer.update(frames); },
+    close() { return actualViewer.close(); },
   };
   const createUrl = t.mock.method(URL, 'createObjectURL', () => 'blob:history');
   const revokeUrl = t.mock.method(URL, 'revokeObjectURL', () => {});
@@ -590,6 +657,11 @@ test('History opens only matching feed frames and holds their order until a rati
     onCountChange: (total, visible) => counts.push([total, visible]),
     createViewer(viewerOptions) {
       options = viewerOptions;
+      actualViewer = createImageViewer({
+        ...viewerOptions,
+        document,
+        mountDeck: mountViewerDeck(document),
+      });
       return viewer;
     },
   });
@@ -604,7 +676,6 @@ test('History opens only matching feed frames and holds their order until a rati
   history.update([older, wrongQuery, unrated, newer], criteria);
   assert.deepEqual(tileIds(), [newer.id, older.id]);
   assert.deepEqual(counts.at(-1), [4, 2]);
-  assert.equal(options.showPrompt, true);
   assert.ok(options.focusFallback('missing-record') === pressedFilter, 'missing records fall back to the selected filter');
   const originalTile = container.children[0];
   originalTile.listeners.get('click')();
@@ -612,6 +683,9 @@ test('History opens only matching feed frames and holds their order until a rati
   assert.equal(opened.record, newer);
   assert.equal(opened.frameIndex, 0);
   assert.deepEqual(frameIds(opened.frames), [[newer.id, 0], [newer.id, 1], [older.id, 0]]);
+  const viewerDialog = document.body.children.find(child => child.classList.contains('image-viewer'));
+  assert.equal(findClass(viewerDialog, 'image-viewer-prompt-text').textContent, newer.prompt);
+  assert.ok(findClass(viewerDialog, 'image-viewer-prompt-copy'), 'History opens shared viewer with its prompt copy action');
 
   const previousRatings = [{rating: ratings.get(newer.id)}];
   ratings.set(newer.id, 'dislike');
@@ -623,6 +697,7 @@ test('History opens only matching feed frames and holds their order until a rati
   assert.ok(container.children[0] === originalTile, 'refresh keeps the original tile');
   assert.deepEqual(frameIds(refreshedFrames.at(-1)), frameIds(opened.frames));
   assert.equal(refreshedFrames.at(-1)[0].record, replacement);
+  assert.equal(findClass(viewerDialog, 'image-viewer-prompt-text').textContent, replacement.prompt);
 
   viewer.close();
   assert.deepEqual(tileIds(), [older.id]);

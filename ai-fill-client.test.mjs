@@ -68,6 +68,31 @@ test('definition follows current library, omits defaults, and gives color rows n
   deepTypesAreGemini(definition.geminiSchema);
 });
 
+test('aiFill false rows are absent from model schema, catalogue, and parsed result', () => {
+  const rowId = 'silhouette';
+  const profileWithOptOut = validate({
+    ...official,
+    rows: official.rows.map(row => row.id === rowId ? {...row, aiFill: false} : row),
+  });
+  const definition = buildAIFillDefinition(profileWithOptOut);
+
+  assert.equal(definition.rows.some(row => row.id === rowId), false);
+  assert.equal(Object.hasOwn(definition.schema.properties, rowId), false);
+  assert.equal(definition.schema.required.includes(rowId), false);
+  assert.equal(definition.catalogue.split('\n').some(line => line.startsWith(rowId)), false);
+
+  const answer = answerFor(definition);
+  const result = parseAIFillResponse('chat-completions', {
+    choices: [{finish_reason: 'stop', message: {content: JSON.stringify(answer)}}],
+  }, definition);
+  assert.equal(Object.hasOwn(result, rowId), false);
+
+  answer[rowId] = {id: '', zh: '', en: '', ja: ''};
+  assert.throws(() => parseAIFillResponse('chat-completions', {
+    choices: [{finish_reason: 'stop', message: {content: JSON.stringify(answer)}}],
+  }, definition));
+});
+
 test('official AI fill catalogue marks every streak that borrows the palette accent', () => {
   const {catalogue, instruction} = buildAIFillDefinition(official);
   assert.doesNotMatch(catalogue, /[{}]/);

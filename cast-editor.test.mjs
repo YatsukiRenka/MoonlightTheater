@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {castEditorKeyAction, castEntryText, castPopoverHorizontalBounds, castPopoverViewport, castSheetBottomInset, castSheetTabOrder,
-  castSheetTabWrap, filterCastChoices, moveCastEditorActive, paletteChoicePresentation, prefillManualEditor, renderPaletteChoice} from './cast-editor.mjs';
+  castSheetTabWrap, filterCastChoices, mountCastEditor, moveCastEditorActive, paletteChoicePresentation, prefillManualEditor, renderPaletteChoice} from './cast-editor.mjs';
 import {localizedText, validate} from './engine.mjs';
 
 class MockElement {
@@ -10,14 +10,19 @@ class MockElement {
     this.tagName = tagName;
     this.className = '';
     this.title = '';
+    this.value = '';
     this.textContent = '';
-    this.style = {};
+    this.isConnected = true;
+    this.dataset = {};
+    this.style = {setProperty(name, value) { this[name] = value; }};
     this.children = [];
     this.attributes = new Map();
+    this.listeners = new Map();
     this.classes = new Set();
     this.classList = {
       add: name => this.classes.add(name),
       contains: name => this.classes.has(name),
+      toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name),
     };
   }
 
@@ -28,6 +33,14 @@ class MockElement {
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
   }
+
+  removeAttribute(name) { this.attributes.delete(name); }
+  replaceChildren() { this.children = []; }
+  addEventListener(type, listener) { this.listeners.set(type, listener); }
+  focus() { document.activeElement = this; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  remove() { this.isConnected = false; }
 
   [Symbol.for('nodejs.util.inspect.custom')]() {
     return '<' + this.tagName + '>';
@@ -196,6 +209,121 @@ test('the cast popover fits between the shell bars and within the visible viewpo
     assert.deepEqual(castPopoverViewport(height, {top: 72, bottom: height - 72}), {top: 72, bottom: height - 72});
   }
   assert.deepEqual(castPopoverViewport(600, {top: -20, bottom: 650}), {top: 0, bottom: 600});
+  assert.deepEqual(castPopoverViewport(330, {top: 56, bottom: 700}, 180), {top: 180, bottom: 510});
+});
+
+function mountLongList(t, {width, height, triggerTop, visualViewport}) {
+  const rowHeight = 48;
+  const chromeHeight = 64;
+  const main = {getBoundingClientRect: () => ({top: 56, bottom: height - 56})};
+  const row = new MockElement('tr');
+  const trigger = new MockElement('button');
+  row.getBoundingClientRect = trigger.getBoundingClientRect = () => ({
+    top: triggerTop, bottom: triggerTop + rowHeight, left: 80, right: 240,
+  });
+  row.closest = selector => selector === 'main' ? main : null;
+  trigger.closest = () => null;
+  trigger.parentElement = row;
+  const body = new MockElement('body');
+  const viewport = visualViewport && Object.assign(new EventTarget(), visualViewport);
+  let list;
+  let panel;
+  const mockDocument = {
+    body,
+    addEventListener() {},
+    createTextNode: textContent => ({textContent}),
+    createElement(tag) {
+      const element = new MockElement(tag);
+      if (tag === 'dialog' || tag === 'section') {
+        panel = element;
+        element.getBoundingClientRect = () => {
+          const top = parseFloat(element.style.top) || 0;
+          const available = viewport?.height ?? parseFloat(element.style['--cast-editor-available-height']);
+          const height = Math.min(available, chromeHeight + 87 * rowHeight);
+          return {top, height, bottom: top + height, width: 250};
+        };
+      }
+      return element;
+    },
+  };
+  const mockWindow = Object.assign(new EventTarget(), {
+    innerWidth: width, innerHeight: height, visualViewport: viewport,
+    matchMedia: query => ({matches: query === '(pointer: coarse)' ? Boolean(viewport) : true}),
+  });
+  let editor;
+  const globals = {document: mockDocument, window: mockWindow, Node: MockElement};
+  const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, {configurable: true, value});
+  }
+  t.after(() => {
+    editor?.close({restoreFocus: false});
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  const materials = Array.from({length: 86}, (_, index) => ({id: `material-${index}`, zh: `Material ${index}`}));
+  editor = mountCastEditor({trigger, row, key: 'palette', choices: materials, current: materials[82],
+    renderChoice(choice, language, option) {
+      if (!list) {
+        list = panel.children.find(child => child.attributes.get('role') === 'listbox');
+        list.scrollTop = 0;
+        list.getBoundingClientRect = () => ({top: chromeHeight});
+        Object.defineProperty(list, 'clientHeight', {get: () => panel.getBoundingClientRect().height - chromeHeight});
+      }
+      option.offsetHeight = rowHeight;
+      option.getBoundingClientRect = () => ({top: chromeHeight + materials.indexOf(choice) * rowHeight - list.scrollTop});
+      return false;
+    },
+  });
+  const searchLabel = panel.children.find(child => child.className.includes('cast-editor__search-label'));
+  const search = searchLabel.children[1];
+  return {panel, list, search, viewport};
+}
+
+function assertActiveIsVisible(list, search, index) {
+  const active = list.children[index];
+  const optionTop = active.getBoundingClientRect().top;
+  const listTop = list.getBoundingClientRect().top;
+  assert.equal(search.attributes.get('aria-activedescendant'), active.id);
+  assert.ok(optionTop >= listTop && optionTop + active.offsetHeight <= listTop + list.clientHeight,
+    'active option is inside the list scrollport');
+}
+
+test('a long cast popup near the bottom stays above its trigger and scrolls the options on open and ArrowDown', t => {
+  const {panel, list, search} = mountLongList(t, {width: 1366, height: 768, triggerTop: 620});
+
+  assert.equal(panel.style['--cast-editor-available-height'], '556px');
+  const {top, bottom} = panel.getBoundingClientRect();
+  assert.ok(top >= 56 && bottom <= 620, 'popup fits above the trigger within the visible main region');
+  assert.equal(search.attributes.get('aria-controls'), list.id);
+  assert.ok(panel.children.some(child => child === list), 'options and search are separate panel regions');
+  assert.ok(list.scrollTop > 0, 'only the list is scrolled to the selected option');
+  assertActiveIsVisible(list, search, 82);
+
+  const initialScrollTop = list.scrollTop;
+  let handled = false;
+  panel.listeners.get('keydown')({key: 'ArrowDown', target: search, preventDefault() { handled = true; }});
+  assert.ok(handled);
+  assert.ok(list.scrollTop > initialScrollTop, 'arrow navigation advances the list scroll position');
+  assertActiveIsVisible(list, search, 83);
+});
+
+test('the touch editor keeps the selected option visible when the keyboard reduces available height', t => {
+  const {panel, list, search, viewport} = mountLongList(t, {
+    width: 390, height: 844, triggerTop: 300, visualViewport: {height: 500, offsetTop: 0},
+  });
+
+  assert.equal(panel.open, true);
+  assertActiveIsVisible(list, search, 82);
+  viewport.height = 300;
+  viewport.offsetTop = 20;
+  viewport.dispatchEvent(new Event('resize'));
+
+  assert.equal(panel.style['--keyboard-inset'], '524px');
+  assert.equal(panel.style['--sheet-viewport-height'], '300px');
+  assertActiveIsVisible(list, search, 82);
 });
 
 test('touch sheet wraps Tab through only editor controls', () => {

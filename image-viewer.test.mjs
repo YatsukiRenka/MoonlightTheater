@@ -157,7 +157,11 @@ function mountTestDeck(doc) {
 test('viewer protects the picture, rows, columns and steps, and closes on blurred space or close control', async () => {
   const doc = fakeDocument();
   const copied = [];
-  doc.defaultView.navigator = {clipboard: {async writeText(value) { copied.push(value); }}};
+  let failCopy = false;
+  doc.defaultView.navigator = {clipboard: {async writeText(value) {
+    copied.push(value);
+    if (failCopy) throw new Error('clipboard unavailable');
+  }}};
   const opener = doc.createElement('button');
   doc.body.append(opener);
   doc.activeElement = opener;
@@ -205,9 +209,27 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
   assert.equal(sync.dataset.syncState, 'uploading');
   assert.equal(previous.hidden || next.hidden, false);
   assert.equal(Number.parseFloat(mountedImage.style.height), 489.6);
-  const copy = findClass(dialog, 'image-viewer-copy');
+  const copy = findClass(dialog, 'image-viewer-prompt-copy');
+  const copyStatus = findClass(dialog, 'image-viewer-prompt-copy-status');
+  const copyIcon = findClass(copy, 'copy-icon');
+  assert.ok(copyIcon);
+  assert.equal(copy.getAttribute('aria-label'), t('复制提示词'));
+  assert.match(copyIcon.innerHTML, /glyph-copy/);
+  assert.equal(copyStatus.getAttribute('role'), 'status');
+  assert.equal(copyStatus.getAttribute('aria-live'), 'polite');
+  assert.equal(copyStatus.hidden, false);
+  assert.ok(findClass(dialog, 'image-viewer-copy') === null, 'the copy action is absent from the rating row');
+  assert.equal(findClass(dialog, 'image-viewer-rating-line').children.length, 1);
   await copy.listeners.get('click')[0]();
   assert.deepEqual(copied, [storedPrompt]);
+  assert.equal(copyStatus.textContent, t('已复制'));
+  assert.equal(copy.classList.contains('is-done'), true);
+  assert.equal(copy.getAttribute('aria-label'), t('复制提示词'));
+  failCopy = true;
+  await copy.listeners.get('click')[0]();
+  assert.deepEqual(copied, [storedPrompt, storedPrompt]);
+  assert.equal(copyStatus.textContent, t('复制失败'));
+  assert.equal(copy.classList.contains('is-done'), false);
 
   previous.listeners.get('click')[0]();
   assert.equal(position.textContent, '2 / 2');
@@ -237,7 +259,7 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
   assert.ok(doc.activeElement === opener, 'reopening and closing still returns focus to the opener');
 });
 
-test('optional prompt stays above note and follows stepped or replaced records', () => {
+test('prompt stays above note and follows stepped or replaced records', () => {
   const doc = fakeDocument();
   const opener = doc.createElement('button');
   doc.body.append(opener);
@@ -246,18 +268,24 @@ test('optional prompt stays above note and follows stepped or replaced records',
     prompt: imagePromptWithReferenceCharacter('first line\nsecond line', 'en', true, true), images: [image('first')]};
   const second = {id: 'second', language: 'ja', prompt: '日本語の prompt', images: [image('second')]};
   const withoutPrompt = {id: 'empty', language: 'en', prompt: ' \n  ', images: [image('empty')]};
-  const viewer = createImageViewer({document: doc, mountDeck: mountTestDeck(doc), showPrompt: true});
+  const viewer = createImageViewer({document: doc, mountDeck: mountTestDeck(doc)});
 
   assert.equal(viewer.open({frames: [{record: first}, {record: second}, {record: withoutPrompt}], record: first}), true);
   let dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
   let side = findClass(dialog, 'image-viewer-side');
   let prompt = findClass(side, 'image-viewer-prompt');
   let promptTitle = findClass(prompt, 'image-viewer-prompt-title');
+  let copy = findClass(prompt, 'image-viewer-prompt-copy');
+  let copyStatus = findClass(prompt, 'image-viewer-prompt-copy-status');
   let promptText = findClass(prompt, 'image-viewer-prompt-text');
   const note = findClass(side, 'image-viewer-note');
 
   assert.equal(side.children.length, 2);
   assert.ok(side.children[0] === prompt && side.children[1] === note, 'the prompt sits before the note');
+  assert.ok(prompt.children[0].children[0] === promptTitle
+    && prompt.children[0].children[1] === copy
+    && prompt.children[0].children[2] === copyStatus, 'the heading, copy button and status stay in natural order');
+  assert.equal(copy.getAttribute('aria-label'), t('复制提示词'));
   assert.equal(promptTitle.textContent, t('提示词', {n: 1}));
   assert.equal(promptText.textContent, first.prompt);
   assert.equal(promptText.lang, 'en');
@@ -272,19 +300,23 @@ test('optional prompt stays above note and follows stepped or replaced records',
   viewer.refreshLanguage();
   assert.equal(promptTitle.textContent, t('提示词', {n: 1}));
 
+  copy.focus();
   viewer.update([{record: withoutPrompt}]);
+  assert.ok(doc.activeElement === findClass(dialog, 'image-viewer-title'),
+    'removing a focused copy button moves focus back inside the dialog');
   assert.ok(findClass(side, 'image-viewer-prompt') === null, 'no prompt element remains for a record without a prompt');
+  assert.ok(findClass(side, 'image-viewer-prompt-copy') === null, 'no copy button remains without a prompt');
   assert.equal(side.children.length, 1);
   assert.ok(side.children[0] === note, 'the note is the only remaining element');
   viewer.close();
 
-  const withoutPromptOption = createImageViewer({document: doc, mountDeck: mountTestDeck(doc)});
-  assert.equal(withoutPromptOption.open({frames: [{record: first}], record: first}), true);
+  const defaultViewer = createImageViewer({document: doc, mountDeck: mountTestDeck(doc)});
+  assert.equal(defaultViewer.open({frames: [{record: first}], record: first}), true);
   dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
   side = findClass(dialog, 'image-viewer-side');
-  assert.ok(findClass(side, 'image-viewer-prompt') === null, 'the prompt element is absent when disabled');
-  assert.equal(side.children.length, 1);
-  withoutPromptOption.close();
+  assert.equal(findClass(side, 'image-viewer-prompt-text').textContent, first.prompt);
+  assert.ok(findClass(side, 'image-viewer-prompt-copy'), 'the shared feed viewer always shows the prompt copy action');
+  defaultViewer.close();
 });
 
 test('viewer calls onClose once after each successful close and focus restoration', () => {

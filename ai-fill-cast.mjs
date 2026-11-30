@@ -182,7 +182,7 @@ export function drawAiFillWithFallback(profile, answerByRowId, options = {}, dra
 export function prepareAiFill(profile, answerByRowId, {
   fixed = {}, manualMaterials = {}, language = 'zh', effectivePalettes = {},
 } = {}) {
-  const offeredRows = rowsFor(profile, 'draw').filter(row => !row.defaultSetting);
+  const offeredRows = rowsFor(profile, 'draw').filter(row => !row.defaultSetting && row.aiFill !== false);
   const paletteRows = offeredRows.filter(row => row.kind === 'palette');
   const candidates = new Map();
   let workingMaterials = copyMaterials(manualMaterials);

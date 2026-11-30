@@ -225,7 +225,6 @@ export function mountImageHistoryFeed({
   const deferredRatings = new Map();
   const viewer = createViewer({
     ...viewerOptions,
-    showPrompt: true,
     focusFallback: id => feed.getCard(id) ?? focusAnchor(),
     onClose() {
       if (!deferredRatings.size) return;

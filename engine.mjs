@@ -128,7 +128,7 @@ function schemaTwoLayout(profile) {
   for (const field of ['probabilityLabel', 'probabilityExplanation', 'defaultDeleteMessage']) {
    if (Object.hasOwn(row, field) && !isLabel(row[field])) invalidProfile('行标签无效');
   }
-  for (const field of ['lead', 'ignoreAffinity', 'classLine', 'preferenceLock', 'manualPromptOnly', 'weighted', 'seeded']) {
+  for (const field of ['lead', 'ignoreAffinity', 'classLine', 'preferenceLock', 'manualPromptOnly', 'weighted', 'seeded', 'aiFill']) {
    if (Object.hasOwn(row, field) && typeof row[field] !== 'boolean') invalidProfile('行配置无效');
   }
   if (Object.hasOwn(row, 'omittedIds') && !hasList(row.omittedIds, isText)) invalidProfile('行配置无效');
