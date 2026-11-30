@@ -1,6 +1,6 @@
 import {dictionary} from './i18n-dict.mjs';
 import {lang, messagePlaceholder, t} from './i18n.mjs';
-import {localizedText, rowsFor} from './engine.mjs';
+import {localizedText, rowFor, rowsFor} from './engine.mjs';
 
 const messageCache = new Map();
 const atomCache = new Map();
@@ -167,5 +167,11 @@ export function localizeAppError(error, options = {}) {
     libraryImport: options.libraryImport === true,
     profile: options.profile,
   };
+  if (options.describeDrawFailure && error?.aiFill?.kind === 'missing-candidate' && context.profile) {
+    const row = rowFor(context.profile, error.aiFill.row);
+    if (row) return context.translate('{label}没有兼容的其他候选，请调整或解锁相关项。', {
+      label: localizedText(row.label, language),
+    });
+  }
   return localizedMessage(typeof error === 'string' ? error : error?.message, context, 0);
 }

@@ -60,7 +60,7 @@
       <p>如果服务返回图片网址而非图片数据，浏览器会直接从该地址下载图片，不携带 Cookie，也不发送来源页信息（Referrer）。</p>
 
       <h2>AI 填写请求</h2>
-      <p>使用「AI 填写」时，浏览器会将你选择的图片（缩小后的 JPEG）、文字描述（如有）、设计库条目清单和该资源所需的认证信息，直接发送给你选择的 API 资源。此请求不会发送给其他服务。若你选择同时将图片用作参考图并应用结果，原始图片会加入生图面板的参考图列表，之后生成图片时会按上文所述发送给所选服务。</p>
+      <p>使用「AI 填写」时，浏览器会将你选择的图片（缩小后的 JPEG）、文字描述（如有）、当前设计库的条目清单（包括你添加到或导入到该库的条目）和该资源所需的认证信息，直接发送给你选择的 API 资源。你为单个角色手动输入的值（手动素材）不会发送。此请求不会发送给其他服务。若你选择同时将图片用作参考图并应用结果，原始图片会加入生图面板的参考图列表，之后生成图片时会按上文所述发送给所选服务。</p>
 
       <h2>Google 用户数据</h2>
       <p>Google Drive 备份和云图库只请求 <code>https://www.googleapis.com/auth/drive.appdata</code> 权限。该权限仅允许应用访问它在你的 Drive 中专用的隐藏应用数据文件夹。浏览器将访问令牌直接发送给 Google Drive，仅为提供历史备份和云图库功能而访问其中的文件及其元数据（如文件标识、大小和创建时间），包括保存、列出、查看和恢复。</p>
@@ -96,7 +96,7 @@
       <p>If the service returns an image URL instead of image data, your browser downloads the image directly from that address without cookies or a referrer.</p>
 
       <h2>AI Autofill requests</h2>
-      <p>When you use AI Autofill, your browser sends the picture you choose (as a downscaled JPEG), your description if provided, the design-library entry list, and any authentication information the resource requires directly to the API resource you selected. This request is not sent to another service. If you choose to also use the picture as a reference and apply the result, the original picture is added to the image drawer's reference list and sent to the selected service with a later image-generation request, as described above.</p>
+      <p>When you use AI Autofill, your browser sends the picture you choose (as a downscaled JPEG), your description if provided, the entry list from the current design library (including entries you added to or imported into it), and any authentication information the resource requires directly to the API resource you selected. Values you typed by hand for a single character (manual materials) are not sent. This request is not sent to another service. If you choose to also use the picture as a reference and apply the result, the original picture is added to the image drawer's reference list and sent to the selected service with a later image-generation request, as described above.</p>
 
       <h2>Google user data</h2>
       <p>Google Drive backup and the cloud gallery request only the <code>https://www.googleapis.com/auth/drive.appdata</code> scope, which gives the app access only to its own hidden application-data folder in your Drive. The browser sends the access token directly to Google Drive. The app accesses files and metadata (such as file IDs, sizes, and creation times) in that folder only to provide history backup and cloud gallery features, including storing, listing, viewing, and restoring data.</p>
@@ -132,7 +132,7 @@
       <p>サービスが画像データではなく画像 URL を返す場合、ブラウザーは Cookie やリファラーを送信せず、そのアドレスから画像を直接ダウンロードします。</p>
 
       <h2>AI 自動入力時に送信するデータ</h2>
-      <p>「AI 自動入力」を使用すると、ブラウザーは選択した画像（縮小した JPEG）、入力した説明文（任意）、デザインライブラリの項目一覧、リソースに必要な認証情報を、選択した API リソースに直接送信します。このリクエストは他のサービスには送信されません。画像を参照画像としても使用する設定で結果を適用すると、元の画像が画像生成ドロワーの参照画像一覧に追加され、その後の画像生成リクエストで上記のとおり選択したサービスに送信されます。</p>
+      <p>「AI 自動入力」を使用すると、ブラウザーは選択した画像（縮小した JPEG）、入力した説明文（任意）、現在のデザインライブラリの項目一覧（自分で追加またはインポートした項目を含む）、リソースに必要な認証情報を、選択した API リソースに直接送信します。1 人のキャラクター用に手入力した値（手動素材）は送信されません。このリクエストは他のサービスには送信されません。画像を参照画像としても使用する設定で結果を適用すると、元の画像が画像生成ドロワーの参照画像一覧に追加され、その後の画像生成リクエストで上記のとおり選択したサービスに送信されます。</p>
 
       <h2>Google ユーザーデータ</h2>
       <p>Google Drive のバックアップとクラウドギャラリーがリクエストするスコープは <code>https://www.googleapis.com/auth/drive.appdata</code> のみです。このスコープでアクセスできるのは、利用者の Drive にある、このアプリ専用の非表示のアプリケーションデータフォルダだけです。ブラウザーはアクセストークンを Google Drive に直接送信します。アプリがこのフォルダ内のファイルとメタデータ（ファイル ID、サイズ、作成日時など）にアクセスするのは、保存、一覧表示、閲覧、復元など、履歴バックアップとクラウドギャラリーの機能を提供するためだけです。</p>

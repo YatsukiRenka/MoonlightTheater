@@ -1,11 +1,32 @@
-import {aiFillModels, aiFillResources, prepareAIFillImage, requestAIFill, validateAIFillFile, validateAIFillInput} from './ai-fill-client.mjs';
+import {AI_FILL_RESOURCE_CHANGED, aiFillModels, aiFillResources, prepareAIFillImage, requestAIFill, validateAIFillFile, validateAIFillInput} from './ai-fill-client.mjs';
 import {localizedAPIResourceName} from './api-resources.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 import {setLiveRegionText} from './live-region.mjs';
 
 export const AI_FILL_SELECTION_KEY = 'moonlight-ai-fill-selection-v1';
-export const aiFillLibraryChanged = '设计库已更改，请重新填写。';
+export const aiFillLibraryChanged = 'ai-fill-library-changed';
+const aiFillModelRequired = 'ai-fill-model-required';
+
+function selectedResourceIdentity(resource) {
+  if (!resource) return undefined;
+  return {
+    id: resource.id,
+    endpointIdentity: {...resource.endpointIdentity},
+    key: resource.key,
+  };
+}
+
+function dialogErrorMessage(error) {
+  const messages = {
+    [aiFillLibraryChanged]: '设计库已更改，请重新填写。',
+    [AI_FILL_RESOURCE_CHANGED]: '所选接口配置已更改，请重新提交。',
+    [aiFillModelRequired]: '请先选择助手模型或输入模型 ID。',
+    'ai-fill-refused': '模型拒绝了这次请求。',
+    'ai-fill-incomplete': '回答被截断，请重试或改用其他模型。',
+  };
+  return Object.hasOwn(messages, error?.code) ? t(messages[error.code]) : undefined;
+}
 
 export function readAiFillSelection(storage = globalThis.localStorage) {
   try {
@@ -71,9 +92,10 @@ export function mountAiFillDialog({
     const applyButton = find('Apply');
     const dismiss = find('Dismiss');
     const settings = unavailable.querySelector('a');
-    const resources = getResources({storage});
+    let resources = getResources({storage});
     const saved = readAiFillSelection(storage);
     let resourceId = resources.find(item => item.id === saved.resourceId)?.id ?? resources[0]?.id;
+    let expectedResourceIdentity = selectedResourceIdentity(resources.find(item => item.id === resourceId));
     let listedModels = [], selectedModel = '', manuallyChosen = false;
     let modelLookup = 0, loadingModels = Boolean(resourceId), modelsError;
     let file, busy = false, result, error;
@@ -88,7 +110,11 @@ export function mountAiFillDialog({
 
     function renderError(value) {
       error = value;
-      setLiveRegionText(status, error ? localizeAppError(error, {profile: getLibrary().profile}) : '');
+      const message = dialogErrorMessage(error);
+      setLiveRegionText(status, error ? message ?? localizeAppError(error, {
+        profile: getLibrary().profile,
+        describeDrawFailure: true,
+      }) : '');
     }
 
     function renderModels() {
@@ -112,12 +138,11 @@ export function mountAiFillDialog({
       modelsError = undefined;
       renderModels();
       try {
-        const models = await getModels(id, {storage});
+        const models = await getModels(id, {storage, signal: abort.signal});
         if (!isCurrent() || lookup !== modelLookup) return;
         listedModels = models;
         if (!manuallyChosen) {
-          if (models.includes(preferred)) selectedModel = preferred;
-          else if (!preferred) selectedModel = models[0] ?? '';
+          selectedModel = models.includes(preferred) ? preferred : models[0] ?? '';
         }
       } catch (caught) {
         if (!isCurrent() || lookup !== modelLookup) return;
@@ -157,9 +182,9 @@ export function mountAiFillDialog({
         const item = body.ownerDocument.createElement('li');
         const heading = body.ownerDocument.createElement('strong');
         const kind = body.ownerDocument.createElement('span');
-        heading.textContent = t('{label}：{value}', {label, value});
+        heading.textContent = value ? t('{label}：{value}', {label, value}) : label;
         kind.className = 'note';
-        kind.textContent = note ? [type, note].join(' · ') : type;
+        kind.textContent = [type, note].filter(Boolean).join(' · ');
         item.append(heading, ' · ', kind);
         return item;
       }));
@@ -188,11 +213,13 @@ export function mountAiFillDialog({
       event.preventDefault();
       if (busy) return;
       const model = modelId();
+      const selectedResourceId = resourceId;
+      const selectedIdentity = expectedResourceIdentity;
       const text = description.value.trim();
       const currentFile = file;
       const library = getLibrary();
       try {
-        if (!model) throw Error('请先选择助手模型或输入模型 ID。');
+        if (!model) throw Object.assign(new Error(''), {code: aiFillModelRequired});
         validateAIFillInput({image: currentFile, description: text});
         rememberSelection();
         renderError();
@@ -200,11 +227,23 @@ export function mountAiFillDialog({
         setBusy(true);
         const signal = abort.signal;
         const image = currentFile ? await prepareImage(currentFile, {signal}) : null;
-        const answer = await request({resourceId, model, profile: library.profile, description: text, image, signal}, {storage});
+        if (!isCurrent()) return;
+        const answer = await request({
+          resourceId: selectedResourceId,
+          model,
+          profile: library.profile,
+          description: text,
+          image,
+          signal,
+          expectedResourceIdentity: selectedIdentity,
+        }, {storage});
         if (!isCurrent()) return;
         showResult(preparePreview(answer, library), answer, library);
       } catch (caught) {
-        if (isCurrent()) renderError(caught);
+        if (isCurrent()) {
+          if (caught?.code === AI_FILL_RESOURCE_CHANGED) refreshSelection(modelId());
+          renderError(caught);
+        }
       } finally {
         if (isCurrent()) setBusy(false);
       }
@@ -224,7 +263,7 @@ export function mountAiFillDialog({
         cancelDialog();
         if (reference) addReference(reference);
       } catch (caught) {
-        if (caught?.message === aiFillLibraryChanged) {
+        if (caught?.code === aiFillLibraryChanged) {
           result = undefined;
           review.hidden = true;
           form.hidden = false;
@@ -237,6 +276,29 @@ export function mountAiFillDialog({
     function cancelDialog() {
       abort.abort();
       closeDialog();
+    }
+
+    function refreshSelection(preferredModel) {
+      resources = getResources({storage});
+      const selected = resources.find(item => item.id === resourceId) ?? resources[0];
+      resourceId = selected?.id ?? '';
+      expectedResourceIdentity = selectedResourceIdentity(selected);
+      resource.replaceChildren(...resources.map(row => option(localizedAPIResourceName(row), row.id)));
+      resource.value = resourceId;
+      unavailable.hidden = Boolean(resources.length);
+      form.hidden = !resources.length;
+      if (resourceId) {
+        void loadModels(preferredModel);
+      } else {
+        modelLookup++;
+        listedModels = [];
+        selectedModel = '';
+        manualModel.value = preferredModel;
+        manuallyChosen = false;
+        loadingModels = false;
+        modelsError = undefined;
+        renderModels();
+      }
     }
 
     function render() {
@@ -252,6 +314,7 @@ export function mountAiFillDialog({
 
     resource.onchange = () => {
       resourceId = resource.value;
+      expectedResourceIdentity = selectedResourceIdentity(resources.find(item => item.id === resourceId));
       renderError();
       void loadModels();
       rememberSelection();
@@ -302,5 +365,13 @@ export function mountAiFillDialog({
     else settings.focus();
   }
 
-  return {open, clear};
+  function close() {
+    if (!active) return;
+    active.abort();
+    closeDialog();
+  }
+
+  dialog.ownerDocument?.defaultView?.addEventListener('pagehide', close);
+
+  return {open, clear, close};
 }

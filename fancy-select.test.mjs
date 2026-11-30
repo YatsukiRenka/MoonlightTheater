@@ -137,7 +137,7 @@ function installDom(t, elements) {
   };
   class TestMutationObserver {
     constructor(callback) { this.callback = callback; this.disconnected = false; document.observers.push(this); }
-    observe() {}
+    observe(target, options) { this.target = target; this.options = options; }
     disconnect() { this.disconnected = true; }
   }
 
@@ -236,6 +236,27 @@ test('a drawn trigger exposes the full selected name and keeps menu option names
   assert.equal(trigger.title, 'Another provider');
   select.selectedIndex = -1;
   assert.equal(trigger.title, '');
+});
+
+test('a drawn trigger keeps its native select description through updates', t => {
+  installDom(t, new Map());
+  const select = new TestSelect();
+  select.setAttribute('aria-describedby', 'modelStatus');
+  enhanceSelect(select);
+  t.after(() => disposeSelect(select));
+  const [trigger] = select.afterElements;
+  const observer = document.observers.at(-1);
+
+  assert.equal(trigger.getAttribute('aria-describedby'), 'modelStatus');
+  assert.ok(observer.options.attributeFilter.includes('aria-describedby'));
+
+  select.setAttribute('aria-describedby', 'updatedModelStatus');
+  observer.callback();
+  assert.equal(trigger.getAttribute('aria-describedby'), 'updatedModelStatus');
+
+  select.removeAttribute('aria-describedby');
+  observer.callback();
+  assert.equal(trigger.getAttribute('aria-describedby'), null);
 });
 
 test('typing on a closed trigger selects by prefix and prevents the Studio roll shortcut', t => {

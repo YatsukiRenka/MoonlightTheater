@@ -2,12 +2,21 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {createCastSession} from './cast-session.mjs';
-import {prepareAiFill} from './ai-fill-cast.mjs';
+import {drawAiFillWithFallback, prepareAiFill} from './ai-fill-cast.mjs';
 import {compatible, generate, rowsFor, validate} from './engine.mjs';
 
 const official = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
 const profile = validate(official);
 const empty = id => ({id, zh: '', en: '', ja: ''});
+
+function drawAnswer(profile, answer, options = {}) {
+  return drawAiFillWithFallback(profile, answer, options, (fixed, manual) =>
+    generate(profile, 'ai-fill-recovery', {fixed, manual}));
+}
+
+function ruleMessage(text) {
+  return {zh: text, en: text, ja: text};
+}
 
 test('AI-filled rows become fixed values, custom text becomes manual material, and blank rows stay open', () => {
   const face = profile.pools.faceShape[0];
@@ -132,4 +141,159 @@ test('checkNull rule does not treat a missing target as a conflict before normal
   });
   assert.equal(compatible(profile, cast.selection, prepared.manualMaterials), '');
   assert.ok(rowsFor(profile, 'draw').some(row => row.id === 'legwear'));
+});
+
+test('custom text is normalized in all languages and an explicit ID wins over custom text', () => {
+  const face = profile.pools.faceShape[0];
+  const prepared = prepareAiFill(profile, {
+    faceShape: {...empty(face.id), zh: '长'.repeat(241)},
+    silhouette: {id: '', zh: '  星点\r\n\t轮廓\0 ', en: '\t Starry\x7f silhouette ', ja: ' 星の\u0085\t輪郭\n'},
+  });
+
+  assert.equal(prepared.fixed.faceShape, face.id);
+  const material = prepared.materialChanges[0].entry;
+  assert.equal(material.zh, '星点 轮廓');
+  assert.equal(material.en, 'Starry silhouette');
+  assert.equal(material.ja, '星の 輪郭');
+  assert.equal(prepared.preview.find(item => item.row.id === 'silhouette').entry.id, material.id);
+});
+
+test('overlong custom text in any language drops the row and reports why before preview', () => {
+  for (const language of ['zh', 'en', 'ja']) {
+    const answer = {id: '', zh: '星点轮廓', en: 'Starry silhouette', ja: '星の輪郭'};
+    answer[language] = 'a'.repeat(241);
+    const skipped = prepareAiFill(profile, {silhouette: answer});
+    assert.equal(Object.hasOwn(skipped.fixed, 'silhouette'), false, language);
+    assert.equal(skipped.materialChanges.length, 0, language);
+    assert.equal(skipped.preview[0].row.id, 'silhouette', language);
+    assert.equal(skipped.preview[0].status, 'conflict', language);
+    assert.match(skipped.preview[0].rule.messages[language], /240/u, language);
+
+    answer[language] = 'a'.repeat(240);
+    const accepted = prepareAiFill(profile, {silhouette: answer});
+    assert.equal(accepted.materialChanges[0].entry[language].length, 240, language);
+  }
+});
+
+test('an effective palette native color wins over a matching manual material', () => {
+  const palette = profile.palettes[0];
+  const color = palette.hairColors[0];
+  const duplicate = {id: 'manual-existing-color', ...color, manual: true};
+  const prepared = prepareAiFill(profile, {
+    palette: empty(palette.id),
+    hairColor: {...empty(''), zh: color.zh, en: color.en},
+  }, {manualMaterials: {hairColor: [duplicate]}});
+
+  assert.equal(prepared.fixed.hairColor, color.zh);
+  assert.equal(prepared.materialChanges.length, 0);
+});
+
+test('a custom color cannot bypass a native deny rule in a selected or drawn palette', () => {
+  const library = structuredClone(official);
+  const palette = library.palettes[0];
+  const color = palette.hairColors[0];
+  for (const alternative of library.palettes.slice(1)) alternative.weight = 0;
+  library.rules.compatibility.unshift({
+    when: {row: 'palette', ids: [palette.id]}, row: 'hairColor', deny: [color.zh], exceptManual: true,
+    message: ruleMessage('Palette denies this hair color.'),
+  });
+  validate(library);
+  const hairColor = {...empty(''), zh: color.zh, en: color.en};
+
+  for (const paletteAnswer of [empty(palette.id), empty('')]) {
+    const {prepared, result} = drawAnswer(library, {palette: paletteAnswer, hairColor});
+    assert.equal(result.selection.palette, palette.id);
+    assert.notEqual(result.selection.hairColor, color.zh);
+    assert.equal(prepared.aiLocks.includes('hairColor'), false);
+    assert.equal(prepared.aiLocks.includes('palette'), Boolean(paletteAnswer.id));
+    assert.equal(prepared.materialChanges.some(change => change.row === 'hairColor'), false);
+    const skipped = prepared.preview.find(item => item.row.id === 'hairColor');
+    assert.equal(skipped.status, 'conflict');
+    assert.equal(skipped.rule.messages.en, 'Palette denies this hair color.');
+  }
+});
+
+test('a drawn color uses its own palette source in an imported library', () => {
+  const library = structuredClone(official);
+  const main = library.rows.find(row => row.id === 'palette');
+  const hairPalette = 'hairPalette';
+  for (const row of library.rows) if (row.draw > main.draw) row.draw++;
+  library.rows.push({...main, id: hairPalette, draw: main.draw + 1});
+  library.rows.find(row => row.id === 'hairColor').source = hairPalette;
+  library.promptLayout[0].push([{row: hairPalette}]);
+  const [palette, ...alternatives] = library.palettes;
+  for (const alternative of alternatives) alternative.weight = 0;
+  const color = palette.hairColors[0];
+  library.rules.compatibility.unshift({
+    when: {row: hairPalette, ids: [palette.id]}, row: 'hairColor', deny: [color.zh], exceptManual: true,
+    message: ruleMessage('Hair palette denies this color.'),
+  });
+  validate(library);
+
+  const {prepared, result} = drawAnswer(library, {hairColor: {...empty(''), zh: color.zh}}, {
+    fixed: {palette: palette.id},
+  });
+  assert.equal(result.selection[hairPalette], palette.id);
+  assert.notEqual(result.selection.hairColor, color.zh);
+  assert.deepEqual(prepared.aiLocks, []);
+  assert.equal(prepared.preview[0].rule.messages.en, 'Hair palette denies this color.');
+});
+
+test('an AI outfit with no drawable legwear is skipped, but a user-locked outfit is kept', () => {
+  const legacy = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  legacy.pools.outfit.find(entry => entry.id === 'tailcoat').weight = 0;
+  legacy.pools.legwear.find(entry => entry.id === 'none').weight = 0;
+  validate(legacy);
+  const hair = legacy.pools.hair[0].id;
+
+  const {prepared, result} = drawAnswer(legacy, {outfit: empty('tailcoat')}, {fixed: {hair}});
+  assert.equal(result.selection.hair, hair);
+  assert.notEqual(result.selection.outfit, 'tailcoat');
+  assert.equal(prepared.aiLocks.includes('outfit'), false);
+  const skipped = prepared.preview.find(item => item.row.id === 'outfit');
+  assert.equal(skipped.status, 'conflict');
+  assert.equal(skipped.rule.row, 'legwear');
+
+  assert.throws(() => drawAnswer(legacy, {hair: empty(hair)}, {fixed: {outfit: 'tailcoat'}}),
+    /袜装没有兼容的其他候选/u);
+});
+
+test('only AI values participating in the rules that blocked all branches are skipped', () => {
+  const library = structuredClone(official);
+  const face = library.pools.faceShape[0].id;
+  const silhouette = library.pools.silhouette[0].id;
+  const eye = library.pools.eyeShape[0].id;
+  const branches = library.branches.map(entry => entry.id);
+  library.rules.compatibility.unshift(
+    {when: {row: 'faceShape', ids: [face]}, row: 'branch', deny: branches.slice(0, 4), message: ruleMessage('First branch rule.')},
+    {when: {row: 'silhouette', ids: [silhouette]}, row: 'branch', deny: branches.slice(4), message: ruleMessage('Second branch rule.')},
+  );
+  validate(library);
+  const answer = {faceShape: empty(face), silhouette: empty(silhouette), eyeShape: empty(eye)};
+  const {prepared, result} = drawAnswer(library, answer);
+
+  assert.equal(result.selection.eyeShape, eye);
+  assert.deepEqual(prepared.aiLocks, ['eyeShape']);
+  for (const [row, message] of [['faceShape', 'First branch rule.'], ['silhouette', 'Second branch rule.']]) {
+    const skipped = prepared.preview.find(item => item.row.id === row);
+    assert.equal(skipped.status, 'conflict');
+    assert.equal(skipped.rule.messages.en, message);
+  }
+});
+
+test('a rule that forbids omitting an optional row is reported when its options have zero weight', () => {
+  const library = structuredClone(official);
+  const face = library.pools.faceShape[0];
+  face.weight = 0;
+  for (const prop of library.pools.prop) prop.weight = 0;
+  library.rules.compatibility.unshift({
+    when: {row: 'faceShape', ids: [face.id]}, row: 'prop', allow: [library.pools.prop[0].id], checkNull: true,
+    message: ruleMessage('This face requires a prop.'),
+  });
+  validate(library);
+
+  const {prepared, result} = drawAnswer(library, {faceShape: empty(face.id)});
+  assert.notEqual(result.selection.faceShape, face.id);
+  assert.equal(prepared.preview[0].status, 'conflict');
+  assert.equal(prepared.preview[0].rule.messages.en, 'This face requires a prop.');
 });

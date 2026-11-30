@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {AI_FILL_SELECTION_KEY, mountAiFillDialog, readAiFillSelection, saveAiFillSelection} from './ai-fill-dialog.mjs';
+import {API_RESOURCES_KEY, readAPIResources} from './api-resources.mjs';
+import {AI_FILL_SELECTION_KEY, aiFillLibraryChanged, mountAiFillDialog, readAiFillSelection, saveAiFillSelection} from './ai-fill-dialog.mjs';
+import {AI_FILL_RESOURCE_CHANGED} from './ai-fill-client.mjs';
+import {imageEndpointIdentity} from './image-jobs.mjs';
+import {lang, setLanguage} from './i18n.mjs';
 
 class TestElement {
   constructor(tagName) {
@@ -19,7 +23,23 @@ class TestElement {
   [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
 }
 
-function fixture(transport, hooks = {}) {
+class TestWindow {
+  listeners = new Map();
+
+  addEventListener(type, listener) {
+    const listeners = this.listeners.get(type) ?? [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  dispatch(type) {
+    for (const listener of this.listeners.get(type) ?? []) listener({type});
+  }
+}
+
+function fixture(transport, hooks = {}, apiResources = [{
+  id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'test-key'},
+}]) {
   const doc = {createElement: tagName => new TestElement(tagName)};
   const names = ['Unavailable', 'Form', 'Fields', 'Resource', 'Model', 'ManualField', 'ManualModel', 'ModelStatus',
     'Description', 'Picture', 'File', 'ChooseFile', 'RemoveFile', 'FileName', 'UseReference', 'Progress',
@@ -31,16 +51,22 @@ function fixture(transport, hooks = {}) {
     querySelector: selector => controls[selector.slice('#aiFill'.length)],
     querySelectorAll: () => [],
   };
-  const dialog = {open: false};
+  const page = new TestWindow();
+  const dialog = {open: false, ownerDocument: {defaultView: page}};
   const template = {content: {cloneNode: () => fragment}};
   const title = doc.createElement('h2');
   const body = doc.createElement('div');
   body.ownerDocument = doc;
   const status = doc.createElement('p');
   const data = new Map();
-  const storage = {getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value)};
+  const storage = {
+    getItem: key => key === API_RESOURCES_KEY ? JSON.stringify(apiResources) : data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+  };
   const library = {id: 'test-library', profile: {}};
+  let renderDialog;
   const showDialog = render => {
+    renderDialog = render;
     render();
     dialog.open = true;
   };
@@ -52,10 +78,18 @@ function fixture(transport, hooks = {}) {
     dialog, template, title, body, status, showDialog, closeDialog, storage,
     getLibrary: () => library, ...hooks,
   }, transport);
-  return {modal, controls, dialog, title, body, status, settings, storage, data};
+  return {modal, controls, dialog, title, body, status, settings, storage, data, page, apiResources,
+    renderDialog: () => renderDialog?.()};
 }
 
-const configured = () => [{id: 'my-api', name: 'My API', provider: 'openai'}];
+const configured = ({storage} = {}) => readAPIResources(storage).map(resource => ({
+  id: resource.id,
+  name: resource.name,
+  provider: resource.provider,
+  format: resource.provider === 'custom' ? resource.config.format : resource.provider,
+  endpointIdentity: imageEndpointIdentity(resource),
+  key: resource.config.key ?? '',
+}));
 const listed = async () => ['assistant-1'];
 const submission = () => ({preventDefault() {}});
 
@@ -100,6 +134,8 @@ test('AI Autofill reviews rows before committing and adds the original file only
       assert.equal(input.model, 'custom-assistant');
       assert.equal(input.description, 'short hair');
       assert.ok(input.image === prepared, 'only the processed image goes to the request');
+      assert.equal(input.expectedResourceIdentity.id, 'my-api');
+      assert.equal(input.expectedResourceIdentity.key, 'test-key');
       return answer;
     },
   }, {
@@ -189,4 +225,209 @@ test('a changed cast or library setting requires confirming the updated preview'
   controls.Apply.onclick();
   assert.equal(applied, '长发');
   assert.equal(dialog.open, false);
+});
+
+test('model picker restores a listed preference and falls back to first listed model', async () => {
+  const {modal, controls, storage} = fixture({
+    getResources: configured,
+    getModels: async () => ['newest-model', 'older-model'],
+  });
+  saveAiFillSelection('my-api', 'removed-model', storage);
+  modal.open();
+  await Promise.resolve();
+  assert.equal(controls.Model.value, 'newest-model');
+
+  modal.close();
+  saveAiFillSelection('my-api', 'older-model', storage);
+  modal.open();
+  await Promise.resolve();
+  assert.equal(controls.Model.value, 'older-model');
+  modal.close();
+});
+
+test('resource changes during image preparation stop send, refresh models, and require another submit', async () => {
+  const original = new File(['original'], 'reference.png', {type: 'image/png'});
+  const apiResources = [{id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'old-key'}}];
+  let lookups = 0;
+  let requests = 0;
+  let sent = 0;
+  const {modal, controls, status, storage} = fixture({
+    getResources: configured,
+    getModels: async () => {
+      lookups++;
+      return ['assistant-1'];
+    },
+    prepareImage: async () => {
+      await Promise.resolve();
+      apiResources[0].config.key = 'new-key';
+      return {dataUrl: 'data:image/jpeg;base64,AA=='};
+    },
+    request: async input => {
+      requests++;
+      const current = configured({storage})[0];
+      if (input.expectedResourceIdentity.key !== current.key) {
+        throw Object.assign(new Error(''), {code: AI_FILL_RESOURCE_CHANGED});
+      }
+      sent++;
+      return {hair: {id: '', zh: '', en: '', ja: ''}};
+    },
+  }, {
+    preparePreview: () => assert.fail('changed resource must not reach preview'),
+  }, apiResources);
+
+  modal.open();
+  await Promise.resolve();
+  controls.Description.value = 'short hair';
+  controls.File.files = [original];
+  controls.File.onchange();
+  await controls.Form.onsubmit(submission());
+  await Promise.resolve();
+
+  assert.equal(requests, 1);
+  assert.equal(sent, 0);
+  assert.equal(lookups, 2);
+  assert.equal(controls.Form.hidden, false);
+  assert.equal(status.textContent, '所选接口配置已更改，请重新提交。');
+  modal.close();
+});
+
+test('closing and pagehide abort model lookup, then reopening starts a fresh lookup', () => {
+  const signals = [];
+  const {modal, dialog, page} = fixture({
+    getResources: configured,
+    getModels: (_resourceId, {signal}) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    },
+  });
+
+  modal.open();
+  const firstSignal = signals[0];
+  modal.close();
+  assert.equal(firstSignal.aborted, true);
+  assert.equal(dialog.open, false);
+
+  modal.open();
+  const secondSignal = signals[1];
+  assert.ok(firstSignal !== secondSignal, 'reopening creates a new lookup signal');
+  page.dispatch('pagehide');
+  assert.equal(secondSignal.aborted, true);
+  assert.equal(dialog.open, false);
+});
+
+test('pagehide during image preparation aborts fill and ignores a late prepared image', async () => {
+  const original = new File(['original'], 'reference.png', {type: 'image/png'});
+  let signal;
+  let finishImage;
+  let sent = false;
+  const {modal, controls, page} = fixture({
+    getResources: configured,
+    getModels: listed,
+    prepareImage: (_file, options) => {
+      signal = options.signal;
+      return new Promise(resolve => { finishImage = resolve; });
+    },
+    request: async () => {
+      sent = true;
+      return {};
+    },
+  }, {
+    preparePreview: () => assert.fail('closed dialog must ignore a late image result'),
+  });
+
+  modal.open();
+  await Promise.resolve();
+  controls.Description.value = 'short hair';
+  controls.File.files = [original];
+  controls.File.onchange();
+  const pending = controls.Form.onsubmit(submission());
+  page.dispatch('pagehide');
+  assert.equal(signal.aborted, true);
+  finishImage({dataUrl: 'data:image/jpeg;base64,AA=='});
+  await pending;
+  assert.equal(sent, false);
+});
+
+test('missing-model and changed-library messages follow language at render time', async () => {
+  const previousLanguage = lang;
+  try {
+    setLanguage('en');
+    const missingModel = fixture({
+      getResources: configured,
+      getModels: async () => [],
+    });
+    missingModel.modal.open();
+    await Promise.resolve();
+    await missingModel.controls.Form.onsubmit(submission());
+    assert.equal(missingModel.status.textContent, 'Choose an assistant model or enter its ID.');
+    setLanguage('ja');
+    missingModel.renderDialog();
+    assert.equal(missingModel.status.textContent, 'アシスタントモデルを選ぶか、モデル ID を入力してください。');
+    missingModel.modal.close();
+
+    setLanguage('en');
+    const libraryChanged = fixture({
+      getResources: configured,
+      getModels: listed,
+      request: async () => ({hair: {id: 'short', zh: '', en: '', ja: ''}}),
+    }, {
+      preparePreview: (_answer, _library, previous) => {
+        if (previous) throw Object.assign(new Error(''), {code: aiFillLibraryChanged});
+        return {};
+      },
+    });
+    libraryChanged.modal.open();
+    await Promise.resolve();
+    libraryChanged.controls.Description.value = 'short hair';
+    await libraryChanged.controls.Form.onsubmit(submission());
+    libraryChanged.controls.Apply.onclick();
+    assert.equal(libraryChanged.status.textContent, 'The design library changed. Run Autofill again.');
+    setLanguage('ja');
+    libraryChanged.renderDialog();
+    assert.equal(libraryChanged.status.textContent, 'デザインライブラリが変更されました。自動入力をやり直してください。');
+    libraryChanged.modal.close();
+
+    for (const [code, english, japanese] of [
+      ['ai-fill-refused', 'The model refused this request.', 'モデルがこのリクエストを拒否しました。'],
+      ['ai-fill-incomplete', 'The answer was cut off. Try again or use another model.', '回答が途中で切れました。もう一度試すか、別のモデルを使用してください。'],
+    ]) {
+      setLanguage('en');
+      const failedResponse = fixture({
+        getResources: configured,
+        getModels: listed,
+        request: async () => { throw Object.assign(new Error(''), {code}); },
+      });
+      failedResponse.modal.open();
+      await Promise.resolve();
+      failedResponse.controls.Description.value = 'short hair';
+      await failedResponse.controls.Form.onsubmit(submission());
+      assert.equal(failedResponse.status.textContent, english);
+      setLanguage('ja');
+      failedResponse.renderDialog();
+      assert.equal(failedResponse.status.textContent, japanese);
+      failedResponse.modal.close();
+    }
+  } finally {
+    setLanguage(previousLanguage);
+  }
+});
+
+test('dropped answer rows show localized reason beside row name without empty value punctuation', async () => {
+  const {modal, controls} = fixture({
+    getResources: configured,
+    getModels: listed,
+    request: async () => ({hair: {id: '', zh: '', en: '', ja: ''}}),
+  }, {
+    preparePreview: () => ({}),
+    describePreview: () => [{label: '发色', value: '', type: '', note: '违反设定规则'}],
+  });
+
+  modal.open();
+  await Promise.resolve();
+  controls.Description.value = 'blue hair';
+  await controls.Form.onsubmit(submission());
+  const item = controls.Rows.children[0];
+  assert.equal(item.children[0].textContent, '发色');
+  assert.equal(item.children[2].textContent, '违反设定规则');
+  modal.close();
 });

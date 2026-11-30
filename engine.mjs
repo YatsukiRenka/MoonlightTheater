@@ -511,16 +511,35 @@ function violatesRule(rule, selection, manual) {
 
 const unknownPalette = {message: '配色不存在'};
 
-function firstViolation({declared, palettes}, selection, manual) {
- for (const rule of declared) if (violatesRule(rule, selection, manual)) return rule;
+function firstViolation({declared, palettes}, selection, manual, collected) {
+ for (const rule of declared) {
+  if (!violatesRule(rule, selection, manual)) continue;
+  if (!collected) return rule;
+  collected.add(rule);
+ }
  // Only the selected palette's rules can be active for each color source.
  for (const {source, byId} of palettes) {
   const id = valueAt(selection, source);
   if (!id || manualEntry(manual, source, id)) continue;
   const rules = byId.get(id);
-  if (!rules) return unknownPalette;
-  for (const rule of rules) if (violatesRule(rule, selection, manual)) return rule;
+  if (!rules) {
+   if (!collected) return unknownPalette;
+   collected.add(unknownPalette);
+   continue;
+  }
+  for (const rule of rules) {
+   if (!violatesRule(rule, selection, manual)) continue;
+   if (!collected) return rule;
+   collected.add(rule);
+  }
  }
+}
+
+function ruleMessages(rule) {
+ const messageFor = language => rule?.[paletteRuleLabel]
+  ? t(rule.message, {label: localizedText(rule[paletteRuleLabel], language)}, language)
+  : localizedText(rule.message, language);
+ return Object.fromEntries(['zh', 'en', 'ja'].map(language => [language, messageFor(language)]));
 }
 
 export function compatibilityIssue(profile, selection, manual, lang = 'zh') {
@@ -529,16 +548,40 @@ export function compatibilityIssue(profile, selection, manual, lang = 'zh') {
  model.compatibility ??= compileCompatibility(profile, model);
  const rule = firstViolation(model.compatibility, selection, manual);
  if (!rule) return undefined;
- const messageFor = language => rule?.[paletteRuleLabel]
-  ? t(rule.message, {label: localizedText(rule[paletteRuleLabel], language)}, language)
-  : localizedText(rule.message, language);
- const messages = Object.fromEntries(['zh', 'en', 'ja'].map(language => [language, messageFor(language)]));
+ const messages = ruleMessages(rule);
  return {
   row: rule.row,
   triggerRow: rule.triggerRow ?? rule.when?.row,
   message: messages[lang] ?? messages.zh,
   messages,
  };
+}
+
+function missingCandidateRules(profile, compatibility, rowId, selection, manual, exclude) {
+ const candidates = (pool(profile, rowId, selection, manual) ?? []).filter(entry =>
+  entry.id !== exclude[rowId] && (entry.weight ?? 1) > 0);
+ const blockedRules = new Set();
+ for (const candidate of candidates) {
+  firstViolation(compatibility, {...selection, [rowId]: candidate.id}, manual, blockedRules);
+ }
+ if (rowFor(profile, rowId)?.probability) {
+  firstViolation(compatibility, {...selection, [rowId]: null}, manual, blockedRules);
+ }
+ return [...blockedRules].map(rule => ({
+  row: rule.row,
+  triggerRow: rule.triggerRow ?? rule.when?.row,
+  messages: ruleMessages(rule),
+ }));
+}
+
+function missingCandidateError(message, profile, compatibility, rowId, selection, manual, exclude, kind = 'missing-candidate') {
+ const error = Error(message);
+ error.aiFill = {
+  kind,
+  row: rowId,
+  rules: missingCandidateRules(profile, compatibility, rowId, selection, manual, exclude),
+ };
+ return error;
 }
 
 export function compatible(profile, selection, manual, lang = 'zh') {
@@ -582,7 +625,9 @@ export function generate(profile, seed, {fixed = {}, history = [], exploration =
  const branch = branchId && (Object.hasOwn(fixed, branchId)
   ? get(nativeEntries(profile, branchId), fixed[branchId]) || manualEntry(manual, branchId, fixed[branchId])
   : pick(alternatives(branchId, fixed), rng));
- if (branchId && !branch) throw Error('没有可选风格');
+ if (branchId && !branch) {
+  throw missingCandidateError('没有可选风格', profile, compatibility, branchId, fixed, manual, exclude, 'missing-branch');
+ }
  const multiplier = rng() < exploration ? 1 : settings.branchAffinityMultiplier;
 
  let best, score = Infinity;
@@ -621,7 +666,10 @@ export function generate(profile, seed, {fixed = {}, history = [], exploration =
    }
    const entry = pick(entries, rng, ignoreAffinity || branch?.manual ? null : branch, multiplier);
    if (!entry && (!probability || (declared && !permits(id, null, selection)))) {
-    throw Error(localizedText(label) + '没有兼容的其他候选，请调整或解锁相关项。');
+    throw missingCandidateError(
+     localizedText(label) + '没有兼容的其他候选，请调整或解锁相关项。',
+     profile, compatibility, id, selection, manual, exclude,
+    );
    }
    if (!entry && exclude[id] === null) throw Error(localizedText(label) + '暂无兼容候选，请调整相关项。');
    selection[id] = entry?.id ?? null;

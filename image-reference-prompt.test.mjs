@@ -3,7 +3,8 @@ import {test} from 'node:test';
 import {generateImage} from './image-client.mjs';
 import {ImageJobQueue, imageEndpointIdentity} from './image-jobs.mjs';
 import {dispatchImageJob, imageJobResultRecord} from './images.mjs';
-import {imagePromptWithReferenceCharacter} from './image-reference-prompt.mjs';
+import {t} from './i18n.mjs';
+import {imagePromptWithReferenceCharacter, REFERENCE_CHARACTER_SENTENCE} from './image-reference-prompt.mjs';
 
 const origin = 'https://moonlight.example';
 const fixturePNG = 'iVBORw0KGgoAAAANSUhEUg==';
@@ -31,6 +32,19 @@ test('reference character sentence is omitted without references or with switch 
   assert.equal(imagePromptWithReferenceCharacter(prompt, 'zh', false, true), prompt);
   assert.equal(imagePromptWithReferenceCharacter(prompt, 'zh', true, false), prompt);
   assert.equal(imagePromptWithReferenceCharacter(prefixed, 'zh', true, true), prefixed);
+});
+
+test('reference character sentence is recognized in every language before any whitespace', () => {
+  const separators = ['\n', ' \n\t', '\r\n', '\t ', '\u0085', '\u3000'];
+  const languages = ['zh', 'en', 'ja'];
+
+  for (const sentenceLanguage of languages) {
+    const sentence = t(REFERENCE_CHARACTER_SENTENCE, undefined, sentenceLanguage);
+    for (const separator of separators) {
+      const prompt = `${sentence}${separator}Keep the existing prompt.`;
+      assert.equal(imagePromptWithReferenceCharacter(prompt, 'zh', true, true), prompt);
+    }
+  }
 });
 
 test('prefixed prompt reaches OpenAI and Gemini image request bodies with the reference image', async () => {

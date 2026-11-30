@@ -48,6 +48,7 @@ export function initializeImageControls(initialPreferences, mutate) {
   let noticeMessage = '';
   let latestChange = 0;
   let pendingChanges = 0;
+  let deferredPreferences = null;
 
   if (referenceCharacterPrompt) referenceCharacterPrompt.checked = preferences.referenceCharacterPrompt;
 
@@ -181,6 +182,17 @@ export function initializeImageControls(initialPreferences, mutate) {
     showPresetStatus(() => presetErrors[error.code] ? t(presetErrors[error.code]) : localizeAppError(error), true);
   }
 
+  function adoptPreferences(latest) {
+    preferences = latest;
+    if (referenceCharacterPrompt) referenceCharacterPrompt.checked = preferences.referenceCharacterPrompt;
+  }
+
+  function refreshAdoptedPreferences(latest) {
+    adoptPreferences(latest);
+    renderCurrentSettings({keepFocusedValue: true});
+    refreshPresetChoices();
+  }
+
   async function commitChange(change) {
     const sequence = ++latestChange;
     pendingChanges++;
@@ -189,11 +201,16 @@ export function initializeImageControls(initialPreferences, mutate) {
       if (sequence !== latestChange) return null;
       const optionsChanged = JSON.stringify(result.preferences.base) !== JSON.stringify(preferences.base)
         || JSON.stringify(result.preferences.overrides) !== JSON.stringify(preferences.overrides);
-      preferences = result.preferences;
+      adoptPreferences(result.preferences);
       if (!result.saved) showPresetStatus(() => t('浏览器存储空间不足，当前修改仅在本页保留'), true);
       return {...result, optionsChanged};
     } finally {
       pendingChanges--;
+      if (!pendingChanges && deferredPreferences) {
+        const readLatest = deferredPreferences;
+        deferredPreferences = null;
+        refreshAdoptedPreferences(readLatest());
+      }
     }
   }
 
@@ -330,12 +347,12 @@ export function initializeImageControls(initialPreferences, mutate) {
   };
 
   return {
-    refreshPreferences(latest) {
-      if (pendingChanges) return;
-      preferences = latest;
-      if (referenceCharacterPrompt) referenceCharacterPrompt.checked = preferences.referenceCharacterPrompt;
-      renderCurrentSettings({keepFocusedValue: true});
-      refreshPresetChoices();
+    refreshPreferences(readLatest) {
+      if (pendingChanges) {
+        deferredPreferences = readLatest;
+        return;
+      }
+      refreshAdoptedPreferences(readLatest());
     },
     refreshLanguage() {
       const active = document.activeElement;

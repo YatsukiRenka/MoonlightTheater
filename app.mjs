@@ -1,7 +1,7 @@
 import {rowsFor, rowFor as describeRow, rowPromptOmitted, rowShortName, localizedText, pool, materialChoices, availableSelection, generate, validate, promptValue, renderPrompt, withBuiltInJapanese} from './engine.mjs';
 import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
-import {prepareAiFill} from './ai-fill-cast.mjs';
+import {drawAiFillWithFallback} from './ai-fill-cast.mjs';
 import {aiFillLibraryChanged, mountAiFillDialog} from './ai-fill-dialog.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
 import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
@@ -525,7 +525,9 @@ function make(kind){
 const aiFillLibrary=()=>({id:model.library,profile:libraryProfile()});
 function prepareStudioAiFill(answer,library,previous){
  const current=aiFillLibrary();
- if(current.id!==library.id||!sameStoredModel(current.profile,library.profile))throw Error(aiFillLibraryChanged);
+ if(current.id!==library.id||!sameStoredModel(current.profile,library.profile)){
+  throw Object.assign(new Error('设计库已更改，请重新填写。'),{code:aiFillLibraryChanged});
+ }
  const context=editContext(),{source,target:profile,migrated}=context;
  const selected=fixed(context);
  const archived={...model.archivedManualMaterials};
@@ -540,8 +542,10 @@ function prepareStudioAiFill(answer,library,previous){
   exploration:pref.exploration,styleAuto:pref.styleAuto};
  if(previous&&sameStoredModel(previous.inputs,inputs))return previous;
  const seed=previous?.seed??newSeed();
- const prepared=prepareAiFill(profile,answer,{fixed:withDrawPresets(profile,seed,available),manualMaterials:manual,language:lang});
- const result=drawStudioCast(profile,seed,prepared.fixed,prepared.manualMaterials);
+ const {prepared,result}=drawAiFillWithFallback(
+  profile,answer,{fixed:withDrawPresets(profile,seed,available),manualMaterials:manual,language:lang},
+  (drawFixed,drawManual)=>drawStudioCast(profile,seed,drawFixed,drawManual),
+ );
  return {context,inputs,profile,seed,prepared,result};
 }
 function applyStudioAiFill({context,inputs,seed,prepared,result}){
@@ -1227,6 +1231,7 @@ function page(key) {
  }
  $('studioFooter').hidden=key!=='studio';
  if(key!=='studio'){
+  aiFill.close();
   imageDrawer.close({restoreFocus:false});
   castEditor?.close();
   closeSeedEditor(false);

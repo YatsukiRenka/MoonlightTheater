@@ -4,7 +4,8 @@ import {test} from 'node:test';
 import {archiveLockedLibraryValues, canRollCast, captureCast, castLocksChanged, castUndoLimit, createCastSession,
   isArchivedLockedValue, missingLockedValues, restoreCapturedCast, restoreHistoricalStyle, setCastLock,
   undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
-import {availableSelection, generate} from './engine.mjs';
+import {prepareAiFill} from './ai-fill-cast.mjs';
+import {availableSelection, generate, materialChoices, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
 
 test('the legend shows just the current platform’s undo shortcut', () => {
@@ -250,6 +251,33 @@ test('manual edit auto-lock and undo restore the exact value, variant, prompt ed
     assert.notEqual(entry.id, replaced.id);
     assert.equal(state.archivedManualMaterials[restored.selection.hair].en, 'Short hair');
     assert.deepEqual(state.manualMaterials.hair, [entry]);
+  }
+});
+
+test('one undo keeps newly saved materials from either a row edit or AI Fill', () => {
+  const profile = validate(JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')));
+  const row = 'faceShape';
+  const zh = '星形脸', en = 'Star-shaped face', ja = '星形の顔';
+  for (const change of ['edit', 'ai-fill']) {
+    const previous = {...cast(1), selection: generate(profile, 'before-custom-edit').selection};
+    const state = model(previous);
+    state.profiles.library = profile;
+    state.locks = [];
+    const session = createCastSession();
+    session.remember(change, captureCast(state));
+
+    const entry = change === 'edit'
+      ? resolveManualMaterial(materialChoices(profile, row, previous.selection), zh, en).entry
+      : prepareAiFill(profile, {[row]: {id: '', zh, en, ja}}).materialChanges[0].entry;
+    state.manualMaterials[row] = [entry];
+    state.current = {...cast(2), selection: {...previous.selection, [row]: entry.id}};
+    setCastLock(state, row, true);
+
+    restoreCapturedCast(state, session.restore());
+    assert.deepEqual(state.current.selection, previous.selection, change);
+    assert.equal(state.locks.includes(row), false, change);
+    assert.equal(state.manualMaterials[row][0].id, entry.id, change);
+    assert.equal(session.restore(), null, change);
   }
 });
 

@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {API_RESOURCES_KEY} from './api-resources.mjs';
 import {
-  aiFillModels, aiFillResources, buildAIFillDefinition, buildAIFillRequest,
+  AI_FILL_RESOURCE_CHANGED, aiFillModels, aiFillResources, buildAIFillDefinition, buildAIFillRequest,
   clearAIFillModelCache, parseAIFillResponse, prepareAIFillImage, requestAIFill,
   validateAIFillFile, validateAIFillInput,
 } from './ai-fill-client.mjs';
@@ -58,8 +58,20 @@ test('definition follows current library, omits defaults, and gives color rows n
   const palette = nativeEntries(official, 'palette')[0];
   for (const role of ['main', 'sub', 'accent']) assert(definition.catalogue.includes(palette.colors[role].zh));
   assert(definition.catalogue.includes(`${palette.id} = `));
+  assert(definition.instruction.includes('配色行先选择三种颜色最接近的现有方案。'));
+  assert(definition.instruction.includes('只有没有接近方案时，才写自定义文本'));
+  assert(definition.instruction.includes('服装以A为主，B为辅，少量C点缀'));
+  assert(definition.instruction.includes('The outfit is mainly A'));
+  assert(definition.instruction.includes('服装はAを主役に'));
+  assert(definition.instruction.includes('这些句子不受 12 个汉字的限制。'));
   assert(definition.catalogue.includes('hairColor（发色）：使用自定义颜色名称。'));
   deepTypesAreGemini(definition.geminiSchema);
+});
+
+test('legacy palette catalogue falls back to its own Chinese description', async () => {
+  const legacy = JSON.parse(await readFile(new URL('./profile.json', import.meta.url), 'utf8'));
+  const definition = buildAIFillDefinition(validate(legacy));
+  assert(definition.catalogue.includes('strawberry = 奶白与草莓粉为主，少量深莓红点缀'));
 });
 
 test('all three request shapes carry catalogue, strict schema, description, and downscaled JPEG data', () => {
@@ -110,8 +122,8 @@ test('parses Responses, Chat Completions, and Gemini recorded-style responses in
     {content: [{type: 'reasoning', text: 'ignored'}, {type: 'output_text', text: first}]},
     {content: [{type: 'output_text', text: second}]},
   ]}, definition);
-  const chat = parseAIFillResponse('chat-completions', {choices: [{message: {content: json}}]}, definition);
-  const gemini = parseAIFillResponse('gemini', {candidates: [{content: {parts: [{text: first}, {text: second}]}}]}, definition);
+  const chat = parseAIFillResponse('chat-completions', {choices: [{finish_reason: 'stop', message: {content: json}}]}, definition);
+  const gemini = parseAIFillResponse('gemini', {candidates: [{finishReason: 'STOP', content: {parts: [{text: first}, {text: second}]}}]}, definition);
   for (const result of [responses, chat, gemini]) {
     assert.deepEqual(result.hairLength, answer.hairLength);
     assert.deepEqual(result.hairColor, answer.hairColor);
@@ -120,6 +132,26 @@ test('parses Responses, Chat Completions, and Gemini recorded-style responses in
 
   const invalid = {...answer, hairLength: {...answer.hairLength, id: 'not-in-library'}};
   assert.throws(() => parseAIFillResponse('responses', {output: [{content: [{type: 'output_text', text: JSON.stringify(invalid)}]}]}, definition), /设定库不匹配/);
+});
+
+test('rejects provider refusal and unfinished responses before parsing their text', () => {
+  const definition = buildAIFillDefinition(official);
+  const json = JSON.stringify(answerFor(definition));
+  const cases = [
+    ['responses', {status: 'incomplete', output: [{content: [{type: 'output_text', text: json}]}]}, 'ai-fill-incomplete'],
+    ['chat-completions', {choices: [{finish_reason: 'length', message: {content: json}}]}, 'ai-fill-incomplete'],
+    ['chat-completions', {choices: [{message: {content: json}}]}, 'ai-fill-incomplete'],
+    ['gemini', {candidates: [{finishReason: 'MAX_TOKENS', content: {parts: [{text: json}]}}]}, 'ai-fill-incomplete'],
+    ['gemini', {candidates: [{content: {parts: [{text: json}]}}]}, 'ai-fill-incomplete'],
+    ['responses', {output: [{content: [{type: 'refusal', refusal: 'blocked'}]}]}, 'ai-fill-refused'],
+    ['chat-completions', {choices: [{finish_reason: 'stop', message: {refusal: 'blocked', content: json}}]}, 'ai-fill-refused'],
+    ['gemini', {promptFeedback: {blockReason: 'SAFETY'}, candidates: [{finishReason: 'STOP', content: {parts: [{text: json}]}}]}, 'ai-fill-refused'],
+  ];
+
+  for (const [protocol, response, code] of cases) {
+    assert.throws(() => parseAIFillResponse(protocol, response, definition), error => error.code === code);
+  }
+  assert.throws(() => parseAIFillResponse('responses', null, definition), /不是有效 JSON/);
 });
 
 test('lists only supported resources and loads native OpenAI models with exclusions and pagination', async () => {
@@ -158,6 +190,73 @@ test('lists only supported resources and loads native OpenAI models with exclusi
   assert.equal(calls, 2);
 });
 
+test('lists OpenAI models newest first, hides snapshots with aliases, and caps the list at 200', async () => {
+  clearAIFillModelCache();
+  const storage = browserStorage([savedResource('openai', 'openai', {key: 'fixture-key'})]);
+  const data = Array.from({length: 205}, (_, index) => ({id: `model-${index}`, created: 1000 + index}));
+  data.push(
+    {id: 'gpt-5.4-mini-2026-03-17', created: 10000},
+    {id: 'gpt-5.4-mini', created: 5000},
+  );
+
+  const models = await aiFillModels('openai', {
+    storage,
+    origin,
+    send: async () => responseJSON({data}),
+  });
+
+  assert.equal(models.length, 200);
+  assert.equal(models[0], 'gpt-5.4-mini');
+  assert.equal(models[1], 'model-204');
+  assert(models.includes('gpt-5.4-mini'));
+  assert(!models.includes('gpt-5.4-mini-2026-03-17'));
+});
+
+test('sorts timestamped models while preserving untimestamped model positions', async () => {
+  clearAIFillModelCache();
+  const storage = browserStorage([savedResource('openai', 'openai', {key: 'fixture-key'})]);
+  const models = await aiFillModels('openai', {
+    storage,
+    origin,
+    send: async () => responseJSON({data: [
+      {id: 'older', created: 1},
+      {id: 'provider-first'},
+      {id: 'newer', created: 2},
+      {id: 'provider-second'},
+    ]}),
+  });
+
+  assert.deepEqual(models, ['newer', 'provider-first', 'older', 'provider-second']);
+});
+
+test('aborted model lookup is not shared with a reopened dialog', async () => {
+  clearAIFillModelCache();
+  const storage = browserStorage([savedResource('openai', 'openai', {key: 'fixture-key'})]);
+  const firstController = new AbortController();
+  let firstStarted;
+  const firstRequestStarted = new Promise(resolve => { firstStarted = resolve; });
+  let calls = 0;
+  const send = async (_url, request) => {
+    calls++;
+    if (calls === 1) {
+      firstStarted();
+      return new Promise((_, reject) => {
+        request.signal.addEventListener('abort', () => reject(request.signal.reason), {once: true});
+      });
+    }
+    return responseJSON({data: [{id: 'gpt-4o'}]});
+  };
+
+  const first = aiFillModels('openai', {storage, origin, send, signal: firstController.signal});
+  await firstRequestStarted;
+  firstController.abort();
+  const reopened = aiFillModels('openai', {storage, origin, send});
+
+  await assert.rejects(first, error => error.name === 'AbortError');
+  assert.deepEqual(await reopened, ['gpt-4o']);
+  assert.equal(calls, 2);
+});
+
 test('Gemini filters image-output models while custom OpenAI and Gemini lists keep every model', async () => {
   clearAIFillModelCache();
   const resources = [
@@ -183,17 +282,20 @@ test('Gemini filters image-output models while custom OpenAI and Gemini lists ke
     assert.equal(new URL(url).searchParams.get('pageToken'), 'page-two');
     return responseJSON({models: [{name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent']}]});
   };
-  assert.deepEqual(await aiFillModels('gemini', {storage, origin, send: geminiSend}), ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-text']);
+  assert.deepEqual(await aiFillModels('gemini', {storage, origin, send: geminiSend}), ['gemini-2.5-pro', 'gemini-text', 'gemini-2.5-flash']);
 
   const customOpenAISend = async url => {
     assert.equal(url, 'https://gateway.example/v1/models');
     return responseJSON({data: [{id: 'gpt-4o'}, {id: 'gpt-image-2.6'}, {id: 'custom-id'}]});
   };
-  assert.deepEqual(await aiFillModels('custom-openai', {storage, origin, send: customOpenAISend}), ['custom-id', 'gpt-4o', 'gpt-image-2.6']);
+  assert.deepEqual(await aiFillModels('custom-openai', {storage, origin, send: customOpenAISend}), ['gpt-4o', 'gpt-image-2.6', 'custom-id']);
 
   const customGeminiSend = async url => {
     assert.equal(url, 'https://gateway.example/v1beta/models');
-    return responseJSON({models: [{name: 'models/gemini-text'}, {name: 'models/gemini-output-image'}]});
+    return responseJSON({models: [
+      {name: 'models/gemini-text', created: 1},
+      {name: 'models/gemini-output-image', created: 2},
+    ]});
   };
   assert.deepEqual(await aiFillModels('custom-gemini', {storage, origin, send: customGeminiSend}), ['gemini-output-image', 'gemini-text']);
 });
@@ -253,6 +355,63 @@ test('AI fill sends request to selected resource, maps answer, reports image rej
   pendingController.abort();
   assert.equal(outboundSignal.aborted, true);
   await assert.rejects(pending, error => error.name === 'AbortError');
+});
+
+test('AI fill does not send when selected resource key or endpoint changed', async () => {
+  const openAIResource = savedResource('openai', 'openai', {key: 'first-key'});
+  const storage = browserStorage([openAIResource]);
+  const [selectedOpenAI] = aiFillResources({storage, origin});
+  storage.setItem(API_RESOURCES_KEY, JSON.stringify([
+    savedResource('openai', 'openai', {key: 'rotated-key'}),
+  ]));
+
+  await assert.rejects(requestAIFill({
+    resourceId: 'openai', model: 'gpt-4o', profile: official, description: '蓝发',
+    expectedResourceIdentity: {
+      id: selectedOpenAI.id,
+      endpointIdentity: selectedOpenAI.endpointIdentity,
+      key: selectedOpenAI.key,
+    },
+  }, {
+    storage, origin,
+    send: () => assert.fail('changed resource must not receive the fill request'),
+  }), error => error.code === AI_FILL_RESOURCE_CHANGED);
+
+  storage.setItem(API_RESOURCES_KEY, JSON.stringify([]));
+  await assert.rejects(requestAIFill({
+    resourceId: 'openai', model: 'gpt-4o', profile: official, description: '蓝发',
+    expectedResourceIdentity: {
+      id: selectedOpenAI.id,
+      endpointIdentity: selectedOpenAI.endpointIdentity,
+      key: selectedOpenAI.key,
+    },
+  }, {
+    storage, origin,
+    send: () => assert.fail('removed resource must not receive the fill request'),
+  }), error => error.code === AI_FILL_RESOURCE_CHANGED);
+
+  const firstCustom = savedResource('custom', 'custom', {
+    format: 'openai', url: 'https://gateway.example/v1/images/generations',
+    modelsURL: 'https://gateway.example/v1/models', key: 'same-key',
+  });
+  storage.setItem(API_RESOURCES_KEY, JSON.stringify([firstCustom]));
+  const [selectedCustom] = aiFillResources({storage, origin});
+  storage.setItem(API_RESOURCES_KEY, JSON.stringify([savedResource('custom', 'custom', {
+    format: 'openai', url: 'https://other.example/v1/images/generations',
+    modelsURL: 'https://other.example/v1/models', key: 'same-key',
+  })]));
+
+  await assert.rejects(requestAIFill({
+    resourceId: 'custom', model: 'fixture-model', profile: official, description: '蓝发',
+    expectedResourceIdentity: {
+      id: selectedCustom.id,
+      endpointIdentity: selectedCustom.endpointIdentity,
+      key: selectedCustom.key,
+    },
+  }, {
+    storage, origin,
+    send: () => assert.fail('changed endpoint must not receive the fill request'),
+  }), error => error.code === AI_FILL_RESOURCE_CHANGED);
 });
 
 test('requires a usable resource and at least a picture or description', async () => {

@@ -88,6 +88,9 @@ export function refresh(select) {
   value.textContent = current?.text ?? '';
   trigger.title = value.textContent;
   trigger.disabled = select.disabled;
+  const describedBy = select.getAttribute('aria-describedby');
+  if (describedBy === null) trigger.removeAttribute('aria-describedby');
+  else trigger.setAttribute('aria-describedby', describedBy);
   menu.replaceChildren(...Array.from(select.options, (option, index) => {
     const item = document.createElement('div');
     item.role = 'option';
@@ -309,7 +312,7 @@ export function enhanceSelect(select) {
     });
   }
   state.observer = new MutationObserver(() => refresh(select));
-  state.observer.observe(select, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'selected', 'label']});
+  state.observer.observe(select, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'selected', 'label', 'aria-describedby']});
   if (select.autofocus || document.activeElement === select) trigger.focus();
 }
 

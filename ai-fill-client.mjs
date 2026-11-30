@@ -2,6 +2,7 @@ import {readAPIResources} from './api-resources.mjs';
 import {nativeEntries, localizedText, rowsFor} from './engine.mjs';
 import {imageResourceModelListURL, requestImageResourceJSON} from './image-client.mjs';
 import {isSafeHistoryImage} from './image-file.mjs';
+import {imageEndpointIdentity, sameImageEndpoint} from './image-jobs.mjs';
 import {throwIfAborted} from './image-stream.mjs';
 import {t} from './i18n.mjs';
 
@@ -11,6 +12,7 @@ const geminiCatalogURL = 'https://generativelanguage.googleapis.com/v1beta/model
 const geminiGenerateURL = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const allowedPictureTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const modelCache = new Map();
+export const AI_FILL_RESOURCE_CHANGED = 'ai-fill-resource-changed';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const list = value => Array.isArray(value) ? value : [];
@@ -19,6 +21,7 @@ const AI_FILL_SYSTEM_INSTRUCTION = [
   '你要为一位动画角色填写角色设定表，每一行描述一件事。',
   '当某个条目吻合时，填写它的 id，并把自定义文本留空。',
   '当没有条目吻合，或条目只描述了角色的一部分（例如两个发饰，或列表中没有的服装）时，留空 id，并用最多 12 个汉字写出该行内容。zh、en、ja 三种语言的意思必须相同。',
+  '配色行先选择三种颜色最接近的现有方案。只有没有接近方案时，才写自定义文本，并将 A、B、C 替换为颜色名称，各用一种语言写成完整句子，分别表达“服装以A为主，B为辅，少量C点缀”“The outfit is mainly A, with B as a secondary colour and a little C as an accent”“服装はAを主役に、Bを添え、Cを少量アクセントにする”。这些句子不受 12 个汉字的限制。',
   '每行只写该行自己的内容，不要写属于其他行的内容。',
   '图片中看不见且描述中没有提到的内容全部留空，不要猜。图片裁切时，发长选择可见部分支持的最接近条目。',
   '发色和瞳色始终用自定义文本，并写成以“色”结尾的纯颜色名称。',
@@ -47,14 +50,26 @@ export function aiFillResources({storage = globalThis.localStorage, origin = glo
     provider: saved.provider,
     name: saved.name,
     format: saved.provider === 'custom' ? saved.config.format : saved.provider,
+    endpointIdentity: imageEndpointIdentity(saved),
+    key: saved.config.key || '',
   }));
 }
 
-function savedResource(resourceId, storage, origin) {
+function resourceChangedError() {
+  return Object.assign(new Error(t('所选接口配置已更改，请重新提交。')), {code: AI_FILL_RESOURCE_CHANGED});
+}
+
+function savedResource(resourceId, storage, origin, expectedIdentity) {
   const saved = readAPIResources(storage).find(resource => resource.id === resourceId);
   if (!saved || !configCanFill(saved, origin)) {
+    if (expectedIdentity) throw resourceChangedError();
     throw new Error(t('所选接口已不存在或已不支持 AI 填写，请重新选择。'));
   }
+  if (expectedIdentity && (
+    expectedIdentity.id !== saved.id
+    || !sameImageEndpoint(expectedIdentity.endpointIdentity, saved)
+    || expectedIdentity.key !== (saved.config.key || '')
+  )) throw resourceChangedError();
   return saved;
 }
 
@@ -86,32 +101,60 @@ function geminiModelAllowed(row, id) {
   return !/^(?:imagen-|gemini-(?:.*-)?(?:image|nano-banana)(?:-|$))/i.test(id);
 }
 
-function modelIds(response, format, provider) {
+function modelEntry(id, row) {
+  return {id, created: Number.isFinite(row?.created) ? row.created : undefined};
+}
+
+function modelEntries(response, format, provider) {
   if (provider === 'custom' && format === 'gemini') {
     return list(response.models).flatMap(row => {
       const id = typeof row === 'string' ? row.replace(/^models\//, '')
         : typeof row?.name === 'string' ? row.name.replace(/^models\//, '') : '';
-      return id ? [id] : [];
+      return id ? [modelEntry(id, row)] : [];
     });
   }
   if (format === 'gemini') {
     return list(response.models).flatMap(row => {
       const raw = typeof row?.name === 'string' ? row.name : '';
       const id = raw.replace(/^models\//, '');
-      return id && geminiModelAllowed(row, id) ? [id] : [];
+      return id && geminiModelAllowed(row, id) ? [modelEntry(id, row)] : [];
     });
   }
   return list(response.data).flatMap(row => {
     const id = typeof row === 'string' ? row : row?.id;
     if (typeof id !== 'string' || !id) return [];
-    return provider === 'custom' || openAIModelAllowed(id) ? [id] : [];
+    if (provider !== 'custom' && !openAIModelAllowed(id)) return [];
+    return [modelEntry(id, row)];
   });
+}
+
+function visibleModelIds(models) {
+  const ids = new Set(models.map(model => model.id));
+  const datedSnapshots = new Set();
+  for (const id of ids) {
+    const match = /^(.*)-\d{4}-\d{2}-\d{2}$/.exec(id);
+    if (match && ids.has(match[1])) datedSnapshots.add(id);
+  }
+
+  const entries = models.filter(model => !datedSnapshots.has(model.id));
+  const datedPositions = [];
+  const datedEntries = [];
+  entries.forEach((model, index) => {
+    if (!Number.isFinite(model.created)) return;
+    datedPositions.push(index);
+    datedEntries.push(model);
+  });
+  datedEntries.sort((first, second) => second.created - first.created);
+  datedPositions.forEach((position, index) => {
+    entries[position] = datedEntries[index];
+  });
+  return entries.slice(0, 200).map(model => model.id);
 }
 
 async function loadModels(saved, {origin, send, signal}) {
   const url = new URL(modelListURL(saved, origin));
   const format = saved.provider === 'custom' ? saved.config.format : saved.provider;
-  const ids = new Set();
+  const models = new Map();
   const cursors = new Set();
   for (let page = 0; page < 20; page++) {
     const response = await requestImageResourceJSON(url.href, {headers: {Accept: 'application/json'}}, {
@@ -120,7 +163,9 @@ async function loadModels(saved, {origin, send, signal}) {
       send,
       signal,
     });
-    for (const id of modelIds(response, format, saved.provider)) ids.add(id);
+    for (const model of modelEntries(response, format, saved.provider)) {
+      if (!models.has(model.id)) models.set(model.id, model);
+    }
 
     let cursor = '';
     let parameter = '';
@@ -131,7 +176,7 @@ async function loadModels(saved, {origin, send, signal}) {
       cursor = response.last_id;
       parameter = 'after';
     }
-    if (!cursor) return Object.freeze([...ids].sort((first, second) => first.localeCompare(second, 'en', {numeric: true})));
+    if (!cursor) return Object.freeze(visibleModelIds([...models.values()]));
     if (typeof cursor !== 'string' || cursors.has(cursor)) {
       throw new Error(t('无法读取完整模型列表。'));
     }
@@ -147,16 +192,15 @@ export async function aiFillModels(resourceId, {
   send = globalThis.fetch,
   signal,
 } = {}) {
+  throwIfAborted(signal);
   const saved = savedResource(resourceId, storage, origin);
   const key = modelCacheKey(saved);
-  if (!modelCache.has(key)) {
-    const promise = loadModels(saved, {origin, send, signal});
-    modelCache.set(key, promise);
-    promise.catch(() => {
-      if (modelCache.get(key) === promise) modelCache.delete(key);
-    });
-  }
-  const models = await modelCache.get(key);
+  const cached = modelCache.get(key);
+  if (cached) return [...cached];
+
+  const models = await loadModels(saved, {origin, send, signal});
+  throwIfAborted(signal);
+  modelCache.set(key, models);
   return [...models];
 }
 
@@ -216,7 +260,7 @@ function catalogueRow(profile, row, rows) {
         const colorRow = fallbackRows.find(candidate => candidate.collection === role || candidate.id === role);
         return colorRow && nativeEntries(profile, colorRow.id, {[row.id]: entry.id})?.[0]?.zh || '';
       }).filter(Boolean);
-      return `${entry.id} = ${colorNames.join(' / ')}`;
+      return `${entry.id} = ${colorNames.length ? colorNames.join(' / ') : entry.zh || ''}`;
     });
     return `${row.id}（${label}）：\n${palettes.map(value => `  ${value}`).join('\n')}`;
   }
@@ -323,6 +367,28 @@ export function buildAIFillRequest({provider, resource, model, definition, descr
   return {protocol, url: requestURL(provider, resource, model.trim(), origin), body};
 }
 
+function providerResponseError(protocol, response) {
+  let refused = false;
+  let unfinished = false;
+  if (protocol === 'responses') {
+    refused = list(response?.output).some(item => list(item?.content).some(part => part?.type === 'refusal'));
+    unfinished = response?.status === 'incomplete';
+  } else if (protocol === 'chat-completions') {
+    const choice = list(response?.choices)[0];
+    refused = Boolean(choice?.message?.refusal);
+    unfinished = Boolean(choice && choice.finish_reason !== 'stop');
+  } else {
+    const candidate = list(response?.candidates)[0];
+    const blockReason = response?.promptFeedback?.blockReason;
+    refused = Boolean(blockReason && !String(blockReason).endsWith('_UNSPECIFIED'));
+    unfinished = Boolean(candidate && candidate.finishReason !== 'STOP');
+  }
+
+  if (refused) return Object.assign(new Error(t('模型拒绝了这次请求。')), {code: 'ai-fill-refused'});
+  if (unfinished) return Object.assign(new Error(t('回答被截断，请重试或改用其他模型。')), {code: 'ai-fill-incomplete'});
+  return null;
+}
+
 function responseText(protocol, response) {
   if (protocol === 'responses') {
     return list(response.output).flatMap(item => list(item?.content))
@@ -341,6 +407,8 @@ function invalidResponse() {
 }
 
 export function parseAIFillResponse(protocol, response, definition) {
+  const providerError = providerResponseError(protocol, response);
+  if (providerError) throw providerError;
   let answer;
   try { answer = JSON.parse(responseText(protocol, response)); }
   catch { throw new Error(t('接口返回的内容不是有效 JSON。')); }
@@ -367,7 +435,7 @@ export function parseAIFillResponse(protocol, response, definition) {
 }
 
 export async function requestAIFill({
-  resourceId, model, profile, description = '', image, signal,
+  resourceId, model, profile, description = '', image, signal, expectedResourceIdentity,
 }, {
   storage = globalThis.localStorage,
   origin = globalThis.location?.origin,
@@ -375,7 +443,7 @@ export async function requestAIFill({
 } = {}) {
   const input = validateAIFillInput({image, description});
   throwIfAborted(signal);
-  const saved = savedResource(resourceId, storage, origin);
+  const saved = savedResource(resourceId, storage, origin, expectedResourceIdentity);
   const definition = buildAIFillDefinition(profile);
   const request = buildAIFillRequest({
     provider: saved.provider,

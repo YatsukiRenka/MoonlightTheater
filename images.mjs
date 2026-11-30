@@ -1092,7 +1092,7 @@ export function initializeImages(getPrompt, cloud, {
     if (jobQueue.restoreError) showStatus(() => t('无法恢复中断的生图任务。'), true);
   });
   window.addEventListener('storage', event => {
-    if (event.key === IMAGE_PREFERENCES_KEY) controls.refreshPreferences(readImagePreferences(selection));
+    if (event.key === IMAGE_PREFERENCES_KEY) controls.refreshPreferences(() => readImagePreferences(selection));
     else if (event.key === null || event.key === API_RESOURCES_KEY) refreshAvailability();
   });
   window.addEventListener('hashchange', () => {

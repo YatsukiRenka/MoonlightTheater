@@ -97,6 +97,25 @@ test('localizes schema 2 rule errors thrown by generate with translated suffix',
   }
 });
 
+test('an AI Fill draw failure names the row that has no drawable candidate in every language', () => {
+  const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  profile.pools.outfit.find(entry => entry.id === 'tailcoat').weight = 0;
+  profile.pools.legwear.find(entry => entry.id === 'none').weight = 0;
+  const fixed = {outfit: 'tailcoat'};
+  const expected = {
+    zh: '袜装没有兼容的其他候选，请调整或解锁相关项。',
+    en: 'No other compatible candidates for Legwear. Adjust or unlock related items.',
+    ja: '靴下に互換性のある他の候補がありません。関連項目を調整するか、ロックを解除してください。',
+  };
+  assert.throws(() => generate(profile, 'no-drawable-legwear', {fixed}), error => {
+    assert.equal(error.message, expected.zh);
+    for (const [language, message] of Object.entries(expected)) {
+      assert.equal(localizeAppError(error, {profile, language, describeDrawFailure: true}), message);
+    }
+    return true;
+  });
+});
+
 test('preserves schema 2 row labels in translated error parameters', () => {
   const label = {zh: '测试类别', en: 'Sample category', ja: 'テスト分類'};
   const profile = {
