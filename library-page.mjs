@@ -1,4 +1,4 @@
-import {labels, materialChoices, optional as optionalEngineCategories, validate} from './engine.mjs';
+import {materialChoices, nativeEntries, rowFor, rowsFor, validate} from './engine.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
 import {lang, materialText, t} from './i18n.mjs';
 import {localizeAppError} from './app-errors.mjs';
@@ -6,13 +6,10 @@ import {placeIndicator, watchIndicator} from './moving-indicator.mjs';
 import {maximumLibraryWeight} from './design-library.mjs';
 import {COMPACT_QUERY} from './studio-layout.mjs';
 
-const unweightedCategories = new Set(['style', 'presentation']);
-const ruleKeys = ['exploration', 'accessoryProbability', 'nonhumanProbability', 'propProbability', 'similarityThreshold'];
-const profileRuleKeys = ruleKeys.filter(key => key !== 'exploration');
 const clone = value => JSON.parse(JSON.stringify(value));
 const materialKey = entry => entry.id ?? entry.zh;
 const normalizeText = value => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
-const isColorCategory = category => category === 'hairColor' || category === 'eyeColor';
+const isColorCategory = (profile, category) => rowFor(profile, category)?.kind === 'color';
 const branchTagLabels = {
   airy: '轻盈',
   casual: '休闲',
@@ -38,8 +35,6 @@ class RequiredLegwearWeightError extends Error {
   }
 }
 
-export const libraryCategories = [...Object.keys(labels), 'rules'];
-
 export function containedScrollTop(currentScrollTop, containerTop, containerHeight, elementTop, elementBottom, inset = 8) {
   const visibleTop = containerTop + inset;
   const visibleBottom = containerTop + containerHeight - inset;
@@ -49,26 +44,11 @@ export function containedScrollTop(currentScrollTop, containerTop, containerHeig
   return currentScrollTop;
 }
 
-export const libraryRuleDescriptors = [
+const fixedLibraryRuleDescriptors = [
   {
     key: 'exploration',
     label: '探索度',
     explanation: '探索度提高时，抽取会减少风格分支标签带来的偏好。',
-  },
-  {
-    key: 'accessoryProbability',
-    label: '头饰出现概率',
-    explanation: '设置角色出现独立头饰的概率。',
-  },
-  {
-    key: 'nonhumanProbability',
-    label: '非人特征出现概率',
-    explanation: '设置角色出现非人特征的概率。',
-  },
-  {
-    key: 'propProbability',
-    label: '道具出现概率',
-    explanation: '设置角色携带随身道具的概率。',
   },
   {
     key: 'similarityThreshold',
@@ -77,14 +57,27 @@ export const libraryRuleDescriptors = [
   },
 ];
 
+export function libraryRuleDescriptors(profile) {
+  const optionalRows = rowsFor(profile).filter(row => row.probability);
+  return [
+    fixedLibraryRuleDescriptors[0],
+    ...optionalRows.map(row => ({
+      key: row.probability,
+      label: row.probabilityLabel,
+      explanation: row.probabilityExplanation,
+    })),
+    fixedLibraryRuleDescriptors[1],
+  ];
+}
+
 export function parseMaterialWeight(raw) {
   const text = String(raw);
   const value = text.trim() === '' ? NaN : Number(text);
   return Number.isFinite(value) && value >= 0 && value <= maximumLibraryWeight ? {valid: true, value} : {valid: false};
 }
 
-export function isWeightedCategory(category) {
-  return !unweightedCategories.has(category);
+export function isWeightedCategory(profile, category) {
+  return Boolean(rowFor(profile, category)?.weighted);
 }
 
 export function materialWeight(entry) {
@@ -101,16 +94,21 @@ export function preferredBranchTags(profile) {
     }
   };
 
-  for (const entries of Object.values(profile.pools || {})) includeEntries(entries);
-  for (const branch of profile.branches || []) {
-    if (Array.isArray(branch.preferredTags)) {
-      for (const tag of branch.preferredTags) tags.add(tag);
+  const rows = rowsFor(profile);
+  for (const row of rows) {
+    if (row.kind === 'branch') {
+      for (const branch of nativeEntries(profile, row.id) || []) {
+        if (Array.isArray(branch.preferredTags)) {
+          for (const tag of branch.preferredTags) tags.add(tag);
+        }
+      }
+    } else if (row.kind === 'color') {
+      for (const palette of nativeEntries(profile, row.source) || []) {
+        includeEntries(nativeEntries(profile, row.id, {[row.source]: palette.id}));
+      }
+    } else {
+      includeEntries(nativeEntries(profile, row.id));
     }
-  }
-  for (const palette of profile.palettes || []) {
-    includeEntries([palette]);
-    includeEntries(palette.hairColors);
-    includeEntries(palette.eyeColors);
   }
 
   return [...tags].sort();
@@ -146,14 +144,16 @@ export function libraryEditFields(entry, category, builtIn = entry) {
 }
 
 export function libraryMaterialSelection(profile, category, selection = {}, paletteId) {
-  if (!isColorCategory(category)) return selection;
-  const palette = profile.palettes.find(entry => entry.id === paletteId)
-    ?? profile.palettes.find(entry => entry.id === selection.palette) ?? profile.palettes[0];
-  return {...selection, palette: palette.id};
+  const row = rowFor(profile, category);
+  if (row?.kind !== 'color') return selection;
+  const palettes = nativeEntries(profile, row.source) || [];
+  const palette = palettes.find(entry => entry.id === paletteId)
+    ?? palettes.find(entry => entry.id === selection[row.source]) ?? palettes[0];
+  return {...selection, [row.source]: palette.id};
 }
 
-export function materialShares(entries, category) {
-  if (!isWeightedCategory(category)) return entries.map(() => null);
+export function materialShares(entries, category, profile) {
+  if (!isWeightedCategory(profile, category)) return entries.map(() => null);
   const weights = entries.map(entry => entry.manual ? 0 : materialWeight(entry));
   const scale = weights.reduce((largest, weight) => Math.max(largest, weight), 0);
   if (!scale) return entries.map(() => null);
@@ -162,7 +162,10 @@ export function materialShares(entries, category) {
 }
 
 export function ruleValues(profile, exploration = profile.settings.exploration) {
-  return Object.fromEntries(ruleKeys.map(key => [key, key === 'exploration' ? exploration : profile.settings[key]]));
+  return Object.fromEntries(libraryRuleDescriptors(profile).map(({key}) => [
+    key,
+    key === 'exploration' ? exploration : profile.settings[key],
+  ]));
 }
 
 export function parseRulePercentage(raw) {
@@ -173,7 +176,9 @@ export function parseRulePercentage(raw) {
 }
 
 export function updateLibraryRule(profile, key, raw) {
-  if (!profileRuleKeys.includes(key)) throw new Error(t('此规则由页面偏好保存。'));
+  if (!libraryRuleDescriptors(profile).some(rule => rule.key === key) || key === 'exploration') {
+    throw new Error(t('此规则由页面偏好保存。'));
+  }
   const parsed = parseRulePercentage(raw);
   if (!parsed.valid) throw new Error(t('请输入 0 到 100 之间的有限数值。'));
   const next = clone(profile);
@@ -182,22 +187,23 @@ export function updateLibraryRule(profile, key, raw) {
 }
 
 function nativeMaterialArray(profile, category, selection) {
-  if (category === 'branch') return {entries: profile.branches};
-  if (category === 'palette') {
-    return {entries: profile.palettes, paletteId: profile.palettes.find(entry => entry.id === selection?.palette)?.id || profile.palettes[0].id};
+  const row = rowFor(profile, category);
+  if (!row) return {entries: undefined};
+  if (row.kind === 'color') {
+    const resolvedSelection = libraryMaterialSelection(profile, category, selection || {});
+    return {entries: nativeEntries(profile, category, resolvedSelection), paletteId: resolvedSelection[row.source]};
   }
-  if (category === 'style') return {entries: profile.styles};
-  if (category === 'presentation') return {entries: profile.presentations};
-  if (category === 'hairColor' || category === 'eyeColor') {
-    const palette = profile.palettes.find(entry => entry.id === selection?.palette) || profile.palettes[0];
-    return {entries: palette[category === 'hairColor' ? 'hairColors' : 'eyeColors'], paletteId: palette.id};
+  const entries = nativeEntries(profile, category, selection);
+  if (row.kind === 'palette') {
+    const paletteId = entries.find(entry => entry.id === selection?.[row.id])?.id || entries[0]?.id;
+    return {entries, paletteId};
   }
-  return {entries: profile.pools[category]};
+  return {entries};
 }
 
 function validateLibraryProfile(profile, category, selection) {
   const checked = validate(profile);
-  if (category === 'hairColor' || category === 'eyeColor') {
+  if (isColorCategory(profile, category)) {
     const {entries} = nativeMaterialArray(profile, category, selection);
     if (!entries.some(entry => materialWeight(entry) > 0)) throw new Error(t('至少保留一项正权重素材。'));
   }
@@ -387,7 +393,8 @@ export function addLibraryMaterial(profile, manual, category, selection, options
   const hasExplicitWeight = Object.hasOwn(options, 'weight');
   assertText(zh, en, ja);
   const parsedWeight = parseMaterialWeight(weight);
-  if (isWeightedCategory(category) && !parsedWeight.valid) {
+  const row = rowFor(profile, category);
+  if (isWeightedCategory(profile, category) && !parsedWeight.valid) {
     throw new Error(t('素材权重必须是 0 到 1,000,000 之间的有限数值。'));
   }
   const nextProfile = clone(profile);
@@ -402,16 +409,15 @@ export function addLibraryMaterial(profile, manual, category, selection, options
   const translated = en.trim() || zh.trim();
   const weightValue = parsedWeight.valid ? parsedWeight.value : weight;
   let branchTags = [];
-  if (category === 'branch' && Array.isArray(preferredTags)) {
+  if (row?.kind === 'branch' && Array.isArray(preferredTags)) {
     const availableTags = new Set(preferredBranchTags(profile));
     branchTags = [...new Set(preferredTags.filter(tag => availableTags.has(tag)))];
   }
   const {entries, paletteId} = nativeMaterialArray(nextProfile, category, selection);
   let entry;
-  if (category === 'branch') {
+  if (row.kind === 'branch') {
     entry = {id, zh: zh.trim(), en: translated, ja: ja.trim(), weight: weightValue, preferredTags: branchTags};
-  } else if (category === 'palette') {
-    const basis = nextProfile.palettes.find(item => item.id === paletteId) || nextProfile.palettes[0];
+  } else if (row.kind === 'palette') {
     entry = {
       id,
       zh: zh.trim(),
@@ -419,14 +425,15 @@ export function addLibraryMaterial(profile, manual, category, selection, options
       ja: ja.trim(),
       weight: weightValue,
       tags: [],
-      hairColors: clone(basis.hairColors),
-      eyeColors: clone(basis.eyeColors),
     };
-  } else if (category === 'style' || category === 'presentation') {
-    entry = {id, zh: zh.trim(), en: translated, ja: ja.trim()};
-  } else if (category === 'hairColor' || category === 'eyeColor') {
+    for (const colorRow of rowsFor(profile).filter(item => item.kind === 'color')) {
+      entry[colorRow.collection] = clone(nativeEntries(nextProfile, colorRow.id, {[colorRow.source]: paletteId}));
+    }
+  } else if (row.kind === 'color') {
     entry = {zh: zh.trim(), en: translated, ja: ja.trim()};
     if (hasExplicitWeight) entry.weight = weightValue;
+  } else if (!row.weighted) {
+    entry = {id, zh: zh.trim(), en: translated, ja: ja.trim()};
   } else {
     entry = {id, zh: zh.trim(), en: translated, ja: ja.trim(), weight: weightValue, tags: []};
   }
@@ -472,15 +479,13 @@ export function deleteLibraryMaterial(profile, manual, category, id, selection) 
   const {entries, paletteId} = nativeMaterialArray(nextProfile, category, selection);
   const index = entries.findIndex(entry => materialKey(entry) === id);
   if (index < 0) throw new Error(t('找不到要删除的素材。'));
-  if (entries.length === 1 && !Object.hasOwn(optionalEngineCategories, category)) {
-    throw new Error(t('{label}至少保留一项。请先添加其他选项，再删除此项。', {label: t(labels[category])}));
+  const row = rowFor(profile, category);
+  if (entries.length === 1 && !row?.probability) {
+    throw new Error(t('{label}至少保留一项。请先添加其他选项，再删除此项。', {label: t(row.label)}));
   }
   // The library has no control for changing the defaults, so point to the edit that is possible.
-  if (category === 'style' && profile.settings?.defaultStyle === id) {
-    throw new Error(t('这是默认画风，无法删除。可以编辑它的名称和内容。'));
-  }
-  if (category === 'presentation' && profile.settings?.defaultPresentation === id) {
-    throw new Error(t('这是默认展示形式，无法删除。可以编辑它的名称和内容。'));
+  if (row?.defaultSetting && profile.settings?.[row.defaultSetting] === id) {
+    throw new Error(t(row.defaultDeleteMessage));
   }
   const [entry] = entries.splice(index, 1);
   validateLibraryProfile(nextProfile, category, selection);
@@ -506,16 +511,19 @@ export function undoLibraryDeletion(profile, manual, undo) {
   }
 
   let entries;
-  if (undo.paletteId && ['hairColor', 'eyeColor'].includes(undo.category)) {
-    const palette = nextProfile.palettes.find(item => item.id === undo.paletteId);
-    entries = palette[undo.category === 'hairColor' ? 'hairColors' : 'eyeColors'];
+  if (undo.paletteId && isColorCategory(nextProfile, undo.category)) {
+    const colorRow = rowFor(nextProfile, undo.category);
+    entries = nativeEntries(nextProfile, undo.category, {[colorRow.source]: undo.paletteId});
   } else {
     entries = nativeMaterialArray(nextProfile, undo.category, {}).entries;
   }
   if (!entries.some(entry => materialKey(entry) === materialKey(undo.entry))) {
     entries.splice(Math.min(undo.index, entries.length), 0, undo.entry);
   }
-  return {profile: validateLibraryProfile(nextProfile, undo.category, {palette: undo.paletteId}), manual: nextManual};
+  const selection = isColorCategory(nextProfile, undo.category)
+    ? {[rowFor(nextProfile, undo.category).source]: undo.paletteId}
+    : {};
+  return {profile: validateLibraryProfile(nextProfile, undo.category, selection), manual: nextManual};
 }
 
 function makeButton(text, className, action, doc) {
@@ -712,21 +720,15 @@ export function mountLibraryPage({
   let savedMaterialFeedback = null;
   let rulesHeading = null;
   let colorPaletteId;
+  let availableCategories = [];
+  let indexedRows = '';
+  let indexedLabels = new Map();
   const fieldWrites = new WeakMap();
 
   index.classList.add('library-index');
   index.setAttribute('aria-label', t('设计库分类'));
   index.dataset.indicatorAxis = 'responsive';
   index.replaceChildren();
-  for (const category of libraryCategories) {
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'link library-index-link';
-    button.dataset.libraryCategory = category;
-    button.setAttribute('aria-pressed', 'false');
-    button.textContent = t(category === 'rules' ? '生成规则' : labels[category]);
-    index.append(button);
-  }
   const indicator = doc.createElement('span');
   indicator.className = 'indicator';
   indicator.setAttribute('aria-hidden', 'true');
@@ -741,11 +743,52 @@ export function mountLibraryPage({
   };
   const indexResizeObserver = new ResizeObserver(updateIndexScrollState);
   indexResizeObserver.observe(index);
-  for (const button of index.querySelectorAll('[data-library-category]')) indexResizeObserver.observe(button);
   updateIndexScrollState();
 
+  function rebuildIndex(profile) {
+    const rows = rowsFor(profile, 'library');
+    const signature = JSON.stringify(rows.map(row => [row.id, row.label]));
+    if (signature === indexedRows) return {changed: false, activeCategoryRemoved: false, activeCategoryLabelChanged: false};
+    const focusedCategory = doc.activeElement?.dataset?.libraryCategory;
+    const nextCategories = [...rows.map(row => row.id), 'rules'];
+    const activeCategoryRemoved = !nextCategories.includes(activeCategory);
+    const nextLabels = new Map(rows.map(row => [row.id, row.label]));
+    const activeCategoryLabelChanged = activeCategory !== 'rules'
+      && !activeCategoryRemoved && indexedLabels.get(activeCategory) !== nextLabels.get(activeCategory);
+    for (const button of index.querySelectorAll('[data-library-category]')) indexResizeObserver.unobserve?.(button);
+    availableCategories = nextCategories;
+    indexedRows = signature;
+    indexedLabels = nextLabels;
+    const buttons = availableCategories.map(category => {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'link library-index-link';
+      button.dataset.libraryCategory = category;
+      button.setAttribute('aria-pressed', 'false');
+      button.textContent = t(category === 'rules' ? '生成规则' : rowFor(profile, category).label);
+      return button;
+    });
+    index.replaceChildren(...buttons, indicator);
+    for (const button of buttons) indexResizeObserver.observe(button);
+    if (activeCategoryRemoved) {
+      activeCategory = rows[0]?.id || 'rules';
+      editId = null;
+      adding = false;
+      deleteId = null;
+      deleteRefusal = null;
+      savedMaterialFeedback = null;
+      if (pendingUndo && !availableCategories.includes(pendingUndo.category)) pendingUndo = null;
+    }
+    if (focusedCategory) {
+      const focusCategory = availableCategories.includes(focusedCategory) ? focusedCategory : activeCategory;
+      buttons.find(button => button.dataset.libraryCategory === focusCategory)?.focus({preventScroll: true});
+    }
+    updateIndexScrollState();
+    return {changed: true, activeCategoryRemoved, activeCategoryLabelChanged};
+  }
+
   function setActive(category) {
-    activeCategory = libraryCategories.includes(category) ? category : 'branch';
+    activeCategory = availableCategories.includes(category) ? category : availableCategories[0] || 'rules';
     for (const button of index.querySelectorAll('[data-library-category]')) {
       button.setAttribute('aria-pressed', String(button.dataset.libraryCategory === activeCategory));
     }
@@ -775,8 +818,7 @@ export function mountLibraryPage({
     return activeCategory === 'rules' ? rules.querySelector('[data-library-status]') : materials.querySelector('[data-library-status]');
   }
 
-  function buildIndexAndContents() {
-    const profile = getProfile();
+  function renderActiveContent(profile) {
     const manual = getManual() || {};
     const category = activeCategory;
     if (category === 'rules') {
@@ -784,6 +826,24 @@ export function mountLibraryPage({
       return;
     }
     renderMaterials(profile, manual, libraryMaterialSelection(profile, category, getSelection() || {}, colorPaletteId), category);
+  }
+
+  function buildIndexAndContents() {
+    const profile = getProfile();
+    rebuildIndex(profile);
+    setActive(activeCategory);
+    renderActiveContent(profile);
+  }
+
+  function refreshIndex() {
+    const profile = getProfile();
+    const result = rebuildIndex(profile);
+    if (!result.changed) return false;
+    setActive(activeCategory);
+    if (result.activeCategoryRemoved || result.activeCategoryLabelChanged || activeCategory === 'rules') {
+      renderActiveContent(profile);
+    }
+    return true;
   }
 
   function inputKey(input) {
@@ -844,7 +904,8 @@ export function mountLibraryPage({
 
     index.setAttribute('aria-label', t('设计库分类'));
     for (const button of index.querySelectorAll('[data-library-category]')) {
-      button.textContent = t(button.dataset.libraryCategory === 'rules' ? '生成规则' : labels[button.dataset.libraryCategory]);
+      const row = rowFor(getProfile(), button.dataset.libraryCategory);
+      button.textContent = t(row ? row.label : '生成规则');
     }
     buildIndexAndContents();
 
@@ -875,20 +936,21 @@ export function mountLibraryPage({
 
   function renderMaterials(profile, manual, selection, category) {
     const language = getLanguage();
+    const row = rowFor(profile, category);
     const section = doc.createElement('section');
     section.className = 'library-material-section';
     const heading = doc.createElement('h2');
     heading.id = 'libraryMaterialHeading';
-    heading.textContent = t(labels[category]);
+    heading.textContent = t(row.label);
     section.append(heading);
-    const paletteId = isColorCategory(category) ? selection.palette : undefined;
+    const paletteId = row.kind === 'color' ? selection[row.source] : undefined;
     if (paletteId) {
       const label = doc.createElement('label');
       label.className = 'settinglabel library-palette';
-      label.textContent = t(labels.palette);
+      label.textContent = t(rowFor(profile, row.source).label);
       const select = doc.createElement('select');
       select.dataset.libraryPalette = '';
-      for (const palette of profile.palettes) {
+      for (const palette of nativeEntries(profile, row.source)) {
         const option = doc.createElement('option');
         option.value = palette.id;
         option.textContent = materialText(palette);
@@ -900,7 +962,7 @@ export function mountLibraryPage({
     }
 
     const entries = materialChoices(profile, category, selection, manual);
-    const shares = materialShares(entries, category);
+    const shares = materialShares(entries, category, profile);
     const table = doc.createElement('table');
     table.className = 'library-table';
     table.setAttribute('role', 'table');
@@ -964,7 +1026,7 @@ export function mountLibraryPage({
       weightCell.setAttribute('role', 'cell');
       weightCell.className = 'library-weight-cell';
       weightCell.dataset.label = t('权重');
-      if (isWeightedCategory(category) && !entry.manual) {
+      if (isWeightedCategory(profile, category) && !entry.manual) {
         const input = doc.createElement('input');
         input.className = 'library-weight-input';
         input.type = 'text';
@@ -1081,7 +1143,7 @@ export function mountLibraryPage({
     status.setAttribute('role', 'status');
     status.hidden = true;
 
-    for (const descriptor of libraryRuleDescriptors) {
+    for (const descriptor of libraryRuleDescriptors(profile)) {
       const row = doc.createElement('div');
       row.className = 'library-rule-row';
       const label = doc.createElement('label');
@@ -1158,7 +1220,7 @@ export function mountLibraryPage({
     const profile = getProfile();
     const selection = libraryMaterialSelection(profile, activeCategory, getSelection(), colorPaletteId);
     const entries = materialChoices(profile, activeCategory, selection, getManual());
-    const shares = materialShares(entries, activeCategory);
+    const shares = materialShares(entries, activeCategory, profile);
     const rows = [...materials.querySelectorAll('tbody tr[data-material-id]')];
     rows.forEach((row, rowIndex) => {
       const cell = row.querySelector('[data-material-share]');
@@ -1212,7 +1274,7 @@ export function mountLibraryPage({
         if (!unchanged) saved = await (isManual ? saveManual(manual, removedEntries) : saveProfile(profile)) !== false;
         if (form.isConnected === false) return;
         if (isManual) focusId = (manual[category] || []).find(entry => normalizeText(entry.zh) === normalizeText(fields.zh))?.id || id;
-        else if (isColorCategory(category)) focusId = fields.zh.trim();
+        else if (isColorCategory(current, category)) focusId = fields.zh.trim();
         editId = null;
       }
       deleteId = null;
@@ -1393,7 +1455,6 @@ export function mountLibraryPage({
     }
   });
 
-  setActive('branch');
   buildIndexAndContents();
 
   function show(category = 'branch', {focus = false} = {}) {
@@ -1401,6 +1462,7 @@ export function mountLibraryPage({
     adding = false;
     deleteId = null;
     deleteRefusal = null;
+    rebuildIndex(getProfile());
     setActive(category);
     buildIndexAndContents();
     if (activeCategory === 'rules' && focus) rulesHeading?.focus();
@@ -1408,6 +1470,7 @@ export function mountLibraryPage({
 
   return {
     show,
+    refreshIndex,
     refreshLanguage,
     refresh({clearUndo = false} = {}) {
       if (clearUndo) pendingUndo = null;

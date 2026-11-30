@@ -1,6 +1,6 @@
 // Pure helpers for the ephemeris: the seed set as a catalogue number, the odds column, and where an
 // attribute's phrase sits in the written prompt.
-import {compatible, generate, optional, pool, rngFor} from './engine.mjs';
+import {compatible, generate, pool, rngFor, rowFor} from './engine.mjs';
 import {hasGeneratedPrompt} from './prompt-history.mjs';
 
 // The catalogue uses the exact engine seed, with a separate suffix for derived casts.
@@ -107,11 +107,13 @@ export function supersededPromptEdit(previous, nextPrompt, language, pending = n
 // The base weight share of the current value: its weight over the pool's total, scaled by the
 // chance that an optional attribute appears at all. Manual values have no share (null, shown 固定).
 export function weightShare(profile, key, selection, manual) {
+  const row = rowFor(profile, key);
   const id = selection?.[key];
   if (manual?.[key]?.some(entry => entry.id === id)) return null;
-  const chance = key in optional ? profile.settings[optional[key]] : 1;
-  if (id == null) return key in optional ? 1 - chance : null;
+  const chance = row?.probability ? profile.settings[row.probability] : 1;
+  if (id == null) return row?.probability ? 1 - chance : null;
   const list = pool(profile, key, selection, manual);
+  if (!Array.isArray(list)) return null;
   const total = list.reduce((sum, entry) => sum + (entry.weight ?? 1), 0);
   const entry = list.find(item => item.id === id);
   return entry && total > 0 ? chance * (entry.weight ?? 1) / total : null;
@@ -126,12 +128,16 @@ export function formatShare(share) {
 
 // Check what a single reroll can actually replace, including optional omissions and fixed traits.
 export function hasRerollCandidate(profile, key, fixed, manual, current) {
-  if (key in optional && current !== null && !compatible(profile, {...fixed, [key]: null}, manual)) return true;
-  const hasCandidate = selection => pool(profile, key, selection, manual).some(entry =>
+  const row = rowFor(profile, key);
+  if (!row) return false;
+  if (row.probability && current !== null && !compatible(profile, {...fixed, [key]: null}, manual)) return true;
+  const hasCandidate = selection => (pool(profile, key, selection, manual) ?? []).some(entry =>
     entry.id !== current && (entry.weight ?? 1) > 0
     && !compatible(profile, {...selection, [key]: entry.id}, manual));
-  if ((key === 'hairColor' || key === 'eyeColor') && !fixed.palette) {
-    return profile.palettes.some(entry => entry.weight > 0 && hasCandidate({...fixed, palette: entry.id}));
+  if (row.kind === 'color' && !fixed[row.source]) {
+    const sources = pool(profile, row.source, {});
+    if (!Array.isArray(sources)) return false;
+    return sources.some(entry => entry.weight > 0 && hasCandidate({...fixed, [row.source]: entry.id}));
   }
   return hasCandidate(fixed);
 }
@@ -145,17 +151,22 @@ export function phraseRange(text, phrase) {
   return start < 0 ? null : [start, start + needle.length];
 }
 
-// The engine treats the style as a preset: unless fixed it uses the default style. An unlocked style
-// slot rolls like the others, so the studio draws it from the seed, evenly over the library's styles
-// (they carry no weights); the same seed always draws the same style, so replays reproduce.
+export function seededPreset(profile, key, seed) {
+  const row = rowFor(profile, key);
+  if (!row?.defaultSetting) return undefined;
+  const entries = pool(profile, row.id, {});
+  if (!Array.isArray(entries) || !entries.length) return undefined;
+  return entries[Math.floor(rngFor(`${seed}|${key}`)() * entries.length)].id;
+}
+
+// The engine treats style as a preset: unless fixed it uses the default style. An unlocked style
+// rolls evenly from the seed, so replays reproduce it.
 export function seededStyle(profile, seed) {
-  const styles = profile.styles;
-  return styles[Math.floor(rngFor(`${seed}|style`)() * styles.length)].id;
+  return seededPreset(profile, 'style', seed);
 }
 
 // Presentation is a preset too, so the engine otherwise returns only its default. Roll it from the
 // seed when the slot is unlocked; this keeps replays stable and lets custom libraries vary it.
 export function seededPresentation(profile, seed) {
-  const presentations = profile.presentations;
-  return presentations[Math.floor(rngFor(`${seed}|presentation`)() * presentations.length)].id;
+  return seededPreset(profile, 'presentation', seed);
 }

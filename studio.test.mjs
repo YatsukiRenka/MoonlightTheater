@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {castChange} from './cast-session.mjs';
-import {availableSelection, generate, labels, materialChoices, promptValue, renderPrompt, validate, withBuiltInJapanese} from './engine.mjs';
+import {availableSelection, generate, materialChoices, promptValue, renderPrompt, rowsFor, validate, withBuiltInJapanese} from './engine.mjs';
 import {drawWithSimilarity, replaySavedCast, seededPresentation, seededStyle} from './ephemeris.mjs';
 import {hasGeneratedPrompt} from './prompt-history.mjs';
 import {importManualMaterials, resolveManualMaterial} from './manual-materials.mjs';
@@ -100,11 +100,11 @@ test('a typed seed without a matching generated cast produces a draft using the 
   assert.deepEqual(outcome.history, [original]);
 });
 
-test('all seventeen design fields support reusable bilingual choices and survive a locked redraw', () => {
+test('profile-defined rows support reusable bilingual choices and survive a locked redraw', () => {
   const native = generate(profile, 'test-design').selection;
-  for (const key of Object.keys(labels)) {
+  for (const {id: key, label} of rowsFor(profile)) {
     const choices = materialChoices(profile, key, native);
-    const zh = '自定义' + labels[key];
+    const zh = '自定义' + label;
     const en = 'Custom ' + key;
     const {entry} = resolveManualMaterial(choices, zh, en);
     const manual = {[key]: [entry]};

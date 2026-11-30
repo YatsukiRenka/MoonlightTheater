@@ -1,6 +1,6 @@
 import {dictionary} from './i18n-dict.mjs';
 import {lang, messagePlaceholder, t} from './i18n.mjs';
-import {labels} from './engine.mjs';
+import {rowsFor} from './engine.mjs';
 
 const messageCache = new Map();
 const atomCache = new Map();
@@ -96,7 +96,7 @@ function engineMessage(message, context) {
 
   if (message === '没有可选风格') return translate('设计库没有可用的风格分支。');
 
-  const label = Object.values(labels).find(value => message === `${value}仅有一个候选`);
+  const label = rowsFor(context.profile).find(row => message === `${row.label}仅有一个候选`)?.label;
   if (label) return translate('{label}只有一个候选。', {label: translate(label)});
 
   if (message.includes('没有兼容的其他候选')
@@ -123,6 +123,7 @@ export function localizeAppError(error, options = {}) {
     translate: options.translate ?? t,
     language: options.language ?? lang,
     libraryImport: options.libraryImport === true,
+    profile: options.profile,
   };
   return localizedMessage(typeof error === 'string' ? error : error?.message, context, 0);
 }

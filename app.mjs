@@ -1,4 +1,4 @@
-import {labels,optional,pool,materialChoices,availableSelection,generate,validate,promptValue,renderPrompt,withBuiltInJapanese} from './engine.mjs';
+import {rowsFor, rowFor as describeRow, rowPromptOmitted, pool, materialChoices, availableSelection, generate, validate, promptValue, renderPrompt, withBuiltInJapanese} from './engine.mjs';
 import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
@@ -22,7 +22,7 @@ import {COMPACT_QUERY, promptFocusDestination, studioPromptState} from './studio
 import {tritone} from './moon-surface.mjs';
 import {setupAboutDialog, setupPageNavigation} from './masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, hasRerollCandidate, matchesBuiltInText, phraseRange, releaseCastLocks, replaySavedCast,
- seedRollBlock, seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
+ seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {archiveLockedLibraryValues,canRollCast,captureCast,castChange,castLocksChanged,createCastSession,createPromptGeneration,isArchivedLockedValue,isCastSlotLocked,missingLockedValues,restoreCapturedCast,restoreHistoricalStyle,setCastLock,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
 import {mountCastEditor} from './cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
@@ -37,9 +37,10 @@ import './fancy-select.mjs';
 const bootCurtain=startBootCurtain();
 const $=id=>document.getElementById(id),storage='yue-atelier-v1',base=validate(await (await fetch('./profile.json')).json());
 const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-const label=k=>t(labels[k]);
-const styleNames={clean_cel:'干净日系平涂',soft_pastel:'清透水色粉彩',graphic_cel:'平面赛璐璐'};
-const paletteNames={strawberry:'草莓奶白',soda:'奶蓝苏打',lilac:'薰衣草紫',mint:'薄荷奶绿',ink_rose:'墨黑玫瑰',porcelain:'黑白瓷釉',apricot:'奶油杏黄',navy:'海军灰蓝',black_red:'黑白朱红',pearl:'雾紫珍珠',pop_coral:'珊瑚浅蓝',forest:'松石米白'};
+const label=(key,profile=characterProfile())=>{
+ const row=describeRow(profile,key);
+ return row?t(row.label):'';
+};
 const colors={strawberry:['#fff3e0','#f2a9c6','#9b3557'],soda:['#afd6ea','#fff3de','#283d64'],lilac:['#cbb4de','#fffaee','#684d78'],mint:['#bde2cd','#fff8e9','#ebd993'],ink_rose:['#2e2935','#c77e9b','#fff5de'],porcelain:['#faf5e4','#39363f','#c9af73'],apricot:['#f5e5a7','#f5c2a1','#afcbdf'],navy:['#343e5e','#dedee0','#b58567'],black_red:['#302d34','#f2efeb','#c64a47'],pearl:['#faf4ec','#cfc2df','#dbc89e'],pop_coral:['#f18e7c','#b6d8e7','#404050'],forest:['#7bb9af','#f5e6c9','#60493e']};
 let model,storedModel;try{model=JSON.parse(localStorage.getItem(storage));if(model?.schemaVersion===1)storedModel=structuredClone(model)}catch{}
 if(!model||model.schemaVersion!==1)model={schemaVersion:1,profiles:{initial:base},active:'initial',prefs:{branch:'',style:base.settings.defaultStyle,exploration:base.settings.exploration},history:[],current:null,locks:[]};
@@ -62,21 +63,24 @@ let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
 let modelChannel;
 try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
 let dialogOpener,dialogRender,dialogError,imageViews,restorePending,restoreTimer,currentPage='studio',pageShown=false;
-const rowKeys=['palette','hair','expression','outfit','pose','silhouette','face','hairColor','eyeColor','headAccessory','nonhuman','legwear','footwear','prop','branch','style','presentation'];
-const leadKeys=rowKeys.slice(0,5);
+const slotIds=(profile=characterProfile())=>rowsFor(profile,'studio').map(row=>row.id);
+const leadSlotIds=(profile=characterProfile())=>rowsFor(profile,'studio').filter(row=>row.lead).map(row=>row.id);
+const slotIdsForState=state=>rowsFor(state.profiles?.[state.current?.profileId]??state.profiles?.[state.library],'studio').map(row=>row.id);
+const changedSlotIds=(previous,next)=>[...new Set([...slotIdsForState(previous),...slotIdsForState(next)])];
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
 const cur=()=>model.current,sel=()=>cur().selection;
 // Branch and style keep their locks in the prefs, as before: a pinned branch (empty means auto), and a
 // style that stays pinned unless pref.styleAuto is set. Every other lock is listed in model.locks.
 if(model.locks.includes('branch')&&!pref.branch&&cur())pref.branch=cur().selection.branch;
-model.locks=model.locks.filter(key=>key!=='branch'&&key!=='style');
+const startupProfile=model.profiles[model.current?.profileId]??model.profiles[model.library];
+model.locks=model.locks.filter(key=>!describeRow(startupProfile,key)?.preferenceLock);
 const isLocked=k=>isCastSlotLocked(model,k);
-const lockedKeys=()=>rowKeys.filter(isLocked);
-const castLockedKeys=()=>lockedKeys().filter(key=>key!=='style');
+const lockedKeys=()=>slotIds().filter(isLocked);
+const castLockedKeys=()=>lockedKeys().filter(key=>describeRow(characterProfile(),key)?.kind!=='style');
 const setLock=(key,locked)=>setCastLock(model,key,locked);
 const castSession=createCastSession();
-function manualFor(selection, manual=model.manualMaterials) {
- return withArchivedManualMaterials(manual,model.archivedManualMaterials,selection,Object.keys(labels));
+function manualFor(selection, manual=model.manualMaterials, profile=characterProfile()) {
+ return withArchivedManualMaterials(manual,model.archivedManualMaterials,selection,slotIds(profile));
 }
 const notify=mountToasts($('toastStack'),{polite:$('toastPolite'),assertive:$('toastAssertive')});
 onWebLocksUnavailable(()=>notify(()=>t('此环境无法安全地跨标签页保存，请只在一个标签页中修改。'),'warning'));
@@ -97,7 +101,7 @@ function enqueueModelWrite(previous,next,version){
   const saved=await modelWriter.write(previous,next);
   const local=structuredClone(model);
   applyStoredModel(mergeModelChanges(next,local,saved));
-  if(castLocksChanged(rowKeys,local,model))syncLockControls();
+  if(castLocksChanged(changedSlotIds(local,model),local,model))syncLockControls();
   if(version===scheduledWriteVersion)scheduledModel=saved;
   modelChannel?.postMessage(saved);
   return saved;
@@ -126,7 +130,7 @@ async function transactStoredModel(mutate){
   modelWriter.acknowledge(transaction.model);
   const local=structuredClone(model);
   applyStoredModel(mergeModelChanges(beforeMutation,local,transaction.model));
-  if(castLocksChanged(rowKeys,local,model))syncLockControls();
+  if(castLocksChanged(changedSlotIds(local,model),local,model))syncLockControls();
   if(version===scheduledWriteVersion)scheduledModel=transaction.model;
   if(transaction.committed)modelChannel?.postMessage(transaction.model);
   return transaction.result;
@@ -179,7 +183,7 @@ function receiveStoredModel(incoming,previousValue){
    ||beforeCurrent?.selection?.palette!==externalCurrent?.selection?.palette;
   const libraryChanged=beforeLibrary!==model.library||!sameStoredModel(beforeProfile,model.profiles?.[model.library])
    ||!sameStoredModel(local.manualMaterials,model.manualMaterials)||!sameStoredModel(local.prefs,model.prefs);
-  const locksChanged=castLocksChanged(rowKeys,local,model);
+  const locksChanged=castLocksChanged(changedSlotIds(local,model),local,model);
   const historyChanged=!sameStoredModel(local.history,model.history)||!sameStoredModel(local.imageRatingOwners,model.imageRatingOwners);
   if(currentChanged&&model.current?.id===externalCurrent?.id){
    const castChanged=beforeCurrent?.id!==externalCurrent?.id;
@@ -190,7 +194,10 @@ function receiveStoredModel(incoming,previousValue){
   }else if(libraryChanged||locksChanged){
    syncLockControls();
   }
-  if(currentPage==='library'&&libraryChanged)libraryPage.refresh();
+  if(libraryChanged){
+   if(currentPage==='library')libraryPage.refresh();
+   else libraryPage.refreshIndex();
+  }
   if(currentPage==='history'&&historyChanged)refreshHistory();
  });
  const handled=operation.catch(()=>storageFailure());
@@ -225,7 +232,8 @@ const libraryProfile=()=>localizedProfile(model.profiles[model.library]);
 const storedProfile=record=>localizedProfile(model.profiles[record?.profileId]??model.profiles[model.library]);
 const characterProfile=()=>storedProfile(cur());
 function generatedPrompt(record,language){
- return record.prompt[language]??renderPrompt(storedProfile(record),record.selection,language,manualFor(record.selection));
+ const profile=storedProfile(record);
+ return record.prompt[language]??renderPrompt(profile,record.selection,language,manualFor(record.selection,model.manualMaterials,profile));
 }
 async function generateCastPrompt(record){
  return Object.fromEntries(['zh','en','ja'].map(language=>[language,generatedPrompt(record,language)]));
@@ -238,8 +246,11 @@ function pruneProfiles(){
  for(const id of Object.keys(model.profiles))if(!used.has(id))delete model.profiles[id];
 }
 function saveLibrary(profile){
- archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],rowKeys);
- storeLibrary(profile);pruneProfiles();return persist();
+ archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],slotIds(characterProfile()));
+ storeLibrary(profile);pruneProfiles();
+ const saved=persist();
+ updateRows();libraryPage.refreshIndex();
+ return saved;
 }
 function fixed(){
  const s=cur()?.selection||{};
@@ -251,7 +262,7 @@ function fixed(){
 // kind: 'cast' for a new cast, 'edit' for a changed slot.
 function commit(seed,result,kind='cast',key,{lock=false}={}){
  const previous=cur(),profileId=result.profileId??model.library,profile=localizedProfile(model.profiles[profileId]);
- const s=result.selection,manual=manualFor(s);
+ const s=result.selection,manual=manualFor(s,model.manualMaterials,profile);
  const localized=Object.fromEntries(['zh','en','ja'].map(language=>[language,renderPrompt(profile,s,language,manual)]));
  const editing=kind==='edit';
  const pending=promptUndo?.language===lang?promptUndo.value:null;
@@ -290,16 +301,17 @@ function make(kind){
   }
  }
  const profile=libraryProfile();
- archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],rowKeys);
- const manual=manualFor(selected),f=availableSelection(profile,selected,manual);
- const unavailableLocks=missingLockedValues(model,selected,f);
+ archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],slotIds(characterProfile()));
+ const manual=manualFor(selected,model.manualMaterials,profile),f=availableSelection(profile,selected,manual);
+ const unavailableLocks=missingLockedValues(model,selected,f,characterProfile());
  if(unavailableLocks.length){
-  notify(()=>t('请先解锁{label}',{label:unavailableLocks.map(label).join(t('、'))}),'warning');
+  notify(()=>t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,characterProfile())).join(t('、'))}),'warning');
   return;
  }
- // An unlocked style rolls too (the engine alone would return to the default style).
- if(pref.styleAuto&&!Object.hasOwn(f,'style'))f.style=seededStyle(profile,seed);
- if(!Object.hasOwn(f,'presentation'))f.presentation=seededPresentation(profile,seed);
+ for(const row of rowsFor(profile,'draw')){
+  if(!row.defaultSetting||Object.hasOwn(f,row.id)||row.kind==='style'&&!pref.styleAuto)continue;
+  f[row.id]=seededPreset(profile,row.id,seed);
+ }
  const options={fixed:f,manual,exploration:pref.exploration};
  const result=drawWithSimilarity(profile,seed,options,model.history,castSession.drawHistory());
  rememberCast('roll');
@@ -310,8 +322,10 @@ function make(kind){
 function slotSelection(k,value,manual){
  const selected={...sel()};
  delete selected[k];
- if(k==='palette'&&!manualFor({palette:value},manual).palette?.some(entry=>entry.id===value)){
-  for(const color of ['hairColor','eyeColor'])if(!model.locks.includes(color))delete selected[color];
+ if(k==='palette'&&!manualFor({palette:value},manual,libraryProfile()).palette?.some(entry=>entry.id===value)){
+  for(const row of rowsFor(libraryProfile(),'studio')){
+   if(row.kind==='color'&&row.source==='palette'&&!model.locks.includes(row.id))delete selected[row.id];
+  }
  }
  return selected;
 }
@@ -325,18 +339,18 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
   return;
  }
  const profile=libraryProfile(),s=sel(),selected=slotSelection(k,value,manual);
- archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],rowKeys);
+ archiveLockedLibraryValues(model,profile,[model.profiles[cur()?.profileId],model.profiles[model.library]],slotIds(characterProfile()));
  if(!random)selected[k]=value;
- const effectiveManual=manualFor(selected,manual),f=availableSelection(profile,selected,effectiveManual);
- const unavailableLocks=missingLockedValues(model,selected,f);
- if(unavailableLocks.length)throw Error(t('请先解锁{label}',{label:unavailableLocks.map(label).join(t('、'))}));
+ const effectiveManual=manualFor(selected,manual,profile),f=availableSelection(profile,selected,effectiveManual);
+ const unavailableLocks=missingLockedValues(model,selected,f,characterProfile());
+ if(unavailableLocks.length)throw Error(t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,characterProfile())).join(t('、'))}));
  if(!random&&!Object.hasOwn(f,k))throw Error(t('当前设计库没有可用的{label}，请选择其他素材。',{label:label(k)}));
  const result=generate(profile,newSeed(),{fixed:f,manual:effectiveManual,exploration:pref.exploration,exclude:random?{[k]:s[k]}:{}});
- const replaced=rowKeys.filter(key=>Object.hasOwn(selected,key)&&!Object.hasOwn(f,key));
+ const replaced=slotIds(profile).filter(key=>Object.hasOwn(selected,key)&&!Object.hasOwn(f,key));
  rememberCast(random?'reroll':'edit');
  model.manualMaterials=manual;
  if(archivedEntry)(model.archivedManualMaterials??=Object.create(null))[archivedEntry.id]=archivedEntry;
- if(k==='style'&&random)pref.style=result.selection.style;
+ if(describeRow(profile,k)?.kind==='style'&&random)pref.style=result.selection[k];
  // The catalogue number stays: an edited slot is a variant of the same cast.
  const saved=commit(cur().seed,result,'edit',k,{lock:!random});
  if(random)announce(t('已重抽{label}：{value}',{label:label(k),value:short(k,sel())}));
@@ -345,16 +359,17 @@ function setSlot(k,value,random=false,manual=model.manualMaterials,message='',ar
   showEditReceipt(k,true);
   if(message)void saved.then(ok=>{if(ok&&cur().id===castId&&editReceipt?.key===k)showEditReceipt(k,true,message)});
  }
- if(replaced.length)notify(()=>t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(label).join(t('、'))}));
+ if(replaced.length)notify(()=>t('当前设计库的素材有变化，已一并重抽「{labels}」。',{labels:replaced.map(key=>label(key,profile)).join(t('、'))}));
 }
-function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s)){return materialChoices(profile,k,s,manual)}
+function choicesFor(k,s,profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile)){return materialChoices(profile,k,s,manual)}
 function labelFor(k,s,profile=characterProfile(),manual){return materialText(choicesFor(k,s,profile,manual).find(e=>e.id===s[k]))||t('无')}
 const named=(dict,id)=>Object.hasOwn(dict,id)?dict[id]:undefined;
 function short(k,s,profile=characterProfile(),manual){
  const id=s[k];
- const name=k==='palette'?named(paletteNames,id):k==='style'?named(styleNames,id):k==='presentation'&&id==='white_fullbody'?'白底单人全身立绘':'';
+ const names=describeRow(profile,k)?.shortNames;
+ const name=names&&named(names,id);
  const entry=choicesFor(k,s,profile,manual).find(choice=>choice.id===id);
- if(name&&matchesBuiltInText(entry,pool(base,k,s).find(choice=>choice.id===id)))return t(name);
+ if(name&&matchesBuiltInText(entry,pool(base,k,s)?.find(choice=>choice.id===id)))return t(name);
  return materialText(entry)||t('无');
 }
 const swatches=id=>'<span class="swatches">'+(named(colors,id)||[]).map(color=>'<span class="swatch" style="background:'+color+'"></span>').join('')+'</span>';
@@ -367,7 +382,7 @@ function announce(message){
  setLiveRegionText($('castStatus'),message,{repeat:true});
 }
 function announceCast(){
- const s=sel(),[first,second,third]=leadKeys.slice(0,3).map(key=>short(key,s));
+ const s=sel(),[first,second,third]=leadSlotIds(characterProfile()).slice(0,3).map(key=>short(key,s));
  announce(t('新角色 {number}：{first}、{second}、{third}',{number:catalogueNumber(cur()),first,second,third}));
 }
 function rememberCast(change){
@@ -411,11 +426,15 @@ function restoreSessionCast(index){
  promptDrafts.flush();
  castEditor?.close({restoreFocus:true});
  clearEditReceipt();
- const previous=cur(),oldText=rowKeys.map(key=>short(key,previous.selection));
+ const previous=cur(),previousProfile=storedProfile(previous),previousText=new Map(
+  slotIds(previousProfile).map(key=>[key,short(key,previous.selection,previousProfile)])
+ );
  restoreCapturedCast(model,snapshot);
  similar=snapshot.similar;promptUndo=snapshot.promptUndo;
  resetPromptZone();
- const changed=rowKeys.filter((key,i)=>!Object.is(previous.selection[key],sel()[key])||oldText[i]!==short(key,sel()));
+ const profile=characterProfile();
+ const changed=slotIds(profile).filter(key=>!Object.is(previous.selection[key],sel()[key])
+  ||previousText.get(key)!==short(key,sel(),profile));
  saveCurrent();
  draw('restore',changed);
  announce(t('已恢复角色 {number}',{number:catalogueNumber(cur())}));
@@ -460,18 +479,19 @@ matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',event=>
  developments.clear();
 });
 function draw(kind,editedKeys=[]){
- const s=sel(),first=shownSelection===null,motion=first?'first':kind??'none';
- const changed=motion==='cast'?rowKeys.filter(k=>!Object.is(shownSelection[k],s[k])):editedKeys;
+ const s=sel(),profile=characterProfile(),first=shownSelection===null,motion=first?'first':kind??'none';
+ const changed=motion==='cast'?slotIds(profile).filter(k=>!Object.is(shownSelection[k],s[k])):editedKeys;
  if(['cast','edit','restore'].includes(kind))resetRating();
  if($('seedForm').hidden)$('seed').value=cur().seed;
  renderSeed(motion==='cast');
- $('classLine').replaceChildren(...[short('branch',s),short('style',s)].flatMap((text,index)=>{
+ const classValues=rowsFor(profile,'studio').filter(row=>row.classLine).map(row=>short(row.id,s,profile));
+ $('classLine').replaceChildren(...classValues.flatMap((text,index)=>{
   const part=document.createElement('span');part.textContent=text;
   if(!index)return [part];
   const dot=document.createElement('span');dot.className='dot';dot.setAttribute('aria-hidden','true');dot.textContent='·';
   return [dot,part];
  }));
- syncRows();updateRows(motion,changed);
+ updateRows(motion,changed,profile);
  renderRecentCasts();
  $('similarNote').hidden=!similar;
  renderCurrentPrompt(motion);
@@ -498,7 +518,7 @@ function renderRecentCasts(){
   item.append(trigger);
   const profile=snapshot?localizedProfile(snapshot.profiles[record.profileId]??model.profiles[model.library]):characterProfile();
   const material=snapshot?Object.fromEntries(Object.entries(snapshot.materials).map(([slot,entries])=>[slot,[...entries.values()]])):undefined;
-  const [first,second]=leadKeys.slice(0,2).map(slot=>short(slot,record.selection,profile,material));
+  const [first,second]=leadSlotIds(profile).slice(0,2).map(slot=>short(slot,record.selection,profile,material));
   const {description,accessibleName}=describeRecentCast(t,current,number,[first,second]);
   if(current){
    trigger.tabIndex=0;
@@ -537,28 +557,79 @@ function renderSeed(animate){
  }else box.textContent=text;
  $('seedButton').setAttribute('aria-label',catalogueNumber(record));
 }
-function rowFor(k){
+let studioRowLayout;
+function createStudioRow(k){
+ const key=esc(k);
  const row=document.createElement('tr');row.dataset.key=k;row.setAttribute('role','row');
  const editorPopup=matchMedia('(pointer: coarse)').matches?'dialog':'listbox';
- row.innerHTML='<th scope="row" role="rowheader" id="slot-label-'+k+'"><span class="row-head"><i class="glyph" aria-hidden="true"></i><span class="lbl"></span></span></th>'
-  +'<td class="c-val" role="cell" headers="castHeadValue"><button type="button" class="val" id="slot-value-'+k+'" data-edit="'+k+'" aria-haspopup="'+editorPopup+'" aria-expanded="false" aria-labelledby="slot-label-'+k+' slot-value-'+k+'"><span class="val-text"></span></button><small class="archived-note" hidden></small></td>'
-  +'<td class="c-tools" role="cell" headers="castHeadTools"><button type="button" class="icon-btn sm tool lock" data-lock="'+k+'" aria-pressed="false">'+glyph('lock')+'</button><button type="button" class="icon-btn sm tool reroll" data-roll="'+k+'">'+glyph('reroll')+'</button></td>'
+ row.innerHTML='<th scope="row" role="rowheader" id="slot-label-'+key+'"><span class="row-head"><i class="glyph" aria-hidden="true"></i><span class="lbl"></span></span></th>'
+  +'<td class="c-val" role="cell" headers="castHeadValue"><button type="button" class="val" id="slot-value-'+key+'" data-edit="'+key+'" aria-haspopup="'+editorPopup+'" aria-expanded="false" aria-labelledby="slot-label-'+key+' slot-value-'+key+'"><span class="val-text"></span></button><small class="archived-note" hidden></small></td>'
+  +'<td class="c-tools" role="cell" headers="castHeadTools"><button type="button" class="icon-btn sm tool lock" data-lock="'+key+'" aria-pressed="false">'+glyph('lock')+'</button><button type="button" class="icon-btn sm tool reroll" data-roll="'+key+'">'+glyph('reroll')+'</button></td>'
   +'<td class="c-odds" role="cell" headers="castHeadOdds"><span class="odds-value"></span>'
-  +'<div class="edit-feedback" hidden><span></span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" data-undo-edit="'+k+'"></button></div></td>';
+  +'<div class="edit-feedback" hidden><span></span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" data-undo-edit="'+key+'"></button></div></td>';
  return row;
 }
-// The settings list remains complete; group rows divide today's lead attributes from later additions.
-function syncRows(){
+// Reuse row nodes by id so profile row changes retain stable controls and focus.
+function syncRows(profile=characterProfile()){
  const body=$('castRows');
- if(body.querySelector('tr[data-key]'))return;
- const group=document.createElement('tr');
- group.className='group';
- group.setAttribute('role','row');
- group.innerHTML='<th colspan="4" scope="colgroup" role="rowheader"></th>';
- body.append(...leadKeys.map(rowFor),group,...rowKeys.slice(leadKeys.length).map(rowFor));
+ const descriptors=rowsFor(profile,'studio'),ids=descriptors.map(row=>row.id);
+ const layout=JSON.stringify(descriptors.map(row=>[row.id,Boolean(row.lead)]));
+ if(studioRowLayout===layout)return false;
+
+ const existing=[...body.querySelectorAll('tr[data-key]')];
+ const active=document.activeElement;
+ const focusedRow=active?.closest?.('tr[data-key]');
+ const editorPanel=document.querySelector('.cast-editor[data-key]');
+ const editorKey=editorPanel?.dataset.key;
+ const focusKey=focusedRow?.dataset.key??(editorPanel?.contains(active)?editorKey:undefined);
+ const focusAttribute=['data-edit','data-lock','data-roll'].find(attribute=>active?.hasAttribute?.(attribute));
+ const focusValue=focusAttribute&&active.getAttribute(focusAttribute);
+ const oldIndex=existing.findIndex(row=>row===focusedRow);
+ const pointer=pointerReading.current();
+ if([pointer.targetKey,pointer.readingKey].some(key=>key!==null&&!ids.includes(key)))resetPointerReading();
+
+ if(editorKey){
+  castEditor?.close({restoreFocus:false});
+  castEditor=null;
+ }
+
+ const byKey=new Map(existing.map(row=>[row.dataset.key,row]));
+ const children=[];
+ const split=descriptors.findIndex(row=>!row.lead);
+ for(let index=0;index<descriptors.length;index++){
+  if(index===split){
+   let group=body.querySelector('tr.group');
+   if(!group){
+    group=document.createElement('tr');
+    group.className='group';
+    group.setAttribute('role','row');
+    group.innerHTML='<th colspan="4" scope="colgroup" role="rowheader"></th>';
+   }
+   children.push(group);
+  }
+  const {id}=descriptors[index];
+  children.push(byKey.get(id)??createStudioRow(id));
+ }
+ body.replaceChildren(...children);
+ studioRowLayout=layout;
+
+ if(focusKey&&document.activeElement!==active){
+  const retainedRow=ids.includes(focusKey)
+   ?[...body.querySelectorAll('tr[data-key]')].find(row=>row.dataset.key===focusKey)
+   :null;
+  const control=retainedRow&&focusAttribute
+   ?[...retainedRow.querySelectorAll('button')].find(button=>button.getAttribute(focusAttribute)===focusValue)
+   :null;
+  const replacement=control??body.querySelectorAll('tr[data-key]')[Math.max(0,Math.min(oldIndex,ids.length-1))]?.querySelector('.val');
+  (replacement??$('seedButton')).focus({preventScroll:true});
+ }
+ return true;
 }
-function updateRows(motion='none',changed=[]){
- const s=sel(),profile=characterProfile(),library=libraryProfile(),manual=manualFor(s);
+function updateRows(motion='none',changed=[],profile=characterProfile()){
+ syncRows(profile);
+ const ids=slotIds(profile);
+ instrument?.setKeys(ids);
+ const s=sel(),library=libraryProfile(),manual=manualFor(s,model.manualMaterials,profile);
  const rows=[...$('castRows').querySelectorAll('tr[data-key]')];
  const animate=(motion==='cast'||motion==='edit'||motion==='restore')&&!reduced();
  // Sample in-flight effects together before changing any rows.
@@ -567,7 +638,7 @@ function updateRows(motion='none',changed=[]){
   return {text,from:developmentStart(text)};
  }):[];
  for(const row of rows){
-  const k=row.dataset.key,locked=isLocked(k),name=label(k);
+  const k=row.dataset.key,locked=isLocked(k),name=label(k,profile);
   row.querySelector('.lbl').textContent=name;
   row.classList.toggle('is-locked',locked);
   row.querySelector('.val').title=labelFor(k,s,profile);
@@ -585,11 +656,12 @@ function updateRows(motion='none',changed=[]){
   lock.setAttribute('aria-label',t('锁定{label}',{label:name}));lock.title=lock.getAttribute('aria-label');
   roll.setAttribute('aria-label',t('重抽{label}',{label:name}));
   const rerollSelection=slotSelection(k,null,model.manualMaterials);
-  const rerollManual=manualFor(rerollSelection);
+  const rerollManual=manualFor(rerollSelection,model.manualMaterials,library);
   const rerollFixed=availableSelection(library,rerollSelection,rerollManual);
   const canReroll=hasRerollCandidate(library,k,rerollFixed,rerollManual,s[k]);
+  const candidates=pool(library,k,rerollFixed,rerollManual)??[];
   const reason=!canReroll
-   ?t(pool(library,k,rerollFixed,rerollManual).length===1?'{label}只有一个候选。':'没有其他可用候选',{label:name})
+   ?t(candidates.length===1?'{label}只有一个候选。':'没有其他可用候选',{label:name})
    :locked?t('请先解锁{label}',{label:name}):'';
   roll.setAttribute('aria-disabled',Boolean(reason));
   if(reason)roll.setAttribute('aria-description',reason);
@@ -639,7 +711,7 @@ function showPromptGenerationError(error){
  promptGenerationError=error;
  const status=$('generatePromptError');
  status.hidden=error===null;
- const message=error===null?'':t('提示词生成失败：{message}',{message:localizeAppError(error)});
+ const message=error===null?'':t('提示词生成失败：{message}',{message:localizeAppError(error,{profile:storedProfile(cur())})});
  setLiveRegionText(status,message,{repeat:error!==null});
 }
 function renderCurrentPrompt(motion){
@@ -667,10 +739,9 @@ function count(){
 }
 // The phrase of an attribute in the prompt language, as renderPrompt writes it.
 function phraseFor(k){
- const s=sel(),manual=manualFor(s);
- if(k==='legwear'&&['none','bare'].includes(s[k]))return '';
- if(k==='branch'&&!manual.branch?.some(entry=>entry.id===s.branch))return '';
- return promptValue(characterProfile(),s,k,lang,manual);
+ const s=sel(),profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile);
+ if(rowPromptOmitted(profile,k,s[k],manual))return '';
+ return promptValue(profile,s,k,lang,manual);
 }
 // A mirror layer behind the textarea marks the phrase; the textarea itself is never touched.
 function markPhrase(k){
@@ -749,17 +820,18 @@ function choose(key,opener) {
  const wasOpen=opener.getAttribute('aria-expanded')==='true';
  castEditor?.close();
  if(wasOpen)return;
- const selection=sel(),profile=libraryProfile(),manual=manualFor(selection);
+ const selection=sel(),profile=libraryProfile(),manual=manualFor(selection,model.manualMaterials,profile);
+ const currentProfile=characterProfile(),currentManual=manualFor(selection,model.manualMaterials,currentProfile);
  const recent=[...(manual[key]||[])].reverse();
- const entries=[...recent,...pool(profile,key,selection,manual)];
+ const entries=[...recent,...(pool(profile,key,selection,manual)??[])];
  const choices=[...entries];
  if(key==='branch')choices.unshift({id:null,zh:'自动',auto:true});
- if(key in optional)choices.unshift({id:null,zh:'无'});
- const current=choicesFor(key,selection).find(entry=>entry.id===selection[key])
+ if(describeRow(profile,key)?.probability)choices.unshift({id:null,zh:'无'});
+ const current=choicesFor(key,selection,currentProfile,currentManual).find(entry=>entry.id===selection[key])
   ?? (selection[key]===null?{id:null}:undefined);
  const englishText=choice=>choice?.en||named(dictionary,choice?.zh)?.[0]||'';
- const editor=mountCastEditor({trigger:opener,row:opener.closest('tr'),key,label:label(key),choices,current,
-  language:lang,getLanguage:()=>lang,getLabel:()=>label(key),
+ const editor=mountCastEditor({trigger:opener,row:opener.closest('tr'),key,label:label(key,currentProfile),choices,current,
+  language:lang,getLanguage:()=>lang,getLabel:()=>label(key,currentProfile),
   isAuto:key==='branch'&&!isLocked(key),t,englishText,manualTextLimit,
   getHorizontalBoundary:()=>$('studio').dataset.imageDrawer==='open'?opener.closest('.settings-zone').getBoundingClientRect():null,
   displayText:(choice,language=lang)=>choice?.id===null?t(choice.zh,undefined,language):materialText(choice,language),
@@ -781,7 +853,7 @@ function choose(key,opener) {
    const message=t(created?'已使用并保存为新条目':updated?'已更新手动条目':'已使用现有条目');
    setSlot(key,entry.id,false,manual,message,replaced);
   },
-  onError:localizeAppError,
+  onError:error=>localizeAppError(error,{profile}),
   onClose(){castEditor=null}
  });
  if(opener.getAttribute('aria-expanded')==='true')castEditor=editor;
@@ -789,21 +861,22 @@ function choose(key,opener) {
 function dl(name,obj){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
 function describeHistoryRecord(record){
  const profile=storedProfile(record);
- const selection=record.selection,manual=manualFor(selection);
+ const selection=record.selection,manual=manualFor(selection,model.manualMaterials,profile);
+ const style=rowsFor(profile,'studio').find(row=>row.kind==='style');
  return {
   number:catalogueNumber(record),
-  character:leadKeys.map(key=>short(key,selection,profile,manual)).join(' · '),
-  style:short('style',selection,profile,manual),
+  character:leadSlotIds(profile).map(key=>short(key,selection,profile,manual)).join(' · '),
+  style:style?short(style.id,selection,profile,manual):'',
  };
 }
 function historySearchText(record){
  const profile=storedProfile(record);
- const selection=record.selection,manual=manualFor(selection);
- const values=rowKeys.flatMap(key=>{
+ const selection=record.selection,manual=manualFor(selection,model.manualMaterials,profile);
+ const values=slotIds(profile).flatMap(key=>{
   const entry=choicesFor(key,selection,profile,manual).find(item=>item.id===selection[key]);
   return [entry?.zh,entry?.en,entry?.ja,short(key,selection,profile,manual)];
  });
- return [catalogueNumber(record),promptHistorySearchText(record),...values].join(' ');
+ return [catalogueNumber(record),promptHistorySearchText(record,model.profiles),...values].join(' ');
 }
 function records(){
  const filtered=filterPromptHistory(model.history,{...historyFilter(),target:'design',searchText:historySearchText}).reverse();
@@ -883,11 +956,11 @@ function showError(message){
   setLiveRegionText($('dstatus'),message(),{repeat:true});
  }else notify(message,'error');
 }
-function attempt(fn,errorOptions){try{fn()}catch(error){showError(()=>localizeAppError(error,errorOptions))}}
+function attempt(fn,errorOptions={}){try{fn()}catch(error){showError(()=>localizeAppError(error,{profile:libraryProfile(),...errorOptions}))}}
 document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(document.createRange().createContextualFragment(icon(el.dataset.icon))));
 document.querySelectorAll('[data-glyph]').forEach(el=>el.insertAdjacentHTML('afterbegin',glyph(el.dataset.glyph)));
 $('undoKey').textContent=t(undoShortcut(navigator.platform));
-instrument=mountInstrument($('dial'),{keys:rowKeys,text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
+instrument=mountInstrument($('dial'),{keys:slotIds(characterProfile()),text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
 const sky=mountSky($('sky'));
 document.addEventListener('moonlight:themechange',()=>instrument.themeChanged());
 const roll=()=>{
@@ -932,11 +1005,11 @@ const seedForm=$('seedForm'),seedHint=$('seedHint');
 let seedError,seedRollAttempted=false;
 const seedReplayHint='已保存的种子在符合当前锁定值时重现原始角色，否则按当前设计库、设置和锁定值抽取。';
 function currentRollState(){
- return seedRollState(!seedForm.hidden,canRollCast(rowKeys,isLocked),seedRollAttempted);
+ return seedRollState(!seedForm.hidden,canRollCast(slotIds(libraryProfile()),isLocked),seedRollAttempted);
 }
 function renderSeedHint(){
  seedHint.classList.toggle('is-error',Boolean(seedError));
- const explanation=seedError?localizeAppError(seedError):t(seedReplayHint);
+ const explanation=seedError?localizeAppError(seedError,{profile:libraryProfile()}):t(seedReplayHint);
  seedHint.textContent=seedRollAttempted?explanation+' '+t(seedRollBlock):explanation;
 }
 function updateRollState(){
@@ -968,9 +1041,9 @@ $('replay').onclick=()=>{
  try{make('replay');closeSeedEditor()}
  catch(error){
   seedError=error;
-  const message=localizeAppError(error);
+  const message=localizeAppError(error,{profile:libraryProfile()});
   $('seed').setAttribute('aria-invalid','true');renderSeedHint();
-  if(seedForm.hidden)notify(()=>localizeAppError(error),'error');else $('seed').focus();
+  if(seedForm.hidden)notify(()=>localizeAppError(error,{profile:libraryProfile()}),'error');else $('seed').focus();
   if(!seedForm.hidden)setLiveRegionText($('castError'),message,{repeat:true});
  }
 };
@@ -1176,7 +1249,9 @@ $('file').onchange=async()=>{
      saved=saveLibrary(profile);
      draw();
     }else{
-     const seed=newSeed(),result=drawWithSimilarity(profile,seed,{fixed:{presentation:seededPresentation(profile,seed)}},
+     const seed=newSeed(),presentation=rowsFor(profile,'draw').find(row=>row.kind==='presentation');
+     const fixed=presentation?{[presentation.id]:seededPreset(profile,presentation.id,seed)}:{};
+     const result=drawWithSimilarity(profile,seed,{fixed},
       model.history,castSession.drawHistory());
      rememberCast('roll');
      model.archivedManualMaterials??=Object.create(null);
@@ -1190,7 +1265,7 @@ $('file').onchange=async()=>{
     void saved.then(ok=>{if(ok)notify(()=>t(mode==='merge'?'已合并设计库':'已替换设计库'),'success')});
    },{libraryImport:true});
   };
- }catch(error){showError(()=>t('导入失败：{message}',{message:localizeAppError(error,{libraryImport:true})}))}
+ }catch(error){showError(()=>t('导入失败：{message}',{message:localizeAppError(error,{libraryImport:true,profile:libraryProfile()})}))}
 };
 $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;

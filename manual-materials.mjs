@@ -1,4 +1,4 @@
-import {labels} from './engine.mjs';
+import {rowsFor} from './engine.mjs';
 import {t} from './i18n.mjs';
 
 export const manualTextLimit = 240;
@@ -30,17 +30,17 @@ export function resolveManualMaterial(choices, text, translation = '', language 
   return {entry, created: true};
 }
 
-export function importManualMaterials(current, imported) {
+export function importManualMaterials(current, imported, profile = undefined) {
   if (imported === undefined) return current;
   if (!imported || typeof imported !== 'object' || Array.isArray(imported)) throw new Error(t('导入的手动条目格式无效。'));
   const result = {...current};
-  for (const key of Object.keys(labels)) {
+  for (const {id: key, label} of rowsFor(profile)) {
     if (!Object.hasOwn(imported, key)) continue;
-    if (!Array.isArray(imported[key])) throw new Error(t('{label}的手动条目格式无效。', {label: t(labels[key])}));
+    if (!Array.isArray(imported[key])) throw new Error(t('{label}的手动条目格式无效。', {label: t(label)}));
     const list = [...(current[key] || [])];
     for (const item of imported[key]) {
       if (typeof item?.zh !== 'string' || typeof item.en !== 'string') {
-        throw new Error(t('{label}的手动条目文字无效。', {label: t(labels[key])}));
+        throw new Error(t('{label}的手动条目文字无效。', {label: t(label)}));
       }
       const candidate = resolveManualMaterial(list, item.zh, item.en);
       if (candidate.created) {

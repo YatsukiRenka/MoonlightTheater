@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {generate, materialChoices, renderPrompt, withBuiltInJapanese} from './engine.mjs';
+import {generate, materialChoices, renderPrompt, rowsFor, withBuiltInJapanese} from './engine.mjs';
 import {
   deleteLibraryMaterial,
   addLibraryMaterial,
   containedScrollTop,
   editLibraryMaterial,
-  libraryCategories,
   libraryEditFields,
   libraryMaterialSelection,
   materialShares,
@@ -783,7 +782,7 @@ test('Japanese library edits can update Japanese text and clear unchanged stale 
 });
 
 test('adding native material creates valid selectable entries for each library category', () => {
-  for (const category of libraryCategories.filter(key => key !== 'rules')) {
+  for (const category of rowsFor(sourceProfile, 'library').map(row => row.id)) {
     const profile = cloneProfile();
     const selection = {palette: profile.palettes[0].id};
     const added = addLibraryMaterial(profile, {}, category, selection, {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {generate, optional, pool, renderPrompt, validate} from './engine.mjs';
+import {generate, pool, renderPrompt, rowsFor, validate} from './engine.mjs';
 import {resolveManualMaterial} from './manual-materials.mjs';
 import {deriveCast, describeRecentCast, findParentCast, formatSeed, formatShare, hasRerollCandidate, lastVariantNumber, matchesBuiltInText, phraseRange, releaseCastLocks,
   seedRollState, seededPresentation, seededStyle, supersededPromptEdit, weightShare} from './ephemeris.mjs';
@@ -181,8 +181,8 @@ test('the weight share of every value in a pool adds up to the whole', () => {
 
 test('optional attributes share their chance of appearing; none takes the rest', () => {
   const selection = generate(profile, 'optional').selection;
-  for (const key of Object.keys(optional)) {
-    const chance = profile.settings[optional[key]];
+  for (const {id: key, probability} of rowsFor(profile).filter(row => row.probability)) {
+    const chance = profile.settings[probability];
     const values = pool(profile, key, selection).reduce((sum, entry) => sum + weightShare(profile, key, {...selection, [key]: entry.id}), 0);
     assert.ok(Math.abs(values - chance) < 1e-9, `${key} values add up to ${values}`);
     assert.ok(Math.abs(weightShare(profile, key, {...selection, [key]: null}) - (1 - chance)) < 1e-9);

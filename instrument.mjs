@@ -11,6 +11,9 @@ const f = value => {
   const rounded = Math.round(value * 100) / 100;
   return Object.is(rounded, -0) ? 0 : rounded;
 };
+const escapeAttribute = value => String(value).replace(/[&<>"']/g, character => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[character]));
 
 const polar = (r, degrees) => [r * Math.sin(degrees * D2R), -r * Math.cos(degrees * D2R)];
 
@@ -148,7 +151,7 @@ function starMarkup(keys) {
   return keys.map((key, index) => {
     const angle = starAngle(index, keys.length);
     const radius = radii.orbit;
-    return `<g class="star" data-key="${key}" transform="rotate(${f(angle)})">
+    return `<g class="star" data-key="${escapeAttribute(key)}" transform="rotate(${f(angle)})">
       <path class="star-flame" d="M-2.6 ${-(radius - 20)}Q0 ${-(radius - 9)} 0 ${-(radius - 5)}Q0 ${-(radius - 9)} 2.6 ${-(radius - 20)}Z"/>
       <circle class="star-ping" cy="${-radius}" r="5"/>
       <circle class="star-dot" cy="${-radius}" r="4"/>
@@ -282,7 +285,7 @@ export function instrumentReadingText(phase, text, sighting, tilt = 0) {
 // Bind the instrument to its markup: `#dial` holds the moon and setting-star orbit, while `#skyPlate`
 // holds the engraved plate. text(key, params) translates; label(key) names an attribute.
 export function mountInstrument(dial, {
-  keys,
+  keys: initialKeys = [],
   text,
   label,
   plate: plateTarget,
@@ -290,6 +293,7 @@ export function mountInstrument(dial, {
   settledReading: settledReadingTarget,
   onFirstFrame = () => {},
 } = {}) {
+  let keys = [...initialKeys];
   const aperture = dial.querySelector('.aperture');
   const plate = plateTarget ?? document.querySelector('#skyPlate');
   const reading = readingTarget ?? document.querySelector('#reading') ?? dial.querySelector('.reading');
@@ -303,6 +307,22 @@ export function mountInstrument(dial, {
   let active = null;
   let rule;
   let stars = new Map();
+
+  function indexStars() {
+    const orbit = dial.querySelector('.moon-orbit');
+    stars = new Map([...orbit.querySelectorAll('.star')].map(star => [star.dataset.key, star]));
+    active = activeKey ? stars.get(activeKey) ?? null : null;
+    for (const key of lockedKeys) stars.get(key)?.classList.add('is-fixed');
+    active?.classList.add('is-active');
+    rule.classList.toggle('is-sighting', Boolean(active));
+  }
+
+  function refreshStars() {
+    const settingStars = dial.querySelector('.setting-stars');
+    settingStars.replaceChildren();
+    settingStars.insertAdjacentHTML('afterbegin', starMarkup(keys));
+    indexStars();
+  }
 
   function buildScene() {
     const sky = plate.closest('#sky');
@@ -324,11 +344,7 @@ export function mountInstrument(dial, {
     dial.insertAdjacentHTML('beforeend', moonMechanismMarkup(keys));
     const orbit = dial.querySelector('.moon-orbit');
     rule = orbit.querySelector('.rule');
-    stars = new Map([...orbit.querySelectorAll('.star')].map(star => [star.dataset.key, star]));
-    active = activeKey ? stars.get(activeKey) ?? null : null;
-    for (const key of lockedKeys) stars.get(key)?.classList.add('is-fixed');
-    active?.classList.add('is-active');
-    if (active) rule.classList.add('is-sighting');
+    indexStars();
     turn(rule, angles.rule);
   }
 
@@ -511,6 +527,20 @@ export function mountInstrument(dial, {
     plate.setAttribute('aria-label', text('星盘：{n} 颗设定星，其中 {locked} 颗已锁定', {n: keys.length, locked: locked.length}));
   }
 
+  function setKeys(nextKeys = []) {
+    const next = [...nextKeys];
+    if (keys.length === next.length && keys.every((key, index) => key === next[index])) return false;
+    keys = next;
+    if (activeKey && !keys.includes(activeKey)) activeKey = null;
+    if (retainedKey && !keys.includes(retainedKey)) retainedKey = null;
+    refreshStars();
+    if (activeKey) focus(activeKey);
+    else if (retainedKey) point(retainedKey);
+    else rest();
+    locks([...lockedKeys].filter(key => keys.includes(key)));
+    return true;
+  }
+
   function refreshLanguage() {
     if (active) focus(active.dataset.key);
     else {
@@ -524,5 +554,5 @@ export function mountInstrument(dial, {
     moon?.themeChanged();
   }
 
-  return {cast, focus, point, rest, ping, locks, refreshLanguage, themeChanged};
+  return {cast, focus, point, rest, ping, locks, setKeys, refreshLanguage, themeChanged};
 }

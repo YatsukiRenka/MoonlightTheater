@@ -1,9 +1,8 @@
 import {appendGeneratedCast, hasGeneratedPrompt, withFeedbackForTarget} from './prompt-history.mjs';
-import {materialChoices} from './engine.mjs';
+import {materialChoices, rowFor, rowsFor} from './engine.mjs';
 import {deriveCast} from './ephemeris.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
 
-const lockPreferences = ['branch', 'style', 'styleAuto'];
 const castChanges = new Set(['roll', 'reroll', 'edit', 'unlock-all', 'history-restore']);
 export const castUndoLimit = 32;
 const drawHistoryLimit = 50;
@@ -158,8 +157,13 @@ export function isArchivedLockedValue(state, key) {
     && Boolean(findArchivedMaterial(state.archivedManualMaterials, key, id));
 }
 
-export function missingLockedValues(state, selected, available) {
-  return Object.keys(selected ?? {}).filter(key => isCastSlotLocked(state, key) && !Object.hasOwn(available ?? {}, key));
+export function missingLockedValues(state, selected, available, profile) {
+  return Object.keys(selected ?? {}).filter(key => (!profile || rowFor(profile, key))
+    && isCastSlotLocked(state, key) && !Object.hasOwn(available ?? {}, key));
+}
+
+function lockPreferenceFields(profile) {
+  return [...rowsFor(profile).filter(row => row.preferenceLock).map(row => row.id), 'styleAuto'];
 }
 
 export function captureCast(state) {
@@ -169,14 +173,20 @@ export function captureCast(state) {
   const profiles = Object.create(null);
   const materials = Object.create(null);
   for (const {profileId, selection} of records) {
-    if (Object.hasOwn(state.profiles, profileId)) profiles[profileId] = state.profiles[profileId];
-    for (const [key, id] of Object.entries(selection)) {
+    const hasStoredProfile = Object.hasOwn(state.profiles ?? {}, profileId);
+    const stored = hasStoredProfile ? state.profiles[profileId] : undefined;
+    const profile = stored ?? (Object.hasOwn(state.profiles ?? {}, state.library)
+      ? state.profiles[state.library] : undefined);
+    if (hasStoredProfile) profiles[profileId] = stored;
+    for (const [key, id] of Object.entries(selection ?? {})) {
+      if (!rowFor(profile, key)) continue;
       const entry = state.manualMaterials[key]?.find(item => item.id === id)
         ?? findArchivedMaterial(state.archivedManualMaterials, key, id);
       if (entry) (materials[key] ??= new Map()).set(id, {...entry});
     }
   }
-  const preferences = Object.fromEntries(lockPreferences.filter(key => Object.hasOwn(state.prefs, key))
+  const profile = profiles[record.profileId] ?? state.profiles[state.library];
+  const preferences = Object.fromEntries(lockPreferenceFields(profile).filter(key => Object.hasOwn(state.prefs, key))
     .map(key => [key, state.prefs[key]]));
   return {record, profiles, materials, preferences, locks: [...state.locks]};
 }
@@ -204,7 +214,8 @@ export function restoreCapturedCast(state, snapshot) {
   state.current = record;
   state.active = record.profileId;
   state.locks = [...snapshot.locks];
-  for (const key of lockPreferences) {
+  const profile = state.profiles[record.profileId] ?? snapshot.profiles[record.profileId] ?? state.profiles[state.library];
+  for (const key of lockPreferenceFields(profile)) {
     if (Object.hasOwn(snapshot.preferences, key)) state.prefs[key] = snapshot.preferences[key];
     else delete state.prefs[key];
   }

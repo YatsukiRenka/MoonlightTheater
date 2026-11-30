@@ -1,13 +1,12 @@
-import {availableSelection, compatible, labels, optional, validate} from './engine.mjs';
+import {availableSelection, compatible, profileRuleFields, rowFor, rowsFor, validate} from './engine.mjs';
 import {validateLibraryWeights} from './design-library.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
 import {migrateImageJobResultId} from './image-jobs.mjs';
 import {t} from './i18n.mjs';
 
-const slots = Object.keys(labels);
 const feedbackRatings = ['喜欢', '一般', '不喜欢'];
-const settingFields = ['exploration', 'branchAffinityMultiplier', 'accessoryProbability', 'nonhumanProbability',
-  'propProbability', 'historySize', 'candidateCount', 'similarityThreshold', 'defaultStyle', 'defaultPresentation'];
+const leadingSettingFields = ['exploration', 'branchAffinityMultiplier'];
+const trailingSettingFields = ['historySize', 'candidateCount', 'similarityThreshold'];
 const plainRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(value ?? {}, key)).map(key => [key, value[key]]));
 const promptLanguages = ['zh', 'en', 'ja'];
@@ -15,6 +14,45 @@ const shortText = value => typeof value === 'string' && value.length > 0 && valu
 const validId = value => shortText(value) && !/[\u0000-\u001f\u007f]/.test(value);
 const validRatingId = value => validId(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
 const fail = () => { throw new Error(t('备份中的提示词历史格式无效。')); };
+
+function selectionEntries(selection, profile) {
+  const rowIds = new Set(rowsFor(profile).map(row => row.id));
+  return Object.entries(selection ?? {}).filter(([id]) => rowIds.has(id));
+}
+
+function selectionValues(selection, profile) {
+  return selectionEntries(selection, profile).map(([, value]) => value);
+}
+
+function profileForRecord(record, profiles) {
+  if (typeof record?.profileId !== 'string' || !profiles) return undefined;
+  return profiles instanceof Map ? profiles.get(record.profileId)
+    : Object.hasOwn(profiles, record.profileId) ? profiles[record.profileId] : undefined;
+}
+
+export function profilesByCastId(records, profiles) {
+  const byId = new Map();
+  for (const record of records) {
+    const parent = record.parentCast;
+    const parentProfile = profileForRecord(parent, profiles);
+    if (parentProfile && !byId.has(parent.id)) byId.set(parent.id, parentProfile);
+    const profile = profileForRecord(record, profiles);
+    if (profile) byId.set(record.id, profile);
+  }
+  return byId;
+}
+
+function profilesForRecords(records, profiles) {
+  return records.flatMap(record => [profileForRecord(record, profiles), profileForRecord(record.parentCast, profiles)]);
+}
+
+function profileRows(records, profiles) {
+  const rows = new Map();
+  for (const profile of profilesForRecords(records, profiles)) {
+    for (const row of rowsFor(profile)) rows.set(row.id, row);
+  }
+  return [...rows.values()];
+}
 
 export function hasGeneratedPrompt(cast) {
   return Boolean(cast && cast.generated !== false);
@@ -69,29 +107,40 @@ function copyPreset(entry, weightField) {
 
 function copyProfile(value) {
   const profile = validate(validateLibraryWeights(value, {archived: true}));
-  return {
+  const rows = rowsFor(profile);
+  const directRows = rowsFor(profile, 'draw').filter(row => row.kind !== 'pool' && row.kind !== 'color');
+  const colorRows = rows.filter(row => row.kind === 'color');
+  const optionalSettings = rows.map(row => row.probability).filter(Boolean);
+  const result = {
     schemaVersion: profile.schemaVersion,
     profileVersion: profile.profileVersion,
-    branches: profile.branches.map(entry => copyPreset(entry, 'preferredTags')),
-    styles: profile.styles.map(entry => copyPreset(entry)),
-    presentations: profile.presentations.map(entry => copyPreset(entry)),
-    palettes: profile.palettes.map(entry => ({...copyPreset(entry, 'tags'),
-      hairColors: entry.hairColors.map(color => pick(color, [...promptLanguages, 'weight'])),
-      eyeColors: entry.eyeColors.map(color => pick(color, [...promptLanguages, 'weight'])),
-    })),
-    pools: Object.fromEntries(slots.filter(key => Array.isArray(profile.pools[key]))
-      .map(key => [key, profile.pools[key].map(entry => copyPreset(entry, 'tags'))])),
-    rules: pick(profile.rules, ['headAccessoryExcludeWhenNonhuman', 'forceLegwearNoneForOutfits',
-      'outfitHeadAccessoryExclusion', 'similarityWeights']),
-    settings: pick(profile.settings, settingFields),
   };
+  for (const row of directRows) {
+    result[row.collection] = profile[row.collection].map(entry => {
+      const copied = copyPreset(entry, row.kind === 'branch' ? 'preferredTags' : row.weighted ? 'tags' : undefined);
+      if (row.kind === 'palette') {
+        for (const colorRow of colorRows) {
+          copied[colorRow.collection] = entry[colorRow.collection]
+            .map(color => pick(color, [...promptLanguages, 'weight']));
+        }
+      }
+      return copied;
+    });
+  }
+  result.pools = Object.fromEntries(rows.filter(row => row.kind === 'pool' && Array.isArray(profile.pools[row.collection]))
+    .map(row => [row.collection, profile.pools[row.collection].map(entry => copyPreset(entry, 'tags'))]));
+  result.rules = pick(profile.rules, profileRuleFields(profile).map(({key}) => key));
+  result.settings = pick(profile.settings, [...leadingSettingFields, ...optionalSettings, ...trailingSettingFields,
+    ...rows.filter(row => row.defaultSetting).map(row => row.defaultSetting)]);
+  return result;
 }
 
-function copySelection(value) {
+function copySelection(value, profile) {
   if (!plainRecord(value)) fail();
-  const selection = pick(value, slots);
+  const rows = rowsFor(profile);
+  const selection = pick(value, rows.map(row => row.id));
   for (const [key, id] of Object.entries(selection)) {
-    if (typeof id !== 'string' && !(id === null && Object.hasOwn(optional, key))) fail();
+    if (typeof id !== 'string' && !(id === null && rowFor(profile, key)?.probability)) fail();
   }
   return selection;
 }
@@ -117,12 +166,12 @@ function copyLanguage(value) {
   return value;
 }
 
-function copyFeedback(value, record, target = value?.target === 'image' ? 'image' : 'design') {
+function copyFeedback(value, record, target = value?.target === 'image' ? 'image' : 'design', profile) {
   if (!feedbackRatings.includes(value?.rating)) return undefined;
   const feedback = {rating: value.rating, target,
     note: typeof value.note === 'string' ? value.note.slice(0, 500) : '',
     time: Number.isFinite(value.time) ? value.time : record.time,
-    selection: copySelection(value.selection ?? record.selection)};
+    selection: copySelection(value.selection ?? record.selection, profile)};
   if (typeof value.imageResultId === 'string' && validId(value.imageResultId)) {
     feedback.imageResultId = migrateImageJobResultId(value.imageResultId);
   }
@@ -130,7 +179,7 @@ function copyFeedback(value, record, target = value?.target === 'image' ? 'image
   return feedback;
 }
 
-function copyImageFeedbackByResult(value, record) {
+function copyImageFeedbackByResult(value, record, profile) {
   if (value === undefined) return undefined;
   if (!plainRecord(value)) fail();
   const batches = new Map();
@@ -141,7 +190,7 @@ function copyImageFeedbackByResult(value, record) {
     for (const [indexText, value] of Object.entries(imageRatings)) {
       const imageIndex = Number(indexText);
       if (!/^(0|[1-9]\d*)$/.test(indexText) || !Number.isSafeInteger(imageIndex)) fail();
-      const feedback = copyFeedback(value, record, 'image');
+      const feedback = copyFeedback(value, record, 'image', profile);
       if (!feedback) continue;
       copied[indexText] = {...feedback, imageResultId: resultId, imageIndex};
     }
@@ -154,13 +203,13 @@ function copyImageFeedbackByResult(value, record) {
   return batches.size ? Object.fromEntries(batches) : undefined;
 }
 
-function copyImageRatingOwner(value) {
+function copyImageRatingOwner(value, profile) {
   if (!plainRecord(value) || !validRatingId(value.id) || !shortText(value.seed) || !Number.isFinite(value.time)) fail();
-  const owner = {id: value.id, seed: value.seed, time: value.time, selection: copySelection(value.selection)};
+  const owner = {id: value.id, seed: value.seed, time: value.time, selection: copySelection(value.selection, profile)};
   if (value.language !== undefined) owner.language = copyLanguage(value.language);
-  const imageFeedbackByResult = copyImageFeedbackByResult(value.imageFeedbackByResult, owner);
+  const imageFeedbackByResult = copyImageFeedbackByResult(value.imageFeedbackByResult, owner, profile);
   if (imageFeedbackByResult) owner.imageFeedbackByResult = imageFeedbackByResult;
-  const legacyImageFeedback = copyFeedback(value.legacyImageFeedback, owner, 'image');
+  const legacyImageFeedback = copyFeedback(value.legacyImageFeedback, owner, 'image', profile);
   if (legacyImageFeedback) {
     owner.legacyImageFeedback = legacyImageFeedback;
     if (!legacyImageFeedback.imageResultId) {
@@ -204,7 +253,7 @@ function latestFeedback(feedbacks) {
   return feedbacks.reduce((latest, feedback) => !latest || feedback.time > latest.time ? feedback : latest, null);
 }
 
-function copyParentCast(value) {
+function copyParentCast(value, profile) {
   if (!plainRecord(value) || !validId(value.id) || !validId(value.profileId) || typeof value.profileVersion !== 'string'
       || !shortText(value.seed) || !Number.isInteger(value.algorithmVersion ?? 1)
       || !plainRecord(value.prompt) || typeof value.prompt.zh !== 'string' || typeof value.prompt.en !== 'string') fail();
@@ -214,20 +263,20 @@ function copyParentCast(value) {
     algorithmVersion: value.algorithmVersion ?? 1,
     profileId: value.profileId,
     profileVersion: value.profileVersion,
-    selection: copySelection(value.selection),
+    selection: copySelection(value.selection, profile),
     prompt: copyPrompt(value.prompt),
   };
   if (value.language !== undefined) parent.language = copyLanguage(value.language);
   return parent;
 }
 
-function copyRecord(value) {
+function copyRecord(value, profile, parentProfile) {
   if (!plainRecord(value) || !validId(value.id) || !validId(value.profileId) || !shortText(value.seed)
       || !Number.isFinite(value.time) || Math.abs(value.time) > 8640000000000000
       || !plainRecord(value.prompt) || typeof value.prompt.zh !== 'string' || typeof value.prompt.en !== 'string') fail();
   const entry = {
     id: value.id, profileId: value.profileId, seed: value.seed, time: value.time,
-    algorithmVersion: 1, selection: copySelection(value.selection), prompt: copyPrompt(value.prompt),
+    algorithmVersion: 1, selection: copySelection(value.selection, profile), prompt: copyPrompt(value.prompt),
     edits: copyPromptEdits(value.edits),
   };
   const editTimes = copyPromptEditTimes(value.editTimes);
@@ -239,13 +288,13 @@ function copyRecord(value) {
   const documentedFeedback = plainRecord(value.feedback) && !Object.hasOwn(value.feedback, 'rating')
     ? value.feedback : {};
   for (const target of ['design', 'image']) {
-    const feedback = copyFeedback(value.feedbackByTarget?.[target] ?? documentedFeedback[target], entry, target);
+    const feedback = copyFeedback(value.feedbackByTarget?.[target] ?? documentedFeedback[target], entry, target, profile);
     if (feedback) feedbackByTarget[target] = feedback;
   }
-  const legacyFeedback = Object.hasOwn(value.feedback ?? {}, 'rating') ? copyFeedback(value.feedback, entry) : undefined;
+  const legacyFeedback = Object.hasOwn(value.feedback ?? {}, 'rating') ? copyFeedback(value.feedback, entry, undefined, profile) : undefined;
   if (legacyFeedback && !feedbackByTarget[legacyFeedback.target]) feedbackByTarget[legacyFeedback.target] = legacyFeedback;
   const currentFeedback = feedbackByTarget.design ?? feedbackByTarget.image;
-  const imageFeedbackByResult = copyImageFeedbackByResult(value.imageFeedbackByResult, entry);
+  const imageFeedbackByResult = copyImageFeedbackByResult(value.imageFeedbackByResult, entry, profile);
   if (currentFeedback) {
     entry.feedback = currentFeedback;
     entry.feedbackByTarget = feedbackByTarget;
@@ -254,7 +303,7 @@ function copyRecord(value) {
   if (value.variant !== undefined) {
     if (!Number.isSafeInteger(value.variant) || value.variant < 1 || !value.parentCast) fail();
     entry.variant = value.variant;
-    entry.parentCast = copyParentCast(value.parentCast);
+    entry.parentCast = copyParentCast(value.parentCast, parentProfile);
     if (entry.seed !== entry.parentCast.seed) fail();
   }
   if (value.variantCount !== undefined) {
@@ -279,14 +328,16 @@ function normalizedSearchText(value) {
   return String(value ?? '').trim().toLocaleLowerCase();
 }
 
-export function promptHistorySearchText(record) {
+export function promptHistorySearchText(record, profiles) {
+  const profile = profileForRecord(record, profiles);
+  const parentProfile = profileForRecord(record.parentCast, profiles);
   return [
     record.number,
     `Nº ${record.seed ?? ''}${record.variant ? `·${record.variant}` : ''}`,
     record.seed,
     record.variant,
-    ...Object.values(record.selection ?? {}),
-    ...Object.values(record.parentCast?.selection ?? {}),
+    ...selectionValues(record.selection, profile),
+    ...selectionValues(record.parentCast?.selection, parentProfile),
     record.prompt?.zh,
     record.prompt?.en,
     record.prompt?.ja,
@@ -302,11 +353,12 @@ export function filterPromptHistory(records, {
   target = 'design',
   query = '',
   searchText = promptHistorySearchText,
+  profiles,
 } = {}) {
   const needle = normalizedSearchText(query);
   return records.filter(record => {
     if (!matchesRating(record, rating, target)) return false;
-    return !needle || normalizedSearchText(searchText(record)).includes(needle);
+    return !needle || normalizedSearchText(searchText(record, profiles)).includes(needle);
   });
 }
 
@@ -492,10 +544,11 @@ export function trimPromptHistory(state, limit) {
   const records = referencedRecords({...state, history});
   const usedProfiles = new Set([state.library, ...records.flatMap(record => [record.profileId, record.parentCast?.profileId])]);
   const usedManual = new Set(records.flatMap(record => [
-    ...Object.values(record.selection), ...Object.values(record.parentCast?.selection ?? {}),
+    ...selectionValues(record.selection, profileForRecord(record, state.profiles)),
+    ...selectionValues(record.parentCast?.selection, profileForRecord(record.parentCast, state.profiles)),
   ]));
   const usedScopedManual = new Set(records.flatMap(record => [record, record.parentCast].filter(Boolean)
-    .flatMap(cast => Object.entries(cast.selection ?? {})
+    .flatMap(cast => selectionEntries(cast.selection, profileForRecord(cast, state.profiles))
       .filter(([, id]) => typeof id === 'string')
       .map(([key, id]) => archivedManualMaterialKey(key, id)))));
   const profiles = Object.fromEntries(Object.entries(state.profiles).filter(([id]) => usedProfiles.has(id)));
@@ -547,7 +600,8 @@ export function retainImageRatingOwners(state, images, evicted) {
 
 export function makePromptBackup(state, images) {
   const records = state.history.map(record => {
-    const copy = copyRecord(record);
+    const copy = copyRecord(record, profileForRecord(record, state.profiles),
+      profileForRecord(record.parentCast, state.profiles));
     if (copy.feedbackByTarget) {
       copy.feedback = copy.feedbackByTarget;
       delete copy.feedbackByTarget;
@@ -558,8 +612,11 @@ export function makePromptBackup(state, images) {
     .map(id => [id, copyProfile(state.profiles[id])]));
   const manualMaterials = {};
   const archivedMaterials = {};
-  for (const key of slots) {
-    const ids = new Set(records.flatMap(record => [record.selection[key], record.parentCast?.selection[key]]));
+  for (const key of profileRows(records, state.profiles).map(row => row.id)) {
+    const ids = new Set(records.flatMap(record => [
+      ...(rowFor(profileForRecord(record, state.profiles), key) ? [record.selection[key]] : []),
+      ...(rowFor(profileForRecord(record.parentCast, state.profiles), key) ? [record.parentCast?.selection[key]] : []),
+    ]));
     const saved = new Map((state.manualMaterials[key] ?? []).map(entry => [entry.id, entry]));
     const entries = [...ids].filter(id => typeof id === 'string' && id.startsWith('manual-')).map(id =>
       saved.get(id) ?? (Object.hasOwn(state.archivedManualMaterials ?? {}, id) ? state.archivedManualMaterials[id] : undefined));
@@ -575,8 +632,9 @@ export function makePromptBackup(state, images) {
     if (archived.length) archivedMaterials[key] = archived;
   }
   const owners = images ? retainImageRatingOwners(state, images) : state.imageRatingOwners;
+  const ownerProfiles = profilesByCastId(records, profiles);
   const imageRatingOwners = Object.fromEntries(Object.entries(owners ?? {})
-    .map(([id, owner]) => [id, copyImageRatingOwner(owner)]));
+    .map(([id, owner]) => [id, copyImageRatingOwner(owner, ownerProfiles.get(id))]));
   return {records, profiles, manualMaterials, archivedMaterials, imageRatingOwners};
 }
 
@@ -584,18 +642,25 @@ export function validatePromptBackup(backup) {
   if (!Array.isArray(backup?.records) || !plainRecord(backup.profiles) || !plainRecord(backup.manualMaterials)
     || (backup.archivedMaterials !== undefined && !plainRecord(backup.archivedMaterials))
     || (backup.imageRatingOwners !== undefined && !plainRecord(backup.imageRatingOwners))) fail();
-  const records = backup.records.map(copyRecord);
   const profiles = new Map();
-  for (const record of records) {
-    for (const profileId of [record.profileId, record.parentCast?.profileId].filter(Boolean)) {
+  for (const record of backup.records) {
+    if (!plainRecord(record) || !validId(record.profileId)) fail();
+    const referencedProfileIds = record.variant === undefined
+      ? [record.profileId] : [record.profileId, record.parentCast?.profileId];
+    for (const profileId of referencedProfileIds.filter(Boolean)) {
+      if (!validId(profileId)) fail();
       if (!Object.hasOwn(backup.profiles, profileId)) fail();
       if (!profiles.has(profileId)) profiles.set(profileId, copyProfile(backup.profiles[profileId]));
     }
   }
+  const records = backup.records.map(record => copyRecord(record, profileForRecord(record, profiles),
+    profileForRecord(record.parentCast, profiles)));
+  const knownRows = profileRows(records, profiles);
+  const rowsById = new Map((knownRows.length ? knownRows : rowsFor()).map(row => [row.id, row]));
   const manualMaterials = new Map();
   const manualBySlot = {};
   for (const [slot, entries] of Object.entries(backup.manualMaterials)) {
-    if (!Object.hasOwn(labels, slot) || !Array.isArray(entries)) fail();
+    if (!rowsById.has(slot) || !Array.isArray(entries)) fail();
     for (const entry of entries) {
       if (!validId(entry?.id) || !entry.id.startsWith('manual-') || typeof entry.zh !== 'string' || !entry.zh.trim()
         || typeof entry.en !== 'string' || entry.zh.length > 240 || entry.en.length > 240
@@ -609,9 +674,9 @@ export function validatePromptBackup(backup) {
   const archivedMaterials = new Map();
   const archivedBySlot = {};
   for (const [slot, entries] of Object.entries(backup.archivedMaterials ?? {})) {
-    if (!Object.hasOwn(labels, slot) || !Array.isArray(entries)) fail();
+    if (!rowsById.has(slot) || !Array.isArray(entries)) fail();
     for (const entry of entries) {
-      const englishRequired = slot !== 'branch';
+      const englishRequired = rowsById.get(slot).kind !== 'branch';
       if (!validId(entry?.id) || typeof entry.zh !== 'string' || !entry.zh.trim()
         || (englishRequired && (typeof entry.en !== 'string' || !entry.en.trim()))
         || (!englishRequired && entry.en !== undefined && typeof entry.en !== 'string')
@@ -630,16 +695,18 @@ export function validatePromptBackup(backup) {
   for (const record of records) {
     for (const cast of [record, record.parentCast].filter(Boolean)) {
       const {selection} = cast;
-      if (slots.some(key => !Object.hasOwn(selection, key))) fail();
       const profile = profiles.get(cast.profileId);
+      const rows = rowsFor(profile);
+      if (rows.some(row => !Object.hasOwn(selection, row.id))) fail();
       const available = availableSelection(profile, selection, manualBySlot);
-      if (slots.some(key => !Object.hasOwn(available, key) || !Object.is(available[key], selection[key]))
+      if (rows.some(row => !Object.hasOwn(available, row.id) || !Object.is(available[row.id], selection[row.id]))
         || compatible(profile, selection, manualBySlot)) fail();
     }
   }
+  const ownerProfiles = profilesByCastId(records, profiles);
   const imageRatingOwners = Object.fromEntries(Object.entries(backup.imageRatingOwners ?? {})
     .map(([id, owner]) => {
-      const copied = copyImageRatingOwner(owner);
+      const copied = copyImageRatingOwner(owner, ownerProfiles.get(id));
       if (id !== copied.id) fail();
       return [id, copied];
     }));
@@ -710,7 +777,8 @@ export function mergePromptBackup(state, backup, limit) {
   const localMaterials = new Map([...Object.values(archive), ...Object.values(state.manualMaterials).flat()]
     .map(entry => [entry.id, entry]));
   const usedMaterials = new Set(retainedIncoming.flatMap(record => [
-    ...Object.values(record.selection), ...Object.values(record.parentCast?.selection ?? {}),
+    ...selectionValues(record.selection, backup.profiles.get(record.profileId)),
+    ...selectionValues(record.parentCast?.selection, backup.profiles.get(record.parentCast?.profileId)),
   ]));
   const remappedMaterials = new Map();
   for (const [id, entry] of backup.manualMaterials) {
@@ -722,7 +790,7 @@ export function mergePromptBackup(state, backup, limit) {
     if (local) remappedMaterials.set(id, destination);
   }
   const retainedArchivedRefs = new Set(retainedIncoming.flatMap(record => [record, record.parentCast].filter(Boolean)
-    .flatMap(cast => Object.entries(cast.selection ?? {})
+    .flatMap(cast => selectionEntries(cast.selection, backup.profiles.get(cast.profileId))
       .filter(([, id]) => typeof id === 'string')
       .map(([key, id]) => archivedManualMaterialKey(key, id)))));
   const remappedArchivedMaterials = new Map();
@@ -738,7 +806,7 @@ export function mergePromptBackup(state, backup, limit) {
     archive[destinationKey] = {...material, id: destination, manual: true, archivedFromLibrary: true};
     if (local) remappedArchivedMaterials.set(sourceKey, destination);
   }
-  const remapSelection = selection => Object.fromEntries(Object.entries(selection)
+  const remapSelection = (selection, profile) => Object.fromEntries(selectionEntries(selection, profile)
     .map(([key, id]) => [key, remappedMaterials.get(id)
       ?? remappedArchivedMaterials.get(archivedManualMaterialKey(key, id)) ?? id]));
   const localImageFeedback = (record, importedFeedback = record.imageFeedbackByResult) => {
@@ -756,7 +824,8 @@ export function mergePromptBackup(state, backup, limit) {
   };
   const patchedHistory = history.map(record => {
     if (!incoming.has(record)) return patchLocalFeedback(record);
-    const imported = {...record, selection: remapSelection(record.selection)};
+    const sourceProfile = backup.profiles.get(record.profileId);
+    const imported = {...record, selection: remapSelection(record.selection, sourceProfile)};
     const profileId = remapped.get(record.profileId);
     if (profileId) {
       imported.profileId = profileId;
@@ -764,19 +833,22 @@ export function mergePromptBackup(state, backup, limit) {
     }
     if (record.parentCast) {
       const parentProfileId = remapped.get(record.parentCast.profileId);
-      imported.parentCast = {...record.parentCast, selection: remapSelection(record.parentCast.selection)};
+      const parentProfile = backup.profiles.get(record.parentCast.profileId);
+      imported.parentCast = {...record.parentCast, selection: remapSelection(record.parentCast.selection, parentProfile)};
       if (parentProfileId) {
         imported.parentCast.profileId = parentProfileId;
         imported.parentCast.profileVersion = backup.profiles.get(record.parentCast.profileId).profileVersion;
       }
     }
-    if (record.feedback) imported.feedback = {...record.feedback, selection: remapSelection(record.feedback.selection)};
+    if (record.feedback) imported.feedback = {...record.feedback,
+      selection: remapSelection(record.feedback.selection, sourceProfile)};
     if (record.feedbackByTarget) imported.feedbackByTarget = Object.fromEntries(Object.entries(record.feedbackByTarget)
-      .map(([target, feedback]) => [target, {...feedback, selection: remapSelection(feedback.selection)}]));
+      .map(([target, feedback]) => [target, {...feedback, selection: remapSelection(feedback.selection, sourceProfile)}]));
     const importedFeedback = (record.imageFeedbackByResult || record.feedback || record.feedbackByTarget)
       ? Object.fromEntries(Object.entries(imageFeedbackByResultForRecord(imported))
         .map(([resultId, ratings]) => [resultId, Object.fromEntries(Object.entries(ratings)
-          .map(([imageIndex, feedback]) => [imageIndex, {...feedback, selection: remapSelection(feedback.selection)}]))]))
+          .map(([imageIndex, feedback]) => [imageIndex,
+            {...feedback, selection: remapSelection(feedback.selection, sourceProfile)}]))]))
       : undefined;
     const batches = localImageFeedback(record, importedFeedback);
     if (Object.keys(batches).length) imported.imageFeedbackByResult = batches;
