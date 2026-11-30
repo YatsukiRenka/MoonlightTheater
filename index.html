@@ -71,7 +71,7 @@
           <p class="class-line" id="classLine"></p>
           <p class="note seed-restore-status" id="restoreStatus" role="status"></p>
         </div>
-        <div class="cast-foot"><button type="button" class="link" id="unlock" hidden>全部解锁</button><a class="link legend-link" href="#libraryRules"><span>生成规则</span><span data-glyph="arrowRight"></span></a></div>
+        <div class="cast-foot"><button type="button" class="link" id="unlock" hidden>全部解锁</button><a class="link legend-link" href="#libraryRules"><span>生成规则</span><span data-glyph="arrowRight"></span></a><button type="button" class="link legend-link" id="openAiFill" aria-haspopup="dialog" aria-controls="dialog"><span data-i18n="AI 填写">AI 填写</span><span data-glyph="arrowRight"></span></button></div>
       </div>
       <div id="slots" class="settings-scroll">
         <table class="cast-table" id="castTable" role="table">
@@ -133,6 +133,7 @@
             <div>
               <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
               <button class="link" type="button" id="imageAddReference" disabled>添加参考图片</button>
+              <label class="image-reference-character settinglabel"><span data-i18n="按参考图画这个角色">按参考图画这个角色</span><input id="imageReferenceCharacter" type="checkbox" checked></label>
               <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
               <p class="note" id="imageReferenceStatus" role="status" hidden></p>
             </div>
@@ -335,6 +336,45 @@
     </div>
 </dialog>
 <dialog id="dialog" aria-labelledby="dtitle" closedby="any"><div class="dialoghead"><h2 id="dtitle"></h2><button class="icon-btn" type="button" id="close" aria-label="关闭"><i data-icon="x"></i></button></div><div id="dbody"></div><p id="dstatus" class="note is-error" role="alert"></p></dialog>
+<template id="aiFillTemplate">
+  <div id="aiFillUnavailable" hidden>
+    <p class="note" data-i18n="没有可用于 AI 填写的 API 资源。">没有可用于 AI 填写的 API 资源。</p>
+    <a class="link" href="#settings" data-i18n="设置">设置</a>
+  </div>
+  <form id="aiFillForm" class="ai-fill-form" method="post" hidden>
+    <fieldset id="aiFillFields">
+      <label class="field"><span class="fs-name" data-i18n="API 资源">API 资源</span><select id="aiFillResource"></select></label>
+      <label class="field"><span class="fs-name" data-i18n="助手模型">助手模型</span><select id="aiFillModel" aria-describedby="aiFillModelStatus"></select></label>
+      <label class="field" id="aiFillManualField"><span class="field-label" data-i18n="模型 ID">模型 ID</span><input id="aiFillManualModel" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="aiFillModelStatus"></label>
+      <p class="note" id="aiFillModelStatus" role="status" hidden></p>
+      <p class="note" id="aiFillInputHint" data-i18n="至少选择一张图片或填写简短描述。">至少选择一张图片或填写简短描述。</p>
+      <div id="aiFillPicture" class="ai-fill-picture">
+        <p class="note" id="aiFillPictureHint" data-i18n="可选择或拖入一张 PNG、JPEG 或 WebP 图片。">可选择或拖入一张 PNG、JPEG 或 WebP 图片。</p>
+        <div class="page-actions">
+          <input id="aiFillFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <button class="link" id="aiFillChooseFile" type="button" aria-describedby="aiFillPictureHint" data-i18n="选择图片">选择图片</button>
+          <button class="link" id="aiFillRemoveFile" type="button" data-i18n="移除图片" hidden>移除图片</button>
+        </div>
+        <p class="note" id="aiFillFileName" role="status" hidden></p>
+        <label class="ai-fill-check"><input id="aiFillUseReference" type="checkbox" disabled><span data-i18n="同时用作参考图">同时用作参考图</span></label>
+      </div>
+      <label class="field"><span class="field-label" data-i18n="简短描述">简短描述</span><textarea id="aiFillDescription" rows="3" aria-describedby="aiFillInputHint"></textarea></label>
+    </fieldset>
+    <p class="note" id="aiFillProgress" role="status" hidden></p>
+    <div class="page-actions">
+      <button class="copy" id="aiFillSubmit" type="submit"><span data-i18n="填写">填写</span></button>
+      <button class="secondary" id="aiFillCancel" type="button" data-i18n="取消">取消</button>
+    </div>
+  </form>
+  <div id="aiFillReview" tabindex="-1" hidden>
+    <p class="note" id="aiFillEmpty" data-i18n="AI 未填写任何设定。" hidden>AI 未填写任何设定。</p>
+    <ul id="aiFillRows" class="ai-fill-rows" hidden></ul>
+    <div class="page-actions">
+      <button class="copy" id="aiFillApply" type="button" data-i18n="应用">应用</button>
+      <button class="secondary" id="aiFillDismiss" type="button" data-i18n="取消">取消</button>
+    </div>
+  </div>
+</template>
 <dialog id="aboutDialog" aria-labelledby="aboutHeading">
   <div class="dialoghead"><h2 id="aboutHeading" data-i18n="月光剧场">月光剧场</h2><form method="dialog"><button class="icon-btn" type="submit" aria-label="关闭" autofocus><i data-icon="x"></i></button></form></div>
   <div class="about-content">

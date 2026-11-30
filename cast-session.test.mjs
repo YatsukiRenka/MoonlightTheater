@@ -26,13 +26,13 @@ function model(record = cast(1)) {
 
 const entry = n => captureCast(model(cast(n)));
 
-test('roll, reroll, edit, unlock-all and History restore leave undo points, and undo never adds one', () => {
+test('roll, reroll, edit, AI fill, unlock-all and History restore leave undo points, and undo never adds one', () => {
   const session = createCastSession();
   session.remember('roll', null);
-  ['roll', 'reroll', 'edit', 'unlock-all', 'history-restore'].forEach((operation, index) => {
+  ['roll', 'reroll', 'edit', 'ai-fill', 'unlock-all', 'history-restore'].forEach((operation, index) => {
     session.remember(operation, entry(index + 1));
   });
-  for (let n = 5; n >= 1; n--) assert.deepEqual(session.restore().record, cast(n));
+  for (let n = 6; n >= 1; n--) assert.deepEqual(session.restore().record, cast(n));
   assert.equal(session.restore(), null);
 });
 

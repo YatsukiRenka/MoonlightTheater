@@ -4,7 +4,7 @@ import {deriveCast} from './ephemeris.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
 import {carrySelectionWithOrigins} from './selection-migration.mjs';
 
-const castChanges = new Set(['roll', 'reroll', 'edit', 'unlock-all', 'history-restore']);
+const castChanges = new Set(['roll', 'reroll', 'edit', 'ai-fill', 'unlock-all', 'history-restore']);
 export const castUndoLimit = 32;
 const drawHistoryLimit = 50;
 

@@ -21,6 +21,7 @@ import {
 } from './api-resources.mjs';
 import {authorizeGoogle, currentGoogleToken, describeImageResources, generateImage} from './image-client.mjs';
 import {hasGeneratedPrompt} from './prompt-history.mjs';
+import {imagePromptWithReferenceCharacter} from './image-reference-prompt.mjs';
 
 function imageBlob(image) {
   if (image instanceof Blob) return image;
@@ -37,6 +38,41 @@ export function cacheImageFrameBlob(cache, index, image, replace = false) {
   const blob = imageBlob(image);
   cache.set(index, {source: image, blob});
   return blob;
+}
+
+export function imageJobResultRecord(job, historyRecord = null, frameBlobs = new Map()) {
+  const result = job.result || {};
+  const snapshot = job.snapshot;
+  const images = new Map();
+  if (historyRecord?.images?.length) {
+    for (let slot = 0; slot < historyRecord.images.length; slot++) {
+      const index = historyRecord.imageIndices?.[slot] ?? slot;
+      images.set(index, cacheImageFrameBlob(frameBlobs, index, historyRecord.images[slot]));
+    }
+  }
+  for (const frame of job.frames) {
+    if (frame.status === 'completed' && frame.image) {
+      images.set(frame.index, cacheImageFrameBlob(frameBlobs, frame.index, frame.image, true));
+    }
+  }
+  const ordered = [...images.entries()].sort(([first], [second]) => first - second);
+  return {
+    ...historyRecord,
+    ...snapshot.context,
+    id: job.resultId,
+    model: result.model ?? historyRecord?.model ?? snapshot.model,
+    provider: snapshot.resource?.provider ?? result.provider ?? snapshot.provider ?? historyRecord?.provider,
+    time: job.endedAt ?? historyRecord?.time ?? Date.now(),
+    metrics: result.metrics ?? historyRecord?.metrics,
+    images: ordered.map(([, image]) => image),
+    imageIndices: ordered.map(([index]) => index),
+    text: result.text ?? historyRecord?.text,
+    sources: result.sources ?? historyRecord?.sources,
+    cloud: historyRecord?.cloud && !historyRecord.cloud.imageIndices
+      ? {...historyRecord.cloud, imageIndices: historyRecord.imageIndices
+        ?? (historyRecord.images ?? []).map((_, index) => index)}
+      : historyRecord?.cloud,
+  };
 }
 
 export async function dispatchImageJob(job, {getResource, getAuthorization = () => undefined, onUnauthorized, callbacks,
@@ -783,38 +819,7 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   function jobResultRecord(job, historyRecord = null, frameBlobs = jobFrameBlobs.get(job.resultId) ?? new Map()) {
-    const result = job.result || {};
-    const snapshot = job.snapshot;
-    const images = new Map();
-    if (historyRecord?.images?.length) {
-      for (let slot = 0; slot < historyRecord.images.length; slot++) {
-        const index = historyRecord.imageIndices?.[slot] ?? slot;
-        images.set(index, cacheImageFrameBlob(frameBlobs, index, historyRecord.images[slot]));
-      }
-    }
-    for (const frame of job.frames) {
-      if (frame.status === 'completed' && frame.image) {
-        images.set(frame.index, cacheImageFrameBlob(frameBlobs, frame.index, frame.image, true));
-      }
-    }
-    const ordered = [...images.entries()].sort(([first], [second]) => first - second);
-    return {
-      ...historyRecord,
-      ...snapshot.context,
-      id: job.resultId,
-      model: result.model ?? historyRecord?.model ?? snapshot.model,
-      provider: snapshot.resource?.provider ?? result.provider ?? snapshot.provider ?? historyRecord?.provider,
-      time: job.endedAt ?? historyRecord?.time ?? Date.now(),
-      metrics: result.metrics ?? historyRecord?.metrics,
-      images: ordered.map(([, image]) => image),
-      imageIndices: ordered.map(([index]) => index),
-      text: result.text ?? historyRecord?.text,
-      sources: result.sources ?? historyRecord?.sources,
-      cloud: historyRecord?.cloud && !historyRecord.cloud.imageIndices
-        ? {...historyRecord.cloud, imageIndices: historyRecord.imageIndices
-          ?? (historyRecord.images ?? []).map((_, index) => index)}
-        : historyRecord?.cloud,
-    };
+    return imageJobResultRecord(job, historyRecord, frameBlobs);
   }
 
   function updateDisplayedJob(job, stored = feedHistoryById.get(job.resultId)) {
@@ -1066,11 +1071,13 @@ export function initializeImages(getPrompt, cloud, {
     const selected = resources.get(resourceSelect.value);
     if (!selected) return;
     try {
-      const inputs = controls.capture();
+      const {referenceCharacterPrompt, ...inputs} = controls.capture();
+      const imageContext = {...context, prompt: imagePromptWithReferenceCharacter(context.prompt, context.language,
+        inputs.references.length > 0, referenceCharacterPrompt)};
       showStatus('');
       jobQueue.enqueue({
         resourceId: selected.id, resource: selected,
-        model: model.value, context, ...inputs,
+        model: model.value, context: imageContext, ...inputs,
       });
     } catch (error) {
       showStatus(() => localizeAppError(error), true);
@@ -1093,6 +1100,7 @@ export function initializeImages(getPrompt, cloud, {
   });
   return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability,
     getJobs: () => jobQueue.jobs,
+    addReference: file => controls.addReference(file),
     subscribeJobEvents,
     openFeed, closeViewer() {
       viewer.close();

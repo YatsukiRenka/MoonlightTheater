@@ -89,6 +89,10 @@ function modelListURL(resource, origin) {
   return generation;
 }
 
+export function imageResourceModelListURL(resource, origin = globalThis.location?.origin || '') {
+  return modelListURL(resource, origin)?.href || null;
+}
+
 function editURL(resource, origin) {
   const generation = endpoint(resource.url, origin);
   if (!generation) return null;
@@ -348,6 +352,18 @@ function providerAuthentication(provider, resource, authorization) {
   if (!resource.key) return {};
   return providerFormat(provider, resource) === 'openai'
     ? {Authorization: 'Bearer ' + resource.key} : {'x-goog-api-key': resource.key};
+}
+
+export async function requestImageResourceJSON(url, options, {
+  provider, resource, send = globalThis.fetch, signal,
+} = {}) {
+  const headers = {
+    ...providerAuthentication(provider, resource),
+    ...(options?.headers || {}),
+  };
+  const timeout = options?.method === 'POST' ? generationTimeout : catalogTimeout;
+  const request = await outbound(url, {...options, headers}, send, timeout, signal);
+  return readAPIJSON(request, maxCatalogResponse);
 }
 
 export function combineImageResponses(previous, incoming) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {t} from './i18n.mjs';
+import {imagePromptWithReferenceCharacter} from './image-reference-prompt.mjs';
 import {
   buildImageViewerOrder,
   clampImageViewerPan,
@@ -160,7 +161,8 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
   const opener = doc.createElement('button');
   doc.body.append(opener);
   doc.activeElement = opener;
-  const record = {id: 'portrait', seed: 'portrait-seed', model: 'test-model', prompt: 'Stored batch prompt',
+  const storedPrompt = imagePromptWithReferenceCharacter('Stored batch prompt', 'zh', true, true);
+  const record = {id: 'portrait', seed: 'portrait-seed', model: 'test-model', prompt: storedPrompt,
     images: [image('portrait-a'), image('portrait-b')]};
   let mountedImage;
   const mountDeck = (container, _record, {viewerControls, ratingContainer}) => {
@@ -205,7 +207,7 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
   assert.equal(Number.parseFloat(mountedImage.style.height), 489.6);
   const copy = findClass(dialog, 'image-viewer-copy');
   await copy.listeners.get('click')[0]();
-  assert.deepEqual(copied, ['Stored batch prompt']);
+  assert.deepEqual(copied, [storedPrompt]);
 
   previous.listeners.get('click')[0]();
   assert.equal(position.textContent, '2 / 2');
@@ -240,7 +242,8 @@ test('optional prompt stays above note and follows stepped or replaced records',
   const opener = doc.createElement('button');
   doc.body.append(opener);
   doc.activeElement = opener;
-  const first = {id: 'first', language: 'en', prompt: 'first line\nsecond line', images: [image('first')]};
+  const first = {id: 'first', language: 'en',
+    prompt: imagePromptWithReferenceCharacter('first line\nsecond line', 'en', true, true), images: [image('first')]};
   const second = {id: 'second', language: 'ja', prompt: '日本語の prompt', images: [image('second')]};
   const withoutPrompt = {id: 'empty', language: 'en', prompt: ' \n  ', images: [image('empty')]};
   const viewer = createImageViewer({document: doc, mountDeck: mountTestDeck(doc), showPrompt: true});

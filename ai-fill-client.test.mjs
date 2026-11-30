@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import {API_RESOURCES_KEY} from './api-resources.mjs';
+import {
+  aiFillModels, aiFillResources, buildAIFillDefinition, buildAIFillRequest,
+  clearAIFillModelCache, parseAIFillResponse, prepareAIFillImage, requestAIFill,
+  validateAIFillFile, validateAIFillInput,
+} from './ai-fill-client.mjs';
+import {nativeEntries, rowsFor, validate} from './engine.mjs';
+
+const official = validate(JSON.parse(await readFile(new URL('./library/official.json', import.meta.url), 'utf8')));
+const origin = 'https://moonlight.example';
+const jpegURL = 'data:image/jpeg;base64,dGVzdA==';
+
+function browserStorage(resources = []) {
+  const values = new Map([[API_RESOURCES_KEY, JSON.stringify(resources)]]);
+  return {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: key => values.delete(key),
+  };
+}
+
+function savedResource(id, provider, config) {
+  return {id, provider, name: id, config};
+}
+
+function responseJSON(value) {
+  return Response.json(value);
+}
+
+function answerFor(definition) {
+  return Object.fromEntries(definition.rows.map(row => [row.id, {id: '', zh: '', en: '', ja: ''}]));
+}
+
+function deepTypesAreGemini(schema) {
+  assert(!Object.hasOwn(schema, 'additionalProperties'));
+  if (schema.type) assert.equal(schema.type, schema.type.toUpperCase());
+  for (const child of Object.values(schema.properties || {})) deepTypesAreGemini(child);
+}
+
+test('definition follows current library, omits defaults, and gives color rows no entry IDs', () => {
+  const definition = buildAIFillDefinition(official);
+  const expectedRows = rowsFor(official).filter(row => !row.defaultSetting);
+  assert.deepEqual(definition.rows.map(row => row.id), expectedRows.map(row => row.id));
+  assert(!definition.rows.some(row => row.defaultSetting));
+  assert.deepEqual(definition.schema.required, expectedRows.map(row => row.id));
+  assert.equal(definition.schema.additionalProperties, false);
+
+  for (const row of expectedRows) {
+    const ids = definition.schema.properties[row.id].properties.id.enum;
+    const expected = row.kind === 'color' ? [''] : ['', ...nativeEntries(official, row.id).map(entry => entry.id)];
+    assert.deepEqual(ids, [...new Set(expected)]);
+    assert.deepEqual(definition.schema.properties[row.id].required, ['id', 'zh', 'en', 'ja']);
+  }
+
+  const palette = nativeEntries(official, 'palette')[0];
+  for (const role of ['main', 'sub', 'accent']) assert(definition.catalogue.includes(palette.colors[role].zh));
+  assert(definition.catalogue.includes(`${palette.id} = `));
+  assert(definition.catalogue.includes('hairColor（发色）：使用自定义颜色名称。'));
+  deepTypesAreGemini(definition.geminiSchema);
+});
+
+test('all three request shapes carry catalogue, strict schema, description, and downscaled JPEG data', () => {
+  const definition = buildAIFillDefinition(official);
+  const preparedImage = {original: new Blob(['original']), blob: new Blob(['small'], {type: 'image/jpeg'}), dataUrl: jpegURL};
+  const description = '蓝色短发，白色制服';
+
+  const responses = buildAIFillRequest({provider: 'openai', resource: {key: 'openai-key'}, model: 'gpt-4o',
+    definition, description, image: preparedImage, origin});
+  assert.equal(responses.protocol, 'responses');
+  assert.equal(responses.url, 'https://api.openai.com/v1/responses');
+  assert.equal(responses.body.input[0].role, 'system');
+  assert(responses.body.input[0].content.includes(definition.catalogue));
+  assert.deepEqual(responses.body.input[1].content[0], {type: 'input_text', text: `角色描述：${description}\n请根据角色描述和可见图片填写设定表。`});
+  assert.deepEqual(responses.body.input[1].content[1], {type: 'input_image', image_url: jpegURL});
+  assert.deepEqual(responses.body.text.format, {type: 'json_schema', name: 'character_sheet', strict: true, schema: definition.schema});
+
+  const chat = buildAIFillRequest({provider: 'custom', resource: {
+    format: 'openai', url: 'https://gateway.example/v1/images/generations', modelsURL: 'https://gateway.example/v1/models',
+  }, model: 'fixture-model', definition, description, image: preparedImage, origin});
+  assert.equal(chat.protocol, 'chat-completions');
+  assert.equal(chat.url, 'https://gateway.example/v1/chat/completions');
+  assert.deepEqual(chat.body.messages[1].content[1], {type: 'image_url', image_url: {url: jpegURL}});
+  assert.deepEqual(chat.body.response_format.json_schema, {name: 'character_sheet', strict: true, schema: definition.schema});
+
+  const gemini = buildAIFillRequest({provider: 'gemini', resource: {key: 'gemini-key'}, model: 'gemini-2.5-pro',
+    definition, description, image: preparedImage, origin});
+  assert.equal(gemini.protocol, 'gemini');
+  assert.equal(gemini.url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent');
+  assert.deepEqual(gemini.body.contents[0].parts[1], {inlineData: {mimeType: 'image/jpeg', data: 'dGVzdA=='}});
+  assert.deepEqual(gemini.body.generationConfig, {responseMimeType: 'application/json', responseSchema: definition.geminiSchema});
+  const customGemini = buildAIFillRequest({provider: 'custom', resource: {
+    format: 'gemini', url: 'https://gateway.example/v1beta/models/{model}:generateContent',
+  }, model: 'fixture-model', definition, description, origin});
+  assert.equal(customGemini.url, 'https://gateway.example/v1beta/models/fixture-model:generateContent');
+});
+
+test('parses Responses, Chat Completions, and Gemini recorded-style responses into row objects', () => {
+  const definition = buildAIFillDefinition(official);
+  const answer = answerFor(definition);
+  const hair = nativeEntries(official, 'hairLength')[0];
+  answer.hairLength = {id: hair.id, zh: '', en: '', ja: ''};
+  answer.hairColor = {id: '', zh: '银色', en: 'silver', ja: '銀色'};
+  const json = JSON.stringify(answer);
+  const first = json.slice(0, 28);
+  const second = json.slice(28);
+  const responses = parseAIFillResponse('responses', {output: [
+    {content: [{type: 'reasoning', text: 'ignored'}, {type: 'output_text', text: first}]},
+    {content: [{type: 'output_text', text: second}]},
+  ]}, definition);
+  const chat = parseAIFillResponse('chat-completions', {choices: [{message: {content: json}}]}, definition);
+  const gemini = parseAIFillResponse('gemini', {candidates: [{content: {parts: [{text: first}, {text: second}]}}]}, definition);
+  for (const result of [responses, chat, gemini]) {
+    assert.deepEqual(result.hairLength, answer.hairLength);
+    assert.deepEqual(result.hairColor, answer.hairColor);
+    assert.deepEqual(result.outfit, answer.outfit);
+  }
+
+  const invalid = {...answer, hairLength: {...answer.hairLength, id: 'not-in-library'}};
+  assert.throws(() => parseAIFillResponse('responses', {output: [{content: [{type: 'output_text', text: JSON.stringify(invalid)}]}]}, definition), /设定库不匹配/);
+});
+
+test('lists only supported resources and loads native OpenAI models with exclusions and pagination', async () => {
+  clearAIFillModelCache();
+  const resources = [
+    savedResource('openai', 'openai', {key: 'fixture-key'}),
+    savedResource('gemini', 'gemini', {key: 'gemini-key'}),
+    savedResource('oauth', 'gemini-oauth', {clientId: 'fixture.apps.googleusercontent.com', project: 'fixture-project'}),
+    savedResource('custom-openai', 'custom', {format: 'openai', url: 'https://gateway.example/v1/images/generations', modelsURL: 'https://gateway.example/v1/models'}),
+    savedResource('not-derivable', 'custom', {format: 'openai', url: 'https://gateway.example/images/create', modelsURL: 'https://gateway.example/v1/models'}),
+  ];
+  const storage = browserStorage(resources);
+  assert.deepEqual(aiFillResources({storage, origin}).map(({id}) => id), ['openai', 'gemini', 'custom-openai']);
+
+  let calls = 0;
+  const send = async (url, request) => {
+    calls++;
+    assert.equal(request.headers.Authorization, 'Bearer fixture-key');
+    assert.equal(request.mode, 'cors');
+    assert.equal(request.credentials, 'omit');
+    assert.equal(request.redirect, 'error');
+    if (calls === 1) {
+      assert.equal(url, 'https://api.openai.com/v1/models');
+      return responseJSON({data: [
+        {id: 'gpt-4o'}, {id: 'gpt-image-2.6'}, {id: 'gpt-4o-mini-transcribe'},
+        {id: 'text-embedding-3-small'}, {id: 'omni-moderation-latest'}, {id: 'gpt-4o-realtime-preview'},
+        {id: 'gpt-4o-search-preview'}, {id: 'whisper-1'}, {id: 'dall-e-3'},
+      ], has_more: true, last_id: 'gpt-4o'});
+    }
+    assert.equal(new URL(url).searchParams.get('after'), 'gpt-4o');
+    return responseJSON({data: [{id: 'o4-mini'}, {id: 'tts-1'}], has_more: false});
+  };
+
+  assert.deepEqual(await aiFillModels('openai', {storage, origin, send}), ['gpt-4o', 'o4-mini']);
+  assert.deepEqual(await aiFillModels('openai', {storage, origin, send: () => assert.fail('cache should avoid another fetch')}), ['gpt-4o', 'o4-mini']);
+  assert.equal(calls, 2);
+});
+
+test('Gemini filters image-output models while custom OpenAI and Gemini lists keep every model', async () => {
+  clearAIFillModelCache();
+  const resources = [
+    savedResource('gemini', 'gemini', {key: 'gemini-key'}),
+    savedResource('custom-openai', 'custom', {format: 'openai', url: 'https://gateway.example/v1/images/generations', modelsURL: 'https://gateway.example/v1/models'}),
+    savedResource('custom-gemini', 'custom', {format: 'gemini', url: 'https://gateway.example/v1beta/models/{model}:generateContent'}),
+  ];
+  const storage = browserStorage(resources);
+  let geminiPages = 0;
+  const geminiSend = async (url, request) => {
+    assert.equal(request.headers['x-goog-api-key'], 'gemini-key');
+    if (geminiPages++ === 0) {
+      assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models');
+      return responseJSON({models: [
+        {name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent']},
+        {name: 'models/gemini-2.5-flash-image-preview', supportedGenerationMethods: ['generateContent']},
+        {name: 'models/gemini-vision-only', supportedGenerationMethods: ['countTokens']},
+        {name: 'models/imagen-4', supportedGenerationMethods: ['generateContent']},
+        {name: 'models/gemini-text', supportedGenerationMethods: ['generateContent'], outputModalities: ['TEXT']},
+        {name: 'models/gemini-output-image', supportedGenerationMethods: ['generateContent'], outputModalities: ['IMAGE']},
+      ], nextPageToken: 'page-two'});
+    }
+    assert.equal(new URL(url).searchParams.get('pageToken'), 'page-two');
+    return responseJSON({models: [{name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent']}]});
+  };
+  assert.deepEqual(await aiFillModels('gemini', {storage, origin, send: geminiSend}), ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-text']);
+
+  const customOpenAISend = async url => {
+    assert.equal(url, 'https://gateway.example/v1/models');
+    return responseJSON({data: [{id: 'gpt-4o'}, {id: 'gpt-image-2.6'}, {id: 'custom-id'}]});
+  };
+  assert.deepEqual(await aiFillModels('custom-openai', {storage, origin, send: customOpenAISend}), ['custom-id', 'gpt-4o', 'gpt-image-2.6']);
+
+  const customGeminiSend = async url => {
+    assert.equal(url, 'https://gateway.example/v1beta/models');
+    return responseJSON({models: [{name: 'models/gemini-text'}, {name: 'models/gemini-output-image'}]});
+  };
+  assert.deepEqual(await aiFillModels('custom-gemini', {storage, origin, send: customGeminiSend}), ['gemini-output-image', 'gemini-text']);
+});
+
+test('refreshes cached model choices after resource key changes without putting key in cache key', async () => {
+  clearAIFillModelCache();
+  const storage = browserStorage([savedResource('openai', 'openai', {key: 'first-key'})]);
+  const choices = [];
+  const send = async (_url, request) => {
+    choices.push(request.headers.Authorization);
+    return responseJSON({data: [{id: 'gpt-4o'}]});
+  };
+  await aiFillModels('openai', {storage, origin, send});
+  storage.setItem(API_RESOURCES_KEY, JSON.stringify([savedResource('openai', 'openai', {key: 'other-key'})]));
+  await aiFillModels('openai', {storage, origin, send});
+  assert.deepEqual(choices, ['Bearer first-key', 'Bearer other-key']);
+});
+
+test('AI fill sends request to selected resource, maps answer, reports image rejection, and aborts cleanly', async () => {
+  const storage = browserStorage([savedResource('openai', 'openai', {key: 'fixture-key'})]);
+  const definition = buildAIFillDefinition(official);
+  const answer = answerFor(definition);
+  answer.hairColor = {id: '', zh: '蓝色', en: 'blue', ja: '青色'};
+  const result = await requestAIFill({resourceId: 'openai', model: 'gpt-4o', profile: official,
+    description: '蓝发', image: {dataUrl: jpegURL}}, {
+    storage, origin,
+    send: async (url, request) => {
+      assert.equal(url, 'https://api.openai.com/v1/responses');
+      assert.equal(request.headers.Authorization, 'Bearer fixture-key');
+      assert.equal(request.method, 'POST');
+      assert.equal(JSON.parse(request.body).input[1].content[1].image_url, jpegURL);
+      return responseJSON({output: [{content: [{type: 'output_text', text: JSON.stringify(answer)}]}]});
+    },
+  });
+  assert.deepEqual(result.hairColor, answer.hairColor);
+
+  await assert.rejects(requestAIFill({resourceId: 'openai', model: 'gpt-4o', profile: official,
+    image: {dataUrl: jpegURL}}, {storage, origin, send: async () => new Response(null, {status: 400})}), /这个模型可能不接受图片/);
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(requestAIFill({resourceId: 'openai', model: 'gpt-4o', profile: official,
+    description: '蓝发', signal: controller.signal}, {storage, origin, send: () => assert.fail('aborted request must not start')}), error => error.name === 'AbortError');
+
+  const pendingController = new AbortController();
+  let started;
+  const requestStarted = new Promise(resolve => { started = resolve; });
+  const pending = requestAIFill({resourceId: 'openai', model: 'gpt-4o', profile: official,
+    description: '蓝发', signal: pendingController.signal}, {
+    storage, origin,
+    send: (_url, options) => {
+      started(options.signal);
+      return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), {once: true}));
+    },
+  });
+  const outboundSignal = await requestStarted;
+  pendingController.abort();
+  assert.equal(outboundSignal.aborted, true);
+  await assert.rejects(pending, error => error.name === 'AbortError');
+});
+
+test('requires a usable resource and at least a picture or description', async () => {
+  const emptyStorage = browserStorage([]);
+  assert.deepEqual(aiFillResources({storage: emptyStorage, origin}), []);
+  await assert.rejects(aiFillModels('missing', {storage: emptyStorage, origin}), /所选接口已不存在/);
+  assert.throws(() => validateAIFillInput({}), /选择一张图片或填写简短描述/);
+  assert.throws(() => validateAIFillFile(new Blob(['gif'], {type: 'image/gif'})), /请选择有效的 PNG/);
+  assert.throws(() => validateAIFillInput({image: new Blob(['gif'], {type: 'image/gif'})}), /请选择有效的 PNG/);
+  assert.deepEqual(validateAIFillInput({description: '  蓝色短发  '}), {hasImage: false, description: '蓝色短发'});
+  assert.equal(validateAIFillInput({image: new Blob(['image'], {type: 'image/png'})}).hasImage, true);
+});
+
+function stubImageBrowser(t, width, height) {
+  const encodings = [];
+  const drawn = [];
+  const created = [];
+  const revoked = [];
+  const removed = [];
+  const context = {
+    fillRect: (...args) => drawn.push(['fill', ...args]),
+    drawImage: (_image, ...args) => drawn.push(['image', ...args]),
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext(type, options) {
+      assert.equal(type, '2d');
+      assert.deepEqual(options, {alpha: false});
+      return context;
+    },
+    toBlob(callback, type, quality) {
+      encodings.push({type, quality, width: this.width, height: this.height});
+      callback(new Blob(['jpeg'], {type}));
+    },
+  };
+  const previous = new Map();
+  for (const [name, value] of Object.entries({
+    Image: class {
+      naturalWidth = width;
+      naturalHeight = height;
+      [Symbol.for('nodejs.util.inspect.custom')]() { return '<IMG>'; }
+      decode() { return Promise.resolve(); }
+      removeAttribute(name) { removed.push(name); }
+    },
+    document: {createElement: name => { assert.equal(name, 'canvas'); return canvas; }},
+  })) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, {configurable: true, value});
+  }
+  t.after(() => {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  });
+  t.mock.method(URL, 'createObjectURL', file => { created.push(file.type); return 'blob:ai-fill-fixture'; });
+  t.mock.method(URL, 'revokeObjectURL', url => revoked.push(url));
+  return {canvas, encodings, drawn, created, revoked, removed};
+}
+
+test('prepares original PNG into a bounded JPEG and releases browser resources', async t => {
+  const {canvas, encodings, drawn, created, revoked, removed} = stubImageBrowser(t, 2560, 960);
+  const original = new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0])], {type: 'image/png'});
+  const prepared = await prepareAIFillImage(original);
+  assert.ok(prepared.original === original);
+  assert.equal(prepared.blob.type, 'image/jpeg');
+  assert.equal(prepared.dataUrl, `data:image/jpeg;base64,${btoa('jpeg')}`);
+  assert.deepEqual(encodings, [{type: 'image/jpeg', quality: 0.85, width: 1024, height: 384}]);
+  assert.deepEqual(drawn, [['fill', 0, 0, 1024, 384], ['image', 0, 0, 1024, 384]]);
+  assert.deepEqual([canvas.width, canvas.height], [0, 0]);
+  assert.deepEqual(created, ['image/png']);
+  assert.deepEqual(revoked, ['blob:ai-fill-fixture']);
+  assert.deepEqual(removed, ['src']);
+});
+
+test('keeps smaller image dimensions and honors abort during image preparation', async t => {
+  const {encodings, created, revoked} = stubImageBrowser(t, 300, 400);
+  const png = new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0])], {type: 'image/png'});
+  await prepareAIFillImage(png);
+  assert.deepEqual(encodings, [{type: 'image/jpeg', quality: 0.85, width: 300, height: 400}]);
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(prepareAIFillImage(png, {signal: controller.signal}), error => error.name === 'AbortError');
+  assert.deepEqual(created, ['image/png']);
+  assert.deepEqual(revoked, ['blob:ai-fill-fixture']);
+});

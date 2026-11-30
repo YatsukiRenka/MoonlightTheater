@@ -315,10 +315,10 @@
     padding-inline: .875rem;
   }
 
-  #generatePrompt > span,
-  #generatePrompt::after { grid-area: 1 / 1; }
+  :is(#generatePrompt, #aiFillSubmit) > span,
+  :is(#generatePrompt, #aiFillSubmit)::after { grid-area: 1 / 1; }
 
-  #generatePrompt::after {
+  :is(#generatePrompt, #aiFillSubmit)::after {
     content: "";
     place-self: center;
     inline-size: .9em;
@@ -329,12 +329,12 @@
     opacity: 0;
   }
 
-  #generatePrompt[aria-busy="true"] { cursor: progress; }
-  #generatePrompt[aria-busy="true"] > span { opacity: 0; transition: opacity 0s 300ms; }
-  #generatePrompt[aria-busy="true"]::after { opacity: 1; transition: opacity 0s 300ms; }
+  :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"] { cursor: progress; }
+  :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"] > span { opacity: 0; transition: opacity 0s 300ms; }
+  :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"]::after { opacity: 1; transition: opacity 0s 300ms; }
 
   @media (prefers-reduced-motion: no-preference) {
-    #generatePrompt[aria-busy="true"]::after { animation: prompt-progress var(--t4) steps(3, end) 300ms infinite alternate; }
+    :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"]::after { animation: prompt-progress var(--t4) steps(3, end) 300ms infinite alternate; }
   }
 
   @keyframes prompt-progress { to { box-shadow: inset -.7em 0 currentColor; } }
@@ -1285,7 +1285,7 @@
 
     #studio #generatePrompt { padding-inline: .5rem; }
 
-    #studio .settings-head .legend-link { display: none; }
+    #studio .settings-head a.legend-link { display: none; }
 
     #studio .cast-foot { min-height: 0; }
 

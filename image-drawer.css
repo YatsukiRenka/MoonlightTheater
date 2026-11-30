@@ -131,6 +131,16 @@
     padding: .25rem .375rem .375rem;
   }
 
+  .image-reference-character {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    margin-block: .5rem;
+  }
+
+  .image-reference-character > span { min-inline-size: 0; }
+
   .image-feed-scroll {
     --ink-2: var(--image-drawer-feed-quiet-ink);
     --ink-3: var(--image-drawer-feed-quiet-ink);

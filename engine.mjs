@@ -490,7 +490,7 @@ function compileCompatibility(profile, model) {
    relate(id, source);
   }
   const byId = new Map(entries.map(palette => [palette.id, rows.map(row => ({
-   row: row.id, allow: (palette[row.collection] || []).map(color => color.zh), exceptManual: true,
+   row: row.id, triggerRow: source, allow: (palette[row.collection] || []).map(color => color.zh), exceptManual: true,
    message: '配色不包含当前{label}', [paletteRuleLabel]: row.label,
   }))]));
   return {source, byId};
@@ -523,14 +523,26 @@ function firstViolation({declared, palettes}, selection, manual) {
  }
 }
 
-export function compatible(profile, selection, manual, lang = 'zh') {
+export function compatibilityIssue(profile, selection, manual, lang = 'zh') {
  const model = modelFor(profile);
  // Editing reads the static layout while constructing a new profile. Compile its rules on first use.
  model.compatibility ??= compileCompatibility(profile, model);
  const rule = firstViolation(model.compatibility, selection, manual);
- return rule?.[paletteRuleLabel]
-  ? t(rule.message, {label: localizedText(rule[paletteRuleLabel], lang)}, lang)
-  : localizedText(rule?.message, lang);
+ if (!rule) return undefined;
+ const messageFor = language => rule?.[paletteRuleLabel]
+  ? t(rule.message, {label: localizedText(rule[paletteRuleLabel], language)}, language)
+  : localizedText(rule.message, language);
+ const messages = Object.fromEntries(['zh', 'en', 'ja'].map(language => [language, messageFor(language)]));
+ return {
+  row: rule.row,
+  triggerRow: rule.triggerRow ?? rule.when?.row,
+  message: messages[lang] ?? messages.zh,
+  messages,
+ };
+}
+
+export function compatible(profile, selection, manual, lang = 'zh') {
+ return compatibilityIssue(profile, selection, manual, lang)?.message ?? '';
 }
 
 export function similarity(profile, a, b, locked = {}) {

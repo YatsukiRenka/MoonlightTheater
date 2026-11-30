@@ -3,7 +3,8 @@ import {localizeAppError} from './app-errors.mjs';
 import {t} from './i18n.mjs';
 import {imageCapabilities, imageOptionFields, imageOptionRatio, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
 import {
-  applyImagePreset, deleteImagePreset, renameImagePreset, resolveImagePreference, saveImagePreset, updateImagePreference,
+  applyImagePreset, deleteImagePreset, renameImagePreset, resolveImagePreference, saveImagePreset,
+  setReferenceCharacterPrompt, updateImagePreference,
 } from './image-preferences.mjs';
 
 const presetErrors = {
@@ -22,6 +23,7 @@ export function initializeImageControls(initialPreferences, mutate) {
   const note = byId('imageAdvancedNote');
   const picker = byId('imageReferences');
   const add = byId('imageAddReference');
+  const referenceCharacterPrompt = byId('imageReferenceCharacter');
   const list = byId('imageReferenceList');
   const notice = byId('imageReferenceStatus');
   const layer = byId('imageEditLayer');
@@ -46,6 +48,8 @@ export function initializeImageControls(initialPreferences, mutate) {
   let noticeMessage = '';
   let latestChange = 0;
   let pendingChanges = 0;
+
+  if (referenceCharacterPrompt) referenceCharacterPrompt.checked = preferences.referenceCharacterPrompt;
 
   function control(field, disabled = false) {
     const label = document.createElement('label');
@@ -288,19 +292,37 @@ export function initializeImageControls(initialPreferences, mutate) {
     updateReferenceLabels();
   }
 
-  add.onclick = () => picker.click();
-  picker.onchange = () => {
-    const selected = [...picker.files];
-    picker.value = '';
-    if (!selected.length || !caps) return;
+  function addReferenceFiles(selected) {
+    if (!selected.length) return {added: false, error: false, message: notice.textContent};
+    if (!caps || !canAttach) {
+      showNotice(() => t(caps ? '请在设置中配置参考图接口' : '请选择模型'));
+      return {added: false, error: true, message: notice.textContent};
+    }
     try {
       validateReferenceImages([...items.map(item => item.file), ...selected], caps);
       items.push(...selected.map(file => ({file, url: URL.createObjectURL(file)})));
       showNotice(() => t('已添加 {n} 张参考图。', {n: items.length}));
       renderSettings();
       renderReferences();
-    } catch (error) { showNotice(() => localizeAppError(error)); }
+      return {added: true, error: false, message: notice.textContent};
+    } catch (error) {
+      showNotice(() => localizeAppError(error));
+      return {added: false, error: true, message: notice.textContent};
+    }
+  }
+
+  add.onclick = () => picker.click();
+  picker.onchange = () => {
+    const selected = [...picker.files];
+    picker.value = '';
+    addReferenceFiles(selected);
   };
+  referenceCharacterPrompt?.addEventListener('change', () => {
+    const enabled = referenceCharacterPrompt.checked;
+    const change = latest => setReferenceCharacterPrompt(latest, enabled);
+    preferences = change(preferences);
+    void commitChange(change).catch(showPresetError);
+  });
   layerType.onchange = () => {
     layerFile.value = '';
     layerLabel.hidden = !layerType.value;
@@ -311,6 +333,7 @@ export function initializeImageControls(initialPreferences, mutate) {
     refreshPreferences(latest) {
       if (pendingChanges) return;
       preferences = latest;
+      if (referenceCharacterPrompt) referenceCharacterPrompt.checked = preferences.referenceCharacterPrompt;
       renderCurrentSettings({keepFocusedValue: true});
       refreshPresetChoices();
     },
@@ -374,7 +397,9 @@ export function initializeImageControls(initialPreferences, mutate) {
       validateReferenceImages(references, caps);
       prepareImageOptions(caps, current, references.length > 0);
       return {options: {...current}, references, ratio: imageOptionRatio(caps, current),
+        referenceCharacterPrompt: preferences.referenceCharacterPrompt,
         editLayer: type && file ? {type, file} : undefined};
     },
+    addReference(file) { return addReferenceFiles([file]); },
   };
 }

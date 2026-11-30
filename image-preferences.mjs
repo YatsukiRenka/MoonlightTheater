@@ -116,6 +116,8 @@ function mergeChangedPresets(base, changed, latest) {
 function mergePendingPreferences(base, changed, latest) {
   return {
     version: latest.version,
+    referenceCharacterPrompt: base.referenceCharacterPrompt === changed.referenceCharacterPrompt
+      ? latest.referenceCharacterPrompt : changed.referenceCharacterPrompt,
     base: mergeChangedOptions(base.base, changed.base, latest.base),
     overrides: mergeChangedOverrides(base.overrides, changed.overrides, latest.overrides),
     presets: mergeChangedPresets(base.presets, changed.presets, latest.presets),
@@ -166,6 +168,7 @@ export function createImagePreferences(value = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   return {
     version: 1,
+    referenceCharacterPrompt: source.referenceCharacterPrompt !== false,
     base: optionRecord(source.base),
     overrides: modelRecords(source.overrides),
     presets: presetRecords(source.presets),
@@ -491,6 +494,10 @@ export function updateImagePreference(value, modelKey, field, option, caps) {
 
   if (!Object.keys(overrides[modelKey]).length) delete overrides[modelKey];
   return {...state, base, overrides};
+}
+
+export function setReferenceCharacterPrompt(value, enabled) {
+  return {...createImagePreferences(value), referenceCharacterPrompt: enabled === true};
 }
 
 export function saveImagePreset(value, name) {

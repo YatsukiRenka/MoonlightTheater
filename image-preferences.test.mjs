@@ -4,7 +4,8 @@ import {imageCapabilities, imageOptionRatio} from './image-options.mjs';
 import {
   IMAGE_PREFERENCES_KEY, applyImagePreset, createImagePreferences, deleteImagePreset,
   migrateImagePreferences, mutateImagePreferences, readImagePreferences, readImageSelection, renameImagePreset,
-  resolveImagePreference, saveImagePreset, saveImageSelection, selectedImageModel, selectedImageResource, updateImagePreference,
+  resolveImagePreference, saveImagePreset, saveImageSelection, selectedImageModel, selectedImageResource,
+  setReferenceCharacterPrompt, updateImagePreference,
 } from './image-preferences.mjs';
 
 const openAI = (model = 'gpt-image-2.6-sunburst') => imageCapabilities('openai', 'openai', model);
@@ -123,8 +124,38 @@ test('saved preferences normalize their version and migrate legacy settings into
   assert.equal(reloaded.overrides[modelKey].quality, undefined);
   assert.equal(reloaded.base.aspectRatio, '2:3');
   assert.deepEqual(createImagePreferences({base: ['invalid'], presets: [null]}), {
-    version: 1, base: {}, overrides: {}, presets: [],
+    version: 1, referenceCharacterPrompt: true, base: {}, overrides: {}, presets: [],
   });
+});
+
+test('reference character prompt defaults on and survives a failed write merged with newer preferences', async () => {
+  const initial = createImagePreferences();
+  assert.equal(initial.referenceCharacterPrompt, true);
+  assert.equal(migrateImagePreferences({version: 1}, {}, '').referenceCharacterPrompt, true);
+
+  const data = new Map([[IMAGE_PREFERENCES_KEY, JSON.stringify(initial)]]);
+  let failWrites = true;
+  const storage = {
+    getItem: key => data.get(key) ?? null,
+    setItem(key, value) {
+      if (failWrites) throw new Error('quota exceeded');
+      data.set(key, value);
+    },
+  };
+  const legacy = {settings: {}};
+  const disabled = await mutateImagePreferences(state => setReferenceCharacterPrompt(state, false), legacy, storage);
+  assert.equal(disabled.saved, false);
+  assert.equal(readImagePreferences(legacy, storage).referenceCharacterPrompt, false);
+
+  data.set(IMAGE_PREFERENCES_KEY, JSON.stringify(createImagePreferences({base: {n: '3'}})));
+  failWrites = false;
+  const saved = await mutateImagePreferences(state => updateImagePreference(state,
+    'openai:openai:gpt-image-2.6-sunburst', 'quality', 'high', openAI()), legacy, storage);
+
+  assert.equal(saved.saved, true);
+  assert.equal(saved.preferences.referenceCharacterPrompt, false);
+  assert.equal(saved.preferences.base.n, '3');
+  assert.equal(saved.preferences.base.quality, 'high');
 });
 
 test('resolution intersects base options with capabilities and clamps to nearest supported values', () => {
@@ -247,7 +278,8 @@ test('blank optional numeric fields and multiline base text stay unchanged', () 
 
 test('presets save, apply, rename, and delete base plus model overrides', () => {
   const modelKey = 'openai:openai:gpt-image-2.6-sunburst';
-  let state = updateImagePreference({}, modelKey, 'quality', 'high', openAI());
+  let state = setReferenceCharacterPrompt({}, false);
+  state = updateImagePreference(state, modelKey, 'quality', 'high', openAI());
   state = updateImagePreference(state, modelKey, 'output_format', 'webp', openAI());
   state = saveImagePreset(state, '  Print  ');
   assert.equal(state.presets[0].name, 'Print');
@@ -258,6 +290,7 @@ test('presets save, apply, rename, and delete base plus model overrides', () => 
   changed = applyImagePreset(changed, 'Print');
   assert.equal(changed.base.quality, 'high');
   assert.equal(changed.base.output_format, 'webp');
+  assert.equal(changed.referenceCharacterPrompt, false);
 
   changed = renameImagePreset(changed, 'Print', 'Print 2');
   assert.equal(changed.presets[0].name, 'Print 2');

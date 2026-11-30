@@ -1,6 +1,8 @@
 import {rowsFor, rowFor as describeRow, rowPromptOmitted, rowShortName, localizedText, pool, materialChoices, availableSelection, generate, validate, promptValue, renderPrompt, withBuiltInJapanese} from './engine.mjs';
 import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
+import {prepareAiFill} from './ai-fill-cast.mjs';
+import {aiFillLibraryChanged, mountAiFillDialog} from './ai-fill-dialog.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
 import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
 import {mountLibraryPage} from './library-page.mjs';
@@ -451,7 +453,7 @@ function fixed(context=editContext()){
  return f;
 }
 // kind: 'cast' for a new cast, 'edit' for a changed slot.
-function commit(seed,result,kind='cast',key,{lock=false}={}){
+function commit(seed,result,kind='cast',key,{lock=false,locks=[]}={}){
  const previous=cur(),profileId=result.profileId??model.library,profile=localizedProfile(model.profiles[profileId]);
  const s=result.selection,manual=manualFor(s,model.manualMaterials,profile);
  const record=editCastRecord(profile,profileId,s,manual,{id:crypto.randomUUID(),seed,language:lang,time:Date.now()});
@@ -462,6 +464,7 @@ function commit(seed,result,kind='cast',key,{lock=false}={}){
  model.active=profileId;
  Object.assign(model,castChange(model,record,editing));
  if(lock)setLock(key,true);
+ for(const row of locks)setLock(row,true);
  Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
  showPromptGenerationError(null);
  if(!editing){
@@ -472,6 +475,18 @@ function commit(seed,result,kind='cast',key,{lock=false}={}){
  const saved=persist();draw(kind,key?[key]:undefined);
  if(kind==='cast')announceCast();
  return saved;
+}
+function withDrawPresets(profile,seed,fixed){
+ const selection=Object.assign(Object.create(null),fixed);
+ for(const row of rowsFor(profile,'draw')){
+  if(!row.defaultSetting||Object.hasOwn(selection,row.id)||row.kind==='style'&&!pref.styleAuto)continue;
+  selection[row.id]=seededPreset(profile,row.id,seed);
+ }
+ return selection;
+}
+function drawStudioCast(profile,seed,fixed,manual){
+ const options={fixed,manual,exploration:pref.exploration};
+ return drawWithSimilarity(profile,seed,options,model.history,castSession.drawHistory());
 }
 function make(kind){
  const replaying=kind==='replay',seed=replaying?$('seed').value.trim():newSeed();
@@ -498,18 +513,60 @@ function make(kind){
   notify(()=>t('请先解锁{label}',{label:unavailableLocks.map(key=>label(key,profile)).join(t('、'))}),'warning');
   return;
  }
- for(const row of rowsFor(profile,'draw')){
-  if(!row.defaultSetting||Object.hasOwn(f,row.id)||row.kind==='style'&&!pref.styleAuto)continue;
-  f[row.id]=seededPreset(profile,row.id,seed);
- }
- const options={fixed:f,manual,exploration:pref.exploration};
- const result=drawWithSimilarity(profile,seed,options,model.history,castSession.drawHistory());
+ const drawFixed=withDrawPresets(profile,seed,f);
+ const result=drawStudioCast(profile,seed,drawFixed,manual);
  rememberCast('roll');
  if(migrated)applyCarriedLocks(model,context.locks,result.selection);
- if(!f.branch)pref.branch='';
+ if(!drawFixed.branch)pref.branch='';
  if(Object.hasOwn(result.selection,'style'))pref.style=result.selection.style;
  commit(seed,result);
  if(migrated)reportRedrawn(context.redrawn,source);
+}
+const aiFillLibrary=()=>({id:model.library,profile:libraryProfile()});
+function prepareStudioAiFill(answer,library,previous){
+ const current=aiFillLibrary();
+ if(current.id!==library.id||!sameStoredModel(current.profile,library.profile))throw Error(aiFillLibraryChanged);
+ const context=editContext(),{source,target:profile,migrated}=context;
+ const selected=fixed(context);
+ const archived={...model.archivedManualMaterials};
+ if(!migrated)archiveLockedLibraryValues({...model,archivedManualMaterials:archived},profile,[source,model.profiles[model.library]],slotIds(source));
+ const manual=withArchivedManualMaterials(model.manualMaterials,archived,selected,slotIds(profile),profile);
+ const available=availableSelection(profile,selected,manual);
+ const carried=new Set(context.locks.filter(key=>Object.hasOwn(available,key)).map(key=>migrated?context.origins.get(key):key));
+ if(lockedKeys().some(key=>!carried.has(key)))throw Error('当前设计库无法保留所有锁定项，请先调整锁定项。');
+ const historySize=profile.settings.historySize;
+ const recent=historySize?model.history.slice(-historySize).map(record=>record.selection):[];
+ const inputs={castId:cur().id,available,manual,archived,recent,draws:castSession.drawHistory(),
+  exploration:pref.exploration,styleAuto:pref.styleAuto};
+ if(previous&&sameStoredModel(previous.inputs,inputs))return previous;
+ const seed=previous?.seed??newSeed();
+ const prepared=prepareAiFill(profile,answer,{fixed:withDrawPresets(profile,seed,available),manualMaterials:manual,language:lang});
+ const result=drawStudioCast(profile,seed,prepared.fixed,prepared.manualMaterials);
+ return {context,inputs,profile,seed,prepared,result};
+}
+function applyStudioAiFill({context,inputs,seed,prepared,result}){
+ const materials=prepared.materialChanges.map(({row,entry})=>{
+  const existing=Object.hasOwn(model.manualMaterials,row)?model.manualMaterials[row]:[];
+  return [row,[...existing,entry]];
+ });
+ rememberCast('ai-fill');
+ resetPointerReading();
+ model.archivedManualMaterials=inputs.archived;
+ // Keep archived selections out of editable materials.
+ if(materials.length)model.manualMaterials={...model.manualMaterials,...Object.fromEntries(materials)};
+ if(context.migrated)applyCarriedLocks(model,context.locks,result.selection);
+ if(!prepared.fixed.branch)pref.branch='';
+ if(Object.hasOwn(result.selection,'style'))pref.style=result.selection.style;
+ commit(seed,result,'cast',undefined,{locks:prepared.aiLocks});
+ if(context.migrated)reportRedrawn(context.redrawn,context.source);
+}
+function describeStudioAiFill({profile,prepared,result}){
+ return prepared.preview.map(({row,entry,type,status,rule})=>({
+  label:localizedText(row.label,lang),
+  value:entryText(row.id,result.selection,entry,profile,prepared.manualMaterials),
+  type:t(type==='custom'?'自定义文字':'库内素材'),
+  note:status==='locked'?t('保留已锁定的取值'):rule?t('已跳过：{message}',{message:localizedText(rule.messages,lang)}):'',
+ }));
 }
 function slotSelection(k,value,manual,context){
  const {target,selection,locks}=context;
@@ -1532,9 +1589,23 @@ $('records').onclick=event=>{
  });
 };
 const dialog=$('dialog');
+const aiFill=mountAiFillDialog({
+ dialog,template:$('aiFillTemplate'),title:$('dtitle'),body:$('dbody'),status:$('dstatus'),
+ showDialog,closeDialog,getLibrary:aiFillLibrary,preparePreview:prepareStudioAiFill,
+ describePreview:describeStudioAiFill,apply:applyStudioAiFill,
+ addReference(file){
+  const {added,error,message}=imageViews.addReference(file);
+  if(added||error)notify(message,added?'success':'error');
+ },
+});
+$('openAiFill').onclick=event=>{
+ castEditor?.close();
+ aiFill.open(event.currentTarget);
+};
 $('close').onclick=closeDialog;
 dialog.onclose=()=>{
  if(dialog.open)return;
+ aiFill.clear();
  if(releaseDialog&&!releaseDialog.decided)void declineLibraryUpdate(releaseDialog.offer);
  releaseDialog=null;
  $('dbody').removeAttribute('aria-busy');
