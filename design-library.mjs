@@ -76,6 +76,23 @@ function addUnique(current, incoming, key, combine = entry => entry) {
 const byId = entry => entry.id;
 const byColor = entry => entry.zh;
 const union = (a, b) => [...new Set([...a, ...b])];
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+export function pruneUnmatchedModelData(profile, {prunePools = true} = {}) {
+  const rows = rowsFor(profile);
+  const rowIds = new Set(rows.map(row => row.id));
+  const poolCollections = new Set(rows.filter(row => row.kind === 'pool').map(row => row.collection));
+  const weights = profile.rules?.similarityWeights;
+  if (isRecord(weights)) {
+    profile.rules.similarityWeights = Object.fromEntries(Object.entries(weights)
+      .filter(([id]) => rowIds.has(id)));
+  }
+  if (prunePools && isRecord(profile.pools)) {
+    profile.pools = Object.fromEntries(Object.entries(profile.pools)
+      .filter(([collection]) => poolCollections.has(collection)));
+  }
+  return profile;
+}
 
 function onlyFields(entry, fields) {
   return Object.fromEntries(fields.filter(field => Object.hasOwn(entry, field)
@@ -253,6 +270,7 @@ export function importDesignLibrary(current, manual, file, mode, knownProfiles =
     if (row.kind === 'pool') profile.pools[row.collection] = mergedEntries;
     else profile[row.collection] = mergedEntries;
   }
+  pruneUnmatchedModelData(profile);
   const checkedProfile = validate(profile);
   const sharedManualMaterials = manualMaterials && typeof manualMaterials === 'object' && !Array.isArray(manualMaterials)
     ? Object.fromEntries(sharedRows

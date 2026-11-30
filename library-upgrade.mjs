@@ -1,4 +1,5 @@
 import {declaredCompatibilityRules, nativeEntries, rowsFor, validate} from './engine.mjs';
+import {pruneUnmatchedModelData} from './design-library.mjs';
 
 function clone(value) {
  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -112,6 +113,10 @@ function collectionFor(profile, row) {
 function setCollection(profile, row, entries) {
  if (row.kind === 'pool') profile.pools[row.collection] = entries;
  else profile[row.collection] = entries;
+}
+
+function validateMergedProfile(profile) {
+ return validate(pruneUnmatchedModelData(profile));
 }
 
 function colorIdentity(entry, legacyColors) {
@@ -442,13 +447,13 @@ export function mergeOfficialRelease(userLibrary, oldRelease, newRelease) {
   notCarriedOver: [],
  };
 
- if (!report.changed) return {profile: clone(newRelease), report};
+ if (!report.changed) return {profile: validateMergedProfile(clone(newRelease)), report};
 
  if (sameRelease(oldRelease, newRelease) && report.changed) {
   try {
    validate(userLibrary);
    report.kept.push({section: 'profile', fields: changedFields(userLibrary, oldRelease)});
-   return {profile: clone(userLibrary), report};
+   return {profile: validateMergedProfile(clone(userLibrary)), report};
   } catch {}
  }
 
@@ -506,6 +511,5 @@ export function mergeOfficialRelease(userLibrary, oldRelease, newRelease) {
 
  mergeSettings(userLibrary, oldRelease, profile, report);
  reportUnsupportedChanges(userLibrary, oldRelease, report);
- validate(profile);
- return {profile, report};
+ return {profile: validateMergedProfile(profile), report};
 }

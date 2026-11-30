@@ -85,7 +85,10 @@
       reload.textContent = copy.reload;
       reload.addEventListener('click', () => window.location.reload());
 
-      dialog.append(message, reload);
+      const actions = document.createElement('div');
+      actions.className = 'boot-error-actions';
+      actions.append(reload);
+      dialog.append(message, actions);
       (document.body ?? root).append(dialog);
       try {
         dialog.showModal();
@@ -102,6 +105,10 @@
         document.addEventListener('DOMContentLoaded', focusReload, {once: true});
       }
       window.requestAnimationFrame?.(focusReload);
+
+      void import('./local-recovery.mjs').then(({mountBootRecovery}) => {
+        mountBootRecovery(dialog, actions, {language: lang, browser: window, getStorage: () => localStorage});
+      }).catch(() => {});
     }
 
     function onBootFailure() {

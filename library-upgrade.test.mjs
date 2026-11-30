@@ -231,3 +231,23 @@ test('same-release update preserves valid user library content and reports chang
  assert.equal(report.changed, true);
  assert.ok(report.kept.length > 0);
 });
+
+test('release merge removes unused pools from unchanged and same-release profiles', () => {
+ const releaseWithUnusedPool = copy(newRelease);
+ releaseWithUnusedPool.pools.unusedPool = [
+  {id: 'obsolete', zh: 'Obsolete', en: 'Obsolete', weight: 1, tags: []},
+ ];
+ const untouched = mergeOfficialRelease(copy(oldRelease), oldRelease, releaseWithUnusedPool).profile;
+ assert.equal(Object.hasOwn(untouched.pools, 'unusedPool'), false);
+ validate(untouched);
+
+ const userLibrary = copy(newRelease);
+ userLibrary.pools.unusedPool = releaseWithUnusedPool.pools.unusedPool;
+ userLibrary.rules.similarityWeights.removedRow = 0.25;
+ userLibrary.pools.outfit[0].en += ' edited';
+ const merged = mergeOfficialRelease(userLibrary, newRelease, newRelease).profile;
+ assert.equal(Object.hasOwn(merged.pools, 'unusedPool'), false);
+ assert.equal(Object.hasOwn(merged.rules.similarityWeights, 'removedRow'), false);
+ assert.ok(merged.pools.outfit[0].en.endsWith(' edited'));
+ validate(merged);
+});

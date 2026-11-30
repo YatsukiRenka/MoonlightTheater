@@ -776,6 +776,7 @@ export function mountLibraryPage({
   index,
   materials,
   rules,
+  recoveryActions,
   getProfile,
   getManual,
   getSelection,
@@ -783,6 +784,9 @@ export function mountLibraryPage({
   getBuiltInBranch = () => undefined,
   getExploration,
   getLanguage = () => lang,
+  getUnreadableLibrary = () => null,
+  exportUnreadableLibrary = () => {},
+  removeUnreadableLibrary = () => true,
   saveProfile,
   saveManual,
   saveExploration,
@@ -802,6 +806,43 @@ export function mountLibraryPage({
   let indexedRows = '';
   let indexedLabels = new Map();
   const fieldWrites = new WeakMap();
+  let recoveryExportButton = null;
+  let recoveryRemoveButton = null;
+
+  function refreshRecoveryActions() {
+    if (!recoveryActions) return;
+    const recoveryCopy = getUnreadableLibrary();
+    const hasRecoveryCopy = recoveryCopy !== null && recoveryCopy !== undefined;
+    if (!hasRecoveryCopy) {
+      const focusedRecoveryAction = [recoveryExportButton, recoveryRemoveButton].includes(doc.activeElement);
+      for (const button of [recoveryExportButton, recoveryRemoveButton]) {
+        if (button?.parentElement === recoveryActions) recoveryActions.removeChild(button);
+      }
+      recoveryExportButton = null;
+      recoveryRemoveButton = null;
+      if (focusedRecoveryAction) {
+        (recoveryActions.querySelector('#exportConfig') || recoveryActions.querySelector('button'))?.focus();
+      }
+      return;
+    }
+
+    if (!recoveryExportButton) {
+      recoveryExportButton = doc.createElement('button');
+      recoveryExportButton.type = 'button';
+      recoveryExportButton.className = 'pill';
+      recoveryExportButton.dataset.unreadableLibraryAction = 'export';
+      recoveryActions.append(recoveryExportButton);
+    }
+    if (!recoveryRemoveButton) {
+      recoveryRemoveButton = doc.createElement('button');
+      recoveryRemoveButton.type = 'button';
+      recoveryRemoveButton.className = 'pill';
+      recoveryRemoveButton.dataset.unreadableLibraryAction = 'remove';
+      recoveryActions.append(recoveryRemoveButton);
+    }
+    recoveryExportButton.textContent = t('导出无法读取的设计库');
+    recoveryRemoveButton.textContent = t('移除已保存的设计库备份');
+  }
 
   index.classList.add('library-index');
   index.setAttribute('aria-label', t('设计库分类'));
@@ -998,6 +1039,7 @@ export function mountLibraryPage({
       .map(error => ({row: error.closest('tr'), message: libraryErrors.get(error) || error.dataset.errorMessage}));
 
     index.setAttribute('aria-label', t('设计库分类'));
+    refreshRecoveryActions();
     buildIndexAndContents();
 
     for (const field of fields) {
@@ -1436,6 +1478,17 @@ export function mountLibraryPage({
     buildIndexAndContents();
     scrollSelectedHeadingIntoView();
   });
+  recoveryActions?.addEventListener('click', event => {
+    const button = event.target.closest('[data-unreadable-library-action]');
+    if (!button) return;
+    if (button.dataset.unreadableLibraryAction === 'export') {
+      exportUnreadableLibrary();
+      return;
+    }
+    if (button.dataset.unreadableLibraryAction !== 'remove') return;
+    if (removeUnreadableLibrary() === false) return;
+    refreshRecoveryActions();
+  });
   materials.addEventListener('change', event => {
     if (event.target.matches('[data-library-weight]')) void updateWeight(event.target);
     if (!event.target.matches('[data-library-palette]')) return;
@@ -1548,6 +1601,7 @@ export function mountLibraryPage({
   });
 
   buildIndexAndContents();
+  refreshRecoveryActions();
 
   function show(category = 'branch', {focus = false} = {}) {
     editId = null;
@@ -1564,6 +1618,7 @@ export function mountLibraryPage({
     show,
     refreshIndex,
     refreshLanguage,
+    refreshRecoveryActions,
     refresh({clearUndo = false} = {}) {
       if (clearUndo) pendingUndo = null;
       editId = null;

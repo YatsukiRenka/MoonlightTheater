@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
-import {rowsFor} from './engine.mjs';
+import {rowsFor, validate} from './engine.mjs';
 
 const sourceProfile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
 const officialProfile = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8'));
@@ -63,6 +63,24 @@ test('merge of a library with different rows imports common collections and repo
 
   assert.ok(result.profile.pools.outfit.some(entry => entry.id === 'imported-outfit'));
   assert.deepEqual(new Set(result.skippedRows), new Set(skippedRowsForMerge(sourceProfile, incoming)));
+});
+
+test('merge drops pools and similarity weights for rows absent from the result', () => {
+  const current = cloneProfile(officialProfile);
+  current.pools.unusedPool = [{id: 'old-entry', zh: 'Old entry', en: 'Old entry', weight: 1, tags: []}];
+  current.rules.similarityWeights.removedRow = 0.25;
+  const incoming = cloneProfile(officialProfile);
+  incoming.pools.unusedPool = [{id: 'imported-entry', zh: 'Imported entry', en: 'Imported entry', weight: 1, tags: []}];
+
+  const {profile} = importDesignLibrary(current, {}, incoming, 'merge');
+  const rowIds = new Set(rowsFor(profile).map(row => row.id));
+  const poolCollections = new Set(rowsFor(profile).filter(row => row.kind === 'pool').map(row => row.collection));
+
+  assert.equal(Object.hasOwn(profile.pools, 'unusedPool'), false);
+  assert.deepEqual(Object.keys(profile.pools).sort(), [...poolCollections].sort());
+  assert.equal(Object.hasOwn(profile.rules.similarityWeights, 'removedRow'), false);
+  assert.ok(Object.keys(profile.rules.similarityWeights).every(id => rowIds.has(id)));
+  assert.doesNotThrow(() => validate(profile));
 });
 
 test('a schema 1 export merges shared rows without importing materials for retired rows', () => {
@@ -255,4 +273,16 @@ test('library imports still accept profiles saved before Japanese fields existed
   assert.equal(profile.pools.hair[0].ja, undefined);
   assert.equal(profile.palettes[0].hairColors[0].ja, undefined);
   assert.equal(profile.styles[0].ja, undefined);
+});
+
+test('library import replace and merge reject profiles that startup cannot validate', () => {
+  for (const mode of ['replace', 'merge']) {
+    const current = cloneProfile(officialProfile);
+    const incoming = cloneProfile(officialProfile);
+    incoming.rules.similarityWeights.removedRow = 0.25;
+    const before = JSON.stringify(current);
+
+    assert.throws(() => importDesignLibrary(current, {}, incoming, mode), /词库配置有误/u);
+    assert.equal(JSON.stringify(current), before);
+  }
 });

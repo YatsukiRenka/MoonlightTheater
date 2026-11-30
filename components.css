@@ -525,9 +525,12 @@
   }
 
   #bootError[open] { display: grid; }
+  #bootError:modal { overscroll-behavior: contain; }
+  #bootError::backdrop { overflow: hidden; overscroll-behavior: contain; }
 
   #bootError p { margin: 0; }
   #bootError .pill { max-inline-size: 100%; white-space: normal; }
+  .boot-error-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
   :is(#dialog, #historyImportDialog, #bootError)::backdrop { background: var(--scrim); }
 

@@ -1,7 +1,9 @@
-import {rowFor, validate} from './engine.mjs';
-import {captureCast} from './cast-session.mjs';
+import {nativeEntries, rowFor, rowsFor, validate} from './engine.mjs';
+import {applyCarriedLocks, captureCast, migrateCurrentCast} from './cast-session.mjs';
+import {pruneUnmatchedModelData} from './design-library.mjs';
 import {mergeOfficialRelease} from './library-upgrade.mjs';
 import {sameStoredModel} from './model-persistence.mjs';
+import {appendGeneratedCast, hasGeneratedPrompt} from './prompt-history.mjs';
 
 function isRecord(value) {
  return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -45,14 +47,224 @@ export function normalizeLibraryModel(model) {
  return model;
 }
 
-export function initializeLibraryModel(stored, official) {
- validate(official);
- const model = isRecord(stored) && stored.schemaVersion === 1
-  ? structuredClone(stored)
-  : emptyLibraryModel(official);
+function repairHarmlessProfile(profile) {
+ const repaired = structuredClone(profile);
+ try {
+  return pruneUnmatchedModelData(repaired, {prunePools: repaired?.schemaVersion === 2});
+ } catch {
+  return repaired;
+ }
+}
 
- if (!isRecord(model.profiles)) throw new TypeError('Stored model has no profile collection');
- for (const profile of Object.values(model.profiles)) validate(profile);
+function validateOrRepairProfile(profile) {
+ try {
+  validate(profile);
+  return {profile, valid: true};
+ } catch {
+  const repaired = repairHarmlessProfile(profile);
+  try {
+   validate(repaired);
+   return {profile: repaired, valid: true};
+  } catch {
+   return {profile: repaired, valid: false};
+  }
+ }
+}
+
+function carryPreferencesToProfile(prefs, profile) {
+ const branches = nativeEntries(profile, 'branch') ?? [];
+ if (prefs.branch && !branches.some(entry => entry.id === prefs.branch)) prefs.branch = '';
+ const styles = nativeEntries(profile, 'style') ?? [];
+ if (prefs.style && !styles.some(entry => entry.id === prefs.style)) {
+  prefs.style = profile.settings.defaultStyle;
+  prefs.styleAuto = true;
+ }
+ if (!Number.isFinite(prefs.exploration) || prefs.exploration < 0 || prefs.exploration > 1) {
+  prefs.exploration = profile.settings.exploration;
+ }
+}
+
+function createUnavailableProfileIdAllocator(model) {
+ const reservedIds = new Set(Object.keys(model.profiles));
+ const reserveCast = cast => {
+  if (!isRecord(cast)) return;
+  if (cast.profileId !== undefined && cast.profileId !== null) reservedIds.add(String(cast.profileId));
+  if (isRecord(cast.parentCast)) reserveCast(cast.parentCast);
+ };
+ reserveCast(model.current);
+ for (const record of model.history) reserveCast(record);
+
+ const idsBySource = new Map();
+ let sequence = 0;
+ return (sourceId, version) => {
+ const key = JSON.stringify([String(sourceId), version ?? null]);
+ if (idsBySource.has(key)) return idsBySource.get(key);
+ let id;
+ do {
+  id = `unavailable-profile-${++sequence}`;
+ } while (reservedIds.has(id));
+ reservedIds.add(id);
+ idsBySource.set(key, id);
+ return id;
+ };
+}
+
+function markCastLibraryUnavailable(cast, model, unavailableIds, allocateUnavailableId) {
+ if (!isRecord(cast)) return;
+ const sourceId = cast.profileId;
+ if (sourceId !== undefined && sourceId !== null) {
+  const key = String(sourceId);
+  const profile = model.profiles[key];
+  const stored = Object.hasOwn(model.profiles, key);
+  const versionMismatch = stored && Object.hasOwn(cast, 'profileVersion')
+   && cast.profileVersion !== profile?.profileVersion;
+  if (unavailableIds.has(key) || versionMismatch) {
+   cast.profileId = allocateUnavailableId(key, cast.profileVersion);
+  }
+ }
+ if (isRecord(cast.parentCast)) {
+  markCastLibraryUnavailable(cast.parentCast, model, unavailableIds, allocateUnavailableId);
+ }
+}
+
+function preserveGeneratedCurrent(model, unavailableIds, allocateUnavailableId) {
+ const previous = structuredClone(model.current);
+ markCastLibraryUnavailable(previous, model, unavailableIds, allocateUnavailableId);
+ if (hasGeneratedPrompt(previous) && previous.id) {
+  const historyIndex = model.history.findIndex(record => record?.id === previous.id);
+  if (historyIndex >= 0) model.history[historyIndex] = previous;
+  else model.history = appendGeneratedCast(model.history, previous);
+ }
+ return previous;
+}
+
+function migrateRecoveredCurrent(model, source, targetId, {language, newCastId, now, unavailableIds, allocateUnavailableId}) {
+ const target = model.profiles[targetId];
+ model.current = preserveGeneratedCurrent(model, unavailableIds, allocateUnavailableId);
+ const sourceForCarry = (() => {
+  try {
+   rowsFor(source);
+   return source;
+  } catch {
+   return target;
+  }
+ })();
+ try {
+  const id = typeof newCastId === 'function' ? newCastId()
+   : typeof newCastId === 'string' ? newCastId
+    : globalThis.crypto?.randomUUID?.() ?? `recovered-${now()}`;
+  const migrated = migrateCurrentCast(model, sourceForCarry, target, targetId, model.manualMaterials, {
+   id,
+   language,
+   time: now(),
+  });
+  model.current = migrated.current;
+  model.active = targetId;
+  applyCarriedLocks(model, migrated.locks, migrated.current.selection);
+ } catch {
+  model.current = null;
+  model.active = model.library;
+  model.locks = [];
+  model.prefs.branch = '';
+  model.prefs.style = target.settings.defaultStyle;
+  model.prefs.styleAuto = true;
+  if (!Number.isFinite(model.prefs.exploration) || model.prefs.exploration < 0 || model.prefs.exploration > 1) {
+   model.prefs.exploration = target.settings.exploration;
+  }
+ }
+}
+
+export function initializeLibraryModel(stored, official, {
+ onUnreadableProfile = () => {},
+ language = 'zh',
+ newCastId,
+ now = Date.now,
+} = {}) {
+ validate(official);
+ const hasStoredModel = isRecord(stored) && stored.schemaVersion === 1;
+ if (hasStoredModel && !isRecord(stored.profiles)) throw new TypeError('Stored model has no profile collection');
+ const model = hasStoredModel ? structuredClone(stored) : emptyLibraryModel(official);
+
+ for (const key of Object.keys(model)) {
+  if (key.startsWith('__')) delete model[key];
+ }
+ if (!Array.isArray(model.history)) throw new TypeError('Stored model history is invalid');
+ if (model.current !== null && model.current !== undefined && !isRecord(model.current)) {
+  throw new TypeError('Stored model current cast is invalid');
+ }
+ model.current ??= null;
+
+ const libraryId = typeof model.library === 'string' && model.library
+  ? model.library
+  : typeof model.active === 'string' && model.active ? model.active : 'initial';
+ model.library = libraryId;
+ const missingLibraryProfile = !Object.hasOwn(model.profiles, libraryId);
+ if (missingLibraryProfile) model.profiles[libraryId] = structuredClone(official);
+
+ const invalidProfiles = new Map();
+ for (const [id, profile] of Object.entries(model.profiles)) {
+  const result = validateOrRepairProfile(profile);
+  model.profiles[id] = result.profile;
+  if (!result.valid) invalidProfiles.set(id, profile);
+ }
+
+ const currentId = model.current?.profileId;
+ const protectedIds = new Set([libraryId, ...(typeof currentId === 'string' ? [currentId] : [])]);
+ const replacedIds = new Set();
+ if (missingLibraryProfile) replacedIds.add(libraryId);
+ for (const [id] of invalidProfiles) {
+  if (protectedIds.has(id)) {
+   model.profiles[id] = structuredClone(official);
+   replacedIds.add(id);
+  } else {
+   delete model.profiles[id];
+  }
+ }
+
+ if (invalidProfiles.size) {
+  const protectedUnreadableIds = [...invalidProfiles.keys()].filter(id => protectedIds.has(id));
+  const preferredUnreadableId = protectedUnreadableIds[protectedUnreadableIds.length - 1];
+  if (preferredUnreadableId) {
+   onUnreadableProfile(structuredClone(invalidProfiles.get(preferredUnreadableId)), preferredUnreadableId);
+  }
+ }
+
+ model.prefs ??= {
+  branch: '',
+  style: model.profiles[libraryId].settings.defaultStyle,
+  exploration: model.profiles[libraryId].settings.exploration,
+ };
+ model.manualMaterials ??= {};
+ model.archivedManualMaterials ??= {};
+ model.locks ??= [];
+ if (replacedIds.has(libraryId) && !model.current) carryPreferencesToProfile(model.prefs, model.profiles[libraryId]);
+
+ const unavailableIds = new Set([...invalidProfiles.keys(), ...(missingLibraryProfile ? [libraryId] : [])]);
+ const allocateUnavailableId = createUnavailableProfileIdAllocator(model);
+ for (const record of model.history) markCastLibraryUnavailable(record, model, unavailableIds, allocateUnavailableId);
+ if (model.current) {
+  if (isRecord(model.current.parentCast)) {
+   markCastLibraryUnavailable(model.current.parentCast, model, unavailableIds, allocateUnavailableId);
+  }
+  if (!replacedIds.has(String(model.current.profileId))) {
+   markCastLibraryUnavailable(model.current, model, unavailableIds, allocateUnavailableId);
+  }
+ }
+
+ const invalidCurrentId = typeof currentId === 'string' && invalidProfiles.has(currentId)
+  && replacedIds.has(currentId) ? currentId : null;
+ const migrationTargetId = invalidCurrentId ?? (replacedIds.has(libraryId) ? libraryId : null);
+ if (migrationTargetId && model.current) {
+  const oldProfile = invalidCurrentId ? invalidProfiles.get(invalidCurrentId)
+   : typeof currentId === 'string' && Object.hasOwn(model.profiles, currentId) ? model.profiles[currentId] : undefined;
+  const matchingVersion = !Object.hasOwn(model.current, 'profileVersion')
+   || model.current.profileVersion === oldProfile?.profileVersion;
+  const source = oldProfile && matchingVersion ? oldProfile : model.profiles[migrationTargetId];
+  migrateRecoveredCurrent(model, source, migrationTargetId, {
+   language, newCastId, now, unavailableIds, allocateUnavailableId,
+  });
+ }
+
  return normalizeLibraryModel(model);
 }
 
@@ -87,6 +299,7 @@ export function applyLibrarySave(state, sourceId, profile, {save, replace = fals
  if (state.library !== sourceId) {
   return {model: state, commit: false, skipWrite: true, result: {stale: true}};
  }
+ validate(profile);
  const checkpoint = replace && state.current ? captureCast(state) : null;
  const saveResult = save(state, profile);
  if (importedFor && profile.profileVersion !== importedFor) {
@@ -126,6 +339,7 @@ export function declineLibraryRelease(state, offer, official) {
 }
 
 export function saveLibrarySnapshot(state, profile, {id, reuse = false} = {}) {
+ validate(profile);
  if (!isRecord(state.profiles)) throw new TypeError('Stored model has no profile collection');
  let snapshotId = id;
  if (reuse) {

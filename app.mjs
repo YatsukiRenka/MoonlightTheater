@@ -22,7 +22,7 @@ import {initializeImageDrawer} from './image-drawer.mjs';
 import {mountSky} from './sky.mjs';
 import {COMPACT_QUERY, promptFocusDestination, studioPromptState} from './studio-layout.mjs';
 import {tritone} from './moon-surface.mjs';
-import {setupAboutDialog, setupPageNavigation} from './masthead.mjs';
+import {focusPageHeading, setupAboutDialog, setupPageNavigation} from './masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './ephemeris.mjs';
 import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castRowsDiffer,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
@@ -34,12 +34,13 @@ import {createLibraryUpdateActions} from './library-update-dialog.mjs';
 import {setLiveRegionText} from './live-region.mjs';
 import {applyPromptDrafts,createPromptDrafts} from './prompt-drafts.mjs';
 import {onImageHistoryEviction} from './image-history.mjs';
-import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
+import {createUnreadableLibraryRecovery, downloadJSON, modelStorageKey, readStartupModel, unreadableLibraryKey} from './local-recovery.mjs';
+import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, validateModelProfiles, writeModelRevision} from './model-persistence.mjs';
 import {applyLibraryRelease, applyLibrarySave, checkLibraryRelease, createLibrarySnapshotStorage, declineLibraryRelease, initializeLibraryModel, normalizeLibraryModel, pruneLibrarySnapshots, saveLibrarySnapshot} from './library-session.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
 import './fancy-select.mjs';
 const bootCurtain=startBootCurtain();
-const $=id=>document.getElementById(id),storage='yue-atelier-v1';
+const $=id=>document.getElementById(id),storage=modelStorageKey;
 async function readProfile(url){
  const response=await fetch(url);
  if(!response.ok)throw Error(`Library request failed (${response.status})`);
@@ -52,11 +53,11 @@ const label=(key,profile=characterProfile())=>{
  return localizedText(row?.label,lang);
 };
 const schemaOneColors={strawberry:['#fff3e0','#f2a9c6','#9b3557'],soda:['#afd6ea','#fff3de','#283d64'],lilac:['#cbb4de','#fffaee','#684d78'],mint:['#bde2cd','#fff8e9','#ebd993'],ink_rose:['#2e2935','#c77e9b','#fff5de'],porcelain:['#faf5e4','#39363f','#c9af73'],apricot:['#f5e5a7','#f5c2a1','#afcbdf'],navy:['#343e5e','#dedee0','#b58567'],black_red:['#302d34','#f2efeb','#c64a47'],pearl:['#faf4ec','#cfc2df','#dbc89e'],pop_coral:['#f18e7c','#b6d8e7','#404050'],forest:['#7bb9af','#f5e6c9','#60493e']};
-let storedModel={};
-try{const saved=readStoredModel(localStorage,storage);if(saved.schemaVersion===1)storedModel=saved}catch{}
-const model=initializeLibraryModel(storedModel,base);
+const storedModel=readStartupModel(localStorage);
+const unreadableLibraryRecovery=createUnreadableLibraryRecovery(localStorage);
+const model=initializeLibraryModel(storedModel,base,{onUnreadableProfile:unreadableLibraryRecovery.preserve,language:lang});
 const pref=model.prefs;
-let scheduledModel=structuredClone(storedModel??{});
+let scheduledModel=structuredClone(storedModel);
 const modelWriterId=crypto.randomUUID(),modelLocks=globalThis.navigator?.locks;
 function trimStoredHistory(state){
  const {promptCount}=readHistoryLimits();
@@ -85,9 +86,13 @@ const librarySnapshotStorage=createLibrarySnapshotStorage({
  protectedIds:()=>[model.library,model.active,cur()?.profileId,cur()?.parentCast?.profileId,...castSession.profileIds()],
  onPruned:()=>notify(()=>t('为节省空间，已清理较旧的设计库版本；对应的历史记录和提示词仍然保留。')),
 });
+function serializeModelForWrite(state,protectedIds){
+ if(unreadableLibraryRecovery.beforeModelWrite())refreshUnreadableLibraryActions();
+ return librarySnapshotStorage.serialize(state,protectedIds);
+}
 const modelWriter=createModelRevisionWriter(scheduledModel,(base,local)=>writeModelRevision({
  storage:localStorage,key:storage,base,local,locks:modelLocks,writerId:modelWriterId,afterMerge:trimStoredHistory,
- serialize:librarySnapshotStorage.serialize,
+ serialize:serializeModelForWrite,validateProfile:validate,
 }));
 onWebLocksUnavailable(()=>notify(()=>t('此环境无法安全地跨标签页保存，请只在一个标签页中修改。'),'warning'));
 const notifyStorageFailure=()=>notify(()=>t('浏览器存储空间不足，当前修改仅在本页保留'),'error');
@@ -164,7 +169,7 @@ async function transactStoredModel(mutate,afterMerge=trimStoredHistory,{refreshL
   let previousCast;
   const transaction=await mutateModelRevision({storage:localStorage,key:storage,locks:modelLocks,writerId:modelWriterId,
    knownModel:modelWriter.committed,afterMerge,
-   serialize:state=>librarySnapshotStorage.serialize(state,[previousCast?.profileId,previousCast?.parentCast?.profileId]),
+   serialize:state=>serializeModelForWrite(state,[previousCast?.profileId,previousCast?.parentCast?.profileId]),validateProfile:validate,
    mutate(latest){
     const rebased=modelWriter.rebase(latest);
     const candidate=rebased.schemaVersion===1?normalizeLibraryModel(rebased):initializeLibraryModel(rebased,base);
@@ -214,9 +219,10 @@ function receiveStoredModel(incoming,previousValue){
    :mergeCommittedModels(latest,persisted,{combineConcurrent:latestCollision});
   const merged=mergeModelChanges(persisted,local,union);
   const rebased=confirmedCollision?{...merged,...trimPromptHistory(merged,readHistoryLimits().promptCount)}:merged;
+  validateModelProfiles(rebased,validate);
   const mergeVersion=writeVersion;
   const saved=sameStoredModel(rebased,latest)?latest:await writeModelRevision({storage:localStorage,key:storage,base:latest,local:rebased,locks:modelLocks,writerId:modelWriterId,
-   afterMerge:trimStoredHistory,serialize:librarySnapshotStorage.serialize});
+   afterMerge:trimStoredHistory,serialize:serializeModelForWrite,validateProfile:validate});
   librarySnapshotStorage.didSave(saved);
   modelWriter.acknowledge(saved);
   applyStoredModel(mergeModelChanges(local,structuredClone(model),saved));
@@ -234,6 +240,8 @@ function saveCurrent(){
  if(i>=0)model.history[i]=cur();
  return persist();
 }
+// Draft recovery merges against storage, so queue startup repairs first.
+if(storedModel.schemaVersion===1&&!sameStoredModel(scheduledModel,model))void persist();
 const promptDrafts=createPromptDrafts(drafts=>{
  applyPromptDrafts(model,drafts);
  return transactStoredModel(latest=>{
@@ -1191,7 +1199,7 @@ function choose(key,opener) {
  });
  if(opener.getAttribute('aria-expanded')==='true')castEditor=editor;
 }
-function dl(name,obj){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
+function dl(name,obj){downloadJSON(name,JSON.stringify(obj,null,2))}
 function describeHistoryRecord(record){
  const profile=storedProfile(record);
  const selection=record.selection,manual=manualFor(selection,model.manualMaterials,profile);
@@ -1664,6 +1672,11 @@ else{
 }
 const libraryPage=mountLibraryPage({
  index:$('libraryIndex'),materials:$('libraryMaterials'),rules:$('libraryRules'),
+ recoveryActions:$('libraryActions'),getUnreadableLibrary:unreadableLibraryRecovery.read,
+ exportUnreadableLibrary,removeUnreadableLibrary(){
+  try{unreadableLibraryRecovery.remove();syncUnreadableLibrarySettings();return true}
+  catch{showError(()=>t('操作失败，请重试。'));return false}
+ },
  getProfile:libraryProfile,getManual:()=>model.manualMaterials,getSelection:()=>editContext().selection,getExploration:()=>pref.exploration,
  getLockedOutfit:()=>fixed().outfit,
  getBuiltInBranch:id=>(libraryProfile().schemaVersion===1?schemaOneBase??base:base).branches.find(branch=>branch.id===id),
@@ -1676,6 +1689,23 @@ const libraryPage=mountLibraryPage({
  },
  saveExploration(value){pref.exploration=value;return persist()},
 });
+function exportUnreadableLibrary(){
+ try{unreadableLibraryRecovery.exportJSON()}
+ catch{showError(()=>t('操作失败，请重试。'))}
+}
+function syncUnreadableLibrarySettings(){
+ const action=$('exportUnreadableLibrarySettings');
+ const hidden=unreadableLibraryRecovery.read()===null;
+ if(hidden&&document.activeElement===action)focusPageHeading($('settings'));
+ action.hidden=hidden;
+}
+function refreshUnreadableLibraryActions(){
+ libraryPage.refreshRecoveryActions();
+ syncUnreadableLibrarySettings();
+}
+$('exportUnreadableLibrarySettings').addEventListener('click',exportUnreadableLibrary);
+window.addEventListener('storage',event=>{if(event.key===unreadableLibraryKey||event.key===null)refreshUnreadableLibraryActions()});
+refreshUnreadableLibraryActions();
 const cloudHistory=createCloudHistory();
 function imageRatingsForHistory(record){
  return findImageRatings([...model.history,...Object.values(model.imageRatingOwners)],record);
@@ -1848,6 +1878,7 @@ setupPageNavigation(page,document,window,(anchor,{focus})=>{
  return false;
 });
 bootCurtain.milestone('app');
+unreadableLibraryRecovery.notify(notify);
 enrichSchemaOneProfiles();
 libraryDidChange();
 const initialEyepiece=document.querySelector('#sky .aperture').getBoundingClientRect();

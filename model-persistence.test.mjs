@@ -63,6 +63,73 @@ test('failed cast save preserves the live roll and retries it with the next queu
   assert.strictEqual(writer.committed, saved);
 });
 
+test('model revision writes reject invalid profiles before touching storage', async () => {
+  const initial = model([], {profiles: {library: {valid: true}}});
+  let serialized = JSON.stringify(initial);
+  let writes = 0;
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => { writes++; serialized = value; },
+  };
+  const next = structuredClone(initial);
+  next.profiles.library = {invalid: true};
+  const validateProfile = profile => {
+    if (profile.invalid) throw new Error('invalid profile');
+    return profile;
+  };
+
+  await assert.rejects(writeModelRevision({storage, key: 'model', base: initial, local: next,
+    writerId: 'tab-a', validateProfile}), /invalid profile/);
+
+  assert.equal(writes, 0);
+  assert.equal(serialized, JSON.stringify(initial));
+});
+
+test('cross-tab profile changes are validated after merge and before storage writes', async () => {
+  const base = model([], {profiles: {library: {valid: true}}});
+  const latest = structuredClone(base);
+  latest.profiles.library = {invalid: true};
+  let serialized = JSON.stringify(latest);
+  let writes = 0;
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => { writes++; serialized = value; },
+  };
+  const local = structuredClone(base);
+  local.prefs.exploration = 0.8;
+
+  await assert.rejects(writeModelRevision({storage, key: 'model', base, local,
+    writerId: 'tab-a', validateProfile: profile => {
+      if (profile.invalid) throw new Error('invalid profile');
+      return profile;
+    }}), /invalid profile/);
+
+  assert.equal(writes, 0);
+  assert.equal(serialized, JSON.stringify(latest));
+});
+
+test('model mutations reject invalid profiles before touching storage', async () => {
+  const initial = model([], {profiles: {library: {valid: true}}});
+  let serialized = JSON.stringify(initial);
+  let writes = 0;
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => { writes++; serialized = value; },
+  };
+
+  await assert.rejects(mutateModelRevision({storage, key: 'model', knownModel: initial,
+    writerId: 'tab-a', validateProfile: profile => {
+      if (profile.invalid) throw new Error('invalid profile');
+      return profile;
+    }, mutate(current) {
+      current.profiles.library = {invalid: true};
+      return {model: current, commit: true};
+    }}), /invalid profile/);
+
+  assert.equal(writes, 0);
+  assert.equal(serialized, JSON.stringify(initial));
+});
+
 test('successive queued writes preserve fields learned from another tab on the first acknowledgement', async () => {
   const initial = model([cast('shared')]);
   const first = {...initial, locks: ['hair']};

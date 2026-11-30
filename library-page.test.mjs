@@ -100,6 +100,12 @@ class TestElement {
     }
   }
 
+  removeChild(element) {
+    this.children = this.children.filter(child => child !== element);
+    element.parentElement = null;
+    return element;
+  }
+
   replaceChildren(...elements) {
     this.children.forEach(child => { child.parentElement = null; });
     this.children = [];
@@ -188,6 +194,94 @@ function matchesChain(element, parts) {
   }
   return true;
 }
+
+test('unreadable library recovery actions follow backup availability, language, export and removal', () => {
+  const savedGlobals = {
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  globalThis.CSS = {escape: value => String(value)};
+  globalThis.MutationObserver = TestObserver;
+  globalThis.ResizeObserver = TestObserver;
+
+  try {
+    setLanguage('zh');
+    let language = 'zh';
+    let recoveryCopy = null;
+    let exported = 0;
+    let removed = 0;
+    const profile = cloneOfficialProfile();
+    const doc = new TestDocument();
+    const index = doc.createElement('nav');
+    const materials = doc.createElement('div');
+    const rules = doc.createElement('div');
+    const actions = doc.createElement('div');
+    const exportConfig = doc.createElement('button');
+    exportConfig.id = 'exportConfig';
+    actions.append(exportConfig);
+    const library = mountLibraryPage({
+      index,
+      materials,
+      rules,
+      recoveryActions: actions,
+      getProfile: () => profile,
+      getManual: () => ({}),
+      getSelection: () => ({palette: profile.palettes[0].id}),
+      getExploration: () => profile.settings.exploration,
+      getLanguage: () => language,
+      getUnreadableLibrary: () => recoveryCopy,
+      exportUnreadableLibrary: () => { exported += 1; },
+      removeUnreadableLibrary: () => {
+        removed += 1;
+        recoveryCopy = null;
+        return true;
+      },
+      saveProfile: () => true,
+      saveManual: () => true,
+      saveExploration: () => true,
+    });
+
+    assert.equal(actions.querySelector('[data-unreadable-library-action="export"]'), null);
+    assert.equal(actions.querySelector('[data-unreadable-library-action="remove"]'), null);
+
+    recoveryCopy = '{"schemaVersion":1}';
+    library.refreshRecoveryActions();
+    const exportButton = actions.querySelector('[data-unreadable-library-action="export"]');
+    const removeButton = actions.querySelector('[data-unreadable-library-action="remove"]');
+    assert.equal(exportButton.textContent, t('导出无法读取的设计库', undefined, 'zh'));
+    assert.equal(removeButton.textContent, t('移除已保存的设计库备份', undefined, 'zh'));
+
+    for (language of ['en', 'ja']) {
+      setLanguage(language);
+      library.refreshLanguage();
+      assert.equal(exportButton.textContent, t('导出无法读取的设计库', undefined, language));
+      assert.equal(removeButton.textContent, t('移除已保存的设计库备份', undefined, language));
+    }
+
+    actions.dispatch('click', exportButton);
+    assert.equal(exported, 1);
+    assert.equal(recoveryCopy, '{"schemaVersion":1}');
+
+    removeButton.focus();
+    actions.dispatch('click', removeButton);
+    assert.equal(removed, 1);
+    assert.equal(actions.querySelector('[data-unreadable-library-action="export"]'), null);
+    assert.equal(actions.querySelector('[data-unreadable-library-action="remove"]'), null);
+    assert.ok(doc.activeElement === exportConfig, 'focus moves to stable library export action after removal');
+
+    recoveryCopy = '{"schemaVersion":1}';
+    library.refreshRecoveryActions();
+    assert.ok(actions.querySelector('[data-unreadable-library-action="export"]'));
+    assert.ok(actions.querySelector('[data-unreadable-library-action="remove"]'));
+  } finally {
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+    setLanguage('zh');
+  }
+});
 
 class TestDocument {
   constructor() {
@@ -814,6 +908,18 @@ test('new and edited branches keep only selected tags from existing material voc
     preferredTags: ['gothic', 'airy', 'unknown'],
   });
   assert.deepEqual(edited.profile.branches[0].preferredTags, ['gothic', 'airy']);
+});
+
+test('library edit rejects an invalid resulting profile without changing its source', () => {
+  const profile = cloneProfile();
+  profile.rules.similarityWeights.removedRow = 0.25;
+  const entry = profile.pools.hair[0];
+  const before = JSON.stringify(profile);
+
+  assert.throws(() => editLibraryMaterial(profile, {}, 'hair', entry.id, {}, {
+    zh: `${entry.zh} 改`, en: entry.en, ja: entry.ja || '',
+  }), /词库配置有误/u);
+  assert.equal(JSON.stringify(profile), before);
 });
 
 test('library branch tags steer same-seed draws and prompts through existing engine logic', () => {

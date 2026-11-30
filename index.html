@@ -176,7 +176,7 @@
   <div class="library-content">
     <header class="pagehead library-heading">
       <div><h1 id="libraryHeading">设计库</h1><p>素材、权重与生成规则</p></div>
-      <div class="page-actions">
+      <div class="page-actions" id="libraryActions">
         <button class="pill" type="button" id="libraryUpdate" aria-haspopup="dialog" aria-controls="dialog" hidden></button>
         <button class="pill" type="button" id="import"><i data-icon="upload"></i>导入设计库</button>
         <button class="pill" type="button" id="exportConfig"><i data-icon="download"></i>导出设计库</button>
@@ -239,7 +239,10 @@
 <section id="settings" aria-labelledby="settingsHeading" hidden>
   <div class="settings-content">
     <div class="pagehead resources-heading"><div><h1 id="settingsHeading">设置</h1><p class="note" data-i18n="API 密钥仅保存在此浏览器。">API 密钥仅保存在此浏览器。</p></div></div>
-    <div class="settings-statuses"><p id="resourceConnection" class="resource-connection note" role="status" hidden></p></div>
+    <div class="settings-statuses">
+      <p id="resourceConnection" class="resource-connection note" role="status" hidden></p>
+      <button class="pill" type="button" id="exportUnreadableLibrarySettings" data-i18n="导出无法读取的设计库" hidden>导出无法读取的设计库</button>
+    </div>
     <div class="settings-resource-groups">
       <section class="settings-resource-section" aria-labelledby="designResourcesHeading">
         <div class="settings-resource-head">

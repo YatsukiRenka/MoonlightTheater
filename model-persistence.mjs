@@ -425,6 +425,13 @@ function parseStoredModel(storage, key) {
   }
 }
 
+export function validateModelProfiles(model, validateProfile) {
+  if (typeof validateProfile !== 'function') return model;
+  if (!plainRecord(model?.profiles)) throw new TypeError('Stored model has no profile collection');
+  for (const profile of Object.values(model.profiles)) validateProfile(profile);
+  return model;
+}
+
 export function readStoredModel(storage, key) {
   try { return parseStoredModel(storage, key).model; }
   catch { return {}; }
@@ -459,7 +466,7 @@ export function createModelRevisionWriter(initial, save) {
 }
 
 export async function writeModelRevision({storage, key, base, local, locks, writerId, afterMerge,
-  serialize = JSON.stringify, retries = 5}) {
+  serialize = JSON.stringify, validateProfile, retries = 5}) {
   const write = async () => {
     for (let attempt = 0; attempt < retries; attempt++) {
       const parsed = parseStoredModel(storage, key);
@@ -469,6 +476,7 @@ export async function writeModelRevision({storage, key, base, local, locks, writ
       const current = concurrent ? mergeCommittedModels(latest, base, {combineConcurrent: true}) : latest;
       const merged = mergeModelChanges(base, local, current);
       if (afterMerge) Object.assign(merged, afterMerge(merged));
+      validateModelProfiles(merged, validateProfile);
       merged.storageRevision = Math.max(base?.storageRevision ?? 0, local?.storageRevision ?? 0,
         latest?.storageRevision ?? 0) + 1;
       recordPreferenceChanges(merged, current);
@@ -485,7 +493,7 @@ export async function writeModelRevision({storage, key, base, local, locks, writ
 }
 
 export async function mutateModelRevision({storage, key, locks, writerId, knownModel, afterMerge, mutate,
-  serialize = JSON.stringify, retries = 5}) {
+  serialize = JSON.stringify, validateProfile, retries = 5}) {
   const write = async () => {
     for (let attempt = 0; attempt < retries; attempt++) {
       const parsed = parseStoredModel(storage, key);
@@ -501,6 +509,7 @@ export async function mutateModelRevision({storage, key, locks, writerId, knownM
       if (mutation.commit === false && !concurrent && sameStoredModel(next, latest)) {
         return {model: latest, result: mutation.result, committed: false};
       }
+      validateModelProfiles(next, validateProfile);
       next.storageRevision = (latest.storageRevision ?? 0) + 1;
       recordPreferenceChanges(next, current);
       next.storageWriter = writerId;

@@ -7,7 +7,7 @@ export const assets = [
   'library.css', 'history.css', 'settings.css', 'backup.css', 'sky.css', 'image-drawer.css',
   'image-feed.css', 'image-job-card.css', 'image-viewer.css',
   'app.mjs', 'app-errors.mjs', 'library-update-dialog.mjs', 'browser-compat.mjs', 'live-region.mjs', 'image-url.mjs', 'instrument.mjs', 'ephemeris.mjs', 'engine.mjs', 'icons.mjs', 'images.mjs',
-  'pointer-reading.mjs',
+  'pointer-reading.mjs', 'local-recovery.mjs',
   'cast-editor.mjs', 'cast-session.mjs', 'studio-layout.mjs', 'model-persistence.mjs', 'storage-locks.mjs',
   'ai-fill-dialog.mjs', 'ai-fill-client.mjs', 'ai-fill-cast.mjs',
   'image-settings.mjs', 'image-client.mjs', 'api-resources.mjs', 'image-history.mjs', 'image-usage.mjs', 'manual-materials.mjs',

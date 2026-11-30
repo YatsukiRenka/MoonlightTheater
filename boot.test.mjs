@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {runInNewContext} from 'node:vm';
+import {fileURLToPath} from 'node:url';
+import {constants, runInNewContext} from 'node:vm';
 import {bootArcOffset, bootFlip, bootLiftTimeout, bootTargetVisible, startBootCurtain} from './boot-controller.mjs';
 import {advanceBootState, bootMilestones, bootProgress, bootTimings, createBootState, nextBootDeadline} from './boot-state.mjs';
 import {dictionary} from './i18n-dict.mjs';
+import {modelStorageKey, readStartupModel, unreadableLibraryKey} from './local-recovery.mjs';
 
 class BootElement extends EventTarget {
   constructor(localName, ownerDocument) {
@@ -27,6 +29,14 @@ class BootElement extends EventTarget {
 
   append(...children) {
     this.children.push(...children);
+    if (this.id === 'bootError' && children.some(child => child.attributes.get('role') === 'alert')) {
+      this.ownerDocument.recoveryMounted();
+    }
+  }
+
+  click() {
+    if (this.localName === 'a') this.ownerDocument.download(this);
+    else this.dispatchEvent(new Event('click'));
   }
 
   showModal() {
@@ -53,14 +63,20 @@ function startClassicBoot({
   readyState = 'complete',
   bodyPresent = true,
   curtainCloseResetsFocus = false,
+  initialStorage = [],
+  confirmReset = () => false,
 } = {}) {
-  const source = readFileSync(new URL('./boot.js', import.meta.url), 'utf8');
+  const script = new URL('./boot.js', import.meta.url);
+  const source = readFileSync(script, 'utf8');
   const listeners = new Map();
   const animationFrames = [];
+  const recovery = Promise.withResolvers();
+  const downloads = [];
   let reloads = 0;
   let curtainHides = 0;
   const window = {
     location: {reload() { reloads++; }},
+    confirm: confirmReset,
     addEventListener(type, listener, options) {
       const entries = listeners.get(type) ?? [];
       entries.push({listener, options});
@@ -102,27 +118,34 @@ function startClassicBoot({
   document.activeElement = document.body ?? root;
   document.readyState = readyState;
   document.createElement = name => new BootElement(name, document);
-  const storage = new Map([['moonlight-lang', savedLanguage], ['moonlight-theme', 'dark']]);
+  document.recoveryMounted = recovery.resolve;
+  document.download = link => downloads.push({name: link.download, url: link.href});
+  const storage = new Map([['moonlight-lang', savedLanguage], ['moonlight-theme', 'dark'], ...initialStorage]);
+  const localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  };
 
   runInNewContext(source, {
     document,
     window,
     location: {hash: ''},
     navigator: {language: browserLanguage},
-    localStorage: {
-      getItem: key => storage.get(key) ?? null,
-      setItem: (key, value) => storage.set(key, value),
-    },
+    localStorage,
     sessionStorage: {getItem: () => null, setItem() {}},
     performance: {now: () => 0},
     Event,
-  });
+  }, {filename: fileURLToPath(script), importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER});
 
   return {
     root,
     body,
     document,
     window,
+    localStorage,
+    downloads,
+    recoveryMounted: recovery.promise,
     emit(type, event = {}) {
       for (const {listener} of [...(listeners.get(type) ?? [])]) listener({type, target: window, ...event});
     },
@@ -411,7 +434,8 @@ test('a module startup error lifts curtain and focuses localized reload dialog',
   assert.equal(boot.root.dataset.bootState, 'done');
   assert.equal(boot.body.children.length, 1);
   const [dialog] = boot.body.children;
-  const [message, reload] = dialog.children;
+  const [message, actions] = dialog.children;
+  const [reload] = actions.children;
   assert.equal(dialog.localName, 'dialog');
   assert.equal(dialog.attributes.get('role'), 'alertdialog');
   assert.equal(dialog.modal, true);
@@ -438,7 +462,7 @@ test('an uncaught startup error uses browser language when saved language is una
 
   const [dialog] = boot.body.children;
   assert.equal(dialog.children[0].textContent, '页面启动失败。');
-  assert.equal(dialog.children[1].textContent, '重新加载');
+  assert.equal(dialog.children[1].children[0].textContent, '重新加载');
 });
 
 test('an error event without an error object does not report a failed start', () => {
@@ -457,7 +481,7 @@ test('an unhandled startup rejection lifts curtain and focuses reload dialog', (
   const [dialog] = boot.body.children;
   assert.equal(boot.curtainHides, 1);
   assert.equal(dialog.modal, true);
-  assert.ok(boot.document.activeElement === dialog.children[1], 'focus stays on the dialog action');
+  assert.ok(boot.document.activeElement === dialog.children[1].children[0], 'focus stays on the dialog action');
 });
 
 test('a module failure before DOMContentLoaded waits for the body and opens focused dialog', () => {
@@ -470,14 +494,14 @@ test('a module failure before DOMContentLoaded waits for the body and opens focu
 
   const [dialog] = boot.body.children;
   assert.equal(dialog.modal, true);
-  assert.ok(boot.document.activeElement === dialog.children[1], 'focus returns to the dialog action');
+  assert.ok(boot.document.activeElement === dialog.children[1].children[0], 'focus returns to the dialog action');
 });
 
 test('focus returns to reload after curtain teardown or parsing steals it', () => {
   const boot = startClassicBoot({readyState: 'loading', curtainCloseResetsFocus: true});
   boot.emit('error', {target: {localName: 'script', type: 'module'}});
   const [dialog] = boot.body.children;
-  const reload = dialog.children[1];
+  const reload = dialog.children[1].children[0];
 
   boot.flushAnimationFrames();
   assert.ok(boot.document.activeElement === reload, 'focus is on the reload button');
@@ -493,7 +517,49 @@ test('a startup error uses saved English before translation modules load', () =>
 
   const [dialog] = boot.body.children;
   assert.equal(dialog.children[0].textContent, 'The app could not start.');
-  assert.equal(dialog.children[1].textContent, 'Reload');
+  assert.equal(dialog.children[1].children[0].textContent, 'Reload');
+});
+
+test('a malformed stored model can be exported byte for byte from the startup error dialog', {timeout: 2000}, async testContext => {
+  const raw = ' {"history": [ \n';
+  const boot = startClassicBoot({initialStorage: [[modelStorageKey, raw]]});
+  try { readStartupModel(boot.localStorage); }
+  catch (error) { boot.emit('unhandledrejection', {reason: error}); }
+  await boot.recoveryMounted;
+
+  let blob;
+  testContext.mock.method(URL, 'createObjectURL', value => { blob = value; return 'blob:startup-data'; });
+  const [, exportButton] = boot.body.children[0].children[1].children;
+  assert.equal(exportButton.textContent, 'Export saved data');
+  exportButton.click();
+  assert.deepEqual(boot.downloads, [{name: 'moonlight-theater-saved-data.json', url: 'blob:startup-data'}]);
+  assert.equal(await blob.text(), raw);
+  assert.equal(boot.localStorage.getItem(modelStorageKey), raw);
+  assert.equal(boot.reloads, 0);
+});
+
+test('startup reset requires confirmation and removes only the main model', {timeout: 2000}, async () => {
+  const confirmations = [];
+  const otherStorage = [[unreadableLibraryKey, 'backup'], ['moonlight-image-resources-v2', 'api'], ['moonlight-design-resources-v1', 'design api']];
+  const boot = startClassicBoot({
+    initialStorage: [[modelStorageKey, '{bad'], ...otherStorage],
+    confirmReset(message) { confirmations.push(message); return confirmations.length === 2; },
+  });
+  boot.emit('error', {target: {localName: 'script', type: 'module'}});
+  await boot.recoveryMounted;
+
+  const [, , reset] = boot.body.children[0].children[1].children;
+  assert.equal(reset.textContent, 'Reset local data and start over');
+  reset.click();
+  assert.match(confirmations[0], /character and prompt history, library changes, studio preferences, and image ratings/);
+  assert.match(confirmations[0], /Image history files and API resource settings are kept/);
+  assert.equal(boot.localStorage.getItem(modelStorageKey), '{bad');
+  assert.equal(boot.reloads, 0);
+
+  reset.click();
+  assert.equal(boot.localStorage.getItem(modelStorageKey), null);
+  assert.equal(boot.reloads, 1);
+  for (const [key, value] of otherStorage) assert.equal(boot.localStorage.getItem(key), value);
 });
 
 test('app readiness removes startup error listeners without showing a dialog', () => {

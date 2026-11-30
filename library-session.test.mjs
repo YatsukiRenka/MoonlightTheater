@@ -158,6 +158,202 @@ test('new model starts with official 0.2.0 library and its declared rows', () =>
  assert.equal(model.profiles.initial.palettes.length, official.palettes.length);
 });
 
+function unavailableHistoryRecord(id, profileId, profileVersion) {
+ return {id, seed: '1234ABCD', profileId, profileVersion,
+  prompt: {zh: `中文提示词 ${id}`, en: `Saved prompt ${id}`, ja: `保存済みプロンプト ${id}`}};
+}
+
+function startupFailureFixture() {
+ const profile = copy(official);
+ profile.pools.face = [{id: 'legacy-face', zh: 'legacy face', en: 'legacy face', weight: 1, tags: []}];
+ profile.pools.hair = [{id: 'legacy-hair', zh: 'legacy hair', en: 'legacy hair', weight: 1, tags: []}];
+ profile.pools.pose = [{id: 'legacy-pose', zh: 'legacy pose', en: 'legacy pose', weight: 1, tags: []}];
+ profile.rules.similarityWeights = {...profile.rules.similarityWeights, face: 0.2, hair: 0.3, pose: 0.4};
+ const selection = generate(profile, 'DDC745DF').selection;
+ return {
+  schemaVersion: 1,
+  profiles: {initial: profile},
+  active: 'initial',
+  library: 'initial',
+  prefs: {branch: '', style: profile.settings.defaultStyle, exploration: profile.settings.exploration},
+  history: [
+   unavailableHistoryRecord('release-0.1', 'initial', '0.1.0'),
+   ...Array.from({length: 5}, (_, index) => unavailableHistoryRecord(`missing-${index}`, 'profile-32798957', '0.1.0')),
+  ],
+  current: {id: 'current', seed: 'DDC745DF', profileId: 'initial', profileVersion: '0.2.0', selection,
+   prompt: {zh: 'Current prompt', en: 'Current prompt', ja: 'Current prompt'}},
+  locks: [],
+  manualMaterials: {},
+  __moonlightStorage: {removedFormat: true},
+ };
+}
+
+test('startup fixture repairs harmless 0.1 leftovers, keeps six prompts, and removes removed-format keys', () => {
+ let unreadable;
+ const model = initializeLibraryModel(startupFailureFixture(), official, {
+  onUnreadableProfile(profile) { unreadable = profile; },
+ });
+
+ assert.equal(model.profiles.initial.profileVersion, '0.2.0');
+ assert.equal(Object.keys(model.profiles).length, 1);
+ assert.equal(Object.hasOwn(model.profiles.initial.pools, 'face'), false);
+ assert.equal(Object.hasOwn(model.profiles.initial.pools, 'hair'), false);
+ assert.equal(Object.hasOwn(model.profiles.initial.pools, 'pose'), false);
+ assert.equal(Object.hasOwn(model.profiles.initial.rules.similarityWeights, 'face'), false);
+ assert.equal(Object.hasOwn(model.profiles.initial.rules.similarityWeights, 'hair'), false);
+ assert.equal(Object.hasOwn(model.profiles.initial.rules.similarityWeights, 'pose'), false);
+ assert.equal(validate(model.profiles.initial), model.profiles.initial);
+ assert.equal(unreadable, undefined);
+ assert.equal(Object.hasOwn(model, '__moonlightStorage'), false);
+ assert.equal(model.history.length, 6);
+ assert.deepEqual(model.history.map(record => record.prompt.en), [
+  'Saved prompt release-0.1', 'Saved prompt missing-0', 'Saved prompt missing-1',
+  'Saved prompt missing-2', 'Saved prompt missing-3', 'Saved prompt missing-4',
+ ]);
+ assert.equal(Object.hasOwn(model.profiles, model.history[0].profileId), false);
+});
+
+test('unrepairable history-only profile is removed while its prompts remain available', () => {
+ const model = storedModel(official);
+ const unreadable = copy(oldRelease);
+ unreadable.settings.similarityThreshold = 2;
+ model.profiles.historyOnly = unreadable;
+ model.history = [unavailableHistoryRecord('history-only', 'historyOnly', '0.1.0')];
+ let savedCopy;
+
+ const initialized = initializeLibraryModel(model, official, {
+  onUnreadableProfile(profile) { savedCopy = profile; },
+ });
+
+ assert.equal(savedCopy, undefined);
+ assert.equal(Object.hasOwn(initialized.profiles, 'historyOnly'), false);
+ assert.equal(initialized.history[0].prompt.en, 'Saved prompt history-only');
+ assert.equal(Object.hasOwn(initialized.profiles, initialized.history[0].profileId), false);
+});
+
+test('unrepairable current profile is quarantined and its cast migrates onto official library', () => {
+ const damaged = copy(oldRelease);
+ damaged.settings.similarityThreshold = 2;
+ const model = {
+  schemaVersion: 1,
+  profiles: {initial: damaged},
+  library: 'initial',
+  active: 'initial',
+  prefs: {branch: '', style: damaged.settings.defaultStyle, exploration: damaged.settings.exploration},
+  current: copy(liveModelFixture().current),
+  history: [copy(liveModelFixture().current)],
+  locks: [],
+  manualMaterials: {},
+ };
+ const savedCopies = [];
+
+ const initialized = initializeLibraryModel(model, official, {
+  onUnreadableProfile(profile, profileId) { savedCopies.push({profile, profileId}); },
+  newCastId: 'recovered-current',
+  now: () => 1796030835000,
+ });
+
+ assert.equal(savedCopies.length, 1);
+ assert.equal(savedCopies[0].profileId, 'initial');
+ assert.equal(savedCopies[0].profile.settings.similarityThreshold, 2);
+ assert.equal(initialized.profiles.initial.profileVersion, '0.2.0');
+ assert.equal(initialized.current.id, 'recovered-current');
+ assert.equal(initialized.current.profileId, 'initial');
+ assert.equal(initialized.current.profileVersion, '0.2.0');
+ assert.equal(initialized.current.seed, model.current.seed);
+ assert.equal(initialized.current.selection.hairLength, 'long');
+ assert.equal(initialized.current.selection.hairTexture, 'straight');
+ assert.equal(Object.hasOwn(initialized.profiles, initialized.history[0].profileId), false);
+ assert.equal(initialized.history[0].prompt.en, model.history[0].prompt.en);
+});
+
+test('unreadable configured library carries valid current cast onto its official replacement', () => {
+ const damaged = copy(oldRelease);
+ damaged.settings.similarityThreshold = 2;
+ const model = storedModel(official);
+ model.profiles.damagedLibrary = damaged;
+ model.library = 'damagedLibrary';
+ const selection = generate(official, 'A1234567').selection;
+ model.current = {id: 'current-before-recovery', seed: 'A1234567', profileId: 'initial', profileVersion: '0.2.0',
+  selection, prompt: {zh: 'Current prompt', en: 'Current prompt', ja: 'Current prompt'}};
+ const savedCopies = [];
+
+ const initialized = initializeLibraryModel(model, official, {
+  onUnreadableProfile(profile, profileId) { savedCopies.push({profile, profileId}); },
+  newCastId: 'recovered-configured-library',
+  now: () => 1796030835000,
+ });
+
+ assert.equal(savedCopies.length, 1);
+ assert.equal(savedCopies[0].profileId, 'damagedLibrary');
+ assert.equal(initialized.library, 'damagedLibrary');
+ assert.equal(initialized.active, 'damagedLibrary');
+ assert.equal(initialized.current.profileId, 'damagedLibrary');
+ assert.equal(initialized.current.profileVersion, '0.2.0');
+ assert.equal(initialized.current.seed, model.current.seed);
+});
+
+test('missing configured library starts with official defaults and preserves valid exploration preference', () => {
+ const model = storedModel(official);
+ model.library = 'missing-library';
+ model.prefs = {...model.prefs, branch: 'removed-branch', style: 'removed-style', exploration: 0.31};
+
+ const initialized = initializeLibraryModel(model, official);
+
+ assert.equal(initialized.profiles['missing-library'].profileVersion, '0.2.0');
+ assert.equal(initialized.prefs.branch, '');
+ assert.equal(initialized.prefs.style, official.settings.defaultStyle);
+ assert.equal(initialized.prefs.styleAuto, true);
+ assert.equal(initialized.prefs.exploration, 0.31);
+});
+
+test('record and current version mismatches retain prompts but point at unavailable libraries', () => {
+ const model = storedModel(official);
+ const oldProfileId = 'p'.repeat(128);
+ model.profiles[oldProfileId] = copy(official);
+ const record = unavailableHistoryRecord('old-version', oldProfileId, '0.1.0');
+ model.history = [record];
+ model.current = {...copy(record), selection: generate(official, 'ABCDEF12').selection};
+
+ const initialized = initializeLibraryModel(model, official);
+
+ assert.equal(initialized.current.prompt.en, record.prompt.en);
+ assert.equal(initialized.history[0].prompt.en, record.prompt.en);
+ assert.notEqual(initialized.current.profileId, oldProfileId);
+ assert.notEqual(initialized.history[0].profileId, oldProfileId);
+ assert.ok(initialized.current.profileId.length <= 128);
+ assert.ok(initialized.history[0].profileId.length <= 128);
+ assert.equal(Object.hasOwn(initialized.profiles, initialized.current.profileId), false);
+ assert.equal(Object.hasOwn(initialized.profiles, initialized.history[0].profileId), false);
+ assert.equal(initialized.profiles.initial.profileVersion, '0.2.0');
+});
+
+test('official fallback carries values without interpreting a cast through a mismatched unreadable library', () => {
+ const damaged = copy(oldRelease);
+ damaged.settings.similarityThreshold = 2;
+ const model = storedModel();
+ model.profiles.initial = damaged;
+ const seed = 'ACE12345';
+ const streak = nativeEntries(official, 'streak')[0].id;
+ const {selection} = generate(official, seed, {fixed: {streak}});
+ model.current = {id: 'original', profileId: 'initial', profileVersion: '0.2.0', seed,
+  selection, generated: false};
+
+ const recovered = initializeLibraryModel(model, official);
+
+ assert.equal(recovered.current.selection.streak, streak);
+});
+
+test('an absent current cast remains supported for older schema one models', () => {
+ const model = storedModel(official);
+ delete model.current;
+
+ const initialized = initializeLibraryModel(model, official);
+
+ assert.equal(initialized.current, null);
+ assert.equal(initialized.library, 'initial');
+});
+
 test('older stored models acquire library pointer from active profile', () => {
  const legacy = liveModelFixture();
  delete legacy.library;
@@ -634,4 +830,39 @@ test('library snapshot storage notifies once only after a pruned model saves', (
  const withAdditionalProtection = pressureModel();
  const serialized = perSaveStorage.serialize(withAdditionalProtection, ['large']);
  assert.ok(Object.hasOwn(JSON.parse(serialized).profiles, 'large'));
+});
+
+test('library save and snapshot insertion reject invalid profiles before mutating model', () => {
+ const invalid = copy(oldRelease);
+ invalid.rules.similarityWeights.removedRow = 0.25;
+
+ const saveState = liveModelFixture();
+ const saveStateBefore = copy(saveState);
+ let saveCalls = 0;
+ assert.throws(() => applyLibrarySave(saveState, 'initial', invalid, {
+  save() { saveCalls++; },
+ }), /词库配置有误/u);
+ assert.equal(saveCalls, 0);
+ assert.deepEqual(saveState, saveStateBefore);
+
+ const snapshotState = storedModel();
+ const snapshotStateBefore = copy(snapshotState);
+ assert.throws(() => saveLibrarySnapshot(snapshotState, invalid, {id: 'invalid-profile'}),
+  /词库配置有误/u);
+ assert.deepEqual(snapshotState, snapshotStateBefore);
+});
+
+test('release save rejects a profile that becomes invalid after update review', async () => {
+ const model = storedModel(oldRelease);
+ const offer = await offerFor(model);
+ offer.profile.rules.similarityWeights.removedRow = 0.25;
+ const before = copy(model);
+ let saveCalls = 0;
+
+ assert.throws(() => applyLibraryRelease(model, offer, official, {
+  accept: true,
+  save() { saveCalls++; },
+ }), /词库配置有误/u);
+ assert.equal(saveCalls, 0);
+ assert.deepEqual(model, before);
 });
