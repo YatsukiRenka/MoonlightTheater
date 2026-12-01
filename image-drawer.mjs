@@ -24,6 +24,16 @@ export function imageDrawerClickRegion(event, {drawer, handle, overlays = []} = 
   if (isWithin(handle, target, path)) return 'handle';
   if (isWithin(drawer, target, path)) return 'inside';
   if (Array.from(overlays).some(overlay => isWithin(overlay, target, path))) return 'inside';
+  // A modal can open after the drawer's overlay scan, for example after an IndexedDB read.
+  const dialog = target?.closest?.('dialog[open]');
+  if (dialog) {
+    try {
+      if (dialog.matches(':modal')) return 'inside';
+    } catch {
+      // Older native-dialog browsers may not support :modal.
+      return 'inside';
+    }
+  }
   return 'outside';
 }
 

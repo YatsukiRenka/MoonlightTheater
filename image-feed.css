@@ -10,7 +10,7 @@
     .image-feed { --image-feed-columns: 3; }
   }
 
-  .image-feed > .image-feed-card,
+  .image-feed > .image-feed-card-shell,
   .image-feed > .image-job-card {
     position: absolute;
     inset-block-start: var(--image-feed-y, 0px);
@@ -18,8 +18,14 @@
     inline-size: var(--image-feed-card-width, 100%);
   }
 
+  .image-feed-card-shell {
+    z-index: 0;
+    min-width: 0;
+  }
+
   .image-feed-card {
     display: block;
+    width: 100%;
     min-width: 0;
     padding: 0;
     border: 0;
@@ -36,6 +42,62 @@
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
+
+  .image-feed-card-shell.is-selected .image-feed-card {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .image-feed-checkbox {
+    position: absolute;
+    z-index: 7;
+    inset-block-start: .5rem;
+    inset-inline-start: .5rem;
+    display: grid;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    place-items: center;
+    margin: 0;
+    padding: .6875rem;
+    appearance: none;
+    border: 0;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--paper) 92%, transparent);
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  .image-feed-checkbox::after {
+    inline-size: .55rem;
+    block-size: .3rem;
+    border: solid currentColor;
+    border-width: 0 0 2px 2px;
+    content: "";
+    opacity: 0;
+    transform: translateY(-.1rem) rotate(-45deg);
+  }
+
+  .image-feed-checkbox:checked {
+    background: var(--accent);
+  }
+
+  .image-feed-checkbox:checked::after { opacity: 1; }
+
+  .image-feed-checkbox:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .image-feed-delete {
+    position: absolute;
+    z-index: 7;
+    inset-block-start: .5rem;
+    inset-inline-end: .5rem;
+    box-shadow: 0 .25rem .75rem rgb(0 0 0 / .28);
+  }
+
+  .image-feed-delete[hidden],
+  .image-feed-checkbox[hidden] { display: none !important; }
 
   .image-feed-stack {
     position: relative;

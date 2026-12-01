@@ -4,7 +4,8 @@ import test from 'node:test';
 import {castChange, createPromptGeneration, editCastRecord} from './cast-session.mjs';
 import {generate} from './engine.mjs';
 import {
-  claimImageJobOwner, imageEndpointIdentity, imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
+  claimImageJobOwner, imageEndpointIdentity, imageJobDeletionSnapshot, imageJobResultId, ImageJobQueue,
+  IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
   readImageJobStatus, sameImageEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
 import {dispatchImageJob, imageJobResultRecord} from './images.mjs';
@@ -985,4 +986,27 @@ test('time spent queued before cancel and retry is excluded from generation elap
   await waitFor(() => queue.get('queued-retry-2').status === 'completed');
 
   assert.equal(queue.get('queued-retry-2').elapsedMs, 75);
+});
+
+test('first deletion confirmation matches acknowledged wrapped-image result', async () => {
+  const storage = memoryStorage();
+  const queue = new ImageJobQueue({
+    storage,
+    ownerId: 'delete-result-owner',
+    id: () => 'acknowledged-delete-result',
+    run: () => ({images: [image('retained original')]}),
+  });
+  const job = queue.enqueue(snapshot('resource-a', {n: 1}));
+  await waitFor(() => queue.get(job.id)?.settled && storage.saved.get(job.id)?.status === 'completed');
+  assert.equal(await queue.acknowledgeSaved(job.id, [0]), true);
+  assert.equal(await queue.waitForResultWrites(job.resultId), true);
+
+  const stored = storage.saved.get(job.id);
+  assert.equal(stored.frames[0].image, null);
+  const deletion = {id: stored.resultId, job: imageJobDeletionSnapshot(stored)};
+  const outcome = await queue.deleteFinishedResult(deletion);
+
+  assert.equal(outcome.deleted, true);
+  assert.equal(storage.saved.has(job.id), false);
+  assert.equal(queue.get(job.id), null);
 });

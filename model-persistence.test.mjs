@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
+import {compactModelDeletionMarkers, createModelRevisionWriter, mergeCommittedModels, mergeModelChanges,
+  modelDeletionMarkerLimit, modelDeletionMarkerMaxAgeMs, mutateModelRevision, readStoredModel, sameStoredModel,
+  writeModelRevision} from './model-persistence.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
 
 const currentLibraryVersion = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')).profileVersion;
@@ -164,6 +166,243 @@ test('stale tab mutations merge distinct history records and profile revisions p
   assert.deepEqual(afterB.history.map(record => record.id), ['shared', 'from-a', 'from-b']);
   assert.deepEqual(Object.keys(afterB.profiles).sort(), ['library', 'profile-a', 'profile-b']);
   assert.equal(afterB.current.id, 'from-b');
+});
+
+test('prompt deletion tombstone blocks stale edits and remains effective after a reload', async () => {
+  const deleted = cast('deleted-prompt');
+  const deletedAt = Date.now();
+  const base = model([deleted], {storageRevision: 4, storageWriter: 'old-tab'});
+  const stale = structuredClone(base);
+  stale.history[0].edits = {en: 'late edit from old tab'};
+  stale.current.edits = {en: 'late edit from old tab'};
+  const latest = model([], {current: deleted, promptHistoryDeletions: {
+    [deleted.id]: {deletedAt, restoredAt: 0},
+  }, storageRevision: 5, storageWriter: 'delete-tab'});
+  let serialized = JSON.stringify(latest);
+  const storage = {getItem: () => serialized, setItem: (_key, value) => { serialized = value; }};
+
+  const saved = await writeModelRevision({storage, key: 'history', base, local: stale, writerId: 'old-tab'});
+
+  assert.deepEqual(saved.history, []);
+  assert.equal(saved.current.id, deleted.id);
+  assert.equal(saved.current.edits.en, 'late edit from old tab');
+  assert.deepEqual(readStoredModel(storage, 'history').history, []);
+
+  const legacyWrite = JSON.stringify({...latest, history: [deleted]});
+  assert.deepEqual(readStoredModel({getItem: () => legacyWrite}, 'history').history, []);
+});
+
+test('stale prompt edits cannot reinsert a marked ID while a genuinely new ID is kept', async () => {
+  const deleted = cast('deleted-prompt');
+  const fresh = cast('new-prompt', 2);
+  const base = model([deleted]);
+  const local = structuredClone(base);
+  local.history[0].edits = {en: 'late edit from old tab'};
+  local.history.push(fresh);
+  local.current = fresh;
+  const latest = model([], {promptHistoryDeletions: {
+    [deleted.id]: {deletedAt: Date.now(), restoredAt: 0},
+  }});
+  let serialized = JSON.stringify(latest);
+  const storage = {getItem: () => serialized, setItem: (_key, value) => { serialized = value; }};
+
+  const merged = await writeModelRevision({storage, key: 'history', base, local, writerId: 'old-tab'});
+
+  assert.deepEqual(merged.history.map(record => record.id), [fresh.id]);
+  assert.equal(merged.current.id, fresh.id);
+  assert.deepEqual(JSON.parse(serialized).history.map(record => record.id), [fresh.id]);
+});
+
+test('same-revision history collision cannot union a tombstoned prompt back in', () => {
+  const deleted = cast('collision-prompt');
+  const deletedAt = Date.now();
+  const stale = model([deleted], {storageRevision: 8, storageWriter: 'stale-tab'});
+  const removed = model([], {promptHistoryDeletions: {
+    [deleted.id]: {deletedAt, restoredAt: 0},
+  }, storageRevision: 8, storageWriter: 'delete-tab'});
+
+  const merged = mergeCommittedModels(removed, stale, {combineConcurrent: true});
+
+  assert.deepEqual(merged.history, []);
+  assert.equal(merged.promptHistoryDeletions[deleted.id].deletedAt, deletedAt);
+});
+
+test('an imported prompt restoration survives a queued stale deletion marker', () => {
+  const restored = cast('imported-prompt');
+  const deletedAt = Date.now();
+  const deleted = model([], {promptHistoryDeletions: {
+    [restored.id]: {deletedAt, restoredAt: 0},
+  }});
+  const imported = model([restored], {promptHistoryDeletions: {
+    [restored.id]: {deletedAt, restoredAt: deletedAt + 1},
+  }});
+
+  const merged = mergeModelChanges(deleted, imported, deleted);
+
+  assert.deepEqual(merged.history.map(record => record.id), [restored.id]);
+  assert.equal(merged.promptHistoryDeletions[restored.id].restoredAt, deletedAt + 1);
+});
+
+test('a storage event with an older revision cannot replace current deletion markers', () => {
+  const deleted = cast('storage-event-prompt');
+  const deletedAt = Date.now();
+  const latest = model([], {promptHistoryDeletions: {
+    [deleted.id]: {deletedAt, restoredAt: 0},
+  }, storageRevision: 6, storageWriter: 'delete-tab'});
+  const incoming = model([deleted], {storageRevision: 5, storageWriter: 'stale-tab'});
+
+  const received = mergeCommittedModels(latest, incoming);
+
+  assert.deepEqual(received.history, []);
+  assert.equal(received.promptHistoryDeletions[deleted.id].deletedAt, deletedAt);
+});
+
+test('prompt deletion markers expire after 90 days', () => {
+  const now = 20_000_000_000;
+  const expired = now - modelDeletionMarkerMaxAgeMs - 1;
+  const recent = now - modelDeletionMarkerMaxAgeMs;
+  const modelWithMarkers = model([], {promptHistoryDeletions: {
+    old: {deletedAt: expired, restoredAt: 0},
+    restored: {deletedAt: expired, restoredAt: recent},
+    active: {deletedAt: recent, restoredAt: 0},
+  },
+  });
+
+  const compacted = compactModelDeletionMarkers(modelWithMarkers, now);
+
+  assert.equal(Object.hasOwn(compacted.promptHistoryDeletions, 'old'), false);
+  assert.deepEqual(compacted.promptHistoryDeletions.restored, {restoredAt: recent});
+  assert.equal(compacted.promptHistoryDeletions.active.deletedAt, recent);
+});
+
+test('prompt deletion markers keep newest 2,000 entries', () => {
+  const now = 20_000_000_000;
+  const promptHistoryDeletions = Object.fromEntries(Array.from({length: modelDeletionMarkerLimit + 1}, (_, index) => [
+    `prompt-${index}`, {deletedAt: now - 2001 + index, restoredAt: 0},
+  ]));
+
+  const compacted = compactModelDeletionMarkers(model([], {promptHistoryDeletions}), now);
+
+  assert.equal(Object.keys(compacted.promptHistoryDeletions).length, modelDeletionMarkerLimit);
+  assert.equal(Object.hasOwn(compacted.promptHistoryDeletions, 'prompt-0'), false);
+  assert.equal(Object.hasOwn(compacted.promptHistoryDeletions, 'prompt-1'), true);
+});
+
+test('model revision writes persist the bounded prompt deletion marker map', async () => {
+  const now = Date.now();
+  const promptHistoryDeletions = Object.fromEntries(Array.from({length: modelDeletionMarkerLimit + 1}, (_, index) => [
+    `prompt-${index}`, {deletedAt: now - 2001 + index, restoredAt: 0},
+  ]));
+  const base = model([], {promptHistoryDeletions});
+  let serialized = JSON.stringify(base);
+  const storage = {getItem: () => serialized, setItem: (_key, value) => { serialized = value; }};
+
+  const saved = await writeModelRevision({storage, key: 'history', base,
+    local: {...base, prefs: {...base.prefs, exploration: .8}}, writerId: 'tab-a'});
+
+  assert.equal(Object.keys(saved.promptHistoryDeletions).length, modelDeletionMarkerLimit);
+  assert.equal(JSON.parse(serialized).promptHistoryDeletions['prompt-0'], undefined);
+});
+
+test('revision writes compact markers added after the merge before setItem', async () => {
+  const now = Date.now();
+  const promptHistoryDeletions = Object.fromEntries(Array.from({length: modelDeletionMarkerLimit}, (_, index) => [
+    `prompt-${index}`, {deletedAt: now - modelDeletionMarkerLimit + index, restoredAt: 0},
+  ]));
+  const base = model([], {promptHistoryDeletions});
+  let serialized = JSON.stringify(base);
+  let markersAtWrite;
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => {
+      serialized = value;
+      markersAtWrite = Object.keys(JSON.parse(value).promptHistoryDeletions ?? {}).length;
+    },
+  };
+
+  await writeModelRevision({storage, key: 'history', base,
+    local: {...base, prefs: {...base.prefs, exploration: .8}}, writerId: 'tab-a',
+    afterMerge(merged) {
+      return {promptHistoryDeletions: {...merged.promptHistoryDeletions,
+        newest: {deletedAt: now, restoredAt: 0}}};
+    }});
+
+  assert.equal(markersAtWrite, modelDeletionMarkerLimit);
+  assert.equal(JSON.parse(serialized).promptHistoryDeletions.newest.deletedAt, now);
+  assert.equal(JSON.parse(serialized).promptHistoryDeletions['prompt-0'], undefined);
+});
+
+test('transaction writes compact markers added by the mutation before setItem', async () => {
+  const now = Date.now();
+  const base = model([]);
+  let serialized = JSON.stringify(base);
+  let markersAtWrite;
+  const storage = {
+    getItem: () => serialized,
+    setItem: (_key, value) => {
+      serialized = value;
+      markersAtWrite = Object.keys(JSON.parse(value).promptHistoryDeletions ?? {}).length;
+    },
+  };
+
+  const result = await mutateModelRevision({storage, key: 'history', knownModel: base, writerId: 'tab-a',
+    mutate(current) {
+      current.promptHistoryDeletions = Object.fromEntries(Array.from({length: modelDeletionMarkerLimit + 1},
+        (_, index) => [`prompt-${index}`, {deletedAt: now - modelDeletionMarkerLimit + index, restoredAt: 0}]));
+      return {model: current};
+    }});
+
+  assert.equal(result.committed, true);
+  assert.equal(markersAtWrite, modelDeletionMarkerLimit);
+  assert.equal(Object.keys(JSON.parse(serialized).promptHistoryDeletions).length, modelDeletionMarkerLimit);
+  assert.equal(JSON.parse(serialized).promptHistoryDeletions['prompt-0'], undefined);
+});
+
+test('an empty deletion marker map preserves malformed history without filtering', async () => {
+  const rated = cast('rated-prompt');
+  const damaged = model([null, rated], {current: rated, promptHistoryDeletions: {},
+    storageRevision: 4, storageWriter: 'new-tab'});
+  let serialized = JSON.stringify(damaged);
+  const storage = {getItem: () => serialized, setItem: (_key, value) => { serialized = value; }};
+
+  assert.deepEqual(readStoredModel(storage, 'history'), damaged);
+
+  const staleBase = model([], {storageRevision: 3, storageWriter: 'old-tab'});
+  const staleLocal = {...staleBase, prefs: {...staleBase.prefs, exploration: .8}};
+  await assert.rejects(writeModelRevision({storage, key: 'history', base: staleBase, local: staleLocal,
+    writerId: 'old-tab'}));
+  assert.equal(serialized, JSON.stringify(damaged));
+});
+
+test('marker filtering retains malformed rows and removes only active tombstoned IDs', () => {
+  const deleted = cast('deleted-row');
+  const retained = cast('retained-row', 2);
+  const now = Date.now();
+  const saved = model([null, deleted, retained], {current: retained, promptHistoryDeletions: {
+    [deleted.id]: {deletedAt: now, restoredAt: 0},
+  }});
+  const stored = {getItem: () => JSON.stringify(saved)};
+
+  assert.deepEqual(readStoredModel(stored, 'history').history, [null, retained]);
+});
+
+test('marked merges preserve malformed rows without crashing when current is also in history', () => {
+  const deleted = cast('deleted-in-merge');
+  const retained = cast('retained-in-merge', 2);
+  const now = Date.now();
+  const base = model([null, deleted, retained], {current: retained, storageRevision: 3, storageWriter: 'old-tab'});
+  const latest = model([null, deleted, retained], {current: retained, promptHistoryDeletions: {
+    [deleted.id]: {deletedAt: now, restoredAt: 0},
+  }, storageRevision: 4, storageWriter: 'new-tab'});
+  const local = {...structuredClone(base), prefs: {...base.prefs, exploration: .8}};
+
+  const mergedWrite = mergeModelChanges(base, local, latest);
+  const mergedEvent = mergeCommittedModels(latest, base, {combineConcurrent: true});
+
+  assert.deepEqual(mergedWrite.history, [null, retained]);
+  assert.equal(mergedWrite.current.id, retained.id);
+  assert.deepEqual(mergedEvent.history, [null, retained]);
+  assert.equal(mergedEvent.current.id, retained.id);
 });
 
 test('same cast edits merge with later feedback on design and individual image results', () => {

@@ -173,6 +173,95 @@ test('job cards expose status-specific actions and a concrete reason for termina
   assert.equal(byClass(view.getNode(base.id), 'image-job-detail').textContent, translate('请求发送前已取消。'));
 });
 
+test('terminal job deletion passes record identity and job id, while running jobs only cancel', async t => {
+  installDom(t);
+  const container = new TestElement();
+  const deletions = [];
+  const view = mountImageJobView({
+    plate: new TestElement(), container,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
+    onDeleteRecord(value) {
+      deletions.push(value);
+      return Promise.resolve(true);
+    },
+  });
+  const base = {
+    id: 'job-delete', resultId: 'record-delete',
+    snapshot: {context: {seed: 'S-7'}, model: 'image-model'},
+    frames: [{index: 0, status: 'queued'}],
+  };
+  view.update({...base, status: 'running', startedAt: Date.now()});
+  const row = view.getNode(base.id);
+  assert.deepEqual(visibleJobActions(row), ['取消']);
+
+  const record = {id: base.resultId, images: [new Blob(['frame'])], imageIndices: [0]};
+  const failed = {...base, status: 'failed', frames: [{index: 0, status: 'failed'}]};
+  view.update(failed, '', false, record);
+  const actions = byClass(row, 'image-job-actions');
+  const deleteButton = actions.children[2];
+  assert.deepEqual(visibleJobActions(row), ['重试', '删除']);
+  const pending = click(deleteButton);
+  assert.equal(deleteButton.disabled, true);
+  await pending;
+  assert.equal(deletions.length, 1);
+  assert.ok(deletions[0].record === record, 'deletion receives full record metadata');
+  assert.equal(deletions[0].jobId, base.id);
+  assert.ok(deletions[0].opener === deleteButton, 'deletion identifies its focus-return button');
+  assert.equal(deleteButton.disabled, false);
+
+  view.update({...failed, status: 'cancelled', settled: false});
+  assert.deepEqual(visibleJobActions(row), ['重试'], 'unfinished cancellation has no deletion action');
+  view.update({...failed, status: 'cancelled', settled: true});
+  assert.deepEqual(visibleJobActions(row), ['重试', '删除'], 'settled cancellation becomes deletable');
+
+  view.update({...failed, id: 'job-delete-empty', resultId: 'record-delete-empty'});
+  const emptyButton = byClass(view.getNode('job-delete-empty'), 'image-job-actions').children[2];
+  await click(emptyButton);
+  assert.equal(deletions[1].record.id, 'record-delete-empty');
+  assert.deepEqual(deletions[1].record.images, []);
+  assert.deepEqual(deletions[1].record.imageIndices, []);
+});
+
+test('job deletion stays hidden and refuses clicks while storage is unavailable', t => {
+  installDom(t);
+  const container = new TestElement();
+  let storageAvailable = false;
+  const deletions = [];
+  const record = {id: 'unreadable-job-result', images: [new Blob(['saved'])], imageIndices: [0]};
+  const job = {
+    id: 'unreadable-job', resultId: record.id,
+    snapshot: {context: {seed: 'S-8'}, model: 'image-model'},
+    status: 'failed', frames: [{index: 0, status: 'failed'}], settled: true,
+  };
+  const view = mountImageJobView({
+    plate: new TestElement(), container,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
+    onDeleteRecord(value) { deletions.push(value); return true; },
+    canDeleteRecord: (currentRecord, currentJob) => storageAvailable
+      && currentRecord.id === record.id && currentJob.id === job.id,
+  });
+
+  view.update(job, '', false, record);
+  const row = view.getNode(job.id);
+  const deleteButton = byClass(row, 'image-job-actions').children[2];
+  assert.deepEqual(visibleJobActions(row), ['重试']);
+  click(deleteButton);
+  assert.equal(deletions.length, 0, 'hidden action also refuses direct activation');
+
+  storageAvailable = true;
+  view.update(job, '', false, record);
+  assert.deepEqual(visibleJobActions(row), ['重试', '删除']);
+  storageAvailable = false;
+  click(deleteButton);
+  assert.equal(deletions.length, 0, 'click handler rechecks current storage availability');
+
+  storageAvailable = true;
+  view.update(job, '', false, record);
+  click(deleteButton);
+  assert.equal(deletions.length, 1);
+  assert.ok(deletions[0].record === record);
+});
+
 test('recovered jobs without their painted mask keep results and hide retry with repaint guidance', t => {
   installDom(t);
   t.after(() => setLanguage('zh'));

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {formatSeed} from './ephemeris.mjs';
-import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistoryDesignation, imageHistorySearchText, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
+import {t} from './i18n.mjs';
+import {filterImageHistory, filterPromptHistory, findImageRating, findImageRatings, imageHistoryDesignation, imageHistorySearchText, mountHistoryManagement, patchPromptHistorySelection, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {trimPromptHistory, withFeedbackForImageResult} from './prompt-history.mjs';
 
 function promptRecord(id, seed, metadata = {}) {
@@ -25,6 +26,140 @@ const records = [
   promptRecord('cast-b', 'B14', {feedback: {rating: '不喜欢', target: 'design'}}),
   promptRecord('cast-c', 'C9'),
 ];
+
+class HistoryDomElement {
+  constructor(tagName) {
+    this.tagName = tagName.toUpperCase();
+    this.children = [];
+    this.attributes = {};
+    this.dataset = {};
+    this.listeners = new Map();
+    this.parentElement = null;
+    this.className = '';
+    this.hidden = false;
+    this.disabled = false;
+    this._text = '';
+    this.classList = {
+      add: name => this.toggleClass(name, true),
+      remove: name => this.toggleClass(name, false),
+      toggle: (name, force) => this.toggleClass(name, force),
+      contains: name => this.className.split(/\s+/u).includes(name),
+    };
+  }
+
+  get firstElementChild() { return this.children.find(child => child instanceof HistoryDomElement) ?? null; }
+  get nextSibling() {
+    const siblings = this.parentElement?.children || [];
+    return siblings[siblings.indexOf(this) + 1] ?? null;
+  }
+  get textContent() { return this._text + this.children.map(child => child.textContent ?? '').join(''); }
+  set textContent(value) { this.replaceChildren(); this._text = String(value ?? ''); }
+
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  append(...nodes) { for (const node of nodes) this.insertBefore(node, null); }
+  prepend(...nodes) { for (const node of [...nodes].reverse()) this.insertBefore(node, this.children[0] ?? null); }
+  replaceChildren(...nodes) {
+    for (const child of this.children) child.parentElement = null;
+    this.children = [];
+    this._text = '';
+    this.append(...nodes);
+  }
+  insertBefore(node, reference) {
+    const oldParent = node.parentElement;
+    if (oldParent) oldParent.children.splice(oldParent.children.indexOf(node), 1);
+    const index = reference ? this.children.indexOf(reference) : -1;
+    this.children.splice(index < 0 ? this.children.length : index, 0, node);
+    node.parentElement = this;
+    return node;
+  }
+  addEventListener(type, listener) {
+    const listeners = this.listeners.get(type) ?? [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+  dispatch(type, options = {}) {
+    const event = {
+      target: this,
+      shiftKey: false,
+      stopped: false,
+      defaultPrevented: false,
+      stopPropagation() { this.stopped = true; },
+      preventDefault() { this.defaultPrevented = true; },
+      ...options,
+    };
+    for (const listener of this.listeners.get(type) || []) listener(event);
+    return event;
+  }
+  focus(options) { this.focusOptions = options; }
+  closest(selector) {
+    const selectors = selector.split(',').map(value => value.trim());
+    for (let element = this; element; element = element.parentElement) {
+      if (selectors.some(value => value === 'tr' && element.tagName === 'TR'
+        || value === 'button' && element.tagName === 'BUTTON'
+        || value === 'input' && element.tagName === 'INPUT'
+        || value === 'a' && element.tagName === 'A'
+        || value === '[role="button"]' && element.attributes.role === 'button'
+        || value.startsWith('.') && element.className.split(/\s+/u).includes(value.slice(1)))) return element;
+    }
+    return null;
+  }
+  querySelector(selector) {
+    const className = selector.startsWith('.') ? selector.slice(1) : '';
+    const pending = [...this.children];
+    while (pending.length) {
+      const element = pending.shift();
+      if (className && element.className.split(/\s+/u).includes(className)) return element;
+      pending.push(...element.children);
+    }
+    return null;
+  }
+  toggleClass(name, force) {
+    const classes = new Set(this.className.split(/\s+/u).filter(Boolean));
+    const enabled = force === undefined ? !classes.has(name) : Boolean(force);
+    if (enabled) classes.add(name);
+    else classes.delete(name);
+    this.className = [...classes].join(' ');
+    return enabled;
+  }
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
+}
+
+function historyDomDocument() {
+  const listeners = new Map();
+  return {
+    documentElement: {lang: 'en'},
+    listeners,
+    addEventListener(type, listener) {
+      const entries = listeners.get(type) ?? [];
+      entries.push(listener);
+      listeners.set(type, entries);
+    },
+    removeEventListener(type, listener) {
+      const entries = listeners.get(type) ?? [];
+      listeners.set(type, entries.filter(entry => entry !== listener));
+    },
+    dispatch(type, options = {}) {
+      const event = {
+        target: this,
+        shiftKey: false,
+        stopped: false,
+        defaultPrevented: false,
+        stopPropagation() { this.stopped = true; },
+        preventDefault() { this.defaultPrevented = true; },
+        ...options,
+      };
+      for (const listener of [...(listeners.get(type) ?? [])]) listener(event);
+      return event;
+    },
+    createElement: tagName => new HistoryDomElement(tagName),
+    createTextNode: value => {
+      const node = new HistoryDomElement('#text');
+      node._text = String(value);
+      node.nodeType = 3;
+      return node;
+    },
+  };
+}
 
 test('changing, clearing, and undoing a rating updates batch summary and filter membership', () => {
   const batch = {id: 'rated-image', castId: 'cast', seed: 'A42'};
@@ -97,9 +232,9 @@ test('prompt ledger renders row header, cast, style, time, rating, and restore i
     assert.equal(body.children[2].children[0].attributes['aria-label'], 'Nº A1B2C3D4·9007199254740991');
     assert.equal(body.children[3].children[0].className, 'history-ledger-number-wrappable');
     assert.equal(body.children[3].children[0].attributes['aria-label'], 'Nº midnight-observatory-2026');
-    assert.equal(body.children[3].children[0].children[1].textContent.trim(), 'midnight-observatory-2026');
+    assert.equal(body.children[3].children[0].children[0].children[1].textContent.trim(), 'midnight-observatory-2026');
     assert.equal(body.children[4].children[0].className, 'history-ledger-number-wrappable');
-    assert.equal(body.children[5].children[0].children[1].textContent, '   midnight  observatory  ');
+    assert.equal(body.children[5].children[0].children[0].children[1].textContent, '   midnight  observatory  ');
     assert.equal(row.children[1].textContent, '银色发辫');
     assert.equal(row.children[3].children[0].attributes['aria-label'] !== undefined, true);
     assert.deepEqual(row.children[3].children[0].children.map(span => span.className), ['history-time-full', 'history-time-compact']);
@@ -112,7 +247,7 @@ test('prompt ledger renders row header, cast, style, time, rating, and restore i
       assert.deepEqual(cell.children.map(child => child.textContent), [label, value]);
       assert.equal(cell.children[0].attributes['aria-hidden'], 'true');
     }
-    assert.equal(row.children[5].children[0].dataset.restore, 'cast-a');
+    assert.equal(row.children[5].children[0].children[0].dataset.restore, 'cast-a');
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
@@ -277,4 +412,177 @@ test('a new result with an owner does not inherit unbound legacy feedback or ano
   const image = {id: 'new-image', castId: owner.id, seed: owner.seed, language: 'en', prompt: owner.prompt.en, time: 2};
   assert.deepEqual(findImageRatings([owner, unrelated], image), []);
   assert.equal(findImageRating([owner, unrelated], image, 0), null);
+});
+
+test('history batch selection supports shift ranges, filtered select-all, and clears on search changes', () => {
+  const document = historyDomDocument();
+  const host = document.createElement('section');
+  const toolbar = document.createElement('div');
+  host.append(toolbar);
+  const changes = [];
+  const manager = mountHistoryManagement({
+    container: host,
+    toolbar,
+    document,
+    onChange: change => changes.push(change),
+  });
+  assert.equal(manager.bar.attributes.role, 'toolbar');
+  assert.equal(manager.count.attributes['aria-live'], 'polite');
+  assert.equal(manager.manageButton.dataset.label, '管理');
+  assert.equal(manager.manageButton.textContent, t('管理'));
+
+  manager.updateVisible(['cast-a', 'cast-b', 'cast-c', 'hidden-cast'], 'prompt:all', 'prompt');
+  manager.enter('prompt');
+  assert.ok(manager.buttons.selectAll.focusOptions?.preventScroll, 'entering mode focuses first toolbar action');
+  manager.toggle('cast-a', true);
+  manager.toggle('cast-c', true, {shiftKey: true});
+  assert.deepEqual([...manager.selectedIds], ['cast-a', 'cast-b', 'cast-c']);
+  assert.deepEqual(changes.at(-1).addedIds, ['cast-b', 'cast-c']);
+
+  manager.updateVisible(['cast-b', 'cast-c'], 'prompt:query=moon', 'prompt');
+  assert.equal(manager.active, true);
+  assert.deepEqual([...manager.selectedIds], []);
+  assert.equal(changes.at(-1).reason, 'context');
+
+  manager.buttons.selectAll.dispatch('click');
+  assert.deepEqual([...manager.selectedIds], ['cast-b', 'cast-c']);
+  assert.equal(manager.buttons.selectAll.disabled, true);
+  manager.updateVisible(['cast-b', 'cast-c', 'new-cast'], 'prompt:query=moon', 'prompt');
+  assert.equal(manager.buttons.selectAll.disabled, false);
+  manager.buttons.selectAll.dispatch('click');
+  assert.deepEqual([...manager.selectedIds], ['cast-b', 'cast-c', 'new-cast']);
+  manager.buttons.clearSelection.dispatch('click');
+  assert.deepEqual([...manager.selectedIds], []);
+  manager.buttons.done.dispatch('click');
+  assert.equal(manager.active, false);
+  assert.equal(changes.at(-1).reason, 'exit');
+  assert.ok(manager.focus() === manager.manageButton, 'focus returns to Manage after mode exits');
+
+  manager.enter('prompt');
+  assert.equal(document.listeners.get('keydown').length, 1, 'Escape listener is active on the document');
+  document.querySelector = () => ({tagName: 'DIALOG'});
+  const dialogEscape = document.dispatch('keydown', {key: 'Escape'});
+  assert.equal(manager.active, true);
+  assert.equal(dialogEscape.defaultPrevented, false);
+  document.querySelector = () => null;
+  const escape = document.dispatch('keydown', {key: 'Escape'});
+  assert.equal(manager.active, false);
+  assert.equal(document.listeners.get('keydown').length, 0, 'Escape listener is removed after mode exits');
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(escape.stopped, true);
+  assert.ok(manager.manageButton.focusOptions?.preventScroll, 'Escape returns focus to Manage');
+
+  manager.updateVisible([], 'prompt:empty', 'prompt');
+  manager.enter('prompt');
+  assert.ok(manager.focus({first: true}) === manager.buttons.done, 'empty result set focuses usable Done action');
+  manager.exit();
+});
+
+test('prompt and image batch toolbars dispatch rating, clearing, delete, and download actions', () => {
+  const document = historyDomDocument();
+  const host = document.createElement('section');
+  const toolbar = document.createElement('div');
+  host.append(toolbar);
+  const deleted = [];
+  const rated = [];
+  const downloaded = [];
+  const manager = mountHistoryManagement({
+    container: host,
+    toolbar,
+    document,
+    onDelete: value => deleted.push(value),
+    onRate: value => rated.push(value),
+    onDownload: value => downloaded.push(value),
+  });
+
+  manager.updateVisible(['cast-a', 'cast-b'], 'prompt:rating=all', 'prompt');
+  manager.enter('prompt');
+  manager.toggle('cast-a', true);
+  manager.buttons.rate.get('喜欢').dispatch('click');
+  manager.buttons.clearRating.dispatch('click');
+  manager.buttons.delete.dispatch('click');
+  assert.deepEqual(rated, [
+    {kind: 'prompt', ids: ['cast-a'], rating: '喜欢'},
+    {kind: 'prompt', ids: ['cast-a'], rating: null},
+  ]);
+  assert.deepEqual(deleted[0], {kind: 'prompt', ids: ['cast-a']});
+
+  manager.buttons.done.dispatch('click');
+  manager.updateVisible(['image-a', 'image-b'], 'image:query=portrait', 'image');
+  manager.enter('image');
+  manager.buttons.selectAll.dispatch('click');
+  assert.equal(manager.buttons.delete.hidden, true, 'image deletion waits for readable job storage');
+  assert.equal(manager.buttons.download.hidden, false, 'job storage does not disable batch downloads');
+  manager.buttons.download.dispatch('click');
+  manager.buttons.delete.dispatch('click');
+  assert.deepEqual(downloaded[0], {kind: 'image', ids: ['image-a', 'image-b']});
+  assert.equal(deleted.length, 1, 'hidden deletion action refuses activation');
+  manager.setDeleteAvailable(true);
+  manager.buttons.delete.dispatch('click');
+  assert.deepEqual(deleted[1], {kind: 'image', ids: ['image-a', 'image-b']});
+  assert.equal(manager.buttons.download.hidden, false);
+  assert.equal(manager.buttons.clearRating.hidden, true);
+  assert.ok(manager.focus() === manager.buttons.done, 'active mode has stable focus target');
+});
+
+test('prompt rows expose named selection checkboxes, row toggles, delete, and localized selection patches', () => {
+  const previousDocument = globalThis.document;
+  const previousNode = globalThis.Node;
+  const document = historyDomDocument();
+  globalThis.document = document;
+  globalThis.Node = HistoryDomElement;
+  try {
+    const table = document.createElement('table');
+    table.className = 'history-ledger';
+    const head = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    const selectionHeading = document.createElement('th');
+    selectionHeading.className = 'history-ledger-selection-heading';
+    selectionHeading.hidden = true;
+    headerRow.append(selectionHeading);
+    head.append(headerRow);
+    const body = document.createElement('tbody');
+    table.append(head, body);
+    const toggles = [];
+    const record = promptRecord('prompt-select', 'A42');
+    const checkboxes = renderPromptHistory(body, [record], {
+      selectionMode: true,
+      onToggleSelection: (...args) => toggles.push(args),
+    });
+    const row = body.children[0];
+    const checkbox = checkboxes.get(record.id);
+    assert.equal(checkbox.type, 'checkbox');
+    assert.match(checkbox.attributes['aria-label'], /A42/u);
+    assert.equal(row.attributes['aria-selected'], 'false');
+    assert.equal(table.classList.contains('is-managing'), true);
+    assert.equal(row.children[0].className, 'history-selection-cell');
+    assert.equal(row.children[0].children[0].className, 'history-selection-hit-area');
+    assert.ok(row.children[0].children[0].children[0] === checkbox, 'checkbox has a separate column and hit area');
+    assert.equal(selectionHeading.hidden, false, 'selection column header appears with selection mode');
+    assert.equal(row.children[6].children[0].children.length, 0, 'row actions are absent while selecting');
+    row.dispatch('click', {target: row.children[2], shiftKey: true});
+    assert.equal(toggles.length, 1);
+    assert.equal(toggles[0][0], record.id);
+    assert.equal(toggles[0][1], true);
+    assert.equal(toggles[0][2].shiftKey, true);
+
+    patchPromptHistorySelection(checkboxes, new Set([record.id]), [record.id]);
+    assert.equal(checkbox.checked, true);
+    assert.equal(row.attributes['aria-selected'], 'true');
+
+    const removed = [];
+    renderPromptHistory(body, [record], {onDelete: (deleted, opener) => removed.push([deleted, opener])});
+    assert.equal(selectionHeading.hidden, true, 'selection column header hides after selection mode');
+    const actions = body.children[0].children[5].children[0];
+    const deleteButton = actions.children[1];
+    assert.equal(deleteButton.dataset.deletePrompt, record.id);
+    deleteButton.dispatch('click');
+    assert.ok(removed[0][0] === record, 'delete callback receives record');
+    assert.ok(removed[0][1] === deleteButton, 'delete callback receives focus opener');
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+    if (previousNode === undefined) delete globalThis.Node;
+    else globalThis.Node = previousNode;
+  }
 });

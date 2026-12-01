@@ -74,17 +74,76 @@ export function findImageRating(promptRecords, imageRecord, imageIndex) {
     .reduce((latest, feedback) => !latest || feedback.time > latest.time ? feedback : latest, null);
 }
 
-export function renderPromptHistory(container, records, {describe = () => ({}), locale} = {}) {
+function asHistoryId(value) {
+  return value === undefined || value === null ? '' : String(value);
+}
+
+function historyIds(records) {
+  return [...new Set([...records].map(value => typeof value === 'string' ? value : asHistoryId(value?.id)).filter(Boolean))];
+}
+
+function setRowSelected(checkbox, selected) {
+  checkbox.checked = selected;
+  const row = checkbox.closest?.('tr');
+  if (row) row.setAttribute('aria-selected', String(selected));
+}
+
+/** Update only controls whose selection changed. */
+export function patchPromptHistorySelection(checkboxes, selectedIds, changedIds) {
+  const selected = selectedIds instanceof Set ? selectedIds : new Set(selectedIds || []);
+  for (const id of changedIds || []) {
+    const checkbox = checkboxes.get(asHistoryId(id));
+    if (checkbox) setRowSelected(checkbox, selected.has(asHistoryId(id)));
+  }
+}
+
+export function renderPromptHistory(container, records, {
+  describe = () => ({}),
+  locale,
+  selectionMode = false,
+  selectedIds = new Set(),
+  onToggleSelection = () => {},
+  onDelete,
+} = {}) {
+  const selected = selectedIds instanceof Set ? selectedIds : new Set(selectedIds || []);
+  const checkboxes = new Map();
   const rows = records.map(record => {
     const description = describe(record) ?? {};
     const row = document.createElement('tr');
     row.className = 'history-ledger-row';
     row.setAttribute('role', 'row');
+    row.dataset.historyId = asHistoryId(record.id);
 
     const number = description.number ?? `Nº ${record.seed}${record.variant ? `·${record.variant}` : ''}`;
     appendRowHeading(row, number);
-    appendCell(row, description.character ?? '');
-    appendCell(row, description.style ?? '', '绘制画风');
+    if (selectionMode) {
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'history-selection-checkbox';
+      checkbox.setAttribute('aria-label', t('选择 Nº {n}', {n: number.replace(/^Nº\s*/u, '')}));
+      checkbox.checked = selected.has(asHistoryId(record.id));
+      checkbox.addEventListener('click', event => {
+        event.stopPropagation();
+        onToggleSelection(asHistoryId(record.id), checkbox.checked, {shiftKey: event.shiftKey});
+      });
+      checkboxes.set(asHistoryId(record.id), checkbox);
+      const selectionCell = document.createElement('td');
+      selectionCell.className = 'history-selection-cell';
+      selectionCell.setAttribute('role', 'cell');
+      selectionCell.addEventListener('click', event => event.stopPropagation());
+      const hitArea = document.createElement('label');
+      hitArea.className = 'history-selection-hit-area';
+      hitArea.append(checkbox);
+      selectionCell.append(hitArea);
+      row.insertBefore(selectionCell, row.firstElementChild ?? row.children[0] ?? null);
+      row.setAttribute('aria-selected', String(checkbox.checked));
+      row.addEventListener('click', event => {
+        if (event.target?.closest?.('button, input, a, [role="button"]')) return;
+        onToggleSelection(asHistoryId(record.id), !checkbox.checked, {shiftKey: event.shiftKey});
+      });
+    }
+    appendCell(row, description.character ?? '', '', 'history-ledger-character');
+    appendCell(row, description.style ?? '', '绘制画风', 'history-ledger-style');
 
     const time = document.createElement('time');
     if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
@@ -106,25 +165,302 @@ export function renderPromptHistory(container, records, {describe = () => ({}), 
       time.setAttribute('title', fullTime);
       time.append(datedTime, clockTime);
     }
-    appendCell(row, time);
+    appendCell(row, time, '', 'history-ledger-time');
 
     const feedback = feedbackForTarget(record, 'design');
-    appendCell(row, feedback ? t(feedback.rating) : t('未评价'), '评价');
+    appendCell(row, feedback ? t(feedback.rating) : t('未评价'), '评价', 'history-ledger-rating');
 
-    const action = document.createElement('button');
-    action.type = 'button';
-    action.className = 'link history-restore';
-    action.dataset.restore = record.id;
-    action.textContent = t('恢复');
-    appendCell(row, action);
+    const actions = document.createElement('div');
+    actions.className = 'history-row-actions';
+    if (!selectionMode) {
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'link history-restore';
+      restore.dataset.restore = record.id;
+      restore.textContent = t('恢复');
+      actions.append(restore);
+      if (onDelete) {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'link history-delete';
+        remove.dataset.deletePrompt = record.id;
+        remove.setAttribute('aria-label', t('删除'));
+        remove.textContent = t('删除');
+        remove.addEventListener('click', () => onDelete(record, remove));
+        actions.append(remove);
+      }
+    }
+    appendCell(row, actions, '', 'history-ledger-actions-cell');
     return row;
   });
   container.replaceChildren(...rows);
+  const table = container.closest?.('.history-ledger');
+  table?.classList?.toggle('is-managing', selectionMode);
+  const selectionHeading = table?.querySelector?.('.history-ledger-selection-heading');
+  if (selectionHeading) selectionHeading.hidden = !selectionMode;
+  return checkboxes;
 }
 
-function appendCell(row, value, mobileLabel) {
+/** Mount the shared history selection controls and keep selection state separate from row rendering. */
+export function mountHistoryManagement({
+  container,
+  toolbar,
+  document: doc = globalThis.document,
+  onChange = () => {},
+  onDelete = () => {},
+  onRate = () => {},
+  onDownload = () => {},
+} = {}) {
+  if (!container || !toolbar || !doc) throw new TypeError('History management requires a container, toolbar, and document.');
+
+  const manageButton = managementButton(doc, 'pill history-manage-button', '管理');
+  manageButton.setAttribute('aria-controls', 'historyBatchToolbar');
+  manageButton.setAttribute('aria-expanded', 'false');
+  toolbar.append(manageButton);
+
+  const bar = doc.createElement('div');
+  bar.id = 'historyBatchToolbar';
+  bar.className = 'history-batch-toolbar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', t('批量管理'));
+  bar.hidden = true;
+
+  const count = doc.createElement('span');
+  count.className = 'history-batch-count';
+  count.setAttribute('role', 'status');
+  count.setAttribute('aria-live', 'polite');
+  count.setAttribute('aria-atomic', 'true');
+
+  const selectAllButton = managementButton(doc, 'secondary', '全选');
+  const clearSelectionButton = managementButton(doc, 'secondary', '取消全选');
+  const deleteButton = managementButton(doc, 'copy history-batch-delete', '删除所选');
+  const doneButton = managementButton(doc, 'secondary', '完成');
+  const ratingGroup = doc.createElement('div');
+  ratingGroup.className = 'history-batch-ratings';
+  ratingGroup.setAttribute('role', 'group');
+  ratingGroup.setAttribute('aria-label', t('评价为'));
+  const ratingLabel = doc.createElement('span');
+  ratingLabel.textContent = t('评价为');
+  const rateButtons = new Map();
+  for (const rating of ['喜欢', '一般', '不喜欢']) {
+    const button = managementButton(doc, 'pill sm', rating);
+    button.addEventListener('click', () => onRate({kind: 'prompt', ids: [...selectedIds], rating}));
+    rateButtons.set(rating, button);
+    ratingGroup.append(button);
+  }
+  const clearRatingButton = managementButton(doc, 'link', '清除评价');
+  clearRatingButton.addEventListener('click', () => onRate({kind: 'prompt', ids: [...selectedIds], rating: null}));
+  ratingGroup.prepend(ratingLabel);
+
+  const downloadButton = managementButton(doc, 'secondary', '下载所选');
+  bar.append(count, selectAllButton, clearSelectionButton, deleteButton, ratingGroup, clearRatingButton, downloadButton, doneButton);
+  toolbar.parentElement.insertBefore(bar, toolbar.nextSibling);
+
+  let active = false;
+  let kind = 'prompt';
+  let imageDeleteAvailable = false;
+  let visibleIds = [];
+  let visibleContext;
+  let selectedIds = new Set();
+  let anchorId = '';
+  let escapeListening = false;
+
+  function updateToolbar() {
+    const selected = [...selectedIds];
+    count.textContent = t('已选 {n} 项', {n: selected.length});
+    selectAllButton.disabled = !visibleIds.length || visibleIds.every(id => selectedIds.has(id));
+    clearSelectionButton.disabled = !selected.length;
+    deleteButton.disabled = !selected.length;
+    for (const button of rateButtons.values()) button.disabled = !selected.length;
+    clearRatingButton.disabled = !selected.length;
+    downloadButton.disabled = !selected.length;
+    ratingGroup.hidden = kind !== 'prompt';
+    clearRatingButton.hidden = kind !== 'prompt';
+    downloadButton.hidden = kind !== 'image';
+    deleteButton.hidden = kind === 'image' && !imageDeleteAvailable;
+    manageButton.hidden = active;
+    manageButton.setAttribute('aria-expanded', String(active));
+    bar.hidden = !active;
+    container.classList?.toggle('is-managing', active);
+  }
+
+  function emit(reason, addedIds = [], removedIds = []) {
+    updateToolbar();
+    const selected = [...selectedIds];
+    onChange({reason, active, kind, selectedIds: selected, addedIds: [...addedIds], removedIds: [...removedIds]});
+  }
+
+  function replaceSelection(next, reason = 'selection') {
+    const addedIds = [...next].filter(id => !selectedIds.has(id));
+    const removedIds = [...selectedIds].filter(id => !next.has(id));
+    if (!addedIds.length && !removedIds.length && reason === 'selection') return;
+    selectedIds = next;
+    emit(reason, addedIds, removedIds);
+  }
+
+  function setKind(nextKind) {
+    if (!['prompt', 'image'].includes(nextKind)) throw new TypeError('Unknown history management kind.');
+    if (nextKind === kind) return;
+    const wasActive = active;
+    if (wasActive) exit({focus: false});
+    kind = nextKind;
+    imageDeleteAvailable = nextKind === 'prompt';
+    if (!wasActive) emit('context');
+  }
+
+  function setDeleteAvailable(available) {
+    imageDeleteAvailable = Boolean(available);
+    updateToolbar();
+  }
+
+  function updateVisible(recordsOrIds, contextKey, nextKind = kind) {
+    setKind(nextKind);
+    const nextIds = historyIds(recordsOrIds || []);
+    const contextChanged = visibleContext !== undefined && contextKey !== undefined && visibleContext !== contextKey;
+    visibleContext = contextKey ?? nextIds.join('\u0000');
+    visibleIds = nextIds;
+    if (contextChanged) {
+      anchorId = '';
+      replaceSelection(new Set(), 'context');
+      return;
+    }
+    const allowed = new Set(visibleIds);
+    const nextSelected = new Set([...selectedIds].filter(id => allowed.has(id)));
+    if (nextSelected.size !== selectedIds.size) replaceSelection(nextSelected, 'context');
+    else updateToolbar();
+  }
+
+  function enter(nextKind = kind, {focus: restoreFocus = true} = {}) {
+    setKind(nextKind);
+    active = true;
+    setEscapeListening(true);
+    anchorId = '';
+    selectedIds = new Set();
+    emit('enter');
+    if (restoreFocus) focus({first: true});
+  }
+
+  function exit({focus: restoreFocus = true} = {}) {
+    if (!active && !selectedIds.size) {
+      setEscapeListening(false);
+      if (restoreFocus) focus();
+      return;
+    }
+    active = false;
+    setEscapeListening(false);
+    anchorId = '';
+    replaceSelection(new Set(), 'exit');
+    if (restoreFocus) focus();
+  }
+
+  function toggle(idValue, checked, {shiftKey = false} = {}) {
+    if (!active) return;
+    const id = asHistoryId(idValue);
+    const index = visibleIds.indexOf(id);
+    if (!id || index < 0) return;
+    const next = new Set(selectedIds);
+    const shouldSelect = checked === undefined ? !next.has(id) : Boolean(checked);
+    if (shiftKey && anchorId && visibleIds.includes(anchorId)) {
+      const from = visibleIds.indexOf(anchorId);
+      const start = Math.min(from, index);
+      const end = Math.max(from, index);
+      for (const rangeId of visibleIds.slice(start, end + 1)) {
+        if (shouldSelect) next.add(rangeId);
+        else next.delete(rangeId);
+      }
+    } else if (shouldSelect) next.add(id);
+    else next.delete(id);
+    anchorId = id;
+    replaceSelection(next);
+  }
+
+  function selectAll() {
+    replaceSelection(new Set(visibleIds));
+  }
+
+  function clearSelection() {
+    replaceSelection(new Set());
+  }
+
+  manageButton.addEventListener('click', () => enter());
+  selectAllButton.addEventListener('click', selectAll);
+  clearSelectionButton.addEventListener('click', clearSelection);
+  deleteButton.addEventListener('click', () => {
+    if (deleteButton.hidden || deleteButton.disabled) return;
+    onDelete({kind, ids: [...selectedIds]});
+  });
+  downloadButton.addEventListener('click', () => onDownload({kind: 'image', ids: [...selectedIds]}));
+  doneButton.addEventListener('click', () => exit());
+
+  function refreshLanguage() {
+    for (const button of [manageButton, selectAllButton, clearSelectionButton, deleteButton, doneButton, ...rateButtons.values(), clearRatingButton, downloadButton]) {
+      button.textContent = t(button.dataset.label);
+    }
+    bar.setAttribute('aria-label', t('批量管理'));
+    ratingGroup.setAttribute('aria-label', t('评价为'));
+    ratingLabel.textContent = t('评价为');
+    updateToolbar();
+  }
+
+  function focus({first = false} = {}) {
+    const target = active ? (first && !selectAllButton.disabled ? selectAllButton : doneButton) : manageButton;
+    target.focus?.({preventScroll: true});
+    return target;
+  }
+
+  function handleEscape(event) {
+    if (!active || event.key !== 'Escape' || doc.querySelector?.('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    exit();
+  }
+
+  function setEscapeListening(shouldListen) {
+    if (shouldListen === escapeListening) return;
+    if (shouldListen) doc.addEventListener?.('keydown', handleEscape);
+    else doc.removeEventListener?.('keydown', handleEscape);
+    escapeListening = shouldListen;
+  }
+
+  // Build translated labels once after all controls exist.
+  refreshLanguage();
+
+  return {
+    manageButton,
+    bar,
+    count,
+    buttons: {selectAll: selectAllButton, clearSelection: clearSelectionButton, delete: deleteButton, done: doneButton, rate: rateButtons, clearRating: clearRatingButton, download: downloadButton},
+    get active() { return active; },
+    get kind() { return kind; },
+    get selectedIds() { return new Set(selectedIds); },
+    get visibleIds() { return [...visibleIds]; },
+    enter,
+    exit,
+    setKind,
+    updateVisible,
+    setDeleteAvailable,
+    toggle,
+    selectAll,
+    clearSelection,
+    refreshLanguage,
+    focus,
+    dispose() { setEscapeListening(false); },
+  };
+}
+
+function managementButton(doc, className, label) {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.dataset.label = label;
+  button.textContent = t(label);
+  return button;
+}
+
+function appendCell(row, value, mobileLabel, className) {
   const cell = document.createElement('td');
   cell.setAttribute('role', 'cell');
+  if (className) cell.className = className;
   if (mobileLabel) {
     cell.className = 'history-ledger-meta';
     const label = document.createElement('span');
@@ -153,14 +489,17 @@ function appendRowHeading(row, value) {
   heading.className = prefix && /^[0-9A-Fa-f]{8}$/u.test(identifier)
     ? 'history-ledger-number-standard'
     : 'history-ledger-number-wrappable';
+  const content = document.createElement('span');
+  content.className = 'history-ledger-heading-content';
   if (prefix) {
     const designation = document.createElement('span');
     designation.className = 'history-ledger-designation';
     const mark = prefix[0].trimEnd();
     designation.textContent = mark;
-    heading.append(designation, document.createTextNode(text.slice(mark.length)));
+    content.append(designation, document.createTextNode(text.slice(mark.length)));
   } else {
-    heading.textContent = text;
+    content.textContent = text;
   }
+  heading.append(content);
   row.append(heading);
 }

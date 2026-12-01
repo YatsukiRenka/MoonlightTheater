@@ -533,6 +533,20 @@
   .boot-error-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
   :is(#dialog, #historyImportDialog, #bootError)::backdrop { background: var(--scrim); }
+  #dialog:modal:has(.history-deletion-form) { overscroll-behavior: contain; }
+  #dialog:has(.history-deletion-form)::backdrop { overflow: hidden; overscroll-behavior: contain; }
+
+  .history-deletion-status { margin: 0; }
+  .history-deletion-status:not(:empty) { margin-block-end: .75rem; }
+  .history-deletion-form { display: grid; gap: .75rem; }
+  .history-deletion-form p { margin: 0; overflow-wrap: anywhere; }
+  .history-deletion-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; }
+  .history-delete-confirm,
+  .history-delete-confirm:is(:hover, :focus-visible) { color: var(--error); border-color: currentColor; }
+
+  @media (max-width: 59.999em) {
+    .history-deletion-actions .pill { min-block-size: 2.75rem; }
+  }
 
   .ai-fill-form,
   .ai-fill-form fieldset {

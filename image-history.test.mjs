@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {ImageJobQueue, migrateImageJobResultId} from './image-jobs.mjs';
+import {ImageJobQueue, imageJobResultId, migrateImageJobResultId} from './image-jobs.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {createImageJobHistorySaver} from './images.mjs';
-import {historyRecord, imageHistoryCloudFrame, imageHistoryIsCloudCache,
+import {deleteImageHistoryRecord, historyRecord, imageHistoryCloudFrame, imageHistoryIsCloudCache,
   mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, readImageHistoryRecord, releaseStagedCloudImageHistory,
-  replaceImageHistoryWithCloud, retainImageHistory, saveImageJobHistory, stageCloudImageHistory} from './image-history.mjs';
+  readImageHistoryDeletionSnapshot, replaceImageHistoryWithCloud, retainImageHistory, saveImageJobHistory,
+  stageCloudImageHistory} from './image-history.mjs';
 import {withWriteLock} from './storage-locks.mjs';
+import {readImageHistoryMarkers} from './image-storage.mjs';
+import {createFakeIndexedDB} from './image-history.test-support.mjs';
 
 const cloud = {version: 1, manifestId: 'manifest', renditions: [{}]};
 const limits = {imageCount: 2, imageBytes: 10};
@@ -398,6 +401,7 @@ function memoryImageHistory(t, initial = []) {
     };
   }
   replaceGlobal(t, 'indexedDB', {
+    async databases() { return created ? [{name: 'moonlight-image-history', version: 1}] : []; },
     open() {
       const request = {result: database};
       queueMicrotask(() => {
@@ -805,4 +809,153 @@ test('an imported batch extension adopts final provider fields and keeps local f
   assert.deepEqual(stored.sources, finalArchive.sources);
   assert.deepEqual(rows.get(1).feedback, feedback);
   assert.deepEqual(rows.get(1).notes, notes);
+});
+
+function persistedJob(id, status, frames, updatedAt = 1) {
+  return {id, resultId: imageJobResultId({id}), ownerId: 'owner', status, updatedAt, frames};
+}
+
+test('deletion snapshot counts physical history rows and job frames with absent indices', async t => {
+  const fake = createFakeIndexedDB(t);
+  const id = imageJobResultId({id: 'job-whole-record'});
+  const mirror = {...cloud, manifestId: 'whole-image-record-mirror'};
+  await fake.seed('moonlight-image-history', 1, 'generations', {autoIncrement: true}, [
+    {key: 3, value: {id, images: [new Blob(['first']), new Blob(['second'])], imageIndices: [0, 1], cloud: mirror}},
+    {key: 8, value: {id, images: [new Blob(['third'])], imageIndices: [0]}},
+    {key: 12, value: {id: 'keep-this-record', images: [new Blob(['other'])]}},
+  ]);
+  await fake.seed('moonlight-image-jobs', 1, 'running', {keyPath: 'id'}, [
+    {value: persistedJob('job-whole-record', 'partial', [
+      {index: 0, status: 'completed', image: {mime: 'image/png', blob: new Blob(['job copy'])}},
+      {index: 2, status: 'completed', image: {mime: 'image/png', base64: 'dGhpcmQ='}},
+      {index: 3, status: 'failed', partial: {mime: 'image/png', blob: new Blob(['preview'])}},
+    ])},
+  ]);
+
+  const snapshot = await readImageHistoryDeletionSnapshot(id);
+  assert.deepEqual(snapshot.historyKeys, [3, 8]);
+  assert.equal(snapshot.historyCount, 3);
+  assert.equal(snapshot.jobOnlyCount, 1);
+  assert.equal(snapshot.previewOnly, false);
+  assert.equal(snapshot.mirrored, true);
+  assert.equal(snapshot.deletable, true);
+
+  const result = await deleteImageHistoryRecord(snapshot);
+  assert.equal(result.deleted, true);
+  assert.equal(result.removedJob, true);
+  assert.equal(result.historyCount, 3);
+  assert.equal(result.jobOnlyCount, 1);
+  assert.deepEqual(fake.rows('moonlight-image-history', 'generations').map(row => row.key), [12]);
+  assert.deepEqual(fake.rows('moonlight-image-jobs', 'running'), []);
+  assert.equal((await readImageHistoryMarkers()).length, 1);
+});
+
+test('mirrored deletion keeps history and rolls back marker when job removal fails', async t => {
+  const fake = createFakeIndexedDB(t);
+  const id = imageJobResultId({id: 'job-removal-failure'});
+  await fake.seed('moonlight-image-history', 1, 'generations', {autoIncrement: true}, [
+    {key: 1, value: {id, images: [new Blob(['saved'])], cloud}},
+  ]);
+  await fake.seed('moonlight-image-jobs', 1, 'running', {keyPath: 'id'}, [
+    {value: persistedJob('job-removal-failure', 'completed', [
+      {index: 0, status: 'completed', image: {mime: 'image/png', blob: new Blob(['saved'])}},
+    ])},
+  ]);
+  const snapshot = await readImageHistoryDeletionSnapshot(id);
+
+  await assert.rejects(deleteImageHistoryRecord(snapshot, {
+    removeJob: async () => { throw new Error('injected job removal failure'); },
+  }), error => error.code === 'image-job-delete-failed' && error.markerSaved === false);
+
+  assert.deepEqual(fake.rows('moonlight-image-history', 'generations').map(row => row.key), [1]);
+  assert.equal(fake.rows('moonlight-image-jobs', 'running').length, 1);
+  assert.equal((await readImageHistoryMarkers()).length, 0);
+});
+
+test('deletion refreshes when history keys change after dialog opened', async t => {
+  const fake = createFakeIndexedDB(t);
+  const id = 'changed-history-key';
+  const row = {id, images: [new Blob(['saved'])]};
+  await fake.seed('moonlight-image-history', 1, 'generations', {autoIncrement: true}, [{key: 4, value: row}]);
+  const snapshot = await readImageHistoryDeletionSnapshot(id);
+  fake.replaceRows('moonlight-image-history', 'generations', [{key: 9, value: row}]);
+
+  const result = await deleteImageHistoryRecord(snapshot);
+  assert.equal(result.changed, true);
+  assert.deepEqual(fake.rows('moonlight-image-history', 'generations').map(entry => entry.key), [9]);
+  assert.equal((await fake.indexedDB.databases()).some(database => database.name === 'moonlight-image-deletions'), false);
+});
+
+test('deletion refreshes when a stored history row gains another picture at the same key', async t => {
+  const fake = createFakeIndexedDB(t);
+  const base = {id: 'growing-row', images: [new Blob(['shown picture'])]};
+  await fake.seed('moonlight-image-history', 1, 'generations', {autoIncrement: true}, [{key: 12, value: base}]);
+  const snapshot = await readImageHistoryDeletionSnapshot(base.id);
+  const grown = {...base, images: [...base.images, new Blob(['added after confirmation opened'])]};
+  fake.replaceRows('moonlight-image-history', 'generations', [{key: 12, value: grown}]);
+
+  const outcome = await deleteImageHistoryRecord(snapshot);
+  assert.equal(outcome.changed, true);
+  assert.equal(fake.rows('moonlight-image-history', 'generations')[0].value.images.length, 2);
+});
+
+test('deletion refuses a job that started after dialog opened', async t => {
+  const fake = createFakeIndexedDB(t);
+  const id = imageJobResultId({id: 'job-started-record'});
+  const row = {id, images: [new Blob(['saved'])], cloud};
+  const finished = persistedJob('job-started-record', 'completed', [
+    {index: 0, status: 'completed', image: {mime: 'image/png', blob: new Blob(['saved'])}},
+  ]);
+  await fake.seed('moonlight-image-history', 1, 'generations', {autoIncrement: true}, [{key: 4, value: row}]);
+  await fake.seed('moonlight-image-jobs', 1, 'running', {keyPath: 'id'}, [{value: finished}]);
+  const snapshot = await readImageHistoryDeletionSnapshot(id);
+  const running = {...finished, status: 'running', updatedAt: 2};
+  fake.replaceRows('moonlight-image-jobs', 'running', [{key: running.id, value: running}]);
+
+  const result = await deleteImageHistoryRecord(snapshot);
+  assert.equal(result.changed, true);
+  assert.deepEqual(fake.rows('moonlight-image-history', 'generations').map(entry => entry.key), [4]);
+  assert.equal((await fake.indexedDB.databases()).some(database => database.name === 'moonlight-image-deletions'), false);
+});
+
+test('local image deletion creates no marker and mirrored deletion stops at marker cap', async t => {
+  const localFake = createFakeIndexedDB(t);
+  const localId = 'local-only-delete';
+  await localFake.seed('moonlight-image-history', 1, 'generations', {autoIncrement: true}, [
+    {key: 1, value: {id: localId, images: [new Blob(['local'])]}},
+  ]);
+  const localSnapshot = await readImageHistoryDeletionSnapshot(localId);
+  const localResult = await deleteImageHistoryRecord(localSnapshot);
+  assert.equal(localResult.deleted, true);
+  assert.equal((await localFake.indexedDB.databases()).some(database => database.name === 'moonlight-image-deletions'), false);
+
+  const cappedFake = createFakeIndexedDB(t);
+  const mirroredId = 'mirror-at-cap';
+  await cappedFake.seed('moonlight-image-history', 1, 'generations', {autoIncrement: true}, [
+    {key: 1, value: {id: mirroredId, images: [new Blob(['mirror'])], cloud}},
+  ]);
+  await cappedFake.seed('moonlight-image-deletions', 1, 'deletions', {keyPath: 'id'},
+    Array.from({length: 5_000}, (_, index) => ({value: {id: `already-hidden-${index}`, deletedAt: index}})));
+  const mirroredSnapshot = await readImageHistoryDeletionSnapshot(mirroredId);
+  await assert.rejects(deleteImageHistoryRecord(mirroredSnapshot), error => error.code === 'image-history-marker-limit');
+  assert.deepEqual(cappedFake.rows('moonlight-image-history', 'generations').map(entry => entry.key), [1]);
+});
+
+test('failed job with only partial preview reports no saved pictures', async t => {
+  const fake = createFakeIndexedDB(t);
+  const id = imageJobResultId({id: 'job-preview-only'});
+  await fake.seed('moonlight-image-jobs', 1, 'running', {keyPath: 'id'}, [
+    {value: persistedJob('job-preview-only', 'failed', [
+      {index: 0, status: 'failed', image: null, partial: {mime: 'image/png', blob: new Blob(['preview'])}},
+    ])},
+  ]);
+
+  const snapshot = await readImageHistoryDeletionSnapshot(id);
+  assert.equal(snapshot.historyCount, 0);
+  assert.equal(snapshot.jobOnlyCount, 0);
+  assert.equal(snapshot.previewOnly, true);
+  assert.equal(snapshot.deletable, true);
+  const result = await deleteImageHistoryRecord(snapshot);
+  assert.equal(result.deleted, true);
+  assert.deepEqual(fake.rows('moonlight-image-jobs', 'running'), []);
 });

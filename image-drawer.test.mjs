@@ -168,7 +168,7 @@ test('outside-click decision treats drawer menus, dialogs, and handle as owned t
   assert.equal(imageDrawerClickRegion(click('page'), {drawer, handle}), 'outside');
 });
 
-test('outside click is prevented and stopped before later page handlers', () => {
+test('drawer lets a modal opened asynchronously receive clicks and still swallows page clicks', async () => {
   let active;
   const doc = Object.assign(new EventTarget(), {
     querySelector: () => null,
@@ -192,6 +192,25 @@ test('outside click is prevented and stopped before later page handlers', () => 
   doc.addEventListener('pointerdown', () => { pointerdownAction = true; });
   doc.addEventListener('click', () => { pageAction = true; });
   handle.dispatchEvent(new Event('click'));
+
+  const eventFrom = (type, target) => Object.defineProperty(new Event(type, {cancelable: true}), 'target', {value: target});
+  doc.dispatchEvent(eventFrom('click', drawer));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const modal = {open: true, matches: selector => selector === ':modal'};
+  const confirm = {closest: selector => selector === 'dialog[open]' ? modal : null};
+  pageAction = false;
+  const confirmPointer = Object.assign(eventFrom('pointerdown', confirm), {button: 0});
+  doc.dispatchEvent(confirmPointer);
+  assert.equal(confirmPointer.defaultPrevented, false);
+  assert.equal(pointerdownAction, true);
+  pointerdownAction = false;
+  const confirmClick = eventFrom('click', confirm);
+  doc.dispatchEvent(confirmClick);
+  assert.equal(confirmClick.defaultPrevented, false);
+  assert.equal(controller.isOpen, true);
+  assert.equal(pageAction, true);
+  pageAction = false;
+
   const pointerdown = Object.assign(new Event('pointerdown', {cancelable: true}), {button: 0});
   doc.dispatchEvent(pointerdown);
   assert.equal(pointerdown.defaultPrevented, true);

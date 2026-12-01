@@ -82,10 +82,24 @@ function sameNodes(container, nodes) {
 
 export function mountImageJobView({
   plate, container, messages, onOpen = () => {}, focusAnchor = () => container,
-  cancel, retry, confirmEndpointChange = () => {}, remove, elapsed = () => 0,
+  cancel, retry, confirmEndpointChange = () => {}, remove, onDeleteRecord, canDeleteRecord = () => true,
+  elapsed = () => 0,
 }) {
   const feed = container;
   if (!feed) throw new TypeError('An image feed container is required.');
+
+  function recordForDeletion(view) {
+    return view.record ?? {id: view.job.resultId ?? view.job.id, images: [], imageIndices: []};
+  }
+
+  function canDeleteJob(view) {
+    const {job} = view;
+    return Boolean(onDeleteRecord)
+      && ['partial', 'failed', 'cancelled', 'interrupted', 'completed'].includes(job.status)
+      && !(job.status === 'cancelled' && job.settled === false)
+      && !job.removing
+      && canDeleteRecord(recordForDeletion(view), job);
+  }
   const rows = new Map();
   const topWarnings = new Map();
   const pendingWarnings = new Map();
@@ -400,6 +414,39 @@ export function mountImageJobView({
         throw error;
       }
     }
+    function requestRecordDeletion() {
+      if (!canDeleteJob(view) || view.deletePending) return;
+      view.removalHandoff = true;
+      view.deletePending = true;
+      buttons[2].disabled = true;
+      const refresh = () => {
+        view.removalHandoff = false;
+        view.deletePending = false;
+        if (rows.get(view.job.id) === view) viewAPI.update(view.job, view.message, view.error, view.record);
+      };
+      let result;
+      try {
+        result = onDeleteRecord({
+          record: recordForDeletion(view),
+          jobId: view.job.id,
+          opener: buttons[2],
+        });
+      } catch (error) {
+        refresh();
+        throw error;
+      }
+      if (!result || typeof result.then !== 'function') {
+        if (result === true || result === false) refresh();
+        return result;
+      }
+      return Promise.resolve(result).then(value => {
+        refresh();
+        return value;
+      }, error => {
+        refresh();
+        throw error;
+      });
+    }
     const buttons = ['取消', '重试', '移除', '丢弃', '保留'].map(label => {
       const button = document.createElement('button');
       button.className = 'pill sm';
@@ -432,6 +479,9 @@ export function mountImageJobView({
         });
     });
     buttons[2].addEventListener('click', () => {
+      if (onDeleteRecord) {
+        return requestRecordDeletion();
+      }
       if (!view.job.hasUnsavedFrames) {
         requestRemoval();
         return;
@@ -455,6 +505,7 @@ export function mountImageJobView({
       mark, count, frames, detail, warning, progress, removeNotice,
       frameImages: new Map(), waiting: false, job, record: null, promoted: false, focusedOnPromotion: false,
       endpointConfirmation, removeConfirmation, removalHandoff: false,
+      deletePending: false,
       message: '', error: false, warningMessage: '', retryPending: false,
       get endpointConfirmation() { return endpointConfirmation; },
       set endpointConfirmation(value) { endpointConfirmation = value; },
@@ -545,10 +596,12 @@ export function mountImageJobView({
       if (completingWithFocus) view.focusedOnPromotion = true;
       view.buttons[0].hidden = !active(job.status);
       view.buttons[1].hidden = !retryable(job.status) || Boolean(job.sessionOnlyEditLayerUnavailable);
-      view.buttons[2].hidden = !retryable(job.status) || view.removeConfirmation;
-      view.buttons[3].hidden = !view.removeConfirmation;
-      view.buttons[4].hidden = !view.removeConfirmation;
-      view.removeNotice.hidden = !view.removeConfirmation;
+      view.buttons[2].hidden = onDeleteRecord
+        ? !canDeleteJob(view)
+        : !retryable(job.status) || view.removeConfirmation;
+      view.buttons[3].hidden = Boolean(onDeleteRecord) || !view.removeConfirmation;
+      view.buttons[4].hidden = Boolean(onDeleteRecord) || !view.removeConfirmation;
+      view.removeNotice.hidden = Boolean(onDeleteRecord) || !view.removeConfirmation;
       if (focused?.hidden && !completingWithFocus) {
         const nextFocus = focused === view.buttons[4] ? view.buttons[2]
           : focused === view.buttons[2] && view.removeConfirmation ? view.buttons[4]
@@ -557,13 +610,13 @@ export function mountImageJobView({
       }
       view.buttons[0].textContent = t('取消');
       view.buttons[1].textContent = t(view.endpointConfirmation ? '确认使用当前接口' : '重试');
-      view.buttons[2].textContent = t('移除');
+      view.buttons[2].textContent = t(onDeleteRecord ? '删除' : '移除');
       view.buttons[3].textContent = t('丢弃');
       view.buttons[4].textContent = t('保留');
       view.buttons[0].disabled = Boolean(job.removing);
       view.buttons[1].disabled = Boolean(view.retryPending || job.removing);
       const removeDisabled = job.removing || (job.status === 'cancelled' && job.settled === false);
-      view.buttons[2].disabled = removeDisabled;
+      view.buttons[2].disabled = removeDisabled || Boolean(view.deletePending);
       view.buttons[3].disabled = removeDisabled;
       view.buttons[4].disabled = Boolean(job.removing);
 

@@ -1,9 +1,71 @@
 import {archivedManualMaterialKey} from './manual-materials.mjs';
+import {hasPromptHistoryDeletionMarkers, promptHistoryDeletionMaxAgeMs,
+  promptHistoryRecordIsDeleted} from './prompt-history.mjs';
 
 const plainRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const has = (value, key) => Object.hasOwn(value ?? {}, key);
 const clone = value => value === undefined ? undefined : structuredClone(value);
 const promptEditLanguages = ['zh', 'en', 'ja'];
+export const modelDeletionMarkerMaxAgeMs = promptHistoryDeletionMaxAgeMs;
+export const modelDeletionMarkerLimit = 2000;
+
+function mergeDeletionMarker(values) {
+  const deletedAt = Math.max(0, ...values.map(value => Number.isSafeInteger(value?.deletedAt) ? value.deletedAt
+    : Number.isSafeInteger(value) ? value : 0));
+  const restoredAt = Math.max(0, ...values.map(value => Number.isSafeInteger(value?.restoredAt) ? value.restoredAt : 0));
+  return deletedAt || restoredAt ? {deletedAt, restoredAt} : null;
+}
+
+function mergePromptDeletionMaps(...models) {
+  const maps = models.map(model => plainRecord(model?.promptHistoryDeletions) ? model.promptHistoryDeletions : {});
+  const ids = new Set(maps.flatMap(map => Object.keys(map)));
+  const merged = {};
+  for (const id of ids) {
+    const marker = mergeDeletionMarker(maps.filter(map => has(map, id)).map(map => map[id]));
+    if (marker) Object.defineProperty(merged, id, {value: marker, enumerable: true, writable: true, configurable: true});
+  }
+  return merged;
+}
+
+export function compactModelDeletionMarkers(model, now = Date.now()) {
+  const source = model?.promptHistoryDeletions;
+  if (!hasPromptHistoryDeletionMarkers(model)) return model;
+  const cutoff = now - modelDeletionMarkerMaxAgeMs;
+  const entries = Object.entries(source).flatMap(([id, value]) => {
+    const current = mergeDeletionMarker([value]);
+    if (!current) return [];
+    const deletedAt = current.deletedAt >= cutoff ? current.deletedAt : 0;
+    const restoredAt = current.restoredAt >= cutoff ? current.restoredAt : 0;
+    if (!deletedAt && !restoredAt) return [];
+    const marker = {...(deletedAt && {deletedAt}), ...(restoredAt && {restoredAt})};
+    const time = Math.max(deletedAt, restoredAt);
+    return [[id, marker, time]];
+  }).sort((left, right) => left[2] - right[2] || left[0].localeCompare(right[0], 'en'));
+  const retained = entries.slice(-modelDeletionMarkerLimit).map(([id, marker]) => [id, marker]);
+  const markers = Object.fromEntries(retained);
+  if (equal(source, markers)) return model;
+  const result = {...model};
+  if (retained.length) result.promptHistoryDeletions = markers;
+  else delete result.promptHistoryDeletions;
+  return result;
+}
+
+function applyPromptHistoryDeletions(model, now = Date.now()) {
+  if (!hasPromptHistoryDeletionMarkers(model)) return model;
+  const compacted = compactModelDeletionMarkers(model, now);
+  if (!hasPromptHistoryDeletionMarkers(compacted)) return compacted;
+  const history = compacted.history;
+  if (!Array.isArray(history)) return compacted;
+  const retained = history.filter(record => !promptHistoryRecordIsDeleted(compacted, record?.id, now));
+  if (retained.length === history.length) return compacted;
+  return {...compacted, history: retained};
+}
+
+function mergeModelDeletionRegisters(base, local, latest, result) {
+  if (![base, local, latest].some(hasPromptHistoryDeletionMarkers)) return result;
+  result.promptHistoryDeletions = mergePromptDeletionMaps(base, local, latest);
+  return applyPromptHistoryDeletions(result);
+}
 
 function equal(left, right) {
   if (Object.is(left, right)) return true;
@@ -125,7 +187,16 @@ function keyedMap(base = {}, local = {}, latest = {}, mergeValue = mergeChangedV
   return result;
 }
 
-function mergeHistory(base = [], local = [], latest = []) {
+function mergeHistory(base = [], local = [], latest = [], promptHistoryDeletions) {
+  if (hasPromptHistoryDeletionMarkers({promptHistoryDeletions})) {
+    const validRecords = records => Array.isArray(records)
+      ? records.filter(record => plainRecord(record) && typeof record.id === 'string') : [];
+    const merged = mergeHistory(validRecords(base), validRecords(local), validRecords(latest));
+    const visible = merged.filter(record => !promptHistoryRecordIsDeleted({promptHistoryDeletions}, record.id));
+    const malformed = Array.isArray(latest)
+      ? latest.filter(record => !plainRecord(record) || typeof record.id !== 'string') : [];
+    return [...visible, ...malformed].sort((left, right) => (left?.time ?? 0) - (right?.time ?? 0));
+  }
   const baseById = new Map(base.map(record => [record.id, record]));
   const localById = new Map(local.map(record => [record.id, record]));
   const latestById = new Map(latest.map(record => [record.id, record]));
@@ -177,6 +248,9 @@ export function mergeModelChanges(base, local, latest) {
   const result = plainRecord(latest) ? clone(latest) : {};
   const previous = plainRecord(base) ? base : {};
   const changed = plainRecord(local) ? local : {};
+  const hasDeletionMarkers = [previous, changed, latest].some(hasPromptHistoryDeletionMarkers);
+  const promptHistoryDeletions = hasDeletionMarkers
+    ? mergePromptDeletionMaps(previous, changed, latest) : undefined;
   for (const key of new Set([...Object.keys(previous), ...Object.keys(changed)])) {
     if (['storageRevision', 'storageWriter'].includes(key)) continue;
     const hadBase = has(previous, key), hasLocal = has(changed, key);
@@ -185,7 +259,8 @@ export function mergeModelChanges(base, local, latest) {
       delete result[key];
       continue;
     }
-    if (key === 'history') result.history = mergeHistory(previous.history, changed.history, latest?.history);
+    if (key === 'history') result.history = mergeHistory(previous.history, changed.history,
+      latest?.history, hasDeletionMarkers ? promptHistoryDeletions : undefined);
     else if (key === 'profiles' || key === 'archivedManualMaterials' || key === 'imageRatingOwners') {
       result[key] = keyedMap(previous[key], changed[key], latest?.[key], mergeRecord);
     } else if (key === 'manualMaterials') {
@@ -196,19 +271,25 @@ export function mergeModelChanges(base, local, latest) {
       if (changed[key]?.id !== previous[key]?.id) result.current = clone(changed[key]);
       else if (latest?.[key]?.id === previous[key]?.id) {
         const record = mergeRecord(previous[key], changed[key], latest[key]);
-        result.current = result.history?.find(entry => entry.id === record?.id) ?? record;
+        const historyRecord = result.history?.find(entry => hasDeletionMarkers
+          ? entry?.id === record?.id : entry.id === record?.id);
+        result.current = historyRecord ?? record;
       }
     } else {
       result[key] = mergeChangedValue(previous[key], changed[key], latest?.[key]);
     }
   }
-  if (result.current && result.history?.some(record => record.id === result.current.id)) {
-    result.current = result.history.find(record => record.id === result.current.id);
+  const currentIsInHistory = result.current && result.history?.some(record => hasDeletionMarkers
+    ? record?.id === result.current.id : record.id === result.current.id);
+  if (currentIsInHistory) {
+    result.current = result.history.find(record => hasDeletionMarkers
+      ? record?.id === result.current.id : record.id === result.current.id);
   }
+  const cleaned = hasDeletionMarkers ? mergeModelDeletionRegisters(previous, changed, latest, result) : result;
   const sources = [previous, changed, latest];
-  const missingHistoryProfiles = missingHistoryProfilesAfterMerge(latest, result, changed, previous);
-  retainReferencedArtifacts(result, sources, missingHistoryProfiles);
-  return result;
+  const missingHistoryProfiles = missingHistoryProfilesAfterMerge(latest, cleaned, changed, previous, hasDeletionMarkers);
+  retainReferencedArtifacts(cleaned, sources, missingHistoryProfiles);
+  return cleaned;
 }
 
 function unionKeyedRecords(primary = {}, secondary = {}, mergeValue = value => clone(value)) {
@@ -274,7 +355,16 @@ function recordPreferenceChanges(model, previous) {
   else delete model.prefsRevisionByKey;
 }
 
-function unionHistory(primary = [], secondary = [], combineFeedback = false) {
+function unionHistory(primary = [], secondary = [], combineFeedback = false, promptHistoryDeletions) {
+  if (hasPromptHistoryDeletionMarkers({promptHistoryDeletions})) {
+    const validRecords = records => Array.isArray(records)
+      ? records.filter(record => plainRecord(record) && typeof record.id === 'string') : [];
+    const merged = unionHistory(validRecords(primary), validRecords(secondary), combineFeedback);
+    const visible = merged.filter(record => !promptHistoryRecordIsDeleted({promptHistoryDeletions}, record.id));
+    const malformed = Array.isArray(primary)
+      ? primary.filter(record => !plainRecord(record) || typeof record.id !== 'string') : [];
+    return [...visible, ...malformed].sort((left, right) => (left?.time ?? 0) - (right?.time ?? 0));
+  }
   const records = new Map(primary.map(record => [record.id, clone(record)]));
   for (const record of secondary) {
     if (!records.has(record.id)) records.set(record.id, clone(record));
@@ -300,6 +390,8 @@ export function mergeCommittedModels(primary, secondary, {combineConcurrent = fa
   const older = latest === primary ? secondary : primary;
   const mergeConcurrent = combineConcurrent || (primaryRevision === secondaryRevision
     && primary?.storageWriter && secondary?.storageWriter && primary.storageWriter !== secondary.storageWriter);
+  const hasDeletionMarkers = [primary, secondary].some(hasPromptHistoryDeletionMarkers);
+  const promptHistoryDeletions = hasDeletionMarkers ? mergePromptDeletionMaps(primary, secondary) : undefined;
   const result = {...clone(older ?? {}), ...clone(latest ?? {})};
   if (mergeConcurrent) {
     const mergedPreferences = mergePreferences(latest, older);
@@ -308,7 +400,9 @@ export function mergeCommittedModels(primary, secondary, {combineConcurrent = fa
       result.prefsRevisionByKey = mergedPreferences.prefsRevisionByKey;
     } else delete result.prefsRevisionByKey;
   }
-  result.history = mergeConcurrent ? unionHistory(latest?.history, older?.history, true) : clone(latest?.history ?? []);
+  result.history = mergeConcurrent
+    ? unionHistory(latest?.history, older?.history, true, promptHistoryDeletions)
+    : clone(latest?.history ?? []);
   result.profiles = mergeConcurrent ? unionKeyedRecords(latest?.profiles, older?.profiles) : clone(latest?.profiles ?? {});
   result.archivedManualMaterials = mergeConcurrent
     ? unionKeyedRecords(latest?.archivedManualMaterials, older?.archivedManualMaterials)
@@ -321,13 +415,17 @@ export function mergeCommittedModels(primary, secondary, {combineConcurrent = fa
     : clone(latest?.manualMaterials ?? {});
   result.storageRevision = latest?.storageRevision ?? 0;
   result.storageWriter = latest?.storageWriter ?? '';
-  if (result.current && result.history.some(record => record.id === result.current.id)) {
-    result.current = result.history.find(record => record.id === result.current.id);
+  const currentRecord = result.current && result.history?.find(record => hasDeletionMarkers
+    ? record?.id === result.current.id : record.id === result.current.id);
+  if (currentRecord) {
+    result.current = currentRecord;
   }
+  const cleaned = mergeModelDeletionRegisters(older, latest, latest, result);
   const sources = [latest, older];
-  const missingHistoryProfiles = missingHistoryProfilesAfterMerge(latest, result, mergeConcurrent ? older : null, latest);
-  retainReferencedArtifacts(result, sources, missingHistoryProfiles);
-  return result;
+  const missingHistoryProfiles = missingHistoryProfilesAfterMerge(latest, cleaned,
+    mergeConcurrent ? older : null, latest, hasDeletionMarkers);
+  retainReferencedArtifacts(cleaned, sources, missingHistoryProfiles);
+  return cleaned;
 }
 
 function mergeCommittedRecord(primary, secondary) {
@@ -339,25 +437,28 @@ function mergeCommittedRecord(primary, secondary) {
   return mergePromptEditFields({}, secondary, primary, result);
 }
 
-function protectedProfileIds(model) {
+function protectedProfileIds(model, tolerateMalformed = false) {
   const used = new Set([model.library, model.active].filter(Boolean));
   if (model.current?.profileId) used.add(model.current.profileId);
   if (model.current?.parentCast?.profileId) used.add(model.current.parentCast.profileId);
   for (const record of model.history ?? []) {
+    if (tolerateMalformed && !plainRecord(record)) continue;
     if (record.parentCast?.profileId) used.add(record.parentCast.profileId);
   }
   return used;
 }
 
-function missingHistoryProfilesAfterMerge(authoritative, result, local, base) {
+function missingHistoryProfilesAfterMerge(authoritative, result, local, base, tolerateMalformed = false) {
   // Only genuinely new local records with a copy may bring a pruned profile back.
-  const knownRecords = new Set((base?.history ?? []).map(record => record.id));
-  const localProfiles = new Set((local?.history ?? [])
+  const usableHistory = records => tolerateMalformed
+    ? (records ?? []).filter(record => plainRecord(record)) : records ?? [];
+  const knownRecords = new Set(usableHistory(base?.history).map(record => record.id));
+  const localProfiles = new Set(usableHistory(local?.history)
     .filter(record => !knownRecords.has(record.id) && has(local.profiles, record.profileId))
     .map(record => record.profileId));
-  const protectedIds = protectedProfileIds(result);
+  const protectedIds = protectedProfileIds(result, tolerateMalformed);
   const missing = new Set();
-  for (const record of authoritative?.history ?? []) {
+  for (const record of usableHistory(authoritative?.history)) {
     const id = record.profileId;
     if (!id || has(authoritative.profiles, id) || protectedIds.has(id) || localProfiles.has(id)) continue;
     missing.add(id);
@@ -419,10 +520,17 @@ function parseStoredModel(storage, key) {
   try {
     const parsed = JSON.parse(serialized);
     const valid = plainRecord(parsed);
-    return {serialized, model: valid ? parsed : {}, valid};
+    return {serialized, model: valid ? applyPromptHistoryDeletions(parsed) : {}, valid};
   } catch {
     return {serialized, model: {}, valid: false};
   }
+}
+
+function serializeBoundedModel(model, serialize) {
+  const bounded = applyPromptHistoryDeletions(model);
+  const serialized = serialize(bounded);
+  if (typeof serialized !== 'string') throw new TypeError('Model serializer must return a string');
+  return {model: bounded, serialized};
 }
 
 export function validateModelProfiles(model, validateProfile) {
@@ -481,10 +589,9 @@ export async function writeModelRevision({storage, key, base, local, locks, writ
         latest?.storageRevision ?? 0) + 1;
       recordPreferenceChanges(merged, current);
       merged.storageWriter = writerId;
-      const serialized = serialize(merged);
-      if (typeof serialized !== 'string') throw new TypeError('Model serializer must return a string');
-      storage.setItem(key, serialized);
-      if (storage.getItem(key) === serialized) return merged;
+      const persisted = serializeBoundedModel(merged, serialize);
+      storage.setItem(key, persisted.serialized);
+      if (storage.getItem(key) === persisted.serialized) return persisted.model;
     }
     throw new Error('Concurrent storage writes did not settle');
   };
@@ -513,10 +620,11 @@ export async function mutateModelRevision({storage, key, locks, writerId, knownM
       next.storageRevision = (latest.storageRevision ?? 0) + 1;
       recordPreferenceChanges(next, current);
       next.storageWriter = writerId;
-      const serialized = serialize(next);
-      if (typeof serialized !== 'string') throw new TypeError('Model serializer must return a string');
-      storage.setItem(key, serialized);
-      if (storage.getItem(key) === serialized) return {model: next, result: mutation.result, committed: true};
+      const persisted = serializeBoundedModel(next, serialize);
+      storage.setItem(key, persisted.serialized);
+      if (storage.getItem(key) === persisted.serialized) {
+        return {model: persisted.model, result: mutation.result, committed: true};
+      }
     }
     throw new Error('Concurrent storage writes did not settle');
   };

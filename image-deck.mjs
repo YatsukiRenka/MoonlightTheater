@@ -635,3 +635,19 @@ export function mountImageDeck(container, record, {
   if (ratingForImage && onRateImage) unregisterRatingView = imageRatingSync.register(record.id, deckView);
   return deckView;
 }
+
+export async function downloadImageOriginal(document, record, slot, cloud) {
+  const blob = imageHistoryCloudFrame(record, slot) ? await cloud.image(record, slot, 'original') : record.images[slot];
+  const seed = String(record.seed ?? '').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40);
+  const url = URL.createObjectURL(blob);
+  const file = document.createElement('a');
+  file.href = url;
+  file.download = 'moonlight-' + seed + '-' + (slot + 1) + '.' + extensions[blob.type];
+  document.body.append(file);
+  try {
+    file.click();
+  } finally {
+    file.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+}

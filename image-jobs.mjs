@@ -327,6 +327,181 @@ export async function readImageJobStatus(batchId) {
   }
 }
 
+function resultIdDetails(value) {
+  const id = migrateImageJobResultId(String(value));
+  const match = /^image-job-[a-f0-9]{64}-([1-9]\d*)$/.exec(id);
+  if (!match) return {id, attempt: null};
+  const attempt = Number(match[1]);
+  return Number.isSafeInteger(attempt) ? {id, attempt} : {id, attempt: null};
+}
+
+function storedJobResultId(job) {
+  return migrateImageJobResultId(job?.resultId || (job?.id ? imageJobResultId(job) : ''));
+}
+
+async function readImageJobRecordsForResults(values, {statusOnly = false} = {}) {
+  const ids = [...new Set([...values].map(value => resultIdDetails(value).id))];
+  const database = await openDatabase();
+  if (!database) throw new Error('Image job storage is unavailable.');
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(storeName);
+      const store = transaction.objectStore(storeName);
+      const keysRequest = store.getAllKeys();
+      const records = new Map();
+      let failure;
+      keysRequest.onsuccess = () => {
+        try {
+          const keys = keysRequest.result;
+          for (const id of ids) {
+            const {attempt} = resultIdDetails(id);
+            if (attempt === null) continue;
+            const key = keys.find(candidate => historyBatchId(candidate, attempt) === id);
+            if (key === undefined) continue;
+            const request = store.get(key);
+            request.onsuccess = () => {
+              const job = request.result;
+              if (job && storedJobResultId(job) === id) records.set(id, statusOnly ? job.status : job);
+            };
+            request.onerror = () => {
+              failure = request.error;
+              transaction.abort();
+            };
+          }
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      };
+      keysRequest.onerror = () => {
+        failure = keysRequest.error;
+        transaction.abort();
+      };
+      transaction.oncomplete = () => resolve(records);
+      transaction.onabort = transaction.onerror = () => reject(failure ?? transaction.error
+        ?? new Error('Unable to read image job records.'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+export async function readImageJobStatuses(ids) {
+  return readImageJobRecordsForResults(ids, {statusOnly: true});
+}
+
+export async function readImageJobRecordForResult(id) {
+  const canonicalId = resultIdDetails(id).id;
+  const records = await readImageJobRecordsForResults([canonicalId]);
+  return records.get(canonicalId) ?? null;
+}
+
+function isFinishedImageJobStatus(status) {
+  return ['completed', 'partial', 'failed', 'cancelled', 'interrupted'].includes(status);
+}
+
+export function imageJobDeletionSnapshot(job) {
+  if (!job) return null;
+  const frames = Array.isArray(job.frames) ? job.frames : [];
+  const imageState = image => {
+    if (typeof Blob !== 'undefined' && image instanceof Blob) return [image.size, image.type];
+    if (typeof Blob !== 'undefined' && image?.blob instanceof Blob) return [image.blob.size, image.blob.type];
+    if (image?.blob) return [image.blob.size ?? null, image.blob.type ?? image.mime ?? ''];
+    if (typeof image?.base64 === 'string') return [image.base64.length, image.mime ?? ''];
+    return null;
+  };
+  const frameState = frames.map(frame => [frame.index, frame.status, frame.confirmed === true,
+    imageState(job.originalsReleased ? null : frame.image), imageState(frame.partial)]);
+  const resultId = storedJobResultId(job);
+  const status = String(job.status || '');
+  const ownerId = String(job.ownerId || '');
+  const signature = JSON.stringify([job.id, resultId, ownerId, status, job.updatedAt ?? null, frameState]);
+  const imageFrames = frames.filter(frame => frame.status === 'completed' && !job.originalsReleased
+    && Number.isSafeInteger(frame.index) && frame.index >= 0 && imageState(frame.image));
+  return {
+    id: String(job.id),
+    resultId,
+    ownerId,
+    status,
+    updatedAt: job.updatedAt ?? null,
+    finished: isFinishedImageJobStatus(status),
+    frameIndices: imageFrames.map(frame => frame.index),
+    hasPartialPreview: frames.some(frame => imageState(frame.partial)),
+    signature,
+  };
+}
+
+function sameImageJobDeletionSnapshot(expected, job) {
+  const current = imageJobDeletionSnapshot(job);
+  return Boolean(current && expected?.id === current.id && expected.resultId === current.resultId
+    && expected.signature === current.signature);
+}
+
+export async function deleteFinishedImageJobResult(snapshot) {
+  const resultId = resultIdDetails(snapshot?.id ?? snapshot?.resultId ?? snapshot?.job?.resultId).id;
+  const expected = snapshot?.job ?? null;
+  const database = await openDatabase();
+  if (!database) throw new Error('Image job storage is unavailable.');
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(storeName, 'readwrite');
+      const store = transaction.objectStore(storeName);
+      const keysRequest = store.getAllKeys();
+      let outcome = {deleted: false, missing: true};
+      let failure;
+      keysRequest.onsuccess = () => {
+        const {attempt} = resultIdDetails(resultId);
+        if (attempt === null) {
+          outcome = expected ? {changed: true} : {deleted: false, missing: true};
+          return;
+        }
+        const key = keysRequest.result.find(candidate => historyBatchId(candidate, attempt) === resultId);
+        if (key === undefined) return;
+        const request = store.get(key);
+        request.onsuccess = () => {
+          const job = request.result;
+          if (!job || storedJobResultId(job) !== resultId) return;
+          if (!expected || !expected.finished || !sameImageJobDeletionSnapshot(expected, job)
+            || !isFinishedImageJobStatus(job.status)) {
+            outcome = {changed: true};
+            return;
+          }
+          store.delete(key);
+          outcome = {deleted: true, missing: false};
+        };
+        request.onerror = () => {
+          failure = request.error;
+          transaction.abort();
+        };
+      };
+      keysRequest.onerror = () => {
+        failure = keysRequest.error;
+        transaction.abort();
+      };
+      transaction.oncomplete = () => resolve(outcome);
+      transaction.onabort = transaction.onerror = () => reject(failure ?? transaction.error
+        ?? new Error('Unable to remove image job.'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function deleteFinishedImageJobFromCustomStorage(storage, snapshot, ownerId) {
+  if (typeof storage?.read !== 'function' || typeof storage?.delete !== 'function') {
+    throw new Error('Image job storage does not support deletion verification.');
+  }
+  const expected = snapshot.job ?? null;
+  const resultId = resultIdDetails(snapshot.id).id;
+  const records = await storage.read(expected?.ownerId ?? ownerId) ?? [];
+  const matches = records.filter(record => storedJobResultId(record) === resultId);
+  if (!matches.length) return {deleted: false, missing: true};
+  if (matches.length !== 1 || !expected || !expected.finished || !sameImageJobDeletionSnapshot(expected, matches[0])
+    || !isFinishedImageJobStatus(matches[0].status)) return {changed: true};
+  if (await storage.delete(matches[0].id) === false) throw new Error('Unable to remove image job.');
+  return {deleted: true, missing: false};
+}
+
 async function cleanupImageJobs(ownerId, now = Date.now(), ttlMs = IMAGE_JOB_RETENTION_MS) {
   const owners = await heldStorageLocks(ownerLockPrefix);
   const database = await openDatabase();
@@ -530,6 +705,15 @@ export class ImageJobQueue {
     return job ? cloneJob(job) : null;
   }
 
+  async waitForResultWrites(resultId) {
+    const targetId = resultIdDetails(resultId).id;
+    const job = [...this.#jobs.values()].find(candidate => resultIdDetails(candidate.resultId).id === targetId);
+    if (!job) return true;
+    const pending = this.#writes.get(job.id);
+    if (pending && await pending === false) return false;
+    return job.settled && !['queued', 'running'].includes(job.status) && !job.persistenceError;
+  }
+
   get restoreError() {
     return this.#restoreError;
   }
@@ -705,6 +889,59 @@ export class ImageJobQueue {
       this.#forget(job, true);
       this.#pump();
     });
+    return true;
+  }
+
+  async deleteFinishedResult(snapshot) {
+    const resultId = resultIdDetails(snapshot?.id).id;
+    const expected = snapshot?.job ?? null;
+    const job = [...this.#jobs.values()].find(candidate => resultIdDetails(candidate.resultId).id === resultId);
+    if (job && (!expected || !expected.finished || job.id !== expected.id || !job.settled
+      || !isFinishedImageJobStatus(job.status) || !sameImageJobDeletionSnapshot(expected, job))) {
+      return {changed: true};
+    }
+
+    if (job) job.removing = true;
+    try {
+      if (job) await this.#writes.get(job.id);
+      if (job && !sameImageJobDeletionSnapshot(expected, job)) {
+        job.removing = false;
+        return {changed: true};
+      }
+
+      const outcome = this.#storage === imageJobStorage
+        ? await deleteFinishedImageJobResult(snapshot)
+        : await deleteFinishedImageJobFromCustomStorage(this.#storage, snapshot, this.#ownerId);
+      if (outcome.changed) {
+        if (job) job.removing = false;
+        return outcome;
+      }
+
+      this.#stored.delete(expected?.id ?? job?.id);
+      if (job) this.forgetDeletedResult(resultId);
+      this.#syncOwnerMaintenance();
+      return outcome;
+    } catch (error) {
+      if (job) job.removing = false;
+      if (!error.code) error.code = 'image-job-delete-failed';
+      throw error;
+    }
+  }
+
+  forgetDeletedResult(resultId) {
+    const key = String(resultId);
+    const targetId = resultIdDetails(key).id;
+    const job = [...this.#jobs.values()].find(candidate => resultIdDetails(candidate.resultId).id === targetId);
+    if (!job || !job.settled || !isFinishedImageJobStatus(job.status)) return false;
+    job.removing = true;
+    this.#jobs.delete(job.id);
+    this.#stored.delete(job.id);
+    job.frames = [];
+    job.result = null;
+    job.snapshot.references = [];
+    job.snapshot.editLayer = null;
+    this.#notify({type: 'remove', id: job.id, batchId: job.resultId, finalPartial: false, historyDeleted: true});
+    this.#syncOwnerMaintenance();
     return true;
   }
 

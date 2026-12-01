@@ -1,7 +1,9 @@
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {migrateImageJobResultId, readImageJobStatus} from './image-jobs.mjs';
+import {deleteFinishedImageJobResult, imageJobDeletionSnapshot, readImageJobRecordForResult} from './image-jobs.mjs';
 import {t} from './i18n.mjs';
 import {heldStorageLocks, tryHoldStorageLock, withWriteLock} from './storage-locks.mjs';
+import {restoreImageHistoryMarkers, withImageHistoryDeletionLock, writeImageHistoryMarker} from './image-storage.mjs';
 
 const databaseName = 'moonlight-image-history';
 const storeName = 'generations';
@@ -669,4 +671,225 @@ export async function replaceImageHistoryWithCloud(originalRecord, thinRecord, l
   } finally {
     db.close();
   }
+}
+
+async function readImageHistoryDeletionRows(id) {
+  const database = await openHistory();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = database.transaction(storeName).objectStore(storeName).openCursor();
+      const rows = [];
+      request.onsuccess = () => {
+        try {
+          const cursor = request.result;
+          if (!cursor) {
+            resolve(rows);
+            return;
+          }
+          const record = historyRecord(cursor.value);
+          if (record.id === id) rows.push({key: cursor.primaryKey, record});
+          cursor.continue();
+        } catch (error) {
+          reject(error);
+        }
+      };
+      request.onerror = () => reject(request.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
+function deletionRowsMatchKeys(rows, keys) {
+  if (!Array.isArray(keys)) return false;
+  const expected = new Set(keys);
+  return expected.size === keys.length && rows.length === keys.length
+    && rows.every(row => expected.has(row.key));
+}
+
+function countJobOnlyImages(rows, job) {
+  if (!job) return 0;
+  const historyIndices = new Set();
+  for (const {record} of rows) {
+    for (let slot = 0; slot < record.images.length; slot++) historyIndices.add(record.imageIndices?.[slot] ?? slot);
+  }
+  return job.frameIndices.filter(index => !historyIndices.has(index)).length;
+}
+
+export async function readImageHistoryDeletionSnapshot(id) {
+  const canonicalId = migrateImageJobResultId(String(id));
+  const rowsPromise = readImageHistoryDeletionRows(canonicalId);
+  const jobPromise = readImageJobRecordForDeletion(canonicalId);
+  const [rows, jobRecord] = await Promise.all([rowsPromise, jobPromise]);
+  const job = imageJobDeletionSnapshot(jobRecord);
+  const historyCount = rows.reduce((count, row) => count + row.record.images.length, 0);
+  const jobOnlyCount = countJobOnlyImages(rows, job);
+  const mirrored = rows.some(row => validCloudDescriptor(row.record.cloud));
+  const previewOnly = historyCount === 0 && jobOnlyCount === 0 && Boolean(job?.hasPartialPreview);
+  return {
+    id: canonicalId,
+    historyKeys: rows.map(row => row.key),
+    historyCount,
+    jobOnlyCount,
+    previewOnly,
+    mirrored,
+    job,
+    deletable: Boolean(rows.length || job) && (job?.finished ?? true),
+  };
+}
+
+async function readImageJobRecordForDeletion(id) {
+  try {
+    return await readImageJobRecordForResult(id);
+  } catch (cause) {
+    const error = new Error(t('无法读取本地任务记录，暂时无法删除图像。'));
+    error.code = 'image-job-read-failed';
+    error.cause = cause;
+    throw error;
+  }
+}
+
+async function deleteImageHistoryRows(snapshot) {
+  const database = await openHistory();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(storeName, 'readwrite');
+      const store = transaction.objectStore(storeName);
+      const request = store.openCursor();
+      const matchingKeys = [];
+      let outcome;
+      let failure;
+      request.onsuccess = () => {
+        try {
+          const cursor = request.result;
+          if (cursor) {
+            if (historyRecord(cursor.value).id === snapshot.id) matchingKeys.push(cursor.primaryKey);
+            cursor.continue();
+            return;
+          }
+          const currentRows = matchingKeys.map(key => ({key}));
+          if (!deletionRowsMatchKeys(currentRows, snapshot.historyKeys)) {
+            outcome = {changed: true};
+            return;
+          }
+          for (const key of snapshot.historyKeys) store.delete(key);
+          outcome = {deleted: true};
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      };
+      request.onerror = () => {
+        failure = request.error;
+        transaction.abort();
+      };
+      transaction.oncomplete = () => resolve(outcome);
+      transaction.onabort = transaction.onerror = () => reject(failure ?? transaction.error
+        ?? new Error(t('本地图像删除失败，图像仍保留在历史中。')));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+function deletionError(message, code) {
+  const error = new Error(t(message));
+  error.code = code;
+  return error;
+}
+
+async function clearNewMarker(id, markerCreated) {
+  if (!markerCreated) return null;
+  try {
+    await restoreImageHistoryMarkers([id]);
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+
+// Delete job first because HEAD restores finished jobs through historySaver.update, which can re-save their frames.
+// If job removal fails, leave history rows intact so a later start cannot recreate images after deletion.
+export async function deleteImageHistoryRecord(snapshot, {removeJob} = {}) {
+  if (!snapshot || typeof snapshot.id !== 'string' || !snapshot.id || !Array.isArray(snapshot.historyKeys)) {
+    throw new TypeError('Invalid image history deletion snapshot.');
+  }
+  const expected = {...snapshot, id: migrateImageJobResultId(snapshot.id)};
+  if (!expected.historyKeys.length && !expected.job) return {changed: true};
+  return withImageHistoryDeletionLock(() => withWriteLock(retentionLock, async () => {
+    const currentRows = await readImageHistoryDeletionRows(expected.id);
+    if (!deletionRowsMatchKeys(currentRows, expected.historyKeys)) return {changed: true};
+
+    const currentJobRecord = await readImageJobRecordForDeletion(expected.id);
+    const currentJob = imageJobDeletionSnapshot(currentJobRecord);
+    if ((expected.job === null) !== (currentJob === null)
+      || (currentJob && (!currentJob.finished || currentJob.signature !== expected.job.signature))) {
+      return {changed: true};
+    }
+
+    const mirrored = currentRows.some(row => validCloudDescriptor(row.record.cloud));
+    const historyCount = currentRows.reduce((count, row) => count + row.record.images.length, 0);
+    if (historyCount !== expected.historyCount || mirrored !== expected.mirrored
+      || countJobOnlyImages(currentRows, currentJob) !== expected.jobOnlyCount) return {changed: true};
+    let markerCreated = false;
+    if (mirrored) {
+      const marker = await writeImageHistoryMarker(expected.id);
+      if (marker.full) throw deletionError('已在本机隐藏的云端图像过多，请先在设置中恢复一部分。', 'image-history-marker-limit');
+      if (!marker.written) throw deletionError('无法读取或写入云端隐藏标记，本次未删除图像。', 'image-deletion-storage-error');
+      markerCreated = marker.existing !== true;
+    }
+
+    let jobOutcome;
+    try {
+      jobOutcome = typeof removeJob === 'function'
+        ? await removeJob(expected)
+        : await deleteFinishedImageJobResult(expected);
+    } catch (error) {
+      const cleanupError = await clearNewMarker(expected.id, markerCreated);
+      error.markerSaved = Boolean(mirrored && (!markerCreated || cleanupError));
+      if (cleanupError) error.markerCleanupError = cleanupError;
+      if (!error.code) error.code = 'image-job-delete-failed';
+      throw error;
+    }
+    if (jobOutcome?.changed || (expected.job && jobOutcome?.missing)) {
+      const cleanupError = await clearNewMarker(expected.id, markerCreated);
+      if (cleanupError) {
+        cleanupError.markerSaved = true;
+        throw cleanupError;
+      }
+      return {changed: true, markerSaved: Boolean(mirrored && !markerCreated)};
+    }
+    if (jobOutcome === false) {
+      const error = deletionError('无法删除任务记录，历史图像仍保留。', 'image-job-delete-failed');
+      const cleanupError = await clearNewMarker(expected.id, markerCreated);
+      error.markerSaved = Boolean(mirrored && (!markerCreated || cleanupError));
+      if (cleanupError) error.markerCleanupError = cleanupError;
+      throw error;
+    }
+
+    try {
+      const historyOutcome = await deleteImageHistoryRows(expected);
+      if (historyOutcome.changed) {
+        const cleanupError = await clearNewMarker(expected.id, markerCreated);
+        if (cleanupError) {
+          cleanupError.markerSaved = true;
+          throw cleanupError;
+        }
+        return {changed: true, jobRemoved: Boolean(jobOutcome?.deleted), markerSaved: Boolean(mirrored && !markerCreated)};
+      }
+      return {
+        deleted: true,
+        historyCount: expected.historyCount,
+        jobOnlyCount: expected.jobOnlyCount,
+        removedJob: Boolean(jobOutcome?.deleted),
+        markerSaved: mirrored,
+      };
+    } catch (error) {
+      error.code = 'image-history-delete-failed';
+      error.jobRemoved = Boolean(jobOutcome?.deleted);
+      error.markerSaved = mirrored;
+      if (!error.message) error.message = t('本地图像删除失败，图像仍保留在历史中。');
+      throw error;
+    }
+  }));
 }

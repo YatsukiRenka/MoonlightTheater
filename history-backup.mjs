@@ -2,6 +2,7 @@ import {archiveIsEncrypted, createHistoryArchive, decryptHistoryArchive, encrypt
 import {authorizeDrive, downloadDriveBackup, listDriveBackups, uploadDriveBackup} from './drive-history.mjs';
 import {formatImageCapacity, historyLimitRanges, minimumImageCapacity, parseImageCapacityInput, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
 import {mergeImageHistory, pruneImageHistory, readImageHistory} from './image-history.mjs';
+import {readImageHistoryMarkers, restoreImageHistoryMarkers, withImageHistoryDeletionLock} from './image-storage.mjs';
 import {validatePromptBackup} from './prompt-history.mjs';
 import {isSafeHistoryImage} from './image-file.mjs';
 import {loadGoogleOAuth, validGoogleClientId} from './google-oauth.mjs';
@@ -50,15 +51,18 @@ async function saveBackup(blob, filename, destination) {
 }
 
 export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptLimit, refreshHistory, cloud,
+  readDeletionMarkers = readImageHistoryMarkers, clearDeletionMarkers = restoreImageHistoryMarkers,
+  mergeImages = mergeImageHistory, readImages = readImageHistory,
+  withDeletionLock = withImageHistoryDeletionLock,
   loadOAuth = loadGoogleOAuth}) {
   const byId = id => document.getElementById(id);
   const exportButton = byId('exportHistory');
   const importButton = byId('importHistory');
   const historyFile = byId('historyFile');
   const fileStatus = byId('historyFileStatus');
-  const backupDialog = byId('historyBackup');
-  const backupClose = backupDialog.querySelector('[data-drawer-close]');
-  const backupOpener = byId('openHistoryBackup');
+  const historyHeading = byId('historyHeading');
+  historyHeading.tabIndex = -1;
+  const backupHeading = byId('historyBackupHeading');
   const limitsForm = byId('historyLimits');
   const limitsStatus = byId('historyLimitStatus');
   const imageCapacityInput = limitsForm.elements.namedItem('imageCapacity');
@@ -87,6 +91,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const cloudUnlock = byId('unlockCloudGallery');
   const cloudRestore = byId('restoreCloudGallery');
   const cloudOptimize = byId('optimizeCloudGallery');
+  const restoreRemovedImages = byId('restoreRemovedCloudImages');
   const importDialog = byId('historyImportDialog');
   const importForm = byId('historyImportForm');
   const importPassword = byId('importHistoryPassphrase');
@@ -94,7 +99,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const importClose = byId('closeHistoryImport');
   const importSubmit = importForm.querySelector('button[type="submit"]');
   const busyControls = [exportButton, importButton, limitsSubmit, driveActions, cloudEnabled, cloudInterval,
-    cloudUnlock, cloudRestore, cloudOptimize, importSubmit];
+    cloudUnlock, cloudRestore, cloudOptimize, restoreRemovedImages, importSubmit];
   let pendingFile;
   let busy = false;
   let auth;
@@ -104,7 +109,10 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let displayedCapacity;
   let importFocusRestorePending = false;
   let busyFocusTarget;
+  let busyFocusLandingTarget;
   let displayedBackups = [];
+  let removedHereCount = 0;
+  let removedCountRead = 0;
   const statusEntries = new Map();
 
   const configuredClientId = document.querySelector('meta[name="moonlight-drive-client-id"]')?.content;
@@ -131,16 +139,21 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     element.classList.toggle('history-backup-error', error);
   }
 
-  function busyFocusLanding() {
+  function busyFocusLanding(element) {
     if (importDialog.open) return importPassword;
-    return backupDialog.open ? backupClose : backupOpener;
+    if (element === exportButton || element === importButton) return historyHeading;
+    return backupHeading;
   }
 
-  function moveFocusBeforeDisable(element, fallback = busyFocusLanding()) {
+  function moveFocusBeforeDisable(element, fallback) {
     const active = document.activeElement;
     if (active !== element && !element.contains?.(active)) return;
-    if (busy) busyFocusTarget = active;
-    fallback?.focus({preventScroll: true});
+    const landing = fallback ?? busyFocusLanding(element);
+    if (busy) {
+      busyFocusTarget = active;
+      busyFocusLandingTarget = landing;
+    }
+    landing?.focus({preventScroll: true});
   }
 
   function setDisabled(element, disabled, fallback) {
@@ -155,8 +168,10 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   function restoreBusyFocus() {
     const target = busyFocusTarget;
+    const landing = busyFocusLandingTarget;
     busyFocusTarget = undefined;
-    if (!target || target.isConnected === false || document.activeElement !== busyFocusLanding() || target.disabled) return;
+    busyFocusLandingTarget = undefined;
+    if (!target || target.isConnected === false || document.activeElement !== landing || target.disabled) return;
     target.focus({preventScroll: true});
   }
 
@@ -207,7 +222,25 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     cloudUnlock.textContent = cloud.ready ? t('锁定云图库') : t('解锁云图库');
     setDisabled(cloudRestore, busy || !cloud.ready);
     setDisabled(cloudOptimize, busy || !cloud.ready);
+    if (removedHereCount === 0) moveFocusBeforeDisable(restoreRemovedImages);
+    restoreRemovedImages.hidden = removedHereCount === 0;
+    restoreRemovedImages.textContent = t('从云端恢复已在本地删除的图像记录（{n} 组）', {n: removedHereCount});
+    setDisabled(restoreRemovedImages, busy || removedHereCount === 0);
     for (const button of [exportButton, importButton, importSubmit, importClose, limitsSubmit]) setDisabled(button, busy);
+  }
+
+  async function refreshRemovedCount() {
+    const read = ++removedCountRead;
+    try {
+      const markers = await readDeletionMarkers();
+      if (read !== removedCountRead) return removedHereCount;
+      removedHereCount = markers.length;
+    } catch (error) {
+      if (read !== removedCountRead) return removedHereCount;
+      status(driveStatus, () => localizeAppError(error), true);
+    }
+    render();
+    return removedHereCount;
   }
 
   function renderLimits(syncInputs = false) {
@@ -264,22 +297,29 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       const validImages = await Promise.all(record.images.map(isSafeHistoryImage));
       if (!validImages.every(Boolean)) throw new Error(t('备份包含无效或不安全的图像文件。'));
     }
-    const imageResult = await mergeImageHistory(images);
     try {
-      const promptResult = await mergePrompts(validPrompts, await readImageHistory());
-      const skipped = imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
-      const removed = imageResult.removed + promptResult.removed;
-      return () => [
-        imageResult.skippedFrames && t('已略过 {n} 张图片。', {n: imageResult.skippedFrames}),
-        t('已导入 {prompts} 条提示词、{images} 张图片。', {prompts: promptResult.added, images: imageResult.addedFrames}),
-        skipped && t('已略过 {n} 项重复或超限记录。', {n: skipped}),
-        removed && t('已依照本地上限清理 {n} 项较旧记录。', {n: removed}),
-      ].filter(Boolean).map(message => message.trim()).join(' ');
-    } catch (error) {
-      if (imageResult.added || imageResult.removed) throw new Error(t('生图已处理，提示词导入失败。'), {cause: error});
-      throw error;
+      const imageResult = await withDeletionLock(async () => {
+        const result = await mergeImages(images);
+        if (images.length) await clearDeletionMarkers(images.map(record => record.id));
+        return result;
+      });
+      try {
+        const promptResult = await mergePrompts(validPrompts, await readImages());
+        const skipped = imageResult.duplicates + promptResult.skipped + promptResult.duplicates;
+        const removed = imageResult.removed + promptResult.removed;
+        return () => [
+          imageResult.skippedFrames && t('已略过 {n} 张图片。', {n: imageResult.skippedFrames}),
+          t('已导入 {prompts} 条提示词、{images} 张图片。', {prompts: promptResult.added, images: imageResult.addedFrames}),
+          skipped && t('已略过 {n} 项重复或超限记录。', {n: skipped}),
+          removed && t('已依照本地上限清理 {n} 项较旧记录。', {n: removed}),
+        ].filter(Boolean).map(message => message.trim()).join(' ');
+      } catch (error) {
+        if (imageResult.added || imageResult.removed) throw new Error(t('生图已处理，提示词导入失败。'), {cause: error});
+        throw error;
+      }
     } finally {
       refreshHistory();
+      await refreshRemovedCount();
     }
   }
 
@@ -490,6 +530,19 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     ].filter(Boolean).join(' ');
   }
 
+  restoreRemovedImages.onclick = () => run(driveStatus, async () => {
+    let restoredIds = [];
+    try {
+      restoredIds = await withDeletionLock(() => clearDeletionMarkers());
+    } finally {
+      refreshHistory();
+      await refreshRemovedCount();
+    }
+    return restoredIds.length
+      ? t('已清除本地删除标记。图像记录将在下次同步时重新出现。')
+      : t('没有可重新显示的云端图像记录。');
+  });
+
   function restartSync() {
     clearInterval(syncTimer);
     if (cloud.enabled && cloud.ready) {
@@ -506,6 +559,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     cloudInterval.value = cloud.interval;
     restartSync();
     render();
+    void refreshRemovedCount();
   });
   async function configureCloud(change) {
     try {
@@ -560,9 +614,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   renderLimits(true);
   showBackups([]);
   render();
+  void refreshRemovedCount();
   window.addEventListener('storage', () => renderLimits());
 
   return {
+    refreshRemovedCount,
     refreshLanguage() {
       renderLimits();
       showBackups(displayedBackups);

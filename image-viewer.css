@@ -371,6 +371,13 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   pointer-events: auto;
 }
 
+.image-viewer-download-actions {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: .4rem;
+}
+
 .image-viewer-download-action {
   display: inline-flex;
   box-sizing: border-box;
@@ -380,6 +387,13 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   text-decoration: none;
   white-space: nowrap;
 }
+
+.image-viewer-delete-action {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.image-viewer-delete-action[hidden] { display: none !important; }
 
 .image-viewer-download-action:hover {
   border-color: var(--viewer-muted);
@@ -801,11 +815,16 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   .image-viewer .image-viewer-rating { grid-column: 1 / -1; order: 1; }
   .image-viewer-feedback { grid-column: 1 / -1; order: 2; justify-content: flex-start; white-space: normal; }
   .image-viewer-feedback:empty { display: none; }
-  .image-viewer-download { grid-column: 2; order: 3; }
+  .image-viewer-download { grid-column: 1 / -1; order: 3; }
   .image-viewer-details { grid-column: 1 / -1; order: 4; margin-block-start: .5rem; }
   .image-viewer-side { grid-column: 1 / -1; order: 5; }
 
   .image-viewer-download-action {
+    block-size: var(--h-m, 2.5rem);
+    min-block-size: var(--h-m, 2.5rem);
+  }
+
+  .image-viewer-delete-action {
     block-size: var(--h-m, 2.5rem);
     min-block-size: var(--h-m, 2.5rem);
   }

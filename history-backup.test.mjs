@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {initializeHistoryBackup} from './history-backup.mjs';
+import {createHistoryArchive} from './history-archive.mjs';
 import {defaultHistoryLimits, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
 
 class ElementStub {
@@ -38,7 +39,8 @@ class ElementStub {
 }
 
 function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: false, lock() {}, configure() {}},
-  {storedClientId = '', loadOAuth} = {}) {
+  {storedClientId = '', loadOAuth, readDeletionMarkers, clearDeletionMarkers, mergeImages, readImages, mergePrompts,
+    withDeletionLock, refreshHistory} = {}) {
   const stored = new Map();
   if (storedClientId) stored.set('moonlight-history-drive-client', storedClientId);
   const storage = {
@@ -57,14 +59,16 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
   });
   const loginLabel = new ElementStub();
   const loginSpinner = new ElementStub();
-  const backupClose = new ElementStub();
-  const backupDialog = new ElementStub();
-  backupDialog.querySelector = selector => selector === '[data-drawer-close]' ? backupClose : null;
+  const backupSection = new ElementStub();
+  const historyHeading = new ElementStub();
+  const backupHeading = new ElementStub();
   const connectButton = new ElementStub();
   connectButton.querySelector = selector => selector === '[data-drive-login-label]' ? loginLabel
     : selector === '.drive-login-spinner' ? loginSpinner : null;
   const elements = new Map([
-    ['historyLimits', form], ['connectDrive', connectButton], ['historyBackup', backupDialog],
+    ['historyLimits', form], ['connectDrive', connectButton], ['historyBackup', backupSection],
+    ['historyHeading', historyHeading],
+    ['historyBackupHeading', backupHeading],
   ]);
   const document = {
     documentElement: {lang: 'zh'},
@@ -92,15 +96,21 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
 
   const options = {
     readPrompts: () => [],
-    mergePrompts() {},
+    mergePrompts: mergePrompts ?? (() => ({added: 0, skipped: 0, duplicates: 0, removed: 0})),
     applyPromptLimit: () => 0,
-    refreshHistory() {},
+    refreshHistory: refreshHistory ?? (() => {}),
     cloud: {onSettingsChange() {}, ...cloud},
+    readDeletionMarkers,
+    clearDeletionMarkers,
+    mergeImages,
+    readImages,
+    withDeletionLock,
   };
   if (loadOAuth) options.loadOAuth = loadOAuth;
-  initializeHistoryBackup(options);
+  const controller = initializeHistoryBackup(options);
 
-  return {elements, fields, form, storage, window, document, drawnSelectButton, submitButton, loginLabel, loginSpinner, backupClose};
+  return {elements, fields, form, storage, window, document, drawnSelectButton, submitButton, loginLabel, loginSpinner,
+    historyHeading, backupHeading, controller};
 }
 
 function overrideGlobal(t, name, value) {
@@ -164,6 +174,26 @@ test('dismissing encrypted history import returns focus to its opener', async t 
   closeButton.onclick();
   assert.equal(dialog.open, false);
   assert.equal(importButton.focusCount, 1);
+});
+
+test('history export moves focus to the visible history heading and restores it after cancellation', async t => {
+  const {elements, window, document, historyHeading, backupHeading} = initializeFixture(t);
+  const exportButton = elements.get('exportHistory');
+  backupHeading.hidden = true;
+  document.activeElement = exportButton;
+  let cancelPicker;
+  window.showSaveFilePicker = () => new Promise((_, reject) => { cancelPicker = reject; });
+
+  const exporting = exportButton.onclick();
+
+  assert.ok(document.activeElement === historyHeading, 'focus moves to the visible History heading before disabling Export');
+  assert.equal(exportButton.disabled, true);
+  assert.equal(historyHeading.tabIndex, -1);
+  cancelPicker(Object.assign(new Error('cancelled'), {name: 'AbortError'}));
+  await exporting;
+
+  assert.equal(exportButton.disabled, false);
+  assert.ok(document.activeElement === exportButton, 'focus returns to Export after the picker closes');
 });
 
 test('history import focus waits until a busy operation enables its opener', async t => {
@@ -234,14 +264,13 @@ test('blocked Google sign-in script shows translated retry feedback', async t =>
   assert.equal(loginLabel.textContent, '重试加载 Google 登录');
 });
 
-test('background sync marks controls busy while allowing progress and restores focus on completion', async t => {
+test('background sync keeps settings controls busy and restores focus to settings section', async t => {
   let finishRestore;
   const restoreResult = new Promise(resolve => { finishRestore = resolve; });
   const cloud = {enabled: true, interval: 15, ready: true, lock() {}, configure() {}, restore: () => restoreResult};
-  const {elements, document, backupClose} = initializeFixture(t, cloud);
-  const backupDialog = elements.get('historyBackup');
+  const {elements, document, backupHeading} = initializeFixture(t, cloud);
+  const backupSection = elements.get('historyBackup');
   const cloudEnabled = elements.get('cloudGalleryEnabled');
-  backupDialog.open = true;
   document.activeElement = cloudEnabled;
 
   const restore = elements.get('restoreCloudGallery').onclick();
@@ -249,8 +278,8 @@ test('background sync marks controls busy while allowing progress and restores f
   assert.equal(cloudEnabled.disabled, true);
   assert.equal(cloudEnabled.attributes.get('aria-busy'), 'true');
   assert.equal(elements.get('driveHistoryActions').attributes.get('aria-busy'), 'true');
-  assert.equal(backupDialog.attributes.has('aria-busy'), false);
-  assert.ok(document.activeElement === backupClose, 'focus moves to the backup close button while saving');
+  assert.equal(backupSection.attributes.has('aria-busy'), false);
+  assert.ok(document.activeElement === backupHeading, 'focus moves to the settings heading while saving');
   assert.equal(elements.get('driveHistoryStatus').attributes.get('aria-live'), 'polite');
 
   finishRestore({added: 0, removed: 0, limited: false, unavailable: 0});
@@ -278,4 +307,131 @@ test('manual optimization reports retryable batches without saying zero images w
   await new Promise(resolve => setImmediate(resolve));
   assert.match(status.textContent, /已将 1 批本地原图替换为缩略图。/);
   assert.match(status.textContent, /2 批仍可重试补全，已跳过。/);
+});
+
+test('overlapping marker counts ignore stale results', async t => {
+  const pendingReads = [];
+  const readDeletionMarkers = () => new Promise(resolve => pendingReads.push(resolve));
+  const {elements, controller} = initializeFixture(t, undefined, {readDeletionMarkers});
+  const button = elements.get('restoreRemovedCloudImages');
+
+  assert.equal(pendingReads.length, 1, 'initial marker count refresh is pending');
+  const newerRead = controller.refreshRemovedCount();
+  pendingReads[1]([{id: 'record-a'}, {id: 'record-b'}]);
+  await newerRead;
+  assert.match(button.textContent, /2 组/);
+
+  pendingReads[0]([{id: 'record-a'}]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(button.textContent, /2 组/);
+});
+
+test('Settings clears image deletion markers offline without calling cloud restore', async t => {
+  let markers = [{id: 'record-1'}, {id: 'record-2'}];
+  const readDeletionMarkers = async () => markers;
+  const clearDeletionMarkers = t.mock.fn(async ids => {
+    const removed = ids === undefined ? markers : markers.filter(marker => ids.includes(marker.id));
+    const removedIds = removed.map(marker => marker.id);
+    markers = markers.filter(marker => !removedIds.includes(marker.id));
+    return removedIds;
+  });
+  const withDeletionLock = t.mock.fn(action => action());
+  const cloudRestore = t.mock.fn();
+  const refreshHistory = t.mock.fn();
+  const cloud = {restore: cloudRestore};
+  const {elements, controller} = initializeFixture(t, cloud,
+    {readDeletionMarkers, clearDeletionMarkers, withDeletionLock, refreshHistory});
+  const restoreButton = elements.get('restoreRemovedCloudImages');
+
+  await controller.refreshRemovedCount();
+  assert.equal(restoreButton.hidden, false);
+  assert.equal(restoreButton.disabled, false);
+  assert.match(restoreButton.textContent, /2 组/);
+
+  await restoreButton.onclick();
+
+  assert.equal(markers.length, 0);
+  assert.equal(clearDeletionMarkers.mock.callCount(), 1);
+  assert.equal(withDeletionLock.mock.callCount(), 1);
+  assert.equal(cloudRestore.mock.callCount(), 0);
+  assert.equal(refreshHistory.mock.callCount(), 1);
+  assert.equal(restoreButton.hidden, true);
+  assert.equal(restoreButton.disabled, true);
+  assert.match(elements.get('driveHistoryStatus').textContent, /已清除本地删除标记/);
+});
+
+test('backup import clears marker for imported record after image and prompt merge', async t => {
+  const image = new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jw0cAAAAASUVORK5CYII='),
+    value => value.charCodeAt(0))], {type: 'image/png'});
+  const archive = createHistoryArchive({
+    prompts: {records: [], profiles: {}, manualMaterials: {}},
+    images: [{id: 'marked-record', model: 'model', provider: 'provider', prompt: 'prompt', seed: 'seed', language: 'en', time: 1,
+      images: [image]}],
+  });
+  const order = [];
+  const readDeletionMarkers = async () => [];
+  const clearDeletionMarkers = t.mock.fn(async ids => { order.push('clear markers'); return ids; });
+  const mergeImages = t.mock.fn(async records => {
+    order.push('merge images');
+    assert.equal(records[0].id, 'marked-record');
+    return {added: 1, duplicates: 0, skipped: 0, removed: 0, total: 1, addedFrames: 1};
+  });
+  const mergePrompts = t.mock.fn(async () => {
+    order.push('merge prompts');
+    return {added: 0, skipped: 0, duplicates: 0, removed: 0};
+  });
+  const withDeletionLock = t.mock.fn(action => action());
+  const {elements} = initializeFixture(t, undefined, {
+    readDeletionMarkers,
+    clearDeletionMarkers,
+    mergeImages,
+    mergePrompts,
+    readImages: async () => [],
+    withDeletionLock,
+  });
+  const historyFile = elements.get('historyFile');
+  historyFile.files = [archive];
+
+  historyFile.onchange();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(order, ['merge images', 'clear markers', 'merge prompts']);
+  assert.equal(withDeletionLock.mock.callCount(), 1);
+  assert.deepEqual(clearDeletionMarkers.mock.calls[0].arguments[0], ['marked-record']);
+});
+
+test('backup import keeps cleared image marker when prompt merge fails', async t => {
+  const image = new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jw0cAAAAASUVORK5CYII='),
+    value => value.charCodeAt(0))], {type: 'image/png'});
+  const archive = createHistoryArchive({
+    prompts: {records: [], profiles: {}, manualMaterials: {}},
+    images: [{id: 'marked-record', model: 'model', provider: 'provider', prompt: 'prompt', seed: 'seed', language: 'en', time: 1,
+      images: [image]}],
+  });
+  const order = [];
+  const clearDeletionMarkers = t.mock.fn(async ids => { order.push('clear markers'); return ids; });
+  const mergeImages = async () => {
+    order.push('merge images');
+    return {added: 1, duplicates: 0, skipped: 0, removed: 0, total: 1, addedFrames: 1};
+  };
+  const mergePrompts = async () => {
+    order.push('merge prompts');
+    throw new Error('prompt merge failed');
+  };
+  const {elements} = initializeFixture(t, undefined, {
+    readDeletionMarkers: async () => [],
+    clearDeletionMarkers,
+    mergeImages,
+    mergePrompts,
+    readImages: async () => [],
+    withDeletionLock: action => action(),
+  });
+  const historyFile = elements.get('historyFile');
+  historyFile.files = [archive];
+
+  historyFile.onchange();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(order, ['merge images', 'clear markers', 'merge prompts']);
+  assert.deepEqual(clearDeletionMarkers.mock.calls[0].arguments[0], ['marked-record']);
 });

@@ -3,7 +3,7 @@ import {applyCarriedLocks, captureCast, castRowsDiffer, migrateCurrentCast} from
 import {pruneUndeclaredRules, pruneUnmatchedModelData} from './design-library.mjs';
 import {mergeOfficialRelease} from './library-upgrade.mjs';
 import {sameStoredModel} from './model-persistence.mjs';
-import {appendGeneratedCast, hasGeneratedPrompt} from './prompt-history.mjs';
+import {appendGeneratedCast, hasGeneratedPrompt, hasPromptHistoryDeletionMarkers} from './prompt-history.mjs';
 
 function isRecord(value) {
  return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -475,11 +475,19 @@ function snapshotReferences(state, protectedIds) {
 
 export function serializeLibraryModel(state, protectedIds = []) {
  let serialized = JSON.stringify(state);
- if (serialized.length <= libraryModelPressureLimit) return {serialized, pruned: false};
+ let pressureLength = serialized.length;
+ if (hasPromptHistoryDeletionMarkers(state)) {
+  const withoutPromptDeletions = {...state};
+  delete withoutPromptDeletions.promptHistoryDeletions;
+  pressureLength = JSON.stringify(withoutPromptDeletions).length;
+ }
+ if (pressureLength <= libraryModelPressureLimit) {
+  return {serialized, pruned: false};
+ }
 
  let pruned = false;
  let profileCount = Object.keys(state.profiles ?? {}).length;
- let estimatedLength = serialized.length;
+ let estimatedLength = pressureLength;
  for (const id of snapshotReferences(state, protectedIds)) {
   // Deleting from a multi-profile object also removes one comma separator.
   const entryLength = JSON.stringify(id).length + 1 + JSON.stringify(state.profiles[id]).length;

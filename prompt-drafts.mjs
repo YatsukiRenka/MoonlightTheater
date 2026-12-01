@@ -1,4 +1,4 @@
-import {appendGeneratedCast} from './prompt-history.mjs';
+import {appendGeneratedCast, hasPromptHistoryDeletionMarkers, promptHistoryRecordIsDeleted} from './prompt-history.mjs';
 
 const checkpointPrefix = 'moonlight-prompt-draft-v1:';
 const languages = ['zh', 'en', 'ja'];
@@ -20,9 +20,14 @@ function storedEditTimestamp(record, language) {
 
 export function applyPromptDrafts(model, drafts) {
   let changed = false;
+  const deletions = model.promptHistoryDeletions;
+  const hasDeletions = hasPromptHistoryDeletionMarkers(model);
   for (const draft of drafts) {
     if (!validDraft(draft)) continue;
-    const records = [model.current, ...(Array.isArray(model.history) ? model.history : [])]
+    const history = Array.isArray(model.history) ? model.history : [];
+    const availableHistory = hasDeletions
+      ? history.filter(record => !promptHistoryRecordIsDeleted(model, record?.id)) : history;
+    const records = [model.current, ...availableHistory]
       .filter(record => record?.id === draft.castId);
     if (!records.length) continue;
     const latestTime = Math.max(...records.map(record => storedEditTimestamp(record, draft.language)));
@@ -35,7 +40,10 @@ export function applyPromptDrafts(model, drafts) {
       record.editTimes = {...editTimes, [draft.language]: draft.updatedAt};
     }
     if (model.current?.id === draft.castId) {
-      model.history = appendGeneratedCast(model.history ?? [], model.current);
+      const currentHistory = model.history ?? [];
+      const retainedHistory = hasDeletions
+        ? currentHistory.filter(record => !promptHistoryRecordIsDeleted(model, record?.id)) : currentHistory;
+      model.history = appendGeneratedCast(retainedHistory, model.current, deletions);
     }
     changed = true;
   }

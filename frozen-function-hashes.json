@@ -1,0 +1,2012 @@
+{
+  "base": "9132e01",
+  "lineEndings": "LF normalized",
+  "files": {
+    "image-history.mjs": [
+      {
+        "name": "onImageHistoryEviction",
+        "hash": "026cea2ab3827042a34329714f0be7b1e6ee9e7072771ec89a6123c521ba95ac"
+      },
+      {
+        "name": "releaseStagedCloudImageHistory",
+        "hash": "c028ec9f13bb9ded7555e835c0884346cbdd44348bf59c6ef4c2ccf123c4837c"
+      },
+      {
+        "name": "openHistory",
+        "hash": "674584f91a40863d626e9f74bfb4ee26af53ec267260a8408137d7c86244d3e4"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "be7cd8b292dd6c7c1da8382cef6519581ed113b9f67958e107076b91218e0394"
+      },
+      {
+        "name": "onupgradeneeded",
+        "hash": "fa1d98a776a10fa272f98dbb414a5601e371d80b46157640df25c958d95ba8c2"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "63e2c9c185a765f99b874930c9315c3b4ec263927aedb6bb68848b375cd02198"
+      },
+      {
+        "name": "onerror",
+        "hash": "24cac3bf17d1a8c18e601ab9bb9018f0b08371d3299edb522587083a188abe33"
+      },
+      {
+        "name": "legacyId",
+        "hash": "2171915ce853ca0f64d2f77af5cea833a83b7e4ebc1598de93003c0f63e821cb"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "1e4fbc7fade607c3ae9e80d12aecb9573aa85e805dc85d5214a55931f53f410d"
+      },
+      {
+        "name": "recordId",
+        "hash": "222435959332ebe75a8a9bef180a3f8b558fd2aecde9eb3e570c471da1777a29"
+      },
+      {
+        "name": "historyRecord",
+        "hash": "d587444594c7d25a1387ce834ffcf1651c05ce895f2d796db3c350774ac17210"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "4bf811d670c652995e8b2f123d4205c9e547f75e7205781c929d75411e3e7903"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "2510e73665235ae841cc839d9a8deb1ed222a3498c19fab7a495ee623757e409"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "474cfe34f5b13b721d8a2fb676f1817328e07efec3f299502cf9199a626da62a"
+      },
+      {
+        "name": "newestFirst",
+        "hash": "9cdaf183f6075f4f9388840e9f66a59ea7c0f01005cb81dbede7a6a3e31d283e"
+      },
+      {
+        "name": "readImageHistory",
+        "hash": "8a505421fde8446496dbadc6442d1c7ba44ee898d1c9585deea6930e3d205d27"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "3f6340c9e302ed4644393568001bd429f52b7a6b9eb522ad2798c59e707a0525"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "eaf324795621ab92d8f53a58cd6163ffbabc853e806b40361a18838f65f87edb"
+      },
+      {
+        "name": "onerror",
+        "hash": "24cac3bf17d1a8c18e601ab9bb9018f0b08371d3299edb522587083a188abe33"
+      },
+      {
+        "name": "readImageHistoryRecord",
+        "hash": "a7b2f72dd66cb4362c33b6a7b259d7c7e9462e3cbd2de8b0bf775b879ff5903b"
+      },
+      {
+        "name": "validCloudDescriptor",
+        "hash": "024c5dc59d31fdb345ff8655fe05219517c777465f224ca01bd61b9dcfc9d40b"
+      },
+      {
+        "name": "imageHistoryCloudFrame",
+        "hash": "34ed2376269c37bb8360e228b1be41da0057a900487a0f72ca484a668f5c6c1d"
+      },
+      {
+        "name": "imageHistoryIsCloudCache",
+        "hash": "060918ff9d55d978ee7b83f907a8b50c562c220185b7d62c2441f03c60d20344"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "6636c3181cafa1bdc77c0faf45740569dcdf42b626783ac0c6fe4fa465b2359f"
+      },
+      {
+        "name": "imageHistoryCanGrow",
+        "hash": "2c092ed971a94b61adaa03b5882c357ae5a38c8d788696ca4cbbbc0f5b4a7490"
+      },
+      {
+        "name": "retainImageHistory",
+        "hash": "7f3ab8741cad5f3e0456f88735a71ee01235f435a5fc143ce2f2c30b24734fe2"
+      },
+      {
+        "name": "protectedUpload",
+        "hash": "cf0ee925e6a2342b423eb63913701cc09070f1bbe7e3e04b518af017d820e502"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "878f0f40858adf29f7f015ffedee8650d5bc9c80328233f182c3ba781a3655d7"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "6cc433995f098a9475016b1897e9773ef66e09ca3822d11f99fe5d481b7f97cd"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "4211c384af15b82eb36b9d32f07c411c61719b64a934c58d5ac2416a0e10e141"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "fe0ba198630600347869cdbb5dc4ae07be888141f34ff3558855afa86ffdf4a6"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "9532c8259a6898c6a01f50db460a0433c8b79ec5f0ab21c8987e9b853d6b0ccc"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "fe0ba198630600347869cdbb5dc4ae07be888141f34ff3558855afa86ffdf4a6"
+      },
+      {
+        "name": "keepIfFits",
+        "hash": "eee6642c77016db17b51f44a0212110b3c885cff75aa237575e0bf8312205caf"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c7e9fb935c7e7b41062ec810d06422c80f2fc92348ac402ea72038ddd66499fc"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "13e0138c4919229bf59c8ef1d7821c32ab006c9a792085a9d26a3f79202efda0"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c8fa23b7d35305c5842c730ac6e8b29f3179116873479f1191fbe16108985980"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ee608e462fd047e9dc6756ea97baba1516b2a986174fd5c9fb1a0b8ab277af93"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "84ba1235639c45efa507830eba72945ed853308efd12b9aeb2d10232736c21ce"
+      },
+      {
+        "name": "writeImageHistory",
+        "hash": "8671d770cca9eeb919ae5949579310c3019198f1bbc2b34630da52edc3ac1eca"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "dbcaafb2372585a68332f458a3654fd4ff0c3493c4aae3e6f4bb6f4afbfcd345"
+      },
+      {
+        "name": "writeRetainedImageHistory",
+        "hash": "f2c1bcef2a4e56885d68713b300850e704aec33238e8ccb65f2e3201a0a71bec"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "a25acdf23e531e161810526c574abcbc3d6bcbca12879578121c0f2f1d1f2c9a"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "900438e2ba43d7f727d0647492ea213fd8291d31ab34af4714b5a68e53bc1be4"
+      },
+      {
+        "name": "metadata",
+        "hash": "da4539f103e790df8f9569d24f8c3e071b15e35c59c6aef37db5e2954d313988"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "12367c09817bea2ff9194d1dbdfe08d79eb95bc442454138300d416fbc2d5f17"
+      },
+      {
+        "name": "oncomplete",
+        "hash": "389508c93a6005384aad6f349ceb41d030f9b0abec8ac6c2cf92ffbdd8c95c67"
+      },
+      {
+        "name": "onabort",
+        "hash": "c62d6cc14f639f42da52a99e88882d7f6dfedbabc5a8d6194ae51fae2048e276"
+      },
+      {
+        "name": "jobFrameIndices",
+        "hash": "25d63b83a08e9c2f025e52e3738b049e236790b0fcc7a6a5842d95d080f85aba"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "4bf811d670c652995e8b2f123d4205c9e547f75e7205781c929d75411e3e7903"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "2d7c439c008d70d27738f29676e4273df3755877d2063f3df59c0fb4697f4f4e"
+      },
+      {
+        "name": "sameImageFrameIndices",
+        "hash": "e219d3904af6640aa73dfeff03f31c9e7e203e34d926b898eb1a57212d4839b0"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "a20a3fb84f0062bf2500d751c1648534b57c5cee742deb7c445e1a5fb7a70cef"
+      },
+      {
+        "name": "mergeImageJobHistory",
+        "hash": "028df75ef3517da4a07bc9f1c78607d96aedd5e48e598274d1ab30dd684d463a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "474cfe34f5b13b721d8a2fb676f1817328e07efec3f299502cf9199a626da62a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c91e9bb4ba157910b728463661494512afcb57399e0ea06ee3b3f1b45eb6f502"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "25d7aa65d7f7b3d5a68eb63b347661b65d825eab321a84a4b2ace656cfd61b96"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "759a94280190f7486bdb39bdcd96ae3efb99a1d99be0e8c3e74a3e21b6f93fbe"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "fa004f00959f17f3ee0ad2aaf44de160e691bfec49ea4ddf71a21a9569c39d6f"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0ec48821472015d5ab931ad83111d94e0943413dbc24ada27bf2f77ca1c59a83"
+      },
+      {
+        "name": "writeImageJobHistory",
+        "hash": "af079582ef378c83b1fe2821580f3891a7b2d4904aa6910c17ff951407b835e7"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "3cc31ee4d25b7c304826637375f668f3761e002190b6753f2b6e7e8071b09366"
+      },
+      {
+        "name": "abort",
+        "hash": "208e2e411225f75d7f98dd437037b585ca917c02e8291e78e43f5c4b6cb1f283"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "20cffeab8461b6c4902d7a955bc333986155181bb879b755e175ac944cd04d69"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "082359cea1989cb95d4439944f56c2075607d721ef5eae8a257ec2defffc4f33"
+      },
+      {
+        "name": "putCurrent",
+        "hash": "0af329b4dfe6061b00631edf444b9a72fda592295ed4ae70d009afd027223eaa"
+      },
+      {
+        "name": "skipFrameWrite",
+        "hash": "cd33a1c720c59e6f5330f7f602060737f1f0a186f8b5480be7c1214ea5c74425"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "a092aae5a322613fe243b21f5172e4bc0830bd4f42db3f18a96938c4fef10057"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0640676a34f09389bd76a4c4d8894acdcc3ec3d8fb5319159344bb673daaf49a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "f76c14135aae3f4d3e3e85b54087d3496b90928fcf689300c51c7285af286250"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c4916e7172bee4a36c7259d6713505681f267cc9f90b9456986d38aa162c5d37"
+      },
+      {
+        "name": "metadata",
+        "hash": "da4539f103e790df8f9569d24f8c3e071b15e35c59c6aef37db5e2954d313988"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "e95258c5c98e7f7186fa10e4852d72e1065118515b97fae135b8a1eda9d3b309"
+      },
+      {
+        "name": "oncomplete",
+        "hash": "9adb00b06db83fa04a82fe8374c6e42002876b2b54b3e2492e1857778f3f6e6b"
+      },
+      {
+        "name": "onabort",
+        "hash": "40a301d31f4bc44f3757d780be69c116b6acd09248f36411a128d97bd6ec5c22"
+      },
+      {
+        "name": "withCurrentImageHistoryFrames",
+        "hash": "a42d730638970df3c5492c3431f0d672f1effb267a693fd31f26ecdac1cd7bd9"
+      },
+      {
+        "name": "useFrames",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0973d1a8a93c036cad2fa6e9647eae97ccdf23e481e816534bff1189b6047bfa"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "1a13f964d9008495aba084d4dc93e241202559816f66bbe759a1cf3dcc43c757"
+      },
+      {
+        "name": "onerror",
+        "hash": "24cac3bf17d1a8c18e601ab9bb9018f0b08371d3299edb522587083a188abe33"
+      },
+      {
+        "name": "matchingHistoryFrames",
+        "hash": "69942efc9790dcd4a0d51dc953ca413039192156016501923815cecc9fb33c90"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "f3fbf861fe68be046278bc70ed7efa138cb7b3c8d4b38fdb7ffbb2ed986aa32b"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "79a104158e13dba2d3df12e63157ea640b0e89a4c529921dc31621375d382a54"
+      },
+      {
+        "name": "unsavedJobHistory",
+        "hash": "d4be0dc95f0e0ab5ff283bfa1de47fd2a1f96b0f116ae6a295189d89a962b534"
+      },
+      {
+        "name": "saveImageJobFrames",
+        "hash": "7da013c76d4e29f66df60bd5a04ca76999875f86a65cd0100980a9620fc1b1f6"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "2d7c439c008d70d27738f29676e4273df3755877d2063f3df59c0fb4697f4f4e"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "08ffbfd64547d3e168ed84025423e52c8d4df1be3166dc9e497eb05204bed84b"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "8d26b38f547fd1fa59ce9b5d3bc5783d1d73a8e68d463ac1ac06ae82d343b712"
+      },
+      {
+        "name": "saveImageJobHistory",
+        "hash": "92be5fa6dde0c6cec3b13c50128de6164889b5be7e285a891029a068f0504bb5"
+      },
+      {
+        "name": "stageCloudImageHistory",
+        "hash": "8eb4d0933be7e30582bcf12e9a010fa29bbb0e15bcd2890e3a79bc373157ae76"
+      },
+      {
+        "name": "mergeImageHistory",
+        "hash": "23c58480f096a8f8476dd8c2b98bc1b7191c8bed3f198fca615df612477eec78"
+      },
+      {
+        "name": "mergeCloudImageHistory",
+        "hash": "1044ae963d6296939c8925893a4134b681319ea535a3ac507509e82adfa153c9"
+      },
+      {
+        "name": "pruneImageHistory",
+        "hash": "0170722711c9c25bf4ab4fdffe00ec267aa25b7f0b8ec0f60e6182ed354f02b2"
+      },
+      {
+        "name": "findImageRecord",
+        "hash": "cf986319f5166706d6051d890e9b293286afb530c718d4b3f175c8a134580c42"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c41e77a855cb795904020873bc1a32ca1e117575cf06451ec076648b97f7832f"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "6f3688fa8e4c403dbd2fddfd903c35b4dbbfed3c988fa952c99eaa083e0adac0"
+      },
+      {
+        "name": "onerror",
+        "hash": "24cac3bf17d1a8c18e601ab9bb9018f0b08371d3299edb522587083a188abe33"
+      },
+      {
+        "name": "sameImages",
+        "hash": "320ec70e599ef829cf7c5528020e3f31ed139aac30ea0aa601334209f6fd7b0c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "b50669c8aab05b4e34a4169c14399aee136537638aa6ecf7ba39a1db7eb38ec2"
+      },
+      {
+        "name": "replaceImageHistoryWithCloud",
+        "hash": "f8546bfee53168148f21cdf4836126d8e05a969946d4c3a482ae6ca0407b9a2f"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "703ea5700f13f5b8b79eb5f9dbca76325bbd8bc416b75e29375c0327a512ae8f"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "0bc902b12f816b9b89b77650cbe678aed823aaff6e05c92d7ceaebcee05f0161"
+      },
+      {
+        "name": "oncomplete",
+        "hash": "a98a6e546fa5ff0cb2e60e8870dd53c49f8506784395b548c59f5cc142ae74cf"
+      },
+      {
+        "name": "onabort",
+        "hash": "60933859c628479b5d46f568d37f4f58710d59784d0f62eb45c820de1b148864"
+      }
+    ],
+    "image-jobs.mjs": [
+      {
+        "name": "endpointDigest",
+        "hash": "cd6e18b8d7a15308e2c0120997869e2166bb002d6bb323df1c27d43988e392d4"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "62461803e5b6ba255c35c0e39bfcb240c52d570dac4dfd3777bb7dc96c71db93"
+      },
+      {
+        "name": "imageEndpointIdentity",
+        "hash": "191a7758bc881944612ab4c1aff7dbe7d0e4789315fc953a877e15f8ae5c836a"
+      },
+      {
+        "name": "sameImageEndpoint",
+        "hash": "d6c18398e6c6c679f86595e2b34e6cf20e15e6a9641b5afd9fac7c417a0ba179"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "a1eec3701dd6ac7e16e04c694d9b857dc4b5398ee65bc7f10fad4d6e489b79d5"
+      },
+      {
+        "name": "historyBatchId",
+        "hash": "38d8de9af2ef8e69910bb64642f6de5104c9b90c52ca31a1c23330f9915b6a68"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "62461803e5b6ba255c35c0e39bfcb240c52d570dac4dfd3777bb7dc96c71db93"
+      },
+      {
+        "name": "imageJobResultId",
+        "hash": "5c4e48058d35a3e8874636eb819da18d5dee9dcff78f0ee5abb245ffbb23ee48"
+      },
+      {
+        "name": "migrateImageJobResultId",
+        "hash": "4f358c4b133610c0099d941cf3c4d5a3c026bcecb5482ce6d60217831e9368bf"
+      },
+      {
+        "name": "copyEndpointIdentity",
+        "hash": "2c3f13a152919a1076f7259797ceea5b4a14563ca1cc24068b6ad19e40a13183"
+      },
+      {
+        "name": "ownerMarkerKey",
+        "hash": "123c3c44bfd2aab1b16022db112f4590dbf5049c9518f2d0c2186e37a293f0b4"
+      },
+      {
+        "name": "touchOwner",
+        "hash": "5e1536e995523b900da0a4e0870258f767b48e30871c1f9dd0ca50b4a74a7549"
+      },
+      {
+        "name": "clearOwnerMarker",
+        "hash": "9c01acb322bc6eab802cd45991adb3f0a94e2d3334880fa31f0da3bc1f2d6164"
+      },
+      {
+        "name": "readOwnerMarkers",
+        "hash": "b50400da84e490396b9cc5de756b67550d0ce38016131a135c1bbaae4755ba68"
+      },
+      {
+        "name": "ownerIsAlive",
+        "hash": "cdcff4174110888734b3befaa21bb13e44339bf254febdcab593bfb75a046fe9"
+      },
+      {
+        "name": "staleImageJobIds",
+        "hash": "8d59f4d74fb9d6c3fc6dac50d0856d3e61ead793455335b9135c629e696f955a"
+      },
+      {
+        "name": "isOwnerAlive",
+        "hash": "28a21f75dc2cf097876424d53bf5bf062c83312ddcda54b87e88d6efbb3c1529"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "1d5d36461e2ce619ab7a07446aa057dbcd1f008dc31e384007c48abc982daab7"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "b4954689840b8a1b66611e266b3f03b86be1319f1556290f05e6ef8c15527933"
+      },
+      {
+        "name": "newId",
+        "hash": "d7247453a5116a34dc940b24001e084fab23015529e462e1f173ba8bab18f0fd"
+      },
+      {
+        "name": "claimImageJobOwner",
+        "hash": "b6476da145670e064a9777cebfa381a683e849f4e3f0e975c735babe3b9b76b3"
+      },
+      {
+        "name": "cloneValue",
+        "hash": "a9ee55f8fe1a36cf1045e705ae1c9faa63ff877c4cf4631e0fed76a16c4e79d3"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "e18d42d4eb11b13ef947406331080b4e234ec2f4bf7ebec2373fcdeaebed237b"
+      },
+      {
+        "name": "copySnapshot",
+        "hash": "04c331f52ea88b5ddc3c7429ba88acc07f2588664eb13e8a453aa8be845c0ef8"
+      },
+      {
+        "name": "frameCount",
+        "hash": "02dc1d5f32c4bd6321371dfc5c970823e5c480bdc1f302031a50fc17b9d9b6c7"
+      },
+      {
+        "name": "makeFrame",
+        "hash": "77d266863a08e36f7e6814dff470b8baf13cc1fe915b79e294184414b6099482"
+      },
+      {
+        "name": "elapsedTime",
+        "hash": "9176c4b3cff0a283ec7064b302db33210a73eba45964ecb92efc390f867f2d58"
+      },
+      {
+        "name": "cloneJob",
+        "hash": "ce3d05b84c5b18234e90e5ebff55b8aaae769096c098bfe6bba9ccd40ff79283"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "f04c66c7c0019e5646cf90ab637ab46b74e95f3265b4de25aafda4e1ba22f7d0"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "726389daaf0012c97c1b61954ea822bc0e7840aa984dca136c0ece0bc01a8ccc"
+      },
+      {
+        "name": "publicError",
+        "hash": "bc07f55e90ed9caaee2154fce867c4ff818aaf0ae2b920a5821900cd6a329588"
+      },
+      {
+        "name": "safeObject",
+        "hash": "39d1588e43c1464ab94d0246c4239c0a35efa9ef22bce54f43abb59476a79093"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "f7876470e6c08c72855693dc8ccd1f8ef8c0ec17f15216a887d027aeafe38afe"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "73c223cd26d81cb363dd86a11241e4cb7f8f07d265b66898963a6fa40c53b429"
+      },
+      {
+        "name": "persistedSnapshot",
+        "hash": "040152a241a1db5edf48072fc09f759600e732621ad3cfbc9338e9b47091ebca"
+      },
+      {
+        "name": "persistedJob",
+        "hash": "cbafcf44f25fcdd6dec1f184a0f8116ee985c11a7196a854780f46748cfbfcbb"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ecb2a1610483c9e15c2891a735a2bb5dad790261ad493a98e50ba037437f333e"
+      },
+      {
+        "name": "openDatabase",
+        "hash": "572c5c68878149eac77c97731ea7b1a87856b77f211169a258ec3d99b1105e34"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "2ee5e62acfb7873d10e9a5a3eb9ceaa318d359e7b512892c616591c8a1e4ada0"
+      },
+      {
+        "name": "onupgradeneeded",
+        "hash": "117ddaa175b06139b14d326b9265a98f77746f8343e7466738a5b1f082f9ff99"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "63e2c9c185a765f99b874930c9315c3b4ec263927aedb6bb68848b375cd02198"
+      },
+      {
+        "name": "onerror",
+        "hash": "24cac3bf17d1a8c18e601ab9bb9018f0b08371d3299edb522587083a188abe33"
+      },
+      {
+        "name": "onblocked",
+        "hash": "bc44366a5b6d8de3d99ae993d45b6f7370e1a1379d2d41e884cdbdecd3f460c1"
+      },
+      {
+        "name": "isLegacyResult",
+        "hash": "01764f39a44f28e75ac8680d9413939053b8e9b5b886bca4f4cf78323f99d41e"
+      },
+      {
+        "name": "readJobs",
+        "hash": "ad6fb26b074c4c5ca81b8b88130cb9d1fc912b8c24483f6070ce32637e8b0d0c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "61bf4625d3b1d11039c1c2ec93bfa50136741924d8d37a9df512ed07f7e2aab2"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "11237db9cd3721858e814d1bc6c6d25106c6cb9c2e2ef85179e633a4dd9e8bb8"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c25bd9044c37dd3c73942fe0c57abe01c16d1ebef58b26af7428cbb7150c14e9"
+      },
+      {
+        "name": "onerror",
+        "hash": "24cac3bf17d1a8c18e601ab9bb9018f0b08371d3299edb522587083a188abe33"
+      },
+      {
+        "name": "readImageJobStatus",
+        "hash": "23fd0276d36ed7f85bf50d789a324d1ec326dcd42c8afda458326d7f85c945cd"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "6173d0d9549b17f89d50c0dc4bc8739eddb183e89c7809e7ee7f004d8edb1cd8"
+      },
+      {
+        "name": "onerror",
+        "hash": "6b8963500a6f1208cbcd105533d6aa5805c07fe66482d64c53a9c6c364fac631"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "400e08e28ac4abe5eb1488a748b6637546c374d595a920d03e6828d52e279743"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "bbdc17d42f7cdb31f0062d85daa86c86b6bd63640a5abfea18d3c3ca29015f73"
+      },
+      {
+        "name": "onerror",
+        "hash": "24cac3bf17d1a8c18e601ab9bb9018f0b08371d3299edb522587083a188abe33"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "0d2a07f9bc6b38a411ac946f72775ca7b1b2ddbec3617abaa60aa4b950ae97ee"
+      },
+      {
+        "name": "cleanupImageJobs",
+        "hash": "2991aea24b2075ce68c5d2b0832adb771133aee5f08d7024e1566c3b0d82c030"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "fdd573e40ec6f0dbd4dec2484e5032420c7f302265c9e032a697892a7bad6428"
+      },
+      {
+        "name": "onsuccess",
+        "hash": "1797a3f3a8f8856774f42792ead608ede2332010f127d6b2083195892cc42831"
+      },
+      {
+        "name": "isOwnerAlive",
+        "hash": "d993eb83227303e17d0d34962b8af84c920377bbd64692f34f70541cefc6e7ed"
+      },
+      {
+        "name": "onerror",
+        "hash": "b046908bf88702eb5026d6429a42fdf284db1f63a30ed69300dfaa820b3de021"
+      },
+      {
+        "name": "oncomplete",
+        "hash": "ea44f4737c4bb41e249b22eb6df4162edc2b3a631d1f7c0902053f4dfd244515"
+      },
+      {
+        "name": "onabort",
+        "hash": "0bad5db0192ab833f375d9d993f514e4de38a713bf2092cb6660f12b025ea8ca"
+      },
+      {
+        "name": "onerror",
+        "hash": "0bad5db0192ab833f375d9d993f514e4de38a713bf2092cb6660f12b025ea8ca"
+      },
+      {
+        "name": "writeJob",
+        "hash": "42636e8bb11b047b5c9e90e7ca6d5297d77ce1343290001135587c2320860c7c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "f5ac6d961a29f1f104035e5ee4ce2ede8611e9eeddfa6c1d1864cf6a32ab5675"
+      },
+      {
+        "name": "onabort",
+        "hash": "d9f805941fb99ec49e083bba1ceccf66bd4f2ce2062efd6e636718187a85643a"
+      },
+      {
+        "name": "onerror",
+        "hash": "d9f805941fb99ec49e083bba1ceccf66bd4f2ce2062efd6e636718187a85643a"
+      },
+      {
+        "name": "deleteJob",
+        "hash": "ddac7fe92535a06f4a5320ab019d688630937202e2009e04fbbcdc83e3f26d6e"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "b2c7f9f658cd4f47e4ef19cb1d2d97d30c1a9e6b3c26856d50a3924ba5354692"
+      },
+      {
+        "name": "onabort",
+        "hash": "eea4f3e9cef2e73c50c49e5cc64b201f2ea08b00300b54ad5cb0cfa7e3ba9df2"
+      },
+      {
+        "name": "onerror",
+        "hash": "eea4f3e9cef2e73c50c49e5cc64b201f2ea08b00300b54ad5cb0cfa7e3ba9df2"
+      },
+      {
+        "name": "restoredJob",
+        "hash": "d7cd8126e2d6c9d3c7ecebe071ff3c32b435ea3785beffe1e5da3366e87f554d"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "e7782e8ef36e4b47e16fbcbb51d0038274e94b9ac8043aa9fa588000bf7f88e5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ae3b35b9ade67c80082e06dbe5dde097a002ebfd066a18e55e2ef836a9019478"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5aaa766624f90697ed502d8a4e6a1fd7812d2b0c00ca1d3951f264d104fd5dcf"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "47b0b92e39377195e004e60cf473cb24e265405d4263353152f6af96a97c03a9"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "11562a3c4ec7f6511637febf336b15313a313e5c582104f936651f691ef8885e"
+      },
+      {
+        "name": "resultImages",
+        "hash": "335c7eacfff343b338680b3377b708846d31035b404507e1ff2f78f62b84373e"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "f37b38a5caadf5197ab0b1f80239ea0b5a681140e70fe0af13abd1f998808918"
+      },
+      {
+        "name": "constructor",
+        "hash": "25e3f427dc63d31e80163fd4b00538338612c6716c14cf1e3916c4eb667f6cfc"
+      },
+      {
+        "name": "canRun",
+        "hash": "2514aac809cba4d120d1a27aad6787c8d8e63792c7b22741ff0533e4985baca1"
+      },
+      {
+        "name": "concurrencyForResource",
+        "hash": "e899a2594bd5311cb7652bbc7f02ec7c3593df517e26e4985080f59d22d15155"
+      },
+      {
+        "name": "onChange",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "now",
+        "hash": "b1e9721521c7ba40640c6e2e78fee73430ca6d88fa530457caee88039714affd"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "4aa7ddf809bdc140bc92f28d5f695c3104c7eb984d5dcdddf368e80b8f2830d3"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "bdb4d311ed517da3c11e474ca41f16bc818d86dd0fada9f1f3d439c825d2ef0d"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "7dcfca1aba04f250ae8fa81dc0f7581ef860edc7cdd65b98d87931c014d5d341"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "b22824b1ec5dce506699f59387c53a7995fa948916c76a5d087a41575ce2d6e2"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c4d15500418adce406486c8d784f5aba6503a4050a22edcc1943a2f300191f92"
+      },
+      {
+        "name": "jobs",
+        "hash": "9a3623f6fc9894b185518159b09d9e38e008c4e1061fe490b12f08ef925c6fb5"
+      },
+      {
+        "name": "get",
+        "hash": "b20cd23e297f8fd297cc36014a7fd4d649e7f0fb39a66f25b5ee20b6debbed66"
+      },
+      {
+        "name": "restoreError",
+        "hash": "814a87e115effb121ca965a97b01164c1f0222b1a7c450dba0428c65c6778bb7"
+      },
+      {
+        "name": "elapsed",
+        "hash": "d7d4434afbc3df2d9aef554c7b828c43efd684da8b21a21c68c6ac6ab250133b"
+      },
+      {
+        "name": "restore",
+        "hash": "319ed55b87d667a67f831e19354472985a9a30c7d8f91a2b697950bc5e18ad0d"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "dfaf07baab2c211ddb53d9784c88d89522075b74c1c263401bd5cbf0c68947eb"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "382b6a0197e071e47531dc5505a15fb9e2a4450bce8a522a2b9837da0fac56db"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "03eb7e6a31acc154b2318bcf4c85b04f7ed4bc516596de8386bb792289c4dbf1"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "3c617313988d77953e08c6e3cd6e1c045eb6fbdd337c7d63ce286a9c9c099818"
+      },
+      {
+        "name": "enqueue",
+        "hash": "9c9c22e78ec7ab15d675058acb9454067c989433c59f4aa9cd8e91235420e2d3"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "e7782e8ef36e4b47e16fbcbb51d0038274e94b9ac8043aa9fa588000bf7f88e5"
+      },
+      {
+        "name": "cancel",
+        "hash": "254a6f750e736debff753e5ae3334a204aac20c90f75306dad3a268c0f90fb43"
+      },
+      {
+        "name": "retry",
+        "hash": "11057a31715602914b0a6fb80daa0d0eed9c7649d0de0c9bc73f93c1437c870d"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5aaa766624f90697ed502d8a4e6a1fd7812d2b0c00ca1d3951f264d104fd5dcf"
+      },
+      {
+        "name": "restart",
+        "hash": "4b64f640888c641fc47cccf90f44241135ed0ef41188713747ecadf58c19c147"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "57274833d5cdc5da40b8bf515f575bf3c6ad615b577854074e20b43adcaa2c5d"
+      },
+      {
+        "name": "remove",
+        "hash": "ad1178f7ba5d2f7fa4641b86e4bd1bf13ddab81cfa28bbedde7c6c392743a384"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "191c6b66c6739c7e1d721981b5e98242a557cab38e502311b2c03204c78b3a7f"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ba0de00a4c9178b894838e2689e21847271d9deb2978d670f47186d4ef25e403"
+      },
+      {
+        "name": "acknowledgeSaved",
+        "hash": "dba77da1bd823e8906c8c5514670eb4f1c76e658c7d9686215825580ae4b1fe5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5aaa766624f90697ed502d8a4e6a1fd7812d2b0c00ca1d3951f264d104fd5dcf"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "6dcb3f66502b21b37ecc53fb312657ad60bc88cd0ee9c02f7bcdb1fedb5a701e"
+      },
+      {
+        "name": "refresh",
+        "hash": "2fd5e44f8a212cee0af04d3a9af1a27f894f0ab7deca171a6442de224e01caa0"
+      },
+      {
+        "name": "emit",
+        "hash": "93b8aafce0404b116c08d736699ef6733c3b242b24ffc3b879693ccadc090ae1"
+      },
+      {
+        "name": "forget",
+        "hash": "81dc7e51fb1e33f668eb5238b6c55de3b055c55da63f3f99d575e5163f0461e1"
+      },
+      {
+        "name": "syncOwnerMaintenance",
+        "hash": "55da4b1d51839fd9ac7782314b73deae10c1a25b60abfdfd541146d89f06d004"
+      },
+      {
+        "name": "refresh",
+        "hash": "873ff608bcb0db9af2a52da95e6509e30c352ba1c0b853ac435d1d56945fa357"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ecfa8fa968b78e102ff98e0a83a7a52e19f868fcd44a71669c3509411e06f4af"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "cleanup",
+        "hash": "350542a217e48e14a2edb0f2604e57ecb1c0a6cdd043c2074ff25fc877a23d02"
+      },
+      {
+        "name": "notify",
+        "hash": "b9d37d12f38dcff780930cf5d217032bee6e858009308211c6fabaeee55c333d"
+      },
+      {
+        "name": "limit",
+        "hash": "b52205fbb5b38cbd5442c006454bdfe5f184cca89082328fa1e961088272783a"
+      },
+      {
+        "name": "pump",
+        "hash": "b0ba6cd43e36e12d58366b7da6838101096c13c7fdaca3b06ce3f225caca5c43"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "4016eb23bcffd3e33e61f644c436644c53fc88cc27ba6a86636e69809fadec9f"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ca47d9f66de4a34140095aa70b5e5951e447b05b2c3407e06075dba146a39301"
+      },
+      {
+        "name": "canDispatch",
+        "hash": "ece3ce8bf2ab9cd797b664f45e03e502bf9c0caa413a79d9c379b0215aad25cc"
+      },
+      {
+        "name": "start",
+        "hash": "8ee6bfddf1178238e2a51abfe24548df5c19494f519aa003d1dfc16105a2ae51"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "580c3455913a1ef0f23b54efdd33da82437b7659b32f6ef521d5209d5aaef021"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "124eeaf2ec13d4201658186ef4963a886991b68207bb6bfc4d8a3e2396c3f3ca"
+      },
+      {
+        "name": "execute",
+        "hash": "03458047846588270bb85c7a9482f2b2d689c50e6494ab11a1a1bf87404f8a38"
+      },
+      {
+        "name": "active",
+        "hash": "1d1acba08e5439001169e66dd29b6c994dd867a9ae846296df9bddc33910f2b5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "47b0b92e39377195e004e60cf473cb24e265405d4263353152f6af96a97c03a9"
+      },
+      {
+        "name": "frameForRequestIndex",
+        "hash": "6f69017464ff36b49a11c70416b028199f265d0afdef946755c535b0f0552e25"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "47b0b92e39377195e004e60cf473cb24e265405d4263353152f6af96a97c03a9"
+      },
+      {
+        "name": "publish",
+        "hash": "b34d05a0170eabc1f2b006bfb489243f2225485998fbf7e1c653ddecb338fa3b"
+      },
+      {
+        "name": "onProgress",
+        "hash": "91e4470c588292abeb9c698a47624fe3eae8f68c90367a0de722afe439db911e"
+      },
+      {
+        "name": "onRequestStart",
+        "hash": "8b756e877db5a639f90c8efa4b767ceabba53fc54313129123a7ee931aa521ad"
+      },
+      {
+        "name": "onPartial",
+        "hash": "e8f0707440071eef2eb7bf7a4e848e5c586d8147923f5452b48cc0bb5b59760f"
+      },
+      {
+        "name": "onResponse",
+        "hash": "05dbd8df4da0c8e4091ea0fe54a211e3f2cd692f1b145b9708cdd0ee14d863ca"
+      },
+      {
+        "name": "onImage",
+        "hash": "e52baef419b5e5e0e6ab4b23aec96ce0feb830194cd9f27be5a8b10bd0e7ae8a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5c073ec783c28a840307dacbaa64267ad4160cb59cc04406440d60f144348452"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5aaa766624f90697ed502d8a4e6a1fd7812d2b0c00ca1d3951f264d104fd5dcf"
+      },
+      {
+        "name": "persist",
+        "hash": "aaf46ebb357933ce844ce2a4a4706740578930c05efcd581d785eb49bc8152ae"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ef00381ee2a9ab6e44188f6ce92f1a7a2c1f59405f2c21869721a8ed6068e82f"
+      },
+      {
+        "name": "queueStorage",
+        "hash": "e48ebd082f56bd2864d6291ada4a293acd40e08827096111b72bb76545d6a912"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "b63d95704244e1d32eb92696ef20112a43fa04a2b715ea9299f88f1a831477fd"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "3e7faddd4b1bf94d1ffea796caf761568e9868ae76a837edbf7e5936c448de53"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5f910374b582e14def7f125acba2eec4982c7474985e2df005019a82ac2d9083"
+      }
+    ],
+    "cloud-history.mjs": [
+      {
+        "name": "validInterval",
+        "hash": "c7839180abaece5161a151d303497fc96d90ab73d0efff4c3c69a3bb993ed9ba"
+      },
+      {
+        "name": "createCloudHistory",
+        "hash": "56d2bfbfec0d6c408401af7967257747fa1febf202f127523efd5cc255bb3a77"
+      },
+      {
+        "name": "readSettings",
+        "hash": "4657ce44480b79dde4d6c6ae5aaaa6dda737d28326ea94d3c0d69293469ea486"
+      },
+      {
+        "name": "settingsChanged",
+        "hash": "4edcb8697aa9181833cb829e74ea4683cee271abb1542dfe0f8cb5d457fe9c35"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "d502fb2a5adea87f2a5cb6706e2c5a714b095cd901951f21ffd1a560b691f1fa"
+      },
+      {
+        "name": "connected",
+        "hash": "db60d355a976e15b599b337b07fe0de6e56d46960d554b31edeb845ad5adb70d"
+      },
+      {
+        "name": "transfer",
+        "hash": "bd81edf05af9b716cef8d4b62f4dbd056bfa82342324fbf694bd7f9f4c3851f8"
+      },
+      {
+        "name": "checkConsent",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "04986cbd19606d57ac9ebb9f555fe909ac7eed5e6b3dd7c86bb70b3077666cd1"
+      },
+      {
+        "name": "ready",
+        "hash": "2628cb75a215175d0b87a1d3559a4282ff2edccad0a7757cf2fe437f9ae3606e"
+      },
+      {
+        "name": "enabled",
+        "hash": "2c5ae301051c33679515f2f03f35449e1716a80f9a150942be59d760c04da656"
+      },
+      {
+        "name": "interval",
+        "hash": "8a259dc097d6d380fc291e70cbc0097b1b6485e10eea970a016e0306ba8f0f00"
+      },
+      {
+        "name": "onSettingsChange",
+        "hash": "4d22eb870aa3c8b1bab1d85ed93b5d7db20f9bdf396dc5adff54f854d8ac0cd3"
+      },
+      {
+        "name": "configure",
+        "hash": "1a7bd8d92bcb4dbfebcd749e7ef6a5f16c3ae2a2564f95e3c43a434ad3e67fc3"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "1061b6a5396c87622a710d00f354e51e54137f2b933e9f4b4af765ebd40f836b"
+      },
+      {
+        "name": "unlock",
+        "hash": "d78ddd2a5f0fc39b059307bd65e0372959419ad0e0c0c1338aa25022c9d74177"
+      },
+      {
+        "name": "lock",
+        "hash": "e1c03c2fe1e08f7eb902387cb7e2ebc6a0dce02568ecea256513a894ecb156c2"
+      },
+      {
+        "name": "prepareUpload",
+        "hash": "179c02895c3763b9e1afbd71d0f43afe4f81442064475a18d671401910dba355"
+      },
+      {
+        "name": "checkConsent",
+        "hash": "ccb0d854f6d5ee7269320fd723da1a445f75945f8636c7bb932396e1ac86b311"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "2bbccc4d707786119a19961e793877bbcef8ff9034f9a383c7df9f2cb0670c15"
+      },
+      {
+        "name": "image",
+        "hash": "ea1597bbe900140002705e5f95efcd4bf5f98b850e7b3937c285e09dfe7338e6"
+      },
+      {
+        "name": "optimize",
+        "hash": "0b746b5b2e77b696cdc7dd979831e03c1bf1918d7d52aaef4e295c6045f289b3"
+      },
+      {
+        "name": "restore",
+        "hash": "2357b0126c0e7e00d1a330025733d383a94dd069626c720a2c33a46e70245f02"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "54d763ba16a533d0723c884de95d24059980f9f61791d306b57c56e2492b4b18"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ecc495db765d684732a7b2c0a739a869cc5efe61541a6922365cc94258af38c0"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "82e0e024a897ae9a8ca70c1af91cc7e83948f806d3fb84c8c668043f6a6c95c8"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "82e0e024a897ae9a8ca70c1af91cc7e83948f806d3fb84c8c668043f6a6c95c8"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "3191d921d6f392c40307afeddbf3223d29f266bdc277d8c2063a57f2b5265497"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "2b814bd0109b387c785950eb2cca0515b867453521ef1005b2e0c6ec66db8806"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c8b8adbb0a03d43210ca3e674256685e7fb12dee90e1e668097d4d9d7f7789e0"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "daa1ef5cbf4bc5edf4d94bb5c8f3f401cd63ab2d264858e425219d7dcc2b8d05"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "9cfccc13a1981df6bd015e3f70b6cec8650a7dccefb61cafcf6d740f12574a70"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "581ea4e44fe85983b9c0903cc02f294d0976d554f3ddbde5973198f1b8682abf"
+      }
+    ],
+    "cloud-image-store.mjs": [
+      {
+        "name": "encodedSize",
+        "hash": "83f53b38b1ea41d96ef4a68bf863604b52cef7b3b0484a8fe574cb79e157f769"
+      },
+      {
+        "name": "hex",
+        "hash": "312d96c7ab1df67cf96d3cba689d5a29ca4ccd008738a2bd92a4ff6b61299500"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "62461803e5b6ba255c35c0e39bfcb240c52d570dac4dfd3777bb7dc96c71db93"
+      },
+      {
+        "name": "validId",
+        "hash": "b60c96346d03940c899436e1174cad47997978dcac33f52ce4d914a074abc2e0"
+      },
+      {
+        "name": "invalidManifest",
+        "hash": "fcca75621cb3116eff114b7cbe09e55e3f3ccc760f7a7c962aab69df4393ce00"
+      },
+      {
+        "name": "invalidImage",
+        "hash": "0f61adaddb89ac02260a97f3d6f865e299e529d6fd52f7bb06ab88ab62657a97"
+      },
+      {
+        "name": "ciphertextChecksum",
+        "hash": "1b65f7f901dd4b6c3d5ed2cc6c38d6b6e09277135fc89a571a1a3973f1597f72"
+      },
+      {
+        "name": "validMedia",
+        "hash": "29605c7b9d6833e7d6c167c093248e5f03e3cd5a98417ae53211ead36d3321dc"
+      },
+      {
+        "name": "imageContext",
+        "hash": "2a18919f799c557c3f480a95fcdadae0cfa8bb5ef2f75a8e78f5325a896a88fc"
+      },
+      {
+        "name": "projectMetrics",
+        "hash": "c37bf1d9fe6da6c535f9c5092c278ab2a52797213ea88acfdb3faf82a249f3a6"
+      },
+      {
+        "name": "numeric",
+        "hash": "dd7295a3990f7e5065c5c46ad959e80962d60f5381df5854baf678151d4f6329"
+      },
+      {
+        "name": "projectRecord",
+        "hash": "e9a18eae4f905c61ae291bc9456371b6fb43cdf171f9a4c0ed98736f693b7056"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ed5b1241036f6d025a60fd2ca8d450d9a5807b483ecc0a438158196c595a3361"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "474cfe34f5b13b721d8a2fb676f1817328e07efec3f299502cf9199a626da62a"
+      },
+      {
+        "name": "manifestRecord",
+        "hash": "138eaa4e91318fd53c273fa31a3f2a84650c8e23affa4dc235702f4a7b025588"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "1d11707b8c11f23f9801209783e77de49b057ffcdca362ef233521cf222cf81f"
+      },
+      {
+        "name": "randomHeader",
+        "hash": "2cbac70a783a636bd15ddcd2c0164bac96917c402b04696ebf87f907a8162c38"
+      },
+      {
+        "name": "transform",
+        "hash": "2d7a8c2519df56ce3e55175335f41e26869a77b75916ca22cdfb4a29d84d3d6b"
+      },
+      {
+        "name": "createCloudImageStore",
+        "hash": "9c9a48522a03dfa3e7d0f846c6c8a395582145e37b3bec741e14615e7f025047"
+      },
+      {
+        "name": "keyFor",
+        "hash": "5e55f5ef87fe498606010041268ebf432fdeb9c21b36ba8a886613f58997c7d5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "645992a3e46667ce1f3f41cc5d7ce896111dda6ede6019fdbde9709d1d9b80d1"
+      },
+      {
+        "name": "seal",
+        "hash": "bc7a73b8257ca7782859ce4d9697bc0c3b2d84e85137ca98c1ac167513b0dcb9"
+      },
+      {
+        "name": "open",
+        "hash": "31cb71c8a101f67c7ac9cecc13da1a89a4411c81aa04adc3060203e25cc4e2ce"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "4e8e6c979e8af35441a6db33252b337c62312713f625fd1e0574f377a5fa6fb5"
+      },
+      {
+        "name": "getImage",
+        "hash": "8e00eb25a2420c07a129cc1e01483b7588b809a2b7374d0b8daf89005369257b"
+      },
+      {
+        "name": "putBatch",
+        "hash": "54f2bd1d622a7ea69a390783ba42ffcc3e93724c71d5677fad104acb5c5411f5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "96ae48e9dd1f19070e87c09454a94545a0698f9031c3ff0f1bc91734a05c7e16"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "8904e532b74bb9ed3c87d14e821e05d40e1816e2553d933b4ae4819b58806023"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "readManifest",
+        "hash": "e56c4d59f6049f1e518de1422071c034bc786b326e272fb45a5a1a2466c65a52"
+      },
+      {
+        "name": "cachedManifest",
+        "hash": "f5e9edb4e42757f908044c6d8b67c081eed9b7f75cc902c8efc7d769b93b134a"
+      },
+      {
+        "name": "probePassword",
+        "hash": "2b6a6b0e28df0e8e099988fa71b2fd78fcd1e1e03f843eaa9afc57c3950b97f5"
+      },
+      {
+        "name": "listBatches",
+        "hash": "675f03c7ebc9a166684e2a77c541ed9d704c1ab13d694f7efeba45f47200a232"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "743f2e60826ccc55820a2159ba3e8abaf21603110df156627ddf929804857156"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "3191d921d6f392c40307afeddbf3223d29f266bdc277d8c2063a57f2b5265497"
+      }
+    ],
+    "drive-history.mjs": [
+      {
+        "name": "authorizeDrive",
+        "hash": "f3651c01e7c32e62c95a38b148df777c75ce38985f21469bcf4ad6669bc88f17"
+      },
+      {
+        "name": "driveURL",
+        "hash": "2655ccea8dd9216c9794df022663f6452c640614d99ad4114b9e1281085ff532"
+      },
+      {
+        "name": "statusError",
+        "hash": "83695e36e5174192f016f20b5f619b19ab35018f1c36dafa7ee564ca83855702"
+      },
+      {
+        "name": "transferError",
+        "hash": "afe95145305d9c2b78109335c73071fed498d2cddd15be8c08e8e4812a4add5f"
+      },
+      {
+        "name": "cancelResponseBody",
+        "hash": "2a9716a225554fcea6495fc9d7cdf462f906bd7846a25ec1bb1ace03367ca388"
+      },
+      {
+        "name": "driveRequest",
+        "hash": "0cf3e6d4abca1faa2834ea53dce43340dd602b52c98c89fb695488597e86a871"
+      },
+      {
+        "name": "driveJSON",
+        "hash": "ca9a456a6a1bd2da5b878c8c6af2b51ebf2af37436d8abf2dafaef1fa274873c"
+      },
+      {
+        "name": "fileRecord",
+        "hash": "6d0e12ebc37bdd78e5b39639f86067aa6c548396b9c62394b4057e6ece1de888"
+      },
+      {
+        "name": "listDriveBackups",
+        "hash": "da87bb05c94edbd56bad52467c842035c1b40eddfa4a9947c0b4db30060ad752"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "e784d8d97888fdfb680b7be9e0fee2065e003e837282f08d075bd57a435018b7"
+      },
+      {
+        "name": "listDriveImageManifests",
+        "hash": "3e0a7adc46a1d351cc53fac410d66428c0be7254cce973cb994179da288ec5f6"
+      },
+      {
+        "name": "listAppDataFiles",
+        "hash": "327f90e3bf013cd3ea3c656c2ebdbfb294371257faf459c14975746ba6816395"
+      },
+      {
+        "name": "uploadURL",
+        "hash": "ecda3d4760b766467d884b89c51568af3246d7e533dc20cc96c6704f4df9c553"
+      },
+      {
+        "name": "uploadMetadata",
+        "hash": "5872115a9dbae6bf25ac3f4419ff6e6d4cc13a130e82cbf774dc5113f1c0fe8a"
+      },
+      {
+        "name": "uploadMultipart",
+        "hash": "83de9646ee0490efaad6d70c56295957fd55e594eae74627957df946b1e923d4"
+      },
+      {
+        "name": "openUploadSession",
+        "hash": "842873e3e780ee46e81920b3041bd30f75d8d5e8f53a6b41092aab5998b3533a"
+      },
+      {
+        "name": "uploadResumable",
+        "hash": "8923d0cbc57f15b46a56554ed393290abd2b78bd8fe772052f2d55aed690fdb5"
+      },
+      {
+        "name": "uploadDriveBackup",
+        "hash": "7221191ef3a475fc90f33699bea2fc7f0ecd595e57e4ea92da922128e45b0f2c"
+      },
+      {
+        "name": "onProgress",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "uploadDriveImageObject",
+        "hash": "4f8123f0ec8f3f24c8647c5af50a36f41febc861101bd00f8d7369b069b4c78b"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "sha256Value",
+        "hash": "73bb0204f4593e70fcf46669e57cbe5ca77565d4d4235c2cc4460089a7aa48a6"
+      },
+      {
+        "name": "uploadAppDataFile",
+        "hash": "967e1d34f62f5326d8e1060ddd6dcc23b0cbac2b9f0dd527ac00b72d5da0d7a8"
+      },
+      {
+        "name": "downloadDriveBackup",
+        "hash": "399e33a5860236ac50530016b1fd3e7a298d80335498057098bf9eae6c3050a5"
+      },
+      {
+        "name": "downloadDriveImageObject",
+        "hash": "37c09ee2d39a091101750baf1229dac776bb3f00c0e40120f1c429866f605820"
+      },
+      {
+        "name": "discardDriveImageRendition",
+        "hash": "98936fcb47864594336732b148629a4779aad13f27019e2529d2261ffcf9d77a"
+      },
+      {
+        "name": "readDriveImageChecksum",
+        "hash": "be80f241eeee66eb0003c2bfc74e35b1bb7f124713040d66813a30c2125e01aa"
+      },
+      {
+        "name": "downloadAppDataFile",
+        "hash": "6370b9639f181ebd6c5e244b0453fc2821ac0ac460c8e161dbf9440348d8df7a"
+      },
+      {
+        "name": "transform",
+        "hash": "8ac0b2d71926d667c4dea009a21d8d689aa01898d9d4696b87344b640470ab32"
+      }
+    ],
+    "history-archive.mjs": [
+      {
+        "name": "invalidArchive",
+        "hash": "e64d70b8bfd6ab663d097d0a0a5698931a78728106e3fc71a39c72f91e828ed0"
+      },
+      {
+        "name": "isObject",
+        "hash": "8ca6b5562579644eb4b853b6c1af6715a1ccc240d1ac027c13a2d22f53befe44"
+      },
+      {
+        "name": "fields",
+        "hash": "2d8c25aacd1decc37728b6485ff48912b917b21bbf2002580b2e063120f8d5c2"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ea68f7aa8be7a0fb3699d1e4d9fbb052908c9dee733bd4463db6efa827aff6da"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "919c97b03eefafee122051846f4b1b5533634532117cce0e725ab59900835283"
+      },
+      {
+        "name": "validId",
+        "hash": "d84449f51ebcfe9a4deec12d42b3fa7a97fcb1bb46d93df5b8fa04977cb61caa"
+      },
+      {
+        "name": "validNumber",
+        "hash": "c3cd38331c9fbf6aac2fcb2a34f5a3f73074f58608f20d52371c43c52f04cc9c"
+      },
+      {
+        "name": "promptMetadata",
+        "hash": "2baf290463835ff4bcb997efdc2d3222945bac5f97c666598fb04ccb3b61ef46"
+      },
+      {
+        "name": "imageMetrics",
+        "hash": "f6bdcfaec50b25ce049b5e65142a7893a58d14386318cf6ecd4c5f52eef906f8"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "678e5ba60876e8f1292f26888b4837f2a693200e2b63b0bd4abb2bad3548fff3"
+      },
+      {
+        "name": "cloudRecord",
+        "hash": "eb47fbea537beeb5aea754a25e85b6d214b43d8691c0a062a363ed30d083a0a9"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "descriptor",
+        "hash": "a2a4d4b74f4056f8db49b0520df27615c8b56e8daeddaaaa29098b2e7364a455"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "4fb466ebfef077f8584cade832d4beb95f03419de7b62a6bad16a39d999e0d38"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "69873bb291a9a28e184f74c2deb435f31244fe01f4b6a99d626eb2c899958bc5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "69873bb291a9a28e184f74c2deb435f31244fe01f4b6a99d626eb2c899958bc5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "80a825b9d2ff5ee4d7df92158a4d36f23c6cd92bf9a6ac163725342a1338fad1"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c567e0b8ba1b9c3519f4fb11b1ac47552ce4977cc038424bdfcf23773ee0f5c0"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "69873bb291a9a28e184f74c2deb435f31244fe01f4b6a99d626eb2c899958bc5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "fcc9ed83a0f9ec4bc386ef469988211d2b2efc8aa193875b48f22e4f7e5d81aa"
+      },
+      {
+        "name": "imageOwnership",
+        "hash": "684015b519255f229546486adc86e2f3f8485de006db5c04231986a2e7ace8cf"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "474cfe34f5b13b721d8a2fb676f1817328e07efec3f299502cf9199a626da62a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "3b12bd28def5661015bbb56098b27150819f6d5ec90fb864c94934ae8fd8f14a"
+      },
+      {
+        "name": "imageGroup",
+        "hash": "887cc374a8b232009c31e83ebec6f7416acaa8483fc57ca656ec9190588bb84a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "b976ca193ef8c1b0f3f15a96875d7a9d7dcd4bed0d6750992cd8355fac17fd72"
+      },
+      {
+        "name": "historyMetadata",
+        "hash": "4d61ddef08486d9775c81a34d8f33bcab440cee86b778d90dc9af4b0ef21873e"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "69f33650b7e0675fbf459ff8cf830f7a962de56acb2a81f6fcb246c53f3739b0"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "bfae67cfe1d41c149548a598f124f7e10489f8966b740e7a88b282f1cfe8aca7"
+      },
+      {
+        "name": "checkBlob",
+        "hash": "c13ae7957699422da3853df080cbbcf4c56e2bcea9da6bc45a3675e071e8f85d"
+      },
+      {
+        "name": "hasMagic",
+        "hash": "8403b95bbd367f56869c2fbc5b140a6697771531ef595edb523f349fe3e7f56f"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "96afbdc2e501d7afe7e46d8a9f466b329dd91318852977fb17af6a16a80693de"
+      },
+      {
+        "name": "createHistoryArchive",
+        "hash": "0d98a5b9f3bc04688aac25cbdb4b066fe9e112894c7da2835b169789f58c88af"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0de874e4ed48ee9663ba034d01dd7ec625bdf5bd3fa8cc59d86df334767c3476"
+      },
+      {
+        "name": "readHistoryArchive",
+        "hash": "05742d6946f8b9cda5c3ceb90f08ed341e18ed189c3602f7a70ac9c5db265bfa"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "8aaa04ec5f0c17583b7252c590cf868feb3c191b382a6a61d9d5d7f98dcaa7b7"
+      },
+      {
+        "name": "archiveIsEncrypted",
+        "hash": "cdc6ffb5328341f5098e785544276f0f6181b5336ebe0866fbcdf76c81f0004b"
+      },
+      {
+        "name": "deriveKey",
+        "hash": "11b8b475857e5fe530d7a7e762e6f4136db62cd66f468760ab4d396147a12821"
+      },
+      {
+        "name": "cryptBody",
+        "hash": "dff953c35b9c847031e1df0c7487dfbf2050a47f560fd732e9496bbc3b3e3593"
+      },
+      {
+        "name": "encryptHistoryArchive",
+        "hash": "da78ba990413689fff22657e6532d17b224fe11c137a816a77e7b23a2b085ffa"
+      },
+      {
+        "name": "decryptHistoryArchive",
+        "hash": "a49eba46531c8a6c5a644238ab46498829140fb0411aa75f98611a4dc925bd67"
+      }
+    ],
+    "image-deck.mjs": [
+      {
+        "name": "cloudFrameSourceKey",
+        "hash": "db75c68275f7265c0b36a2ec5db2e7bb453e426076e352f0b6d148ad2438c2d5"
+      },
+      {
+        "name": "imageFrameSourceKey",
+        "hash": "39f849d382bf7395dd08f92c883c2fac03b5d338ca9c576b3d7d687c8eb1ac36"
+      },
+      {
+        "name": "hasCloudImageFrame",
+        "hash": "9070fbe703e2f808d02662cef940cad0018dadfe0b43a0ca983fd9d024b52921"
+      },
+      {
+        "name": "nextImageRating",
+        "hash": "a4e6c762ef12ae158f942ac532a49c800504c4768d7927802eb00109d6019fe2"
+      },
+      {
+        "name": "mountImageDeck",
+        "hash": "851859a6bf92d573c3828d6b144708b4fa7f7671450a43dd0ba6ce9642a3424a"
+      },
+      {
+        "name": "canRate",
+        "hash": "2514aac809cba4d120d1a27aad6787c8d8e63792c7b22741ff0533e4985baca1"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "7a71de7aaefed83bffa11b54442ae3b95e35667e93c61083a82c2b7cf92dd76e"
+      },
+      {
+        "name": "setImageRatio",
+        "hash": "92330502dfe97f110b82b0aa7479eb4d7f453397a0e2a8b237db5f90d6aa9972"
+      },
+      {
+        "name": "createCard",
+        "hash": "d87fe03670e8d7375ec64c291870ce85c40e3cd6415e76347139847c4e2e511a"
+      },
+      {
+        "name": "failed",
+        "hash": "8487c14bfcbb1cf60b7149322141d32c6c61ed3e37ece967c79f26a3150b13b8"
+      },
+      {
+        "name": "clearFailure",
+        "hash": "2d826f3d6dbcd27f1fd068c8e67ba09f20676e4301eebfbd08f11e03105dcc62"
+      },
+      {
+        "name": "onload",
+        "hash": "bfa39fafb88c7880ea778cb3ce20524671dc9f0016a685b636b3f23c6362fa1a"
+      },
+      {
+        "name": "onerror",
+        "hash": "bfd4316721333fa9f0e6eb5a6c8b6ffc2dac6b19338f4f8c998bed792498ef79"
+      },
+      {
+        "name": "fileSeed",
+        "hash": "74ab74ab51e81744885123ecac45e503d7d2ecfcb49dd219ebb9a692ba982dc2"
+      },
+      {
+        "name": "onclick",
+        "hash": "01aa9e46fe1ef044a099beb262ba9c64774b9ecab83d315968773f7c3e0bc4de"
+      },
+      {
+        "name": "noteDraftKey",
+        "hash": "c9555fcc19b52e9b714a40d245590a6d34f34490cf84cc469589a807ad84a3b5"
+      },
+      {
+        "name": "oninput",
+        "hash": "9a14292e2f8facd04a50fc143212e5fae4bb1e4df0196931ba5a650968b172d1"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "d8e2ed202fc4f2c443f217f20fc80e6230a465b5c580a85a54caf7f0c674eb4b"
+      },
+      {
+        "name": "onclick",
+        "hash": "fab60c54f5257a2df3239debab0d4ed88f9187f55fb21798d0ac62893d011a90"
+      },
+      {
+        "name": "setProgress",
+        "hash": "1f014841aacd1fd85a20bd0fa179eb662b08133412266749b05f79260d4f842d"
+      },
+      {
+        "name": "updateSourceControls",
+        "hash": "e8a08616d3471b1d35eed4c053232005331a4542a002b9a7657460775418053e"
+      },
+      {
+        "name": "onclick",
+        "hash": "053071d51fd31451c8def36aef330e1708bce5f918038d5a0420aefafc2ef819"
+      },
+      {
+        "name": "fetchTier",
+        "hash": "d7167fc2566fc22e34a347287d6402e08264e7b9f122db72fe0f1d82cb4414dc"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "d85681475c852b8006e890ba2e6b6467d74eed51dda578f0fe1c238f4902d740"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "783da423e62b0c9923b5a17f908c22135b9e7a751e08f543360cb6f1ba4a06a6"
+      },
+      {
+        "name": "displayTier",
+        "hash": "66dd6e19d2dcca46eb89f7c47f53c04ce7f814a84e6387f8ea230e445dfe0b88"
+      },
+      {
+        "name": "recordImageIndex",
+        "hash": "5c6a62da0c5af531a16d8f4a189606e9c8449b5ae904d28be1b0864008f58184"
+      },
+      {
+        "name": "syncNoteDraftVisibility",
+        "hash": "fd73e04bc1e7379152f4eb8ee6bb32ee6a39c3ef131ca699131615bab7852f53"
+      },
+      {
+        "name": "hasSameMountedSource",
+        "hash": "dd442c1afcf96172b40dfb40256655a8186223ec24335e5e67095ac6914c258e"
+      },
+      {
+        "name": "currentImageRating",
+        "hash": "2777c61d93007a8f3254cdf8f46d44e69c1dc902b16eb0d9c0d4cc2e8a287fae"
+      },
+      {
+        "name": "renderImageRating",
+        "hash": "2ae0e87477c80453370ad59d9b7521b5513f7ab4797dd88c04d867f998743c50"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "cc25af3a55e482a34a43a8cde9be23cb16ed0df298fb91fefcbe5795f417243b"
+      },
+      {
+        "name": "withSeparator",
+        "hash": "0389e81443895f2cb1fc28be29fa6d3c0ce308d9137dac0ba183f02057b744ba"
+      },
+      {
+        "name": "onclick",
+        "hash": "31b23bc596371242fee2fc1af928f07ee3177dd22d84ff146b2041cbe306deea"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ec7452d42d90c834f7e91f437e3faed0ea06e242fcd066d58a63132506812de9"
+      },
+      {
+        "name": "updateImageRating",
+        "hash": "75ffd94eab91e8fee8c9743b97eb4c26e20c7a35132816ac2b8e922c6373967d"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "e08e86692bfd8944c5d20e27dc5711043a424cb13611d9d194d6355579c91c5e"
+      },
+      {
+        "name": "onsubmit",
+        "hash": "cb520d3de3599f22c2fb884d443248c0b385a4592907f7b385a2b6ace59cea77"
+      },
+      {
+        "name": "loadPreview",
+        "hash": "cc6442af4526d784e6763ebe4b9cecef7a08cb55ef8e8e7d0a253a60ebee103c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "1996e6334f4e6f56ab1f5a4ab347320760a68edf80b7b0c6aa2235bd205970af"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0e24cde5d650040aa4df1bdc71799450bc77f0d754d3dddb740978adf3a612e2"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0e24cde5d650040aa4df1bdc71799450bc77f0d754d3dddb740978adf3a612e2"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5b8b9b1e09faf177b50cb2140899465f522f347ee53d872e07c80e3867d006eb"
+      },
+      {
+        "name": "originalAction",
+        "hash": "277a8c7e54c8c8d684e3a61006bc062f3f3caa0192495d6cf11fc7200d9e5780"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "6ee4e4e9686f303a4c9ef63b645655dca1d57754d34f8fa887c6ddd420a3ef99"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0e24cde5d650040aa4df1bdc71799450bc77f0d754d3dddb740978adf3a612e2"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "1bf72dfa11b33a1cc534137afd4ac2e9488e3ca7b3006b19795a4db64f1e4819"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "65ec1ccc90dc58f45a04b6a450ae42efbb21a6b0c22d7237d29f70de4ccc87d2"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0e24cde5d650040aa4df1bdc71799450bc77f0d754d3dddb740978adf3a612e2"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "8c2aae1199e4e50db9033b1655d6a3e3226180125e62a8c049da63b6fb9ce10a"
+      },
+      {
+        "name": "show",
+        "hash": "d9b2aba8c17604a70dbebf49d7979627c7988aadeb60b2059dd5de0cfa4e33eb"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "fa2dbb5b304428942d0f59adb8fa7c54175f38ef032e1cea809d78ad56ddbd54"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ec7452d42d90c834f7e91f437e3faed0ea06e242fcd066d58a63132506812de9"
+      },
+      {
+        "name": "unregisterRatingView",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "selectFrame",
+        "hash": "79218ca458b0dfef7485c61c7e02ab3b34a5a6d2c7eed3acf523e75350c92e74"
+      },
+      {
+        "name": "updateRecord",
+        "hash": "51866621abc26b9815a05f59abc0e2e05b8e5340f014899fc633e78010668f5e"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "963a7d16736a1e4e4be9edde392eeadb95ff7983eb1c8d227a43c606b66c7e9a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "4863b831b6ac889f18c2716e655410863a795c9e73a5e100abe006618476d40e"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ef678bb0f6b4cce651dacc5c6ed863950094897be9dc487aeb9ebe1a09546ee9"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "352f78b9b92d7db015ef9918adbe18e8b8deb33c118df2f3ed9e4f784b5c4516"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "e508328687072cbc07debb6c3ab02e4f027238ab099f6657a3ba6ad5c7400547"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "edbe02589d55879227c73146eac54f390f5ad4b5be3643e4417b7cf70d81d401"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "0be82cf629aeb17e8dca57939b05c59b0aab1efcbd99a824d94a38c036d13063"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "b431220bf29302ab61f8c0e70f54708ed0a727596932a8c162f22447daf513e5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "acc915a01d12ac4fcca7770a26c673c0b9f866af07ca2d1473783020e2ab037f"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "54bbbe746905d04c93dbaa38be6a117199f041fbb0da5008192cdc6ff7db1d0b"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "63e8ec3112a09ebb4405a02d4bbf3d9c7dc992755ba726c08db5bf12bd90608e"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "9bf9f8a4af6b77ab5ed0043d2ee53e46ca042734b9158a8d074a2c67185c504d"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "cc25af3a55e482a34a43a8cde9be23cb16ed0df298fb91fefcbe5795f417243b"
+      },
+      {
+        "name": "refreshRating",
+        "hash": "d16c42f1a9e9bc74b3a2048aaff963b61af69150fee8793f568034664c96bc04"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "ec7452d42d90c834f7e91f437e3faed0ea06e242fcd066d58a63132506812de9"
+      },
+      {
+        "name": "refreshLanguage",
+        "hash": "884953dd90e84b43674bbf0ffd573ea7fc201bbecdfbd86efc3ec98df59fc03a"
+      },
+      {
+        "name": "dispose",
+        "hash": "095e5a1bc33c01c0f2c810d7d3f6e1cb30629061c31eca4d8e330385a87bf441"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "76e3cf8626032935d79d70af5c8a4713cd153a944bd75dc0543c097ae09bbac7"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "76e3cf8626032935d79d70af5c8a4713cd153a944bd75dc0543c097ae09bbac7"
+      }
+    ],
+    "image-rating-sync.mjs": [
+      {
+        "name": "register",
+        "hash": "ec6d6f6c33b94d4e22baaa6ee8ffe248e842a94dec92e0ba7585cd4c62dc6508"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "2af9f5f52c9bea487b0b25e67e4ab4f6b6a393ad829557457ef3567a694e632b"
+      },
+      {
+        "name": "refresh",
+        "hash": "4c80475809ec2a732be75d3659aee4a2d0a55cf265c7a87e480150733c74eceb"
+      }
+    ],
+    "storage-locks.mjs": [
+      {
+        "name": "onWebLocksUnavailable",
+        "hash": "dc358a6eb9737d2df47c5703ef0be5267791cceac5a3cbc29b751adb35d47426"
+      },
+      {
+        "name": "webLocks",
+        "hash": "b1b7b7529218d3f43fcc3ebeddb66fca523d35948b928e4c8d9b46773b9db271"
+      },
+      {
+        "name": "withWriteLock",
+        "hash": "2de555d2ae6857bf0b5a45d90b154ed2b436c55aaa189e01a2c9e811379cb652"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "9861d8c78c422507bc0207594ba41dc11734f24e52f4778c9d5435fb99a793d5"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "5fa8c711247d70f5c653bac436acb6b2959231e50344d054ff9cf6093cc71a2c"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "8b707c4828d07ac70f1120367b8a2517ae5901cdb645fad734a5ddd65a95ca94"
+      },
+      {
+        "name": "tryHoldStorageLock",
+        "hash": "f4dfae4c8b9b0a07cdbab2447c4e18829449c9109c5c98f2afdeb8c3ed754815"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "36e32ce9d7b5d9270cdc78f3de9ad76792b9d0929147dc86aca7f45529b87758"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "40173eea125b198e39fcb0a3b0d5f5b08437cfa70e00a3eefa311583b2f60c9d"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c3e0ba0b25b95f03177c1994915a8c384b269c4955b38e7695ebf6448ae68f20"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "039ca7b35d3871d818c1bc7e22ae3dec91d48dd4565021500cb11955907ae0ef"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "2cb715c1485e03f8b7544b9cf899db4629d29b7088a677cc903b5a5f6f8e8f8f"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "efa6a19ccff46e856dcf380f90073e75f2c7e27885f5a5d8c14055cd2f42bbce"
+      },
+      {
+        "name": "heldStorageLocks",
+        "hash": "52b8d5002589f11a280c50d39066a6ca371c94c29a3923adbad609a7c257296b"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "45571d485f2a921a4f14bb603aef77032d0392fbb8877039e08e3c426ca53f1a"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "c78e09e80a413cc07d7123223fc558f20036c01bcdcf06edb51b4407512c13d8"
+      },
+      {
+        "name": "<arrow>",
+        "hash": "bcf2883c987193ea605738b0fc063750011e5efa1993eca0928acfe00ebce72b"
+      }
+    ]
+  }
+}

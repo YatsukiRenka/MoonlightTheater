@@ -1,4 +1,5 @@
-import {appendGeneratedCast, hasGeneratedPrompt, withFeedbackForTarget} from './prompt-history.mjs';
+import {appendGeneratedCast, feedbackForTarget, hasGeneratedPrompt, hasPromptHistoryDeletionMarkers,
+  promptHistoryRecordIsDeleted, withFeedbackForTarget} from './prompt-history.mjs';
 import {compatible, generate, localizedText, materialChoices, pool, reconcileRowEdit, renderPrompt, rerollCastRow, rowFor, rowsFor} from './engine.mjs';
 import {deriveCast} from './ephemeris.mjs';
 import {lang, t} from './i18n.mjs';
@@ -8,24 +9,51 @@ import {carrySelectionWithOrigins} from './selection-migration.mjs';
 const castChanges = new Set(['roll', 'reroll', 'edit', 'ai-fill', 'unlock-all', 'history-restore']);
 export const castUndoLimit = 32;
 const drawHistoryLimit = 50;
+const designRatings = new Set(['喜欢', '一般', '不喜欢']);
 
 export function castChange(state, cast, editing = false) {
+  const availableHistory = hasPromptHistoryDeletionMarkers(state)
+    ? state.history.filter(record => !promptHistoryRecordIsDeleted(state, record?.id)) : state.history;
   const generated = editing && hasGeneratedPrompt(state.current);
-  const lineage = generated ? deriveCast(state.current, state.history) : {};
+  const lineage = generated ? deriveCast(state.current, availableHistory) : {};
   const current = {...cast, generated, ...lineage};
-  const history = generated ? appendGeneratedCast(state.history, state.current) : state.history;
-  return {current, history: appendGeneratedCast(history, current)};
+  const history = generated ? appendGeneratedCast(availableHistory, state.current, state.promptHistoryDeletions) : availableHistory;
+  return {current, history: appendGeneratedCast(history, current, state.promptHistoryDeletions)};
 }
 
 export function saveCastDesignFeedback(state, record, feedback) {
   const updated = withFeedbackForTarget(record, 'design', feedback);
-  const index = state.history.findIndex(entry => entry.id === record.id);
+  const deleted = promptHistoryRecordIsDeleted(state, record.id);
+  const availableHistory = hasPromptHistoryDeletionMarkers(state)
+    ? state.history.filter(entry => !promptHistoryRecordIsDeleted(state, entry?.id)) : state.history;
+  if (availableHistory.length !== state.history.length) state.history = availableHistory;
+  const index = deleted ? -1 : state.history.findIndex(entry => entry.id === record.id);
   if (index >= 0) state.history[index] = updated;
   if (state.current?.id === record.id) {
     state.current = updated;
-    state.history = appendGeneratedCast(state.history, updated);
+    state.history = appendGeneratedCast(state.history, updated, state.promptHistoryDeletions);
   } else if (index < 0) return false;
   return true;
+}
+
+export function ratePromptHistorySelection(state, ids, rating, now = Date.now()) {
+  if (rating != null && !designRatings.has(rating)) return false;
+  const selected = new Set(ids);
+  let changed = false;
+  for (const id of selected) {
+    const saved = state.history.find(entry => entry?.id === id
+      && !promptHistoryRecordIsDeleted(state, entry.id));
+    if (!saved) continue;
+    const record = state.current?.id === id ? state.current : saved;
+    const previous = feedbackForTarget(record, 'design');
+    if ((previous?.rating ?? null) === rating) continue;
+    const feedback = rating == null ? null : {
+      rating, target: 'design', note: previous?.note ?? '', time: now,
+      selection: {...(record.selection ?? {})},
+    };
+    changed = saveCastDesignFeedback(state, record, feedback) || changed;
+  }
+  return changed;
 }
 
 export function castRowsDiffer(source, target) {
@@ -156,7 +184,7 @@ export function createPromptGeneration({getState, generate, onGenerated, onOpen,
       if (state.current?.id !== cast.id) return;
       if (!hasGeneratedPrompt(state.current)) {
         const current = {...state.current, time: now(), prompt, generated: true};
-        onGenerated({current, history: appendGeneratedCast(state.history, current)});
+        onGenerated({current, history: appendGeneratedCast(state.history, current, state.promptHistoryDeletions)});
       }
       onOpen();
     } catch (error) {
@@ -308,6 +336,7 @@ export function changedCastPresentationAspect(previous, next) {
 }
 
 export function restoreHistoryCast(state, record, libraryProfile) {
+  if (promptHistoryRecordIsDeleted(state, record.id)) return false;
   const source = Object.hasOwn(state.profiles, record.profileId) ? state.profiles[record.profileId] : undefined;
   state.current = structuredClone(record);
   state.active = source ? record.profileId : state.library;
@@ -318,6 +347,7 @@ export function restoreHistoryCast(state, record, libraryProfile) {
     const {style} = studioCastSelection(state, libraryProfile);
     if (style !== undefined) state.prefs.style = style;
   }
+  return true;
 }
 
 export function isArchivedLockedValue(state, key) {
@@ -362,7 +392,11 @@ export function captureCast(state) {
 
 export function restoreCapturedCast(state, snapshot) {
   let record = structuredClone(snapshot.record);
-  const saved = state.history.find(entry => entry.id === record.id);
+  const availableHistory = hasPromptHistoryDeletionMarkers(state)
+    ? state.history.filter(entry => !promptHistoryRecordIsDeleted(state, entry?.id)) : state.history;
+  if (availableHistory.length !== state.history.length) state.history = availableHistory;
+  const saved = promptHistoryRecordIsDeleted(state, record.id) ? undefined
+    : state.history.find(entry => entry.id === record.id);
   const rated = state.current?.id === record.id && (hasGeneratedPrompt(state.current) || !saved)
     ? state.current : saved;
   // A lock change can capture a draft and keep the same cast ID through generation.

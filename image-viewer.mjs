@@ -281,6 +281,8 @@ export function createImageViewer({
   cloud,
   ratingForImage,
   onRateImage,
+  onDeleteRecord,
+  canDeleteRecord = () => true,
   canRate = () => true,
   focusFallback,
   onClose,
@@ -312,6 +314,9 @@ export function createImageViewer({
   let detailsTitle;
   let detailsList;
   let progress;
+  let downloadActions;
+  let deleteButton;
+  let pendingDeleteRecord;
   let side;
   let sheet;
   let prompt;
@@ -499,6 +504,34 @@ export function createImageViewer({
     copyReset = setTimeout(resetCopyState, 1600);
   }
 
+  function requestDeleteRecord() {
+    const frame = currentFrame();
+    if (!frame || !onDeleteRecord || !canDeleteRecord(frame.record)) return;
+    const openedDialog = dialog;
+    pendingDeleteRecord = frame;
+    deleteButton.disabled = true;
+    const finish = () => {
+      if (pendingDeleteRecord === frame) pendingDeleteRecord = undefined;
+      if (dialog === openedDialog) deleteButton.disabled = false;
+    };
+    let result;
+    try {
+      result = onDeleteRecord({record: frame.record, opener: deleteButton});
+    } catch (error) {
+      finish();
+      throw error;
+    }
+    if (!result || typeof result.then !== 'function') {
+      if (result === true && dialog === openedDialog && openedDialog.open) close();
+      finish();
+      return result;
+    }
+    return Promise.resolve(result).then(deleted => {
+      if (deleted && dialog === openedDialog && openedDialog.open) close();
+      return deleted;
+    }).finally(finish);
+  }
+
   function updatePosition() {
     const frame = currentFrame();
     if (!frame) return;
@@ -507,6 +540,11 @@ export function createImageViewer({
     const positionLabel = t('第 {n} / {total} 张', positionParams);
     title.textContent = (seed == null ? t('角色图预览') : t('Nº {seed}', {seed})) + ' · ' + positionLabel;
     position.textContent = t('{n} / {total}', positionParams);
+    const deleteAvailable = Boolean(onDeleteRecord && canDeleteRecord(frame.record));
+    deleteButton.hidden = !deleteAvailable;
+    deleteButton.textContent = t('删除');
+    deleteButton.setAttribute('aria-label', t('删除'));
+    if (!deleteAvailable && doc.activeElement === deleteButton) title.focus({preventScroll: true});
     previousButton.hidden = nextButton.hidden = order.length <= 1;
     if (previousButton.hidden && [previousButton, nextButton].includes(doc.activeElement)) {
       title.focus({preventScroll: true});
@@ -554,7 +592,7 @@ export function createImageViewer({
       initialIndex: selectedSlot(frame.record, frame.frameIndex),
       cloud,
       ratingContainer: rating,
-      viewerControls: {original, download, feedback, note, progress},
+      viewerControls: {original, download: downloadActions, feedback, note, progress},
       ratingForImage,
       onRateImage,
       canRate,
@@ -602,6 +640,14 @@ export function createImageViewer({
     feedback = viewerElement(doc, 'div', 'feedback');
     bottomRow.append(ratingLine, feedback);
     download = viewerElement(doc, 'div', 'download');
+    downloadActions = viewerElement(doc, 'div', 'download-actions');
+    deleteButton = doc.createElement('button');
+    deleteButton.type = 'button';
+    deleteButton.className = 'pill sm secondary image-viewer-delete-action';
+    deleteButton.textContent = t('删除');
+    deleteButton.setAttribute('aria-label', t('删除'));
+    deleteButton.hidden = true;
+    download.append(downloadActions, deleteButton);
 
     details = viewerElement(doc, 'section', 'details');
     details.setAttribute('aria-labelledby', 'imageViewerDetailsTitle');
@@ -625,6 +671,7 @@ export function createImageViewer({
     dialog.append(shell);
 
     closeButton.addEventListener('click', close);
+    deleteButton.addEventListener('click', requestDeleteRecord);
     previousButton.addEventListener('click', () => step(-1));
     nextButton.addEventListener('click', () => step(1));
     dialog.addEventListener('cancel', event => {
@@ -968,9 +1015,24 @@ export function createImageViewer({
       return;
     }
     let nextIndex = previous ? nextOrder.findIndex(frame => identityMatches(frame, previous)) : -1;
+    if (nextIndex < 0 && previous && pendingDeleteRecord
+        && previous.batchKey === pendingDeleteRecord.batchKey
+        && !nextOrder.some(frame => frame.batchKey === pendingDeleteRecord.batchKey)) {
+      close();
+      return;
+    }
     if (nextIndex < 0) nextIndex = Math.min(oldIndex, nextOrder.length - 1);
     order = nextOrder;
     showFrame(nextIndex, 0, false, previous);
+  }
+
+  function closeDeletedRecords(ids) {
+    const frame = currentFrame();
+    if (!dialog?.open || !frame) return false;
+    const values = ids instanceof Set ? [...ids] : Array.isArray(ids) ? ids : [ids];
+    const recordId = String(frame.record.id ?? '');
+    if (!recordId || !values.some(id => id !== undefined && id !== null && String(id) === recordId)) return false;
+    return close();
   }
 
   function close() {
@@ -985,6 +1047,7 @@ export function createImageViewer({
     doc.defaultView?.removeEventListener('resize', handleViewportResize);
     dialog.remove();
     dialog = undefined;
+    pendingDeleteRecord = undefined;
     currentIndex = -1;
     order = [];
     const restoreTo = opener;
@@ -1009,6 +1072,7 @@ export function createImageViewer({
   return {
     open,
     update,
+    closeDeletedRecords,
     close,
     refreshLanguage,
     refreshSyncState,

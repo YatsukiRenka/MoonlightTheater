@@ -1,7 +1,56 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {imageEndpointIdentity} from './image-jobs.mjs';
-import {cacheImageFrameBlob, canGenerateImage, dispatchImageJob} from './images.mjs';
+import {cacheImageFrameBlob, canGenerateImage, deleteImageHistorySelection, dispatchImageJob,
+  downloadSelectedImageHistory, readImageHistoryForDisplay} from './images.mjs';
+
+test('history records remain available when the job store cannot be read', async () => {
+  const records = [{id: 'a'}, {id: 'b'}, {id: 'a'}];
+  const snapshot = await readImageHistoryForDisplay({
+    readHistory: async () => records,
+    async readJobStatuses(ids) {
+      assert.deepEqual(ids, ['a', 'b', 'open-job']);
+      throw new Error('Job storage is blocked.');
+    },
+    jobIds: ['open-job'],
+  });
+  assert.deepEqual(snapshot.records, records);
+  assert.equal(snapshot.statuses, null);
+});
+
+test('image batch deletion submits each captured record and keeps skips and storage errors separate', async () => {
+  const records = [
+    {id: 'changed', historyKeys: [40]},
+    {id: 'capped', historyKeys: [41], mirrored: true},
+    {id: 'deleted', historyKeys: [42]},
+  ];
+  const checked = [];
+  const storageError = new Error('Deletion markers are full.');
+  const result = await deleteImageHistorySelection(records, {async remove(snapshot) {
+    checked.push(snapshot.historyKeys[0]);
+    if (snapshot.id === 'changed') return {changed: true};
+    if (snapshot.id === 'capped') throw storageError;
+    return {deleted: true};
+  }});
+  assert.deepEqual(checked, [40, 41, 42]);
+  assert.deepEqual(result.deleted, ['deleted']);
+  assert.deepEqual(result.changed, [records[0]]);
+  assert.deepEqual(result.failed.map(({id}) => id), ['capped']);
+  assert.ok(result.failed[0].error === storageError);
+});
+
+test('batch download requests each selected original in order and continues after a failure', async () => {
+  const calls = [];
+  const images = ids => ids.map(id => ({id, images: Array.from({length: id === 'b' ? 2 : 1})}));
+  const failed = await downloadSelectedImageHistory(['a', 'b'], images(['a', 'skipped', 'b']), async (record, slot) => {
+    calls.push(`start ${record.id}/${slot}`);
+    await Promise.resolve();
+    if (record.id === 'a') throw new Error('No original');
+    calls.push(`done ${record.id}/${slot}`);
+  });
+  assert.equal(failed, 1);
+  assert.deepEqual(calls, ['start a/0', 'start b/0', 'done b/0', 'start b/1', 'done b/1']);
+});
 
 test('image generation requires a generated prompt, a ready resource and a model', () => {
   const drawnCast = {prompt: 'Rendered prompt', generated: false};

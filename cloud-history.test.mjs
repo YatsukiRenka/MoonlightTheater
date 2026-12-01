@@ -1,8 +1,108 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createCloudHistory} from './cloud-history.mjs';
+import {createCloudHistory, mergeUnmarkedImageHistory} from './cloud-history.mjs';
+import {imageJobResultId} from './image-jobs.mjs';
 
-test('disabling sync in another tab stops queued uploads before and after making renditions', async () => {
+function installNoMarkerDatabase(t) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    writable: true,
+    value: {databases: async () => []},
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+}
+
+test('cloud restore reads deletion markers under commit lock and filters them once', async () => {
+  const records = [{id: 'hidden'}, {id: 'visible'}];
+  let insideLock = false;
+  let markerReads = 0;
+  let lockRequests = 0;
+  let committed;
+
+  const result = await mergeUnmarkedImageHistory(records, {
+    async readMarkers() {
+      assert.equal(insideLock, true);
+      markerReads++;
+      return [{id: 'hidden', deletedAt: 10}];
+    },
+    async mergeHistory(visible) {
+      assert.equal(insideLock, true);
+      committed = visible;
+      return {added: visible.length};
+    },
+    async withCommitLock(action) {
+      lockRequests++;
+      insideLock = true;
+      try {
+        return await action();
+      } finally {
+        insideLock = false;
+      }
+    },
+  });
+
+  assert.equal(lockRequests, 1);
+  assert.equal(markerReads, 1);
+  assert.deepEqual(committed.map(record => record.id), ['visible']);
+  assert.deepEqual(result, {added: 1});
+});
+
+test('cloud restore commits nothing when deletion markers cannot be read', async () => {
+  const failure = new Error('marker read failed');
+  let commits = 0;
+
+  await assert.rejects(mergeUnmarkedImageHistory([{id: 'record'}], {
+    readMarkers: async () => { throw failure; },
+    mergeHistory: async () => { commits++; },
+    withCommitLock: action => action(),
+  }), error => error === failure);
+
+  assert.equal(commits, 0);
+});
+
+test('cloud restore includes record again after marker is cleared', async () => {
+  let markers = [{id: 'restored'}];
+  const committed = [];
+  const options = {
+    readMarkers: async () => markers,
+    mergeHistory: async records => { committed.push(...records); return {added: records.length}; },
+    withCommitLock: action => action(),
+  };
+  const record = {id: 'restored'};
+
+  await mergeUnmarkedImageHistory([record], options);
+  markers = [];
+  await mergeUnmarkedImageHistory([record], options);
+
+  assert.equal(committed.length, 1);
+  assert.ok(committed[0] === record);
+});
+
+test('cloud restore matches legacy image-job IDs without rewriting incoming record IDs', async () => {
+  const deletedId = imageJobResultId({id: 'deleted-job'});
+  const hidden = {id: 'image-job:deleted-job:1', prompt: 'hidden'};
+  const visible = {id: 'image-job:visible-job:2', prompt: 'preserve legacy ID'};
+  let committed;
+
+  await mergeUnmarkedImageHistory([hidden, visible], {
+    readMarkers: async () => [{id: deletedId, deletedAt: 10}],
+    mergeHistory: async records => {
+      committed = records;
+      return {added: records.length};
+    },
+    withCommitLock: action => action(),
+  });
+
+  assert.deepEqual(committed, [visible]);
+  assert.equal(committed[0].id, 'image-job:visible-job:2');
+});
+
+test('disabling sync in another tab stops queued uploads before and after making renditions', async t => {
+  installNoMarkerDatabase(t);
   let setting = null;
   const events = new EventTarget();
   const storage = {
@@ -52,7 +152,8 @@ test('disabling sync in another tab stops queued uploads before and after making
   assert.equal(tabB.interval, 45);
 });
 
-test('cloud optimization leaves jobs with retryable missing frames local', async () => {
+test('cloud optimization leaves jobs with retryable missing frames local', async t => {
+  installNoMarkerDatabase(t);
   const uploaded = [];
   const replaced = [];
   const existingCloud = {version: 1, manifestId: 'manifest', renditions: [{}, {}], imageIndices: [0, 2]};

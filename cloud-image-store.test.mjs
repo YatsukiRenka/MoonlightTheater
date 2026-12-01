@@ -25,7 +25,69 @@ async function readMultipart(request) {
   return {metadata: JSON.parse(body.subarray(metadataStart, metadataEnd).toString('utf8')), bytes: body.subarray(mediaStart, mediaEnd)};
 }
 
-function fakeDrive({checksum = 'immediate', manifestResponseLost = false, maxFilesPerPage = 100} = {}) {
+function installNoMarkerDatabase(t) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    writable: true,
+    value: {databases: async () => []},
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+}
+
+function installMarkerDatabase(t, readMarker) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const database = {
+    close() {},
+    transaction(name, mode) {
+      assert.equal(name, 'deletions');
+      assert.equal(mode, 'readonly');
+      const transaction = {};
+      transaction.objectStore = storeName => {
+        assert.equal(storeName, 'deletions');
+        return {
+          get(id) {
+            const request = {};
+            queueMicrotask(() => {
+              request.result = readMarker(id) ?? undefined;
+              request.onsuccess?.();
+              transaction.oncomplete?.();
+            });
+            return request;
+          },
+        };
+      };
+      return transaction;
+    },
+  };
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    writable: true,
+    value: {
+      databases: async () => [{name: 'moonlight-image-deletions'}],
+      open(name) {
+        assert.equal(name, 'moonlight-image-deletions');
+        const request = {};
+        queueMicrotask(() => {
+          request.result = database;
+          request.onsuccess?.();
+        });
+        return request;
+      },
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+}
+
+function fakeDrive(t, {checksum = 'immediate', manifestResponseLost = false, maxFilesPerPage = 100, readMarker} = {}) {
+  if (readMarker) installMarkerDatabase(t, readMarker);
+  else installNoMarkerDatabase(t);
   const files = new Map();
   const events = [];
   const send = async (href, request) => {
@@ -84,8 +146,23 @@ function fakeDrive({checksum = 'immediate', manifestResponseLost = false, maxFil
   return {send, files, events};
 }
 
-test('writes separately encrypted image tiers and publishes the manifest without retrieving originals', async () => {
-  const {send, events, files} = fakeDrive();
+test('a deletion marker added during rendition upload skips manifest publication', async t => {
+  let marker;
+  const {send: transport, events} = fakeDrive(t, {readMarker: id => id === record.id ? marker : null});
+  const send = async (href, request) => {
+    const response = await transport(href, request);
+    if (events.length === 1) marker = {id: record.id, deletedAt: 10};
+    return response;
+  };
+  const client = createCloudImageStore(auth, password, {send, now: () => record.time});
+
+  assert.deepEqual(await client.putBatch(record, renditions), {skipped: true});
+  assert.deepEqual(events.map(([action, , kind]) => [action, kind]),
+    [['create', 'rendition'], ['create', 'rendition'], ['create', 'rendition']]);
+});
+
+test('writes separately encrypted image tiers and publishes the manifest without retrieving originals', async t => {
+  const {send, events, files} = fakeDrive(t);
   const client = createCloudImageStore(auth, password, {send, now: () => record.time});
   const cloud = await client.putBatch(record, renditions);
   assert.equal(cloud.version, 1);
@@ -121,8 +198,8 @@ test('writes separately encrypted image tiers and publishes the manifest without
   await assert.rejects(nextDevice.getImage(cloud, 0, 'thumbnail'), /完整性校验/);
 });
 
-test('accepts a generated image-job result ID as the gallery batch ID', async () => {
-  const {send} = fakeDrive();
+test('accepts a generated image-job result ID as the gallery batch ID', async t => {
+  const {send} = fakeDrive(t);
   const client = createCloudImageStore(auth, password, {send});
   const batchId = imageJobResultId({id: 'job:with:separators', attempts: 2});
 
@@ -131,8 +208,8 @@ test('accepts a generated image-job result ID as the gallery batch ID', async ()
   assert.equal(cloud.batchId, batchId);
 });
 
-test('a later full manifest sorts ahead of an earlier partial manifest for the same batch', async () => {
-  const {send} = fakeDrive({maxFilesPerPage: 1});
+test('a later full manifest sorts ahead of an earlier partial manifest for the same batch', async t => {
+  const {send} = fakeDrive(t, {maxFilesPerPage: 1});
   const client = createCloudImageStore(auth, password, {send, now: () => record.time + 1000});
   await client.putBatch({...record, imageIndices: [0]}, renditions);
   await client.putBatch({...record, imageIndices: [0, 1]}, [...renditions, ...renditions]);
@@ -146,8 +223,8 @@ test('a later full manifest sorts ahead of an earlier partial manifest for the s
   assert.equal(records[0].cloud.renditions.length, 2);
 });
 
-test('encrypted cloud manifests preserve cast ownership and original image indices', async () => {
-  const {send} = fakeDrive();
+test('encrypted cloud manifests preserve cast ownership and original image indices', async t => {
+  const {send} = fakeDrive(t);
   const owner = {...record, castNo: 'A42·2', castId: 'cast-42', castSnapshot: {
     id: 'cast-42', seed: 'A42', time: 4, selection: {hair: 'Silver braid'},
   }, imageIndices: [2]};
@@ -163,8 +240,8 @@ test('encrypted cloud manifests preserve cast ownership and original image indic
   assert.deepEqual(records[0].imageIndices, [2]);
 });
 
-test('encrypted cloud manifests preserve Japanese generation language', async () => {
-  const {send} = fakeDrive();
+test('encrypted cloud manifests preserve Japanese generation language', async t => {
+  const {send} = fakeDrive(t);
   const japanese = {...record, language: 'ja', prompt: '月明かりの庭'};
   const client = createCloudImageStore(auth, password, {send});
   await client.putBatch(japanese, renditions);
@@ -176,8 +253,8 @@ test('encrypted cloud manifests preserve Japanese generation language', async ()
   assert.equal(records[0].prompt, japanese.prompt);
 });
 
-test('verifies the exact large original SHA-256 through a metadata-only fallback', async () => {
-  const {send, events} = fakeDrive({checksum: 'later'});
+test('verifies the exact large original SHA-256 through a metadata-only fallback', async t => {
+  const {send, events} = fakeDrive(t, {checksum: 'later'});
   const client = createCloudImageStore(auth, password, {send});
   const image = new Blob([new Uint8Array(1024 * 1024 + 73), 'nonaligned bytes'], {type: 'image/png'});
   const cloud = await client.putBatch(record, [{thumbnail, preview, original: image}]);
@@ -185,9 +262,9 @@ test('verifies the exact large original SHA-256 through a metadata-only fallback
   assert.equal(cloud.renditions[0].bytes, image.size);
 });
 
-test('checksum mismatch or absence cleans only newly created uncommitted rendition files', async () => {
+test('checksum mismatch or absence cleans only newly created uncommitted rendition files', async t => {
   for (const checksum of ['wrong', 'missing']) {
-    const {send, events, files} = fakeDrive({checksum});
+    const {send, events, files} = fakeDrive(t, {checksum});
     files.set('previous', {kind: 'backup', saved: {id: 'previous'}, bytes: Buffer.from('previous encrypted backup')});
     const client = createCloudImageStore(auth, password, {send});
     await assert.rejects(client.putBatch(record, renditions), /保留本地原图/);
@@ -197,8 +274,8 @@ test('checksum mismatch or absence cleans only newly created uncommitted renditi
   }
 });
 
-test('after manifest publication is attempted, unresolved network outcomes do not delete possibly committed media', async () => {
-  const {send, events} = fakeDrive({manifestResponseLost: true});
+test('after manifest publication is attempted, unresolved network outcomes do not delete possibly committed media', async t => {
+  const {send, events} = fakeDrive(t, {manifestResponseLost: true});
   const client = createCloudImageStore(auth, password, {send});
   await assert.rejects(client.putBatch(record, renditions), /无法连接 Google Drive/);
   assert(!events.some(event => event[0] === 'delete'));
@@ -207,8 +284,8 @@ test('after manifest publication is attempted, unresolved network outcomes do no
   assert.deepEqual(await wrong.listBatches(), {records: [], skipped: 1});
 });
 
-test('polling caches authenticated manifests, evicts absent IDs, and rechecks failed reads', async () => {
-  const {send, files, events} = fakeDrive();
+test('polling caches authenticated manifests, evicts absent IDs, and rechecks failed reads', async t => {
+  const {send, files, events} = fakeDrive(t);
   const client = createCloudImageStore(auth, password, {send});
   const {manifestId} = await client.putBatch(record, renditions);
   const manifest = files.get(manifestId);
@@ -230,8 +307,8 @@ test('polling caches authenticated manifests, evicts absent IDs, and rechecks fa
   assert.equal(reads(), 3);
 });
 
-test('bounded manifest listing follows generation time even when older images were uploaded later', async () => {
-  const {send, files, events} = fakeDrive({maxFilesPerPage: 2});
+test('bounded manifest listing follows generation time even when older images were uploaded later', async t => {
+  const {send, files, events} = fakeDrive(t, {maxFilesPerPage: 2});
   const client = createCloudImageStore(auth, password, {send});
   const uploaded = [];
   for (const [order, index] of [4, 2, 0, 3, 1].entries()) {
@@ -264,8 +341,8 @@ test('bounded manifest listing follows generation time even when older images we
   assert.deepEqual(events.slice(beforeRestore), [['list', 1, 0]]);
 });
 
-test('encrypted manifests with older upload-time filenames can still unlock and restore', async () => {
-  const {send, files} = fakeDrive();
+test('encrypted manifests with older upload-time filenames can still unlock and restore', async t => {
+  const {send, files} = fakeDrive(t);
   const client = createCloudImageStore(auth, password, {send});
   const {manifestId} = await client.putBatch(record, renditions);
   files.get(manifestId).saved.name = 'moonlight-2026-12-01T00-00-00-000Z-legacy.moonlight-image-manifest.enc';
@@ -277,8 +354,8 @@ test('encrypted manifests with older upload-time filenames can still unlock and 
   assert.equal(records[0].cloud.manifestId, manifestId);
 });
 
-test('unlock probe distinguishes an empty vault from unreadable manifest metadata', async () => {
-  const {send, files, events} = fakeDrive();
+test('unlock probe distinguishes an empty vault from unreadable manifest metadata', async t => {
+  const {send, files, events} = fakeDrive(t);
   const client = createCloudImageStore(auth, password, {send});
   assert.equal(await client.probePassword(), 'empty');
   files.set('empty-manifest', {kind: 'manifest', saved: {id: 'empty-manifest', name: 'cloud.moonlight-image-manifest.enc',

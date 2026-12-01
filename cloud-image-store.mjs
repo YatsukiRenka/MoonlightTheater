@@ -4,6 +4,7 @@ import {
 } from './drive-history.mjs';
 import {defaultHistoryLimits, historyLimitRanges} from './history-limits.mjs';
 import {sha256} from './vendor/noble-sha256.mjs';
+import {readImageHistoryMarker} from './image-storage.mjs';
 import {t} from './i18n.mjs';
 
 const mib = 1024 * 1024;
@@ -249,6 +250,7 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch, 
       const json = new Blob([JSON.stringify({version, record: metadata, renditions: cloud.renditions})]);
       if (json.size > manifestLimit) throw new Error(t('云端生图记录超过大小限制。'));
       const {blob} = await seal(json, salt, 'manifest');
+      if (await readImageHistoryMarker(metadata.id)) return {skipped: true};
       submitted = true;
       const {id} = await uploadDriveImageObject(auth, blob, 'manifest', {...options, generatedAt});
       return {...cloud, manifestId: id};

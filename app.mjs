@@ -7,12 +7,12 @@ import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
 import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
 import {mountLibraryPage} from './library-page.mjs';
 import {initializeHistoryBackup} from './history-backup.mjs';
+import {openHistoryDeletion} from './history-deletion.mjs';
 import {createCloudHistory} from './cloud-history.mjs';
 import {readHistoryLimits} from './history-limits.mjs';
-import {feedbackForImageResult, feedbackForTarget, hasGeneratedPrompt, imageRatingOwner, makePromptBackup, mergePromptBackup, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory} from './prompt-history.mjs';
-import {filterPromptHistory, findImageRating, findImageRatings, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
+import {feedbackForImageResult, feedbackForTarget, hasGeneratedPrompt, imageRatingOwner, makePromptBackup, mergePromptBackup, removePromptHistorySelection, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory} from './prompt-history.mjs';
+import {filterPromptHistory, findImageRating, findImageRatings, mountHistoryManagement, patchPromptHistorySelection, promptHistorySearchText, renderPromptHistory} from './history-page.mjs';
 import {watchIndicator} from './moving-indicator.mjs';
-import {setupDrawer} from './drawer.mjs';
 import {mountToasts} from './toasts.mjs';
 import {onWebLocksUnavailable} from './storage-locks.mjs';
 import {startBootCurtain} from './boot-controller.mjs';
@@ -25,7 +25,7 @@ import {tritone} from './moon-surface.mjs';
 import {focusPageHeading, setupAboutDialog, setupPageNavigation} from './masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './ephemeris.mjs';
-import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,ratePromptHistorySelection,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './cast-session.mjs';
 import {castEntryText, castWeightLabel, mountCastEditor, namedChoicePresentation, paletteChoicePresentation, renderNamedChoice, renderPaletteChoice, swatches} from './cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './i18n.mjs';
 import {dictionary} from './i18n-dict.mjs';
@@ -170,7 +170,7 @@ async function transactStoredModel(mutate,afterMerge=trimStoredHistory,{refreshL
     const rebased=modelWriter.rebase(latest);
     const candidate=rebased.schemaVersion===1?normalizeLibraryModel(rebased):initializeLibraryModel(rebased,base);
     previousCast=candidate.current;
-    const mutation=mutate(candidate);
+    const mutation=mutate(candidate,latest);
     return !mutation.skipWrite&&!sameStoredModel(candidate,latest)&&mutation.commit===false?{...mutation,commit:true}:mutation;
    }});
   if(transaction.committed)librarySnapshotStorage.didSave(transaction.model);
@@ -1228,7 +1228,12 @@ function historySearchText(record){
 }
 function records(){
  const filtered=filterPromptHistory(model.history,{...historyFilter(),target:'design',searchText:historySearchText}).reverse();
- renderPromptHistory($('records'),filtered,{describe:describeHistoryRecord,locale:document.documentElement.lang});
+ historyManagement.updateVisible(filtered,historyContext());
+ promptRows=renderPromptHistory($('records'),filtered,{describe:describeHistoryRecord,locale:document.documentElement.lang,
+  selectionMode:historyManagement.active,selectedIds:historyManagement.selectedIds,
+  onToggleSelection:(id,checked,options)=>historyManagement.toggle(id,checked,options),
+  onDelete:(record,opener)=>confirmHistoryDeletion({kind:'prompt',records:[record],opener}),
+ });
  const empty=!filtered.length;
  $('promptHistoryEmpty').hidden=!empty;
  const message=empty
@@ -1287,11 +1292,12 @@ function page(key) {
   syncReading(true);
  }
  if(key==='library')libraryPage.refresh();
+ if(key==='settings')void backupView.refreshRemovedCount();
  if(key==='history'){
   $('historyBanner').loading='eager';
   showHistoryTab(historyIndex);
  }
- else imageViews.hideHistory();
+ else{historyManagement.exit({focus:false});imageViews.hideHistory()}
  return entrance;
 }
 function showRestoreStatus(restored){
@@ -1616,7 +1622,7 @@ $('records').onclick=event=>{
  const previousPresentation=currentPresentation();
  if(cur()?.id!==record.id)rememberCast('history-restore');
  else{promptDrafts.flush();clearEditReceipt()}
- restoreHistoryCast(model,record,libraryProfile());
+ if(restoreHistoryCast(model,record,libraryProfile())===false)return;
  promptUndo=null;
  similar=false;
  resetPromptZone();
@@ -1667,7 +1673,7 @@ if(!('closedBy' in HTMLDialogElement.prototype)){
  dialog.onpointerup=e=>{
   if(e.pointerId!==outsidePointer)return;
   outsidePointer=undefined;
-  if(outside(e))closeDialog();
+  if(outside(e)&&dialog.getAttribute('closedby')!=='none')closeDialog();
  };
  dialog.onpointercancel=e=>{if(e.pointerId===outsidePointer)outsidePointer=undefined};
 }
@@ -1734,22 +1740,59 @@ imageViews=initializeImages(()=>{
   return saveImageResultFeedback(model,imageRatingOwner(model,record),record,imageIndex,feedback) && persist();
  },
  canRate:record=>Boolean(imageRatingOwner(model,record)),
+ onDeleteRecord({record,opener}){return confirmHistoryDeletion({kind:'image',records:[record],opener})},
+ onHistoryVisible(records,canDelete){
+  if(!$('history').hidden&&historyIndex===1){
+   historyManagement.setDeleteAvailable(canDelete);
+   historyManagement.updateVisible(records,historyContext());
+  }
+ },
+ onHistorySelect(id,checked,options){historyManagement.toggle(id,checked,options)},
+ onRemoteHistoryChange(){if(currentPage==='settings')void backupView.refreshRemovedCount()},
 });
 const historyTabs=[$('promptHistoryTab'),$('imageHistoryTab')];
 const filterButtons=[...$('ratingFilter').querySelectorAll('[data-history-rating]')];
-let historyIndex=0;
+let historyIndex=0,promptRows,visibleHistoryContext;
 function historyFilter(){
  return {rating:filterButtons.find(button=>button.getAttribute('aria-pressed')==='true').dataset.historyRating,query:$('historySearch').value};
 }
+function historyContext(){
+ const {rating,query}=historyFilter();
+ return JSON.stringify([historyIndex,rating,query]);
+}
+const historyManagement=mountHistoryManagement({
+ container:$('history'),toolbar:$('history').querySelector('.history-controls'),
+ onChange({reason,active,selectedIds,addedIds,removedIds}){
+  if($('history').hidden)return;
+  if(historyIndex===0){
+   if(reason==='enter'||reason==='exit')records();
+   else if(promptRows)patchPromptHistorySelection(promptRows,selectedIds,[...addedIds,...removedIds]);
+  }else imageViews.setHistorySelection({mode:active,ids:selectedIds});
+ },
+ onDelete({kind,ids}){
+  const selected=new Set(ids);
+  const candidates=kind==='prompt'?model.history:imageViews.historyRecords();
+  confirmHistoryDeletion({kind,records:candidates.filter(record=>selected.has(record.id)),batch:true,opener:document.activeElement});
+ },
+ onRate({ids,rating}){void rateSelectedPrompts(ids,rating)},
+ onDownload({ids}){void imageViews.downloadHistoryImages(ids)},
+});
 function refreshHistory(){
  if($('history').hidden)return;
+ const context=historyContext();
+ if(context!==visibleHistoryContext){
+  visibleHistoryContext=context;
+  historyManagement.updateVisible([],context);
+ }
  if(historyIndex===0)records();
  else void imageViews.showHistory(historyFilter());
 }
 watchIndicator($('historyTabs'));
 watchIndicator($('ratingFilter'));
 function showHistoryTab(index, focus=false) {
+ if(historyIndex!==index)historyManagement.exit({focus:false});
  historyIndex=index;
+ historyManagement.setKind(index===0?'prompt':'image');
  historyTabs.forEach((tab,i)=>{
   const active=i===index;
   tab.classList.toggle('selected',active);
@@ -1777,12 +1820,52 @@ for(const button of filterButtons)button.onclick=()=>{
 };
 $('historySearch').addEventListener('input',refreshHistory);
 
-const backupDialog=$('historyBackup');
-const backupDrawer=setupDrawer(backupDialog);
-$('openHistoryBackup').onclick=event=>backupDrawer.open(event.currentTarget);
-backupDialog.addEventListener('close',()=>{
- if(location.hash==='#historyBackup')history.replaceState(history.state,'','#history');
-});
+async function rateSelectedPrompts(ids,rating){
+ try{
+  await transactStoredModel(latest=>{
+   const changed=ratePromptHistorySelection(latest,ids,rating);
+   return {model:latest,commit:changed};
+  });
+ }catch(error){showError(()=>localizeAppError(error))}
+}
+
+async function deleteSelectedPrompts(request){
+ try{
+  return await transactStoredModel((latest,stored)=>removePromptHistorySelection(request,latest,Date.now(),stored),null);
+ }catch(error){throw new Error(t('无法删除提示词记录，记录仍保留。'),{cause:error})}
+}
+
+async function confirmHistoryDeletion(request){
+ if(dialog.open)return false;
+ if(request.kind==='image'){
+  try{request=await imageViews.readHistoryDeletionRequest(request)}
+  catch(error){notify(()=>localizeAppError(error),'error');return false}
+ }else{
+  const records=request.records.map(({id,time,prompt,edits,seed})=>structuredClone({id,time,prompt,edits,seed}));
+  request={...request,records};
+ }
+ return openHistoryDeletion(request,{
+  dialog,title:$('dtitle'),body:$('dbody'),closeButton:$('close'),
+  show:showDialog,shown:render=>dialogRender===render,
+  clearError(){dialogError=undefined;setLiveRegionText($('dstatus'),'')},
+  onError(message,shown){if(shown)showError(message);else notify(message,'error')},
+  restoreFocus(opener){
+   if(opener?.isConnected&&!opener.disabled&&!opener.closest('[hidden], [inert]')){
+    opener.focus({preventScroll:true});
+    return;
+   }
+   const viewerTitle=document.querySelector('dialog.image-viewer[open] #imageViewerTitle');
+   if(viewerTitle)viewerTitle.focus({preventScroll:true});
+   else if(currentPage==='history')historyManagement.focus();
+   else if(currentPage==='studio'){
+    const target=$('imageDrawer').hidden?$('imageDrawerHandle'):$('imageDrawerClose');
+    target.focus({preventScroll:true});
+   }
+  },
+  deletePrompts:deleteSelectedPrompts,
+  deleteImages:imageViews.deleteHistoryImages,
+ });
+}
 
 const backupView=initializeHistoryBackup({
  cloud:cloudHistory,
@@ -1816,6 +1899,11 @@ onImageHistoryEviction((images,evicted)=>{
   return {model:{...latest,imageRatingOwners},commit:!sameStoredModel(imageRatingOwners,latest.imageRatingOwners)};
  }).catch(storageFailure);
 });
+
+$('historyBackup').addEventListener('focusin',event=>{
+ if(!event.currentTarget.contains(event.relatedTarget))void backupView.refreshRemovedCount();
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentPage==='settings')void backupView.refreshRemovedCount()});
 
 const studio=$('studio');
 function syncDrawerPresentation(){
@@ -1853,6 +1941,7 @@ onLanguageChange(()=>{
  imageViews.refreshLanguage();
  imageDrawer.refreshLanguage();
  backupView?.refreshLanguage?.();
+ historyManagement.refreshLanguage();
  notify.refreshLanguage();
  if(dialog.open&&dialogRender){
   const mode=document.activeElement?.dataset.mode;
@@ -1865,10 +1954,10 @@ onLanguageChange(()=>{
 });
 setupPageNavigation(page,document,window,(anchor,{focus})=>{
  promptDrafts.flush();
- if(anchor!=='historyBackup')backupDrawer.close();
  if(anchor==='historyBackup'){
-  window.scrollTo({top:0,left:0,behavior:'instant'});
-  backupDrawer.open($('openHistoryBackup'));
+  const heading=$('historyBackupHeading');
+  heading.scrollIntoView({block:'start',behavior:'instant'});
+  heading.focus({preventScroll:true});
   return true;
  }
  if(anchor==='libraryRules'){

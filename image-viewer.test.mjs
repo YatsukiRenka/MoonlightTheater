@@ -346,6 +346,100 @@ test('viewer calls onClose once after each successful close and focus restoratio
   assert.ok(closeEvents.every(element => element === opener), 'both callbacks receive the opener');
 });
 
+test('viewer requests deletion for the whole record and closes when that record disappears', async () => {
+  const doc = fakeDocument();
+  const opener = doc.createElement('button');
+  doc.body.append(opener);
+  doc.activeElement = opener;
+  const record = {id: 'delete-viewer', images: [image('first frame'), image('second frame')], imageIndices: [4, 8]};
+  const otherRecord = {id: 'other-viewer-record', images: [image('other record')], imageIndices: [0]};
+  let finishDeletion;
+  const completion = new Promise(resolve => { finishDeletion = resolve; });
+  let deletion;
+  const viewer = createImageViewer({
+    document: doc,
+    mountDeck: mountTestDeck(doc),
+    onDeleteRecord(value) { deletion = value; return completion; },
+  });
+
+  const frames = [{record, frameIndex: 4}, {record, frameIndex: 8}];
+  assert.equal(viewer.open({frames, record, frameIndex: 8, opener}), true);
+  const dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
+  const deleteButton = findClass(dialog, 'image-viewer-delete-action');
+  const position = findClass(dialog, 'image-viewer-position');
+  assert.ok(deleteButton.parentNode === findClass(dialog, 'image-viewer-download'),
+    'delete action shares row with original download');
+  assert.equal(deleteButton.hidden, false);
+  assert.equal(deleteButton.getAttribute('aria-label'), t('删除'));
+  assert.equal(position.textContent, '2 / 2');
+
+  const pending = deleteButton.listeners.get('click')[0]();
+  assert.ok(deletion.record === record, 'viewer passes the whole image record');
+  assert.equal(Object.hasOwn(deletion, 'frameIndex'), false, 'viewer does not pass a picture index');
+  assert.ok(deletion.opener === deleteButton, 'whole-record deletion identifies its focus-return button');
+  assert.equal(deleteButton.disabled, true);
+
+  viewer.update([{record: otherRecord, frameIndex: 0}]);
+  assert.equal(viewer.isOpen, false);
+  assert.ok(doc.activeElement === opener, 'deleting the full record restores focus to the opener');
+  finishDeletion(true);
+  await pending;
+});
+
+test('viewer hides delete action when caller reports the record still running', () => {
+  const doc = fakeDocument();
+  const record = {id: 'delete-running', images: [image('running frame')]};
+  const viewer = createImageViewer({
+    document: doc,
+    mountDeck: mountTestDeck(doc),
+    onDeleteRecord() {},
+    canDeleteRecord: () => false,
+  });
+  assert.equal(viewer.open({frames: [{record}], record}), true);
+  const dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
+  assert.equal(findClass(dialog, 'image-viewer-delete-action').hidden, true);
+  viewer.close();
+});
+
+test('viewer closes deleted records before feed refresh can load another preview', async () => {
+  const doc = fakeDocument();
+  const opener = doc.createElement('button');
+  doc.body.append(opener);
+  const record = {id: 'delete-preview', images: [image('first mirrored frame')], imageIndices: [4],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [4], renditions: [{}]}};
+  const otherRecord = {id: 'other-preview', images: [image('next mirrored frame')], imageIndices: [8],
+    cloud: {version: 1, manifestId: 'other-manifest', imageIndices: [8], renditions: [{}]}};
+  const baseMountDeck = mountTestDeck(doc);
+  let mountCount = 0;
+  let finishDeletion;
+  const completion = new Promise(resolve => { finishDeletion = resolve; });
+  const viewer = createImageViewer({
+    document: doc,
+    onDeleteRecord() { return completion; },
+    mountDeck(container, nextRecord, options) {
+      mountCount += 1;
+      return baseMountDeck(container, nextRecord, options);
+    },
+  });
+
+  const frame = {record, frameIndex: 4, image: record.images[0]};
+  const nextFrame = {record: otherRecord, frameIndex: 8, image: otherRecord.images[0]};
+  assert.equal(viewer.open({frames: [frame, nextFrame], record, frameIndex: 4, opener}), true);
+  const dialog = doc.body.children.find(child => child.classList.contains('image-viewer'));
+  const pending = findClass(dialog, 'image-viewer-delete-action').listeners.get('click')[0]();
+  assert.equal(mountCount, 1, 'opening viewer mounts only current record');
+  assert.equal(viewer.closeDeletedRecords(['another-record']), false);
+  assert.equal(viewer.isOpen, true, 'unrelated deletion keeps current viewer open');
+  assert.equal(viewer.closeDeletedRecords(new Set([record.id])), true);
+  assert.equal(viewer.isOpen, false);
+  assert.ok(doc.activeElement === opener, 'close restores focus through normal viewer path');
+
+  viewer.update([nextFrame]);
+  assert.equal(mountCount, 1, 'feed refresh after deletion cannot mount a next record preview');
+  finishDeletion(true);
+  await pending;
+});
+
 test('viewer order groups batches in feed order, sorts frames, and deduplicates a completed job batch', () => {
   const jobImage = image('job frame 2');
   const historyImages = [image('history frame 0'), image('history frame 1'), image('history frame 2')];

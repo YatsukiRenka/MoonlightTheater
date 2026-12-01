@@ -5,15 +5,17 @@ import {initializeImageControls} from './image-controls.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 import {mountImageFeed} from './image-feed.mjs';
 import {createImageViewer} from './image-viewer.mjs';
-import {imageEndpointIdentity, ImageJobQueue, sameImageEndpoint} from './image-jobs.mjs';
+import {downloadImageOriginal} from './image-deck.mjs';
+import {imageEndpointIdentity, ImageJobQueue, migrateImageJobResultId, readImageJobStatuses, sameImageEndpoint} from './image-jobs.mjs';
 import {isImagePlateOnScreen, localizeImageJobError, mountImageJobView} from './image-job-view.mjs';
 import {IMAGE_PREFERENCES_KEY, mutateImagePreferences, readImagePreferences, readImageSelection, saveImageSelection,
   selectedImageModel, selectedImageResource} from './image-preferences.mjs';
 import {
-  imageHistoryCloudFrame, mergeCloudImageHistory, readImageHistory, readImageHistoryRecord, releaseStagedCloudImageHistory,
-  replaceImageHistoryWithCloud, saveImageJobHistory, stageCloudImageHistory,
+  deleteImageHistoryRecord, imageHistoryCloudFrame, mergeCloudImageHistory, readImageHistory, readImageHistoryDeletionSnapshot,
+  readImageHistoryRecord, releaseStagedCloudImageHistory, replaceImageHistoryWithCloud, saveImageJobHistory, stageCloudImageHistory,
 } from './image-history.mjs';
 import {imageHistoryByteLimit, onImageHistoryCapacityIncrease, readHistoryLimits} from './history-limits.mjs';
+import {readImageHistoryMarker, withImageHistoryDeletionLock} from './image-storage.mjs';
 import {filterImageHistory} from './history-page.mjs';
 import {
   API_RESOURCES_KEY, localizedAPIProviderName, localizedAPIResourceName,
@@ -161,7 +163,7 @@ export function createImageJobHistorySaver({getJob, save, acknowledge, autoSync 
     return state.tail;
   }
 
-  return {update, cancel, remove};
+  return {update, cancel, remove, whenIdle: id => states.get(id)?.tail};
 }
 
 const imageJobHistory = {
@@ -217,11 +219,112 @@ export async function syncRemovedImageJobBatch({batchId, finalPartial}, {cloud, 
   }
 }
 
+export async function readImageHistoryForDisplay({readHistory = readImageHistory,
+  readJobStatuses = readImageJobStatuses, jobIds = []} = {}) {
+  const records = await readHistory();
+  try {
+    const statuses = await readJobStatuses([...new Set([...records.map(({id}) => id), ...jobIds])]);
+    return {records, statuses};
+  } catch {
+    return {records, statuses: null};
+  }
+}
+
+export async function deleteImageHistorySelection(records, {remove = deleteImageHistoryRecord} = {}) {
+  const deleted = [];
+  const changed = [];
+  const failed = [];
+  let markerChanged = false;
+  for (const record of records) {
+    const {id, label, mirrored} = record;
+    try {
+      const outcome = await remove(record);
+      if (outcome.changed) changed.push(record);
+      else if (outcome.deleted) {
+        deleted.push(id);
+        markerChanged ||= mirrored;
+      }
+    } catch (error) {
+      markerChanged ||= Boolean(error?.markerSaved);
+      failed.push({id, label, error});
+    }
+  }
+  return {deleted, changed, failed, markerChanged};
+}
+
+export function createImageHistoryDeletion({waitForDeletionJob, hasActiveJob, jobQueue,
+  withUploadsHeld = (_id, remove) => remove(), afterDelete = () => {}}) {
+  async function readHistoryDeletionRequest(request) {
+    const records = [];
+    const skipped = [];
+    const seen = new Set();
+    for (const record of request.records) {
+      const id = migrateImageJobResultId(record.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const label = record.label ?? record.castNo ?? record.seed;
+      await waitForDeletionJob(id);
+      let snapshot;
+      try {
+        snapshot = await readImageHistoryDeletionSnapshot(id);
+      } catch (error) {
+        skipped.push({id, label, error});
+        continue;
+      }
+      if (hasActiveJob(id) || snapshot?.job && !snapshot.deletable) {
+        skipped.push({id, label, reason: 'active'});
+      } else if (snapshot?.deletable) {
+        records.push({...snapshot, label});
+      } else {
+        skipped.push({id, label, reason: 'missing'});
+      }
+    }
+    return {...request, records, skipped};
+  }
+
+  async function deleteHistoryImages(request) {
+    const {deleted, changed, failed, markerChanged} = await deleteImageHistorySelection(request.records, {
+      async remove(snapshot) {
+        await waitForDeletionJob(snapshot.id);
+        if (hasActiveJob(snapshot.id)) return {changed: true};
+        return withUploadsHeld(snapshot.id, () => deleteImageHistoryRecord(snapshot, {
+          removeJob: target => jobQueue.deleteFinishedResult(target),
+        }));
+      },
+    });
+    await afterDelete({deleted, failed, markerChanged});
+    let current;
+    if (changed.length) {
+      current = await readHistoryDeletionRequest({...request, records: changed});
+      failed.push(...current.skipped, ...current.records.map(({id, label}) => ({id, label, reason: 'changed'})));
+      current.skipped = [];
+    }
+    return {deleted: deleted.length, failed, current};
+  }
+
+  return {readHistoryDeletionRequest, deleteHistoryImages};
+}
+
+export async function downloadSelectedImageHistory(ids, records, download) {
+  const selected = new Set(ids);
+  let failed = 0;
+  for (const record of records) {
+    if (!selected.has(record.id)) continue;
+    for (let slot = 0; slot < record.images.length; slot++) {
+      try { await download(record, slot); }
+      catch { failed++; }
+    }
+  }
+  return failed;
+}
+
 export function mountImageHistoryFeed({
   container, ratingForRecord, focusAnchor, onCountChange, viewerOptions, createViewer = createImageViewer,
+  onDeleteRecord, canDeleteRecord, onSelect, onVisibleChange = () => {},
 }) {
   let records = [];
   let criteria = {};
+  let visible = [];
   const deferredRatings = new Map();
   const viewer = createViewer({
     ...viewerOptions,
@@ -233,12 +336,12 @@ export function mountImageHistoryFeed({
     },
   });
   const feed = mountImageFeed({
-    container, focusAnchor,
+    container, focusAnchor, onDeleteRecord, canDeleteRecord, onToggleSelection: onSelect,
     onOpen: options => viewer.open(options),
   });
 
   function render() {
-    const visible = filterImageHistory(records, {
+    visible = filterImageHistory(records, {
       ...criteria,
       ratingForRecord(record) {
         // Snapshot refreshes use pre-edit ratings until the viewer closes.
@@ -248,6 +351,7 @@ export function mountImageHistoryFeed({
     const focusedTile = container.ownerDocument.activeElement;
     const hadTileFocus = container.contains(focusedTile);
     feed.update({jobs: [], history: visible});
+    onVisibleChange(visible, criteria);
     if (hadTileFocus && !focusedTile.isConnected) focusAnchor()?.focus({preventScroll: true});
     onCountChange(records.length, visible.length);
     if (viewer.isOpen) viewer.update(feed.frames);
@@ -255,6 +359,8 @@ export function mountImageHistoryFeed({
 
   return {
     viewer,
+    get visible() { return visible; },
+    setSelection(selection) { feed.setSelection(selection); },
     update(nextRecords, nextCriteria) {
       if (criteria.rating !== nextCriteria.rating || criteria.query !== nextCriteria.query) deferredRatings.clear();
       records = nextRecords;
@@ -269,7 +375,9 @@ export function mountImageHistoryFeed({
     hide() {
       deferredRatings.clear();
       records = [];
+      visible = [];
       viewer.close();
+      feed.setSelection({mode: false, ids: []});
       feed.update({jobs: [], history: []});
     },
     refreshLanguage() {
@@ -281,6 +389,8 @@ export function mountImageHistoryFeed({
 
 export function initializeImages(getPrompt, cloud, {
   notify = () => {}, getPresentationAspect = () => undefined, imageRatings = () => null, ratingForImage, onRateImage, canRate,
+  onDeleteRecord, onHistoryVisible, onHistorySelect,
+  onRemoteHistoryChange = () => {},
 } = {}) {
   const byId = id => document.getElementById(id);
   const plate = byId('imageStudio');
@@ -322,6 +432,8 @@ export function initializeImages(getPrompt, cloud, {
   const jobFrameBlobs = new Map();
   let feedHistory = [];
   let feedHistoryById = new Map();
+  let feedJobStatuses = null;
+  let historyJobStatuses = null;
   let feedRead = 0;
   let feedRefreshScheduled = false;
   let feedOpened = false;
@@ -334,6 +446,7 @@ export function initializeImages(getPrompt, cloud, {
   let historyCriteria = {rating: '', query: ''};
   let uploadQueue = Promise.resolve();
   const queuedCloudUploads = new Set();
+  let activeCloudUpload;
   const cloudUploadCounts = new Map();
   let uploadsPending = 0;
   let statusMessage = '';
@@ -363,18 +476,16 @@ export function initializeImages(getPrompt, cloud, {
     cancel: id => jobQueue.cancel(id), retry: id => retryJob(id),
     confirmEndpointChange: id => retryJob(id, true),
     onOpen: openFeedImage,
-    remove: id => {
-      historySaver.cancel(id);
-      pendingEndpointIdentities.delete(id);
-      return jobQueue.remove(id);
-    },
+    onDeleteRecord,
+    canDeleteRecord: (record, job) => canDeleteImage(record?.id ?? job.resultId, feedJobStatuses),
   });
   const viewerOptions = {
-    document, ...ratingOptions, cloud,
+    document, ...ratingOptions, cloud, onDeleteRecord,
     isUploading: record => cloudUploadCounts.has(record?.id),
   };
   const viewer = createImageViewer({
     ...viewerOptions,
+    canDeleteRecord: record => canDeleteImage(record.id, feedJobStatuses),
     focusFallback(id) {
       const card = feed.getCard(id);
       return card?.isConnected && !card.disabled && !card.closest('[hidden], [inert]') ? card : drawer;
@@ -382,19 +493,26 @@ export function initializeImages(getPrompt, cloud, {
   });
   const feed = mountImageFeed({
     container: feedContainer, empty: byId('imageEmpty'), jobView: jobsView,
-    focusAnchor: () => drawer,
+    focusAnchor: () => drawer, onDeleteRecord, canDeleteRecord: record => canDeleteImage(record.id, feedJobStatuses),
     onOpen: openFeedImage,
   });
   const historyFeed = mountImageHistoryFeed({
-    container: history, ratingForRecord: imageRatings, viewerOptions,
+    container: history, ratingForRecord: imageRatings,
+    viewerOptions: {...viewerOptions, canDeleteRecord: record => canDeleteImage(record.id, historyJobStatuses)},
     focusAnchor: () => byId('ratingFilter').querySelector('[aria-pressed="true"]'),
+    onDeleteRecord, canDeleteRecord: record => canDeleteImage(record.id, historyJobStatuses),
+    onSelect: onHistorySelect, onVisibleChange(records) {
+      onHistoryVisible?.(records, historyJobStatuses !== null);
+    },
     onCountChange(total, visible) {
       showHistoryStatus(total
         ? visible ? '' : () => t('没有符合筛选条件的生图记录。')
         : () => t('此浏览器还没有生图记录。'));
     },
   });
-  historyChannel?.addEventListener('message', () => {
+  historyChannel?.addEventListener('message', event => {
+    if (Array.isArray(event.data?.deletions)) forgetDeletedImages(event.data.deletions);
+    onRemoteHistoryChange();
     refreshFeedHistory();
     void refreshHistorySnapshot();
   });
@@ -499,15 +617,17 @@ export function initializeImages(getPrompt, cloud, {
     const read = ++feedRead;
     queueMicrotask(async () => {
       feedRefreshScheduled = false;
-      let records;
+      let snapshot;
       try {
-        records = await readImageHistory();
+        snapshot = await readImageHistoryForDisplay({jobIds: [...jobStates.values()].map(job => job.batchId)});
       } catch {
         if (read === feedRead) feedStatus.textContent = t('无法读取此浏览器的生图记录。');
         return;
       }
       if (read !== feedRead) return;
+      const {records, statuses} = snapshot;
       feedStatus.textContent = '';
+      feedJobStatuses = statuses;
       feedHistory = records;
       feedHistoryById = new Map(records.map(record => [record.id, record]));
       const jobs = jobQueue.jobs;
@@ -516,9 +636,93 @@ export function initializeImages(getPrompt, cloud, {
     });
   }
 
-  function announceFeedHistoryChange() {
+  function announceFeedHistoryChange(deletions) {
     refreshFeedHistory();
-    try { historyChannel?.postMessage('changed'); } catch {}
+    try { historyChannel?.postMessage(deletions ? {deletions} : 'changed'); } catch {}
+  }
+
+  function jobStateForResult(resultId) {
+    for (const entry of jobStates) {
+      if (entry[1].batchId === resultId) return entry;
+    }
+    return [];
+  }
+
+  function hasActiveJob(resultId) {
+    const [, state] = jobStateForResult(resultId);
+    return Boolean(state && (!historyTerminal(state) || !state.settled || state.removing));
+  }
+
+  async function waitForDeletionJob(resultId) {
+    const [jobId, state] = jobStateForResult(resultId);
+    if (!state || !historyTerminal(state)) return;
+    await historySaver.whenIdle(jobId);
+    await jobQueue.waitForResultWrites(resultId);
+  }
+
+  function canDeleteImage(id, statuses) {
+    return statuses !== null && !hasActiveJob(id) && !['queued', 'running'].includes(statuses.get(migrateImageJobResultId(id)));
+  }
+
+  function forgetDeletedImages(deletions) {
+    const deletedIds = new Set(deletions);
+    viewer.closeDeletedRecords(deletedIds);
+    historyFeed.viewer.closeDeletedRecords(deletedIds);
+    feedHistory = feedHistory.filter(record => !deletedIds.has(record.id));
+    for (const id of deletedIds) {
+      cancelQueuedCloudUpload(id, {includeStaged: true});
+      const [jobId] = jobStateForResult(id);
+      if (jobId !== undefined) historySaver.cancel(jobId);
+      feedHistoryById.delete(id);
+      jobRecords.delete(id);
+      jobFrameBlobs.delete(id);
+      jobQueue.forgetDeletedResult(id);
+    }
+    renderFeed();
+  }
+
+  async function withUploadsHeld(id, remove) {
+    // A queued upload for an unmirrored row has no persistent marker to consult.
+    const uploads = [...queuedCloudUploads, activeCloudUpload].filter(item => item?.record.id === id);
+    let settle;
+    if (uploads.length) {
+      const decision = new Promise(resolve => { settle = resolve; });
+      for (const upload of uploads) upload.deletion = decision;
+    }
+    let removed = false;
+    try {
+      const outcome = await remove();
+      removed = outcome.deleted === true;
+      return outcome;
+    } finally {
+      settle?.(removed);
+    }
+  }
+
+  async function refreshAfterImageDeletion({deleted, failed, markerChanged}) {
+    const removedJobs = new Set(failed.filter(({error}) => error?.jobRemoved).map(({id}) => id));
+    if (deleted.length) {
+      forgetDeletedImages(deleted);
+      announceFeedHistoryChange(deleted);
+    } else if (markerChanged || removedJobs.size) {
+      announceFeedHistoryChange();
+    }
+    if (removedJobs.size) {
+      viewer.closeDeletedRecords(removedJobs);
+      historyFeed.viewer.closeDeletedRecords(removedJobs);
+      renderFeed();
+    }
+    if (deleted.length || removedJobs.size) await refreshHistorySnapshot();
+  }
+
+  const {readHistoryDeletionRequest, deleteHistoryImages} = createImageHistoryDeletion({
+    waitForDeletionJob, hasActiveJob, jobQueue, withUploadsHeld, afterDelete: refreshAfterImageDeletion,
+  });
+
+  async function downloadHistoryImages(ids) {
+    const failed = await downloadSelectedImageHistory(ids, historyFeed.visible,
+      (record, slot) => downloadImageOriginal(document, record, slot, cloud));
+    if (failed) notify(() => t('有 {n} 张原图未能下载。', {n: failed}), 'error');
   }
 
   function openFeed() {
@@ -559,17 +763,24 @@ export function initializeImages(getPrompt, cloud, {
     showCloudStatus(staged?.overLimit ? () => t('本机历史已超过设置上限，新生成的原图已保留。') : '');
     uploadQueue = uploadQueue.then(async () => {
       if (!queuedCloudUploads.delete(queued)) return;
+      activeCloudUpload = queued;
       const {record, staged, upload} = queued;
       let messages = [];
       let warning = false;
       let uploaded = false;
+      let skippedDeleted = false;
       try {
-        const thin = await upload(record);
-        uploaded = true;
-        const replaced = staged?.saved && await replaceImageHistoryWithCloud(record, thin);
-        const merged = !replaced && staged?.saved && await mergeCloudImageHistory([thin]);
-        messages.push(() => t('图片已保存到云图库。'));
-        if (merged?.removed) messages.push(() => t('移除了 {n} 批已有云端备份的本地缓存。', {n: merged.removed}));
+        const thin = queued.deletion && await queued.deletion ? null : await upload(record);
+        if (!thin || queued.deletion && await queued.deletion) skippedDeleted = true;
+        else {
+          uploaded = true;
+          const merged = staged?.saved && await withImageHistoryDeletionLock(async () => {
+            if (await readImageHistoryMarker(record.id)) return null;
+            return await replaceImageHistoryWithCloud(record, thin) ? null : mergeCloudImageHistory([thin]);
+          });
+          messages.push(() => t('图片已保存到云图库。'));
+          if (merged?.removed) messages.push(() => t('移除了 {n} 批已有云端备份的本地缓存。', {n: merged.removed}));
+        }
       } catch (error) {
         if (error.code === 'cloud-sync-disabled') {
           messages = [() => t('自动同步已关闭。')];
@@ -580,9 +791,10 @@ export function initializeImages(getPrompt, cloud, {
           warning = true;
         }
       } finally {
+        activeCloudUpload = undefined;
         if (staged?.saved) await releaseStagedCloudImageHistory(record.id).catch(() => {});
       }
-      try {
+      if (!skippedDeleted) try {
         const local = await readImageHistory();
         const limits = readHistoryLimits();
         const entry = local.find(item => item.id === record.id);
@@ -614,11 +826,12 @@ export function initializeImages(getPrompt, cloud, {
     });
   }
 
-  function cancelUnsavedCloudUpload(recordId) {
+  function cancelQueuedCloudUpload(recordId, {includeStaged = false} = {}) {
     for (const queued of queuedCloudUploads) {
-      if (queued.record.id !== recordId || queued.staged?.saved) continue;
+      if (queued.record.id !== recordId || (!includeStaged && queued.staged?.saved)) continue;
       queuedCloudUploads.delete(queued);
       releaseCloudUpload(queued.record.id);
+      if (queued.staged?.saved) void releaseStagedCloudImageHistory(recordId).catch(() => {});
       queued.record = queued.staged = queued.upload = null;
       uploadsPending--;
       if (!uploadsPending) showCloudStatus('');
@@ -887,29 +1100,32 @@ export function initializeImages(getPrompt, cloud, {
     return local;
   }
 
-  function receiveJobUpdate({type, job, id, batchId: removedBatchId, finalPartial}) {
+  function receiveJobUpdate({type, job, id, batchId: removedBatchId, finalPartial, historyDeleted}) {
     emitJobEvent({type, id, job: job ? {id: job.id, status: job.status} : null});
     if (type === 'remove') {
       const batchId = removedBatchId;
-      cancelUnsavedCloudUpload(batchId);
+      cancelQueuedCloudUpload(batchId);
       pendingEndpointIdentities.delete(id);
       jobStates.delete(id);
       historySaver.remove(id);
       jobsView.remove(id);
       jobRecords.delete(batchId);
       jobFrameBlobs.delete(batchId);
-      renderFeed();
       updateQueueBusy();
-      void syncRemovedImageJobBatch({batchId, finalPartial}, {cloud, queueUpload: queueCloudUpload}).then(showCloudSaveError);
+      if (!historyDeleted) {
+        renderFeed();
+        void syncRemovedImageJobBatch({batchId, finalPartial}, {cloud, queueUpload: queueCloudUpload}).then(showCloudSaveError);
+      }
       return;
     }
     const recovered = type === 'recovered';
     if (recovered) void hydrateRecoveredHistory(job);
     else historySaver.update(job);
     if (['queued', 'running', 'completed'].includes(job.status)) pendingEndpointIdentities.delete(job.id);
-    const previous = jobStates.get(job.id)?.status;
+    const previousState = jobStates.get(job.id);
+    const previous = previousState?.status;
     const batchId = job.resultId;
-    jobStates.set(job.id, {...jobStates.get(job.id), status: job.status, batchId});
+    jobStates.set(job.id, {...previousState, status: job.status, batchId, removing: job.removing, settled: job.settled});
     const message = jobMessage(job);
     const failed = job.status === 'failed';
     updateDisplayedJob(job);
@@ -921,6 +1137,10 @@ export function initializeImages(getPrompt, cloud, {
     }
     updateQueueBusy();
     renderFeed();
+    if (previousState && (historyTerminal(previousState) !== historyTerminal(job) || previousState.settled !== job.settled)) {
+      if (historyOpen) void refreshHistorySnapshot();
+      announceFeedHistoryChange();
+    }
 
     if (!recovered && ['completed', 'partial', 'failed'].includes(job.status)
       && previous !== job.status && !isImagePlateOnScreen(plate)) {
@@ -1026,8 +1246,11 @@ export function initializeImages(getPrompt, cloud, {
     if (!historyOpen) return;
     const read = ++historyRead;
     try {
-      const records = await readImageHistory();
-      if (read === historyRead) historyFeed.update(records, historyCriteria);
+      const {records, statuses} = await readImageHistoryForDisplay();
+      if (read === historyRead) {
+        historyJobStatuses = statuses;
+        historyFeed.update(records, historyCriteria);
+      }
     } catch {
       if (read === historyRead) showHistoryStatus(() => t('无法读取此浏览器的生图记录。'), true);
     }
@@ -1107,9 +1330,17 @@ export function initializeImages(getPrompt, cloud, {
     else if (event.key === null || event.key === API_RESOURCES_KEY) refreshAvailability();
   });
   window.addEventListener('hashchange', () => {
-    if (location.hash === '#settings') refreshAvailability();
+    if (location.hash === '#settings' || location.hash === '#historyBackup') refreshAvailability();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    refreshFeedHistory();
+    void refreshHistorySnapshot();
   });
   return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability, matchPresentationAspect,
+    deleteHistoryImages, downloadHistoryImages, readHistoryDeletionRequest,
+    historyRecords: () => historyFeed.visible,
+    setHistorySelection: selection => historyFeed.setSelection(selection),
     getJobs: () => jobQueue.jobs,
     addReference: file => controls.addReference(file),
     subscribeJobEvents,

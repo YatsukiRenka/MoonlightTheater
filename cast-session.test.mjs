@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {archiveLockedLibraryValues, canRollCast, captureCast, castChange, castEditAdjustment, castLocksChanged,
-  castUndoLimit, createCastSession, editCastRecord, isArchivedLockedValue, missingLockedValues,
-  prepareCastRowEdit, restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
+  castUndoLimit, createCastSession, createPromptGeneration, editCastRecord, isArchivedLockedValue, missingLockedValues,
+  prepareCastRowEdit, ratePromptHistorySelection, restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
   saveCastDesignFeedback, setCastLock, studioCastSelection, undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
 import {prepareAiFill} from './ai-fill-cast.mjs';
 import {localizeAppError} from './app-errors.mjs';
@@ -194,6 +194,83 @@ test('restoring history without its snapshot uses current library IDs and preser
   assert.equal(state.history[0].feedbackByTarget.design.rating, '喜欢');
   assert.deepEqual(state.history[0].selection, before.selection);
   assert.deepEqual(state.history[0].prompt, before.prompt);
+});
+
+test('batch design ratings preserve notes, update current, skip deleted rows, and clear design only', () => {
+  const current = {...cast(1), feedbackByTarget: {
+    design: {rating: '喜欢', target: 'design', note: 'Keep this note', time: 10, selection: {hair: 'hair-1'}},
+    image: {rating: '一般', target: 'image', note: 'Keep image rating', time: 11, selection: {hair: 'hair-1'}},
+  }};
+  const second = {...cast(2), feedbackByTarget: {
+    design: {rating: '一般', target: 'design', note: 'Second note', time: 12, selection: {hair: 'hair-2'}},
+  }};
+  const deleted = {...cast(3), feedbackByTarget: {
+    design: {rating: '喜欢', target: 'design', note: 'Deleted row', time: 13, selection: {hair: 'hair-3'}},
+  }};
+  const state = {...model(current), history: [current, second, deleted],
+    promptHistoryDeletions: {[deleted.id]: {deletedAt: Date.now(), restoredAt: 0}}};
+
+  assert.equal(ratePromptHistorySelection(state, [current.id, second.id, deleted.id], '不喜欢', 50), true);
+  assert.equal(state.current.feedbackByTarget.design.rating, '不喜欢');
+  assert.equal(state.current.feedbackByTarget.design.note, 'Keep this note');
+  assert.equal(state.current.feedbackByTarget.design.time, 50);
+  assert.equal(state.history[1].feedbackByTarget.design.rating, '不喜欢');
+  assert.equal(state.history[1].feedbackByTarget.design.note, 'Second note');
+  assert.equal(state.history.length, 2);
+  assert.equal(deleted.feedbackByTarget.design.rating, '喜欢');
+  assert.equal(deleted.feedbackByTarget.design.note, 'Deleted row');
+
+  assert.equal(ratePromptHistorySelection(state, [current.id], null, 60), true);
+  assert.equal(state.current.feedbackByTarget.design, undefined);
+  assert.equal(state.current.feedbackByTarget.image.note, 'Keep image rating');
+  assert.equal(ratePromptHistorySelection(state, [current.id], null, 61), false);
+});
+
+test('editing the displayed deleted cast records only its new generated prompt', () => {
+  const current = {...cast(1), generated: true};
+  const state = {...model(current), promptHistoryDeletions: {
+    [current.id]: {deletedAt: Date.now(), restoredAt: 0},
+  }};
+  const next = {...cast(2), generated: true};
+
+  const changed = castChange(state, next, true);
+
+  assert.equal(changed.history.some(record => record.id === current.id), false);
+  assert.deepEqual(changed.history.map(record => record.id), [next.id]);
+});
+
+test('generating prompt for a deleted current cast does not reattach it to history', async () => {
+  const current = {...cast(4), generated: false};
+  const state = {current, history: [], promptHistoryDeletions: {
+    [current.id]: {deletedAt: Date.now(), restoredAt: 0},
+  }};
+  let generated;
+  const generatePrompt = createPromptGeneration({
+    getState: () => state,
+    generate: async () => ({zh: '生成的提示词', en: 'Generated prompt'}),
+    onGenerated(value) { generated = value; Object.assign(state, value); },
+    onOpen() {}, onBusy() {}, onError() {}, now: () => 200,
+  });
+
+  await generatePrompt();
+
+  assert.equal(generated.current.id, current.id);
+  assert.deepEqual(generated.history, []);
+});
+
+test('undo restores a deleted cast as current but removes its stale history copy', () => {
+  const deleted = {...cast(1), generated: true};
+  const state = {...model(deleted), promptHistoryDeletions: {
+    [deleted.id]: {deletedAt: Date.now(), restoredAt: 0},
+  }};
+  const snapshot = captureCast(state);
+  state.current = cast(2);
+  state.history = [state.current, structuredClone(deleted)];
+
+  restoreCapturedCast(state, snapshot);
+
+  assert.equal(state.current.id, deleted.id);
+  assert.deepEqual(state.history.map(record => record.id), ['cast-2']);
 });
 
 test('a deleted locked library value stays archived, locked, selectable and marked for display', () => {

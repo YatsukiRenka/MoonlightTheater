@@ -123,6 +123,19 @@ test('applying a draft updates current and retained history together, but skips 
   assert.equal(clockSkewed.current.edits.en, 'New local edit');
 });
 
+test('a prompt draft edits the current cast without reattaching its deleted history row', () => {
+  const current = {id: 'deleted', generated: true, time: 1, edits: {en: 'Before'}, editTimes: {en: 10}};
+  const staleRow = structuredClone(current);
+  const model = {current, history: [staleRow], promptHistoryDeletions: {
+    deleted: {deletedAt: Date.now(), restoredAt: 0},
+  }};
+
+  assert.equal(applyPromptDrafts(model, [{castId: 'deleted', language: 'en', value: 'After', updatedAt: 20}]), true);
+
+  assert.equal(model.current.edits.en, 'After');
+  assert.deepEqual(model.history, []);
+});
+
 test('durable checkpoints keep one latest entry per cast and language and clear after save', async () => {
   const timer = clock();
   const storage = memoryStorage();

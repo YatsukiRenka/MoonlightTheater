@@ -6,7 +6,9 @@ import {importDesignLibrary} from './design-library.mjs';
 import {filterImageHistory, findImageRatings} from './history-page.mjs';
 import {migrateImageJobResultId} from './image-jobs.mjs';
 import {archivedManualMaterialKey, importManualMaterials} from './manual-materials.mjs';
-import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, imageRatingOwner, makePromptBackup, matchesRating, mergePromptBackup, ratingOwnerRecord, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, validatePromptBackup,
+import {feedbackForImageResult, feedbackForTarget, feedbackTargetsForRating, imageRatingOwner, makePromptBackup,
+  markPromptHistoryDeleted, matchesRating, mergePromptBackup, promptHistoryRecordIsDeleted, ratingOwnerRecord,
+  removePromptHistorySelection, retainImageRatingOwners, saveImageResultFeedback, trimPromptHistory, validatePromptBackup,
   withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
@@ -297,6 +299,24 @@ test('restoring deduplicates recorded prompts and remaps conflicting library and
   assert.equal(restored.patch.archivedManualMaterials[restoredRemote.selection.hair].zh, '备份发型');
   assert.equal(restoredRemote.feedback.selection.hair, restoredRemote.selection.hair);
   assert.equal(restoredRemote.feedbackByTarget.image.selection.hair, restoredRemote.selection.hair);
+});
+
+test('import restores a deleted prompt record and advances its deletion marker', () => {
+  const remote = record('deleted-backup-record', 10, {edits: {en: 'Saved edit'}});
+  const source = state({history: [remote]});
+  const backup = validatePromptBackup(makePromptBackup(source));
+  const current = structuredClone(remote);
+  const deletions = markPromptHistoryDeleted({}, remote.id);
+  const local = state({current, history: [], promptHistoryDeletions: deletions});
+
+  const restored = mergePromptBackup(local, backup, 10);
+  const marker = restored.patch.promptHistoryDeletions[remote.id];
+
+  assert.equal(restored.added, 1);
+  assert.equal(restored.patch.history[0].id, remote.id);
+  assert.equal(restored.patch.history[0].edits.en, 'Saved edit');
+  assert.equal(marker.restoredAt > marker.deletedAt, true);
+  assert.equal(promptHistoryRecordIsDeleted(restored.patch, remote.id), false);
 });
 
 test('a zero retention count clears history while leaving the current design available', () => {
@@ -899,4 +919,126 @@ test('parent snapshot rejects profile-valid values that violate cast compatibili
       selection: {...base.selection, outfit: 'hoodie', headAccessory: 'hood'}, prompt: {...base.prompt}},
   });
   assert.throws(() => validatePromptBackup({records: [variant], profiles: {initial: profile}, manualMaterials: {}}));
+});
+
+test('prompt deletion rejects a stale time or prompt snapshot and refreshes from the latest record', () => {
+  const shown = record('confirmation-target', 1, {prompt: {zh: 'Before', en: 'Before', ja: 'Before'}});
+  const changedTime = {...shown, time: 2};
+  const request = {kind: 'prompt', records: [structuredClone(shown)]};
+  const latest = state({history: [changedTime]});
+
+  const stale = removePromptHistorySelection(request, latest, Date.now(), latest);
+
+  assert.equal(stale.skipWrite, true);
+  assert.ok(stale.model === latest);
+  assert.equal(stale.result.records[0].time, 2);
+  assert.deepEqual(latest.history, [changedTime]);
+});
+
+test('prompt deletion checks captured prompt text against persisted model', () => {
+  const shown = record('prompt-text-target', 1, {prompt: {zh: 'Before', en: 'Before', ja: 'Before'}});
+  const changed = {...shown, prompt: {zh: 'Before', en: 'After', ja: 'Before'}};
+  const request = {kind: 'prompt', records: [structuredClone(shown)]};
+  const latest = state({history: [changed]});
+
+  const stale = removePromptHistorySelection(request, latest, Date.now(), latest);
+
+  assert.equal(stale.skipWrite, true);
+  assert.equal(stale.result.records[0].prompt.en, 'After');
+});
+
+test('prompt deletion checks edited text shown from an edit override', () => {
+  const shown = record('edited-confirmation-target', 1, {edits: {en: 'Shown edit'}});
+  const changed = {...shown, edits: {en: 'Changed edit'}};
+  const request = {kind: 'prompt', records: [structuredClone(shown)]};
+  const latest = state({history: [changed]});
+
+  const stale = removePromptHistorySelection(request, latest, Date.now(), latest);
+
+  assert.equal(stale.skipWrite, true);
+  assert.equal(stale.result.records[0].edits.en, 'Changed edit');
+});
+
+test('prompt deletion accepts equivalent legacy and normalized empty edit shapes', () => {
+  const legacy = record('legacy-confirmation-target', 1, {prompt: {zh: 'Text', en: 'Text', ja: 'Text'}});
+  delete legacy.edits;
+  const normalized = {...legacy, edits: {}};
+  const request = {kind: 'prompt', records: [structuredClone(legacy)]};
+  const latest = state({history: [normalized]});
+
+  const deleted = removePromptHistorySelection(request, latest, Date.now(), latest);
+
+  assert.equal(deleted.commit, true);
+  assert.deepEqual(deleted.model.history, []);
+});
+
+test('prompt deletion compares original storage and candidate and refreshes candidate changes', () => {
+  const shown = record('rebased-target', 1, {prompt: {zh: 'Before', en: 'Before', ja: 'Before'}});
+  const candidate = {...shown, prompt: {zh: 'Before', en: 'Candidate edit', ja: 'Before'}};
+  const request = {kind: 'prompt', records: [structuredClone(shown)]};
+  const stored = state({history: [shown]});
+  const latest = state({history: [candidate]});
+
+  const stale = removePromptHistorySelection(request, latest, Date.now(), stored);
+
+  assert.equal(stale.skipWrite, true);
+  assert.equal(stale.result.records[0].prompt.en, 'Candidate edit');
+  assert.ok(stale.model === latest);
+});
+
+test('persisted prompt changes win when only the candidate matches shown snapshot', () => {
+  const shown = record('persisted-target', 1, {prompt: {zh: 'Shown', en: 'Shown', ja: 'Shown'}});
+  const persisted = {...shown, prompt: {zh: 'Changed', en: 'Changed', ja: 'Changed'}};
+  const request = {kind: 'prompt', records: [structuredClone(shown)]};
+  const stored = state({history: [persisted]});
+  const latest = state({history: [shown]});
+
+  const stale = removePromptHistorySelection(request, latest, Date.now(), stored);
+
+  assert.equal(stale.skipWrite, true);
+  assert.equal(stale.result.records[0].prompt.en, 'Changed');
+});
+
+test('mixed prompt deletion refresh keeps matching selections and omits missing records', () => {
+  const unchanged = record('unchanged-batch-target', 1);
+  const changed = record('changed-batch-target', 2);
+  const replacement = {...changed, prompt: {zh: 'Updated', en: 'Updated', ja: 'Updated'}};
+  const missing = record('missing-batch-target', 3);
+  const request = {kind: 'prompt', batch: true, records: [
+    structuredClone(unchanged), structuredClone(changed), structuredClone(missing),
+  ]};
+  const latest = state({history: [unchanged, replacement]});
+
+  const stale = removePromptHistorySelection(request, latest, Date.now(), latest);
+
+  assert.equal(stale.skipWrite, true);
+  assert.deepEqual(stale.result.records.map(entry => entry.id), [unchanged.id, changed.id]);
+  assert.equal(stale.result.records[0].prompt.en, unchanged.prompt.en);
+  assert.equal(stale.result.records[1].prompt.en, 'Updated');
+});
+
+test('prompt deletion preserves ratings by using retention trim path', () => {
+  const feedback = {rating: '喜欢', target: 'image', imageResultId: 'surviving-image', imageIndex: 0,
+    note: 'Keep with image', time: 10, selection: {}};
+  const earlierFeedback = {rating: '一般', target: 'image', imageResultId: 'earlier-image', imageIndex: 2,
+    note: 'Keep earlier rating', time: 9, selection: {}};
+  const prompt = record('deleted-prompt-owner', 1, {imageFeedbackByResult: {
+    'surviving-image': {'0': feedback},
+  }});
+  const retained = record('retained-prompt', 2);
+  const latest = state({history: [prompt, retained], imageRatingOwners: {[prompt.id]: {
+    id: prompt.id, seed: prompt.seed, time: prompt.time, selection: prompt.selection,
+    imageFeedbackByResult: {'earlier-image': {'2': earlierFeedback}},
+  }}});
+  const request = {kind: 'prompt', records: [structuredClone(prompt)]};
+  const expected = trimPromptHistory({...latest, history: [prompt, retained]}, 1);
+
+  const deleted = removePromptHistorySelection(request, latest, Date.now(), latest).model;
+
+  assert.deepEqual(deleted.history, expected.history);
+  assert.deepEqual(deleted.imageRatingOwners, expected.imageRatingOwners);
+  const owner = imageRatingOwner({...latest, ...deleted}, {id: 'surviving-image', castId: prompt.id});
+  assert.equal(feedbackForImageResult(owner, 'surviving-image', 0).note, 'Keep with image');
+  assert.equal(feedbackForImageResult(owner, 'earlier-image', 2).note, 'Keep earlier rating');
+  assert.equal(deleted.promptHistoryDeletions[prompt.id].deletedAt > 0, true);
 });

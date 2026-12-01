@@ -499,7 +499,7 @@ test('the entrance and fragment wait for the latest page to be clear', async () 
   nav.visit('#libraryRules');
   nav.visit('#history');
   nav.visit('#historyBackup');
-  assert.deepEqual(nav.rendered, ['studio', 'library', 'history']);
+  assert.deepEqual(nav.rendered, ['studio', 'library', 'history', 'settings']);
   assert.equal(nav.elements.history.classList.contains('page-entering'), false);
 
   ready.get('library')();
@@ -509,8 +509,13 @@ test('the entrance and fragment wait for the latest page to be clear', async () 
 
   ready.get('history')();
   await Promise.resolve();
+  assert.deepEqual(nav.positions, [atTop]);
+  assert.equal(nav.elements.settings.classList.contains('page-entering'), false);
+
+  ready.get('settings')();
+  await Promise.resolve();
   assert.deepEqual(nav.positions, [atTop, atAnchor('historyBackup')]);
-  assert.equal(nav.elements.history.classList.contains('page-entering'), true);
+  assert.equal(nav.elements.settings.classList.contains('page-entering'), true);
   assert.deepEqual(nav.focused, []);
 });
 
@@ -543,17 +548,18 @@ test('same-page fragment visits and repeated current-link clicks use the right s
   assert.deepEqual(nav.positions.at(-1), atTop);
 });
 
-test('old backup links open the drawer on History', () => {
+test('old backup links open the Settings section and request focus on initial and repeated visits', () => {
   const opened = [];
-  const nav = navigationFixture('#settings', {onFragment(anchor) {
+  const nav = navigationFixture('#historyBackup', {onFragment(anchor, {focus}) {
     if (anchor !== 'historyBackup') return false;
-    opened.push(anchor);
+    opened.push(focus);
     return true;
   }});
-  nav.visit('#historyBackup');
-  assert.deepEqual(nav.rendered, ['settings', 'history']);
-  assert.deepEqual(opened, ['historyBackup']);
-  assert.deepEqual(nav.positions, [atTop]);
+  assert.deepEqual(nav.rendered, ['settings']);
+  assert.deepEqual(opened, [true]);
+  assert.equal(nav.click('#historyBackup'), true);
+  assert.deepEqual(opened, [true, true]);
+  assert.deepEqual(nav.positions, []);
 });
 
 test('old image studio links can open the sheet on the Studio page', () => {

@@ -1030,6 +1030,22 @@ test('history-only snapshots stay intact through the 3,000,000-code-unit thresho
  assert.ok(!Object.hasOwn(model.profiles, 'old'));
 });
 
+test('prompt deletion marker bytes do not trigger snapshot pruning', () => {
+ const model = {library: 'library', profiles: {library: {}, old: {payload: 'x'.repeat(600_000)}},
+  history: [{profileId: 'old', time: 1}], promptHistoryDeletions: {removed: {deletedAt: 10, restoredAt: 0}}, padding: ''};
+ const withoutMarkers = {...model};
+ delete withoutMarkers.promptHistoryDeletions;
+ model.padding = '月'.repeat(3_000_000 - 1 - JSON.stringify(withoutMarkers).length);
+ withoutMarkers.padding = model.padding;
+ assert.equal(JSON.stringify(withoutMarkers).length, 2_999_999);
+
+ const result = serializeLibraryModel(model);
+
+ assert.equal(result.pruned, false);
+ assert.equal(result.serialized.length > 3_000_000, true);
+ assert.ok(Object.hasOwn(model.profiles, 'old'));
+});
+
 test('pressure pruning orders snapshots by newest referring record and protects live, parent, and undo profiles', () => {
  const model = pressureModel();
  const historyBefore = JSON.stringify(model.history);

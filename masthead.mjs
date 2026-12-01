@@ -14,7 +14,7 @@ export function focusPageHeading(section) {
 }
 
 function pageFragment(hash) {
-  if (hash === '#historyBackup') return {key: 'history', anchor: 'historyBackup'};
+  if (hash === '#historyBackup') return {key: 'settings', anchor: 'historyBackup'};
   if (hash === '#libraryRules') return {key: 'library', anchor: 'libraryRules'};
   if (hash === '#imageStudio') return {key: 'studio', anchor: 'imageStudio'};
   const key = hash.slice(1);
@@ -193,7 +193,7 @@ export function setupPageNavigation(render, doc = document, win = window, onFrag
       if (!navigated && win.location.hash === initialHash) scrollToFragment(pageFragment(initialHash).anchor, false);
     });
   }, {once: true});
-  show(pageFragment(initialHash));
+  show(pageFragment(initialHash), initialHash === '#historyBackup');
 }
 
 export function setupMenu(doc = document, win = window) {

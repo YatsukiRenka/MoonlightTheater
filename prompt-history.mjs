@@ -10,11 +10,113 @@ const trailingSettingFields = ['historySize', 'candidateCount', 'similarityThres
 const plainRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(value ?? {}, key)).map(key => [key, value[key]]));
 const promptLanguages = ['zh', 'en', 'ja'];
+export const promptHistoryDeletionMaxAgeMs = 90 * 24 * 60 * 60 * 1000;
 const shortText = value => typeof value === 'string' && value.length > 0 && value.length <= 128;
 const validId = value => shortText(value) && !/[\u0000-\u001f\u007f]/.test(value);
 const validRatingId = value => validId(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
 const validSelectionRow = id => validRatingId(id) && /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_.-]*$/u.test(id);
 const fail = () => { throw new Error(t('备份中的提示词历史格式无效。')); };
+
+function deletionTimes(value) {
+  if (Number.isSafeInteger(value) && value > 0) return {deletedAt: value, restoredAt: 0};
+  if (!plainRecord(value)) return {deletedAt: 0, restoredAt: 0};
+  return {
+    deletedAt: Number.isSafeInteger(value.deletedAt) && value.deletedAt > 0 ? value.deletedAt : 0,
+    restoredAt: Number.isSafeInteger(value.restoredAt) && value.restoredAt > 0 ? value.restoredAt : 0,
+  };
+}
+
+export function hasPromptHistoryDeletionMarkers(state) {
+  return plainRecord(state?.promptHistoryDeletions) && Object.keys(state.promptHistoryDeletions).length > 0;
+}
+
+export function promptHistoryRecordIsDeleted(state, id, now = Date.now()) {
+  const markers = state?.promptHistoryDeletions;
+  if (typeof id !== 'string' || !plainRecord(markers) || !Object.hasOwn(markers, id)) return false;
+  const {deletedAt, restoredAt} = deletionTimes(markers[id]);
+  return deletedAt > restoredAt && deletedAt >= now - promptHistoryDeletionMaxAgeMs;
+}
+
+export function markPromptHistoryDeleted(deletions, id, now = Date.now()) {
+  const previous = plainRecord(deletions) && Object.hasOwn(deletions, id)
+    ? deletionTimes(deletions[id]) : {deletedAt: 0, restoredAt: 0};
+  const deletedAt = Math.max(Number.isSafeInteger(now) ? now : Date.now(), previous.deletedAt + 1, previous.restoredAt + 1);
+  const result = {...deletions};
+  Object.defineProperty(result, id, {value: {...previous, deletedAt}, enumerable: true, writable: true, configurable: true});
+  return result;
+}
+
+export function markPromptHistoryRestored(deletions, id, now = Date.now()) {
+  if (!plainRecord(deletions) || !Object.hasOwn(deletions, id)) return deletions ?? {};
+  const previous = deletionTimes(deletions[id]);
+  const restoredAt = Math.max(Number.isSafeInteger(now) ? now : Date.now(), previous.deletedAt + 1, previous.restoredAt + 1);
+  const result = {...deletions};
+  Object.defineProperty(result, id, {value: {...previous, restoredAt}, enumerable: true, writable: true, configurable: true});
+  return result;
+}
+
+function samePromptText(left, right) {
+  if (!plainRecord(left) || !plainRecord(right)) return Object.is(left, right);
+  const leftKeys = Object.keys(left).sort();
+  const rightKeys = Object.keys(right).sort();
+  return leftKeys.length === rightKeys.length
+    && leftKeys.every((key, index) => key === rightKeys[index] && left[key] === right[key]);
+}
+
+function effectivePromptText(record) {
+  if (!plainRecord(record?.prompt)) return record?.prompt;
+  const edits = plainRecord(record.edits) ? record.edits : {};
+  const languages = new Set([...Object.keys(record.prompt), ...Object.keys(edits)]);
+  return Object.fromEntries([...languages].sort()
+    .map(language => [language, Object.hasOwn(edits, language) ? edits[language] : record.prompt[language]]));
+}
+
+function samePromptSnapshot(captured, stored) {
+  return plainRecord(stored) && stored.id === captured.id
+    && Object.is(stored.time, captured.time)
+    && samePromptText(effectivePromptText(stored), effectivePromptText(captured));
+}
+
+function historyRecord(history, id) {
+  return Array.isArray(history)
+    ? history.find(record => plainRecord(record) && record.id === id)
+    : undefined;
+}
+
+export function removePromptHistorySelection(request, latest, now = Date.now(), stored = latest) {
+  if (!request.records.length) return {model: latest, result: null, skipWrite: true};
+  const refreshed = [];
+  const selectedIds = new Set();
+  let changed = false;
+  for (const captured of request.records) {
+    const persisted = historyRecord(stored?.history, captured.id);
+    const candidate = historyRecord(latest?.history, captured.id);
+    const persistedMatches = samePromptSnapshot(captured, persisted);
+    const candidateMatches = samePromptSnapshot(captured, candidate);
+    if (!persistedMatches || !candidateMatches) {
+      changed = true;
+      const replacement = persistedMatches && candidate ? candidate : persisted;
+      if (replacement) refreshed.push(replacement);
+      continue;
+    }
+    selectedIds.add(captured.id);
+    refreshed.push(candidate);
+  }
+
+  if (changed) {
+    return {model: latest, result: {...request, records: refreshed}, skipWrite: true};
+  }
+
+  if (!Array.isArray(latest?.history) || latest.history.some(record => !plainRecord(record))) {
+    throw new Error('Stored prompt history contains an invalid record');
+  }
+  const selected = latest.history.filter(record => selectedIds.has(record.id));
+  const remaining = latest.history.filter(record => !selectedIds.has(record.id));
+  const trimmed = trimPromptHistory({...latest, history: [...selected, ...remaining]}, remaining.length);
+  let promptHistoryDeletions = latest.promptHistoryDeletions;
+  for (const id of selectedIds) promptHistoryDeletions = markPromptHistoryDeleted(promptHistoryDeletions, id, now);
+  return {model: {...latest, ...trimmed, promptHistoryDeletions}, commit: true, result: null};
+}
 
 function selectionEntries(selection, profile) {
   if (!profile) {
@@ -78,8 +180,9 @@ export function hasGeneratedPrompt(cast) {
   return Boolean(cast && cast.generated !== false);
 }
 
-export function appendGeneratedCast(history, cast) {
-  if (!hasGeneratedPrompt(cast) || history.some(record => record.id === cast.id)) return history;
+export function appendGeneratedCast(history, cast, deletions) {
+  if (!hasGeneratedPrompt(cast) || promptHistoryRecordIsDeleted({promptHistoryDeletions: deletions}, cast.id)
+      || history.some(record => record.id === cast.id)) return history;
   return [...history, cast];
 }
 
@@ -755,10 +858,18 @@ export function validatePromptBackup(backup) {
 
 export function mergePromptBackup(state, backup, limit) {
   const profiles = {...state.profiles};
-  const existing = new Set(state.history.map(record => record.id));
-  if (state.current) existing.add(state.current.id);
-  const localRecords = new Map(state.history.map(record => [record.id, record]));
-  if (state.current) localRecords.set(state.current.id, state.current);
+  const hasDeletionMarkers = hasPromptHistoryDeletionMarkers(state);
+  const localHistory = hasDeletionMarkers
+    ? state.history.filter(record => !promptHistoryRecordIsDeleted(state, record.id))
+    : state.history;
+  const existing = new Set(localHistory.map(record => record.id));
+  if (state.current && (!hasDeletionMarkers || !promptHistoryRecordIsDeleted(state, state.current.id))) {
+    existing.add(state.current.id);
+  }
+  const localRecords = new Map(localHistory.map(record => [record.id, record]));
+  if (state.current && (!hasDeletionMarkers || !promptHistoryRecordIsDeleted(state, state.current.id))) {
+    localRecords.set(state.current.id, state.current);
+  }
   const incoming = new Set();
   const duplicateImageFeedback = new Map();
   let duplicates = 0;
@@ -777,9 +888,17 @@ export function mergePromptBackup(state, backup, limit) {
     existing.add(record.id);
     incoming.add(record);
   }
-  const history = [...state.history, ...incoming].sort((a, b) => a.time - b.time);
+  const history = [...localHistory, ...incoming].sort((a, b) => a.time - b.time);
   const retained = history.slice(Math.max(0, history.length - limit));
   const retainedIncoming = retained.filter(record => incoming.has(record));
+  let promptHistoryDeletions = state.promptHistoryDeletions;
+  if (hasDeletionMarkers) {
+    for (const record of retainedIncoming) {
+      if (promptHistoryRecordIsDeleted(state, record.id)) {
+        promptHistoryDeletions = markPromptHistoryRestored(promptHistoryDeletions, record.id);
+      }
+    }
+  }
   const remapped = new Map();
   for (const record of retainedIncoming) {
     for (const source of new Set([record.profileId, record.parentCast?.profileId].filter(Boolean))) {
@@ -903,7 +1022,9 @@ export function mergePromptBackup(state, backup, limit) {
   });
   const patchedCurrent = state.current ? patchLocalFeedback(state.current) : state.current;
   const patch = trimPromptHistory({...state, current: patchedCurrent, history: patchedHistory,
-    profiles, archivedManualMaterials: archive, imageRatingOwners}, limit);
+    profiles, archivedManualMaterials: archive, imageRatingOwners,
+    ...(promptHistoryDeletions && {promptHistoryDeletions})}, limit);
+  if (hasDeletionMarkers) patch.promptHistoryDeletions = promptHistoryDeletions;
   if (patchedCurrent !== state.current) patch.current = patchedCurrent;
   return {patch, added: retainedIncoming.length, duplicates, skipped: incoming.size - retainedIncoming.length,
     removed: state.history.length - (retained.length - retainedIncoming.length)};

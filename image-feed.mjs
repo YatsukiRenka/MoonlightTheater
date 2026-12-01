@@ -348,6 +348,11 @@ export function mountImageFeed({
   empty,
   jobView,
   onOpen = () => {},
+  onDeleteRecord,
+  canDeleteRecord = () => true,
+  selectionMode: initialSelectionMode = false,
+  selectedIds: initialSelectedIds = [],
+  onToggleSelection = () => {},
   focusAnchor = () => null,
   createImage,
   createObjectURL,
@@ -357,6 +362,8 @@ export function mountImageFeed({
 
   const seenHistoryIds = new Set();
   const cards = new Map();
+  let selectionMode = Boolean(initialSelectionMode);
+  let selectedIds = new Set(initialSelectedIds);
   let currentOptions = {jobs: [], history: [], records: new Map()};
   let currentEntries = [];
   let currentFrames = [];
@@ -422,7 +429,7 @@ export function mountImageFeed({
       anchor.scroll.scrollTop += nextOffset - anchor.offset;
     } else if (anchor?.id && cards.has(anchor.id) && anchor.scroll.getClientRects().length) {
       const viewport = anchor.scroll.getBoundingClientRect();
-      const replacement = cards.get(anchor.id).button;
+      const replacement = cards.get(anchor.id).node;
       const nextOffset = replacement.getBoundingClientRect().top - viewport.top;
       anchor.scroll.scrollTop += nextOffset - anchor.offset;
     }
@@ -462,6 +469,10 @@ export function mountImageFeed({
   }
 
   function createCard(record, jobEntry) {
+    const node = document.createElement('div');
+    node.className = 'image-feed-card-shell';
+    node.dataset.batchId = asId(record.id);
+
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'image-feed-card';
@@ -476,22 +487,63 @@ export function mountImageFeed({
     stack.append(count);
 
     button.append(stack);
-    button.addEventListener('click', () => {
+    button.addEventListener('click', event => {
+      if (selectionMode) {
+        event?.stopPropagation();
+        onToggleSelection(asId(card.record.id), !card.checkbox.checked, {shiftKey: Boolean(event?.shiftKey)});
+        return;
+      }
       const frames = currentFrames.filter(frame => asId(frame.record.id) === asId(record.id));
       const first = frames[0] ?? recordFrames(record)[0];
       if (!first) return;
       onOpen({frames: currentFrames, record: card.record, frameIndex: first.frameIndex, opener: button});
     });
 
+    const checkbox = document.createElement('input');
+    checkbox.className = 'image-feed-checkbox';
+    checkbox.type = 'checkbox';
+    checkbox.setAttribute('aria-label', t('选择 Nº {n}', {
+      n: record.castNo ?? record.seed ?? '—',
+    }));
+    checkbox.hidden = !selectionMode;
+    let shiftCheckboxClick = false;
+    checkbox.addEventListener('click', event => {
+      event.stopPropagation();
+      shiftCheckboxClick = Boolean(event.shiftKey);
+    });
+    checkbox.addEventListener('change', event => {
+      const shiftKey = Boolean(event.shiftKey || shiftCheckboxClick);
+      shiftCheckboxClick = false;
+      onToggleSelection(asId(card.record.id), checkbox.checked, {shiftKey});
+    });
+
+    const deleteButton = document.createElement('button');
+    deleteButton.type = 'button';
+    deleteButton.className = 'image-feed-delete pill sm';
+    deleteButton.textContent = t('删除');
+    deleteButton.setAttribute('aria-label', t('删除'));
+    deleteButton.hidden = selectionMode;
+    deleteButton.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (selectionMode || !onDeleteRecord || !canDeleteRecord(card.record)) return;
+      onDeleteRecord({record: card.record, opener: deleteButton});
+    });
+
+    node.append(button, checkbox, deleteButton);
+
     const formerJobNode = jobEntry?.node;
     const shouldRestoreFocus = Boolean(jobEntry?.focusedOnPromotion || formerJobNode?.contains(document.activeElement));
-    if (formerJobNode?.isConnected) formerJobNode.replaceWith(button);
-    else if (formerJobNode?.parentElement === container) formerJobNode.replaceWith(button);
+    if (formerJobNode?.isConnected) formerJobNode.replaceWith(node);
+    else if (formerJobNode?.parentElement === container) formerJobNode.replaceWith(node);
     if (shouldRestoreFocus) button.focus({preventScroll: true});
 
     const card = {
       id: asId(record.id),
+      node,
       button,
+      checkbox,
+      deleteButton,
       stack,
       count,
       record,
@@ -534,6 +586,11 @@ export function mountImageFeed({
       }
     }
     if (previousFront !== first?.frameIndex) card.stack.scrollTop = 0;
+    card.node.dataset.batchId = asId(record.id);
+    card.checkbox.setAttribute('aria-label', t('选择 Nº {n}', {
+      n: record.castNo ?? record.seed ?? '—',
+    }));
+    updateCardSelection(card);
     if (jobEntry?.frameImages instanceof Map) jobEntry.frameImages.clear();
     if (jobEntry) jobEntry.focusedOnPromotion = false;
   }
@@ -543,7 +600,7 @@ export function mountImageFeed({
       if (frame.url) imageOptions.revokeObjectURL?.(frame.url);
     }
     card.frames.clear();
-    card.button.remove();
+    card.node.remove();
   }
 
   function jobEntryForBatch(entry, jobs) {
@@ -561,6 +618,9 @@ export function mountImageFeed({
       history: asList(options.history),
       records: options.records ?? new Map(),
     };
+    if (options.selectionMode !== undefined || options.selectedIds !== undefined) {
+      setSelection({mode: options.selectionMode ?? selectionMode, ids: options.selectedIds ?? selectedIds});
+    }
     const historyById = new Map(currentOptions.history.map(record => [asId(record?.id), record]));
     for (const job of currentOptions.jobs) {
       if (!isCompleted(job) || !Array.isArray(job.frames) || !job.frames.length) continue;
@@ -601,15 +661,16 @@ export function mountImageFeed({
       if (!card) card = createCard(entry.record, jobEntry);
       else if (card.record !== entry.record || jobEntry?.frameImages?.size) updateCard(card, entry.record, jobEntry);
       nextCards.set(entry.id, card);
-      orderedNodes.push(card.button);
+      updateCardSelection(card);
+      orderedNodes.push(card.node);
     }
 
     const focusedRemoved = [];
     const oldNodes = [...container.children];
     for (const [id, card] of cards) {
       if (nextCards.has(id)) continue;
-      if (card.button.contains(document.activeElement)) {
-        focusedRemoved.push({oldIndex: oldNodes.indexOf(card.button)});
+      if (card.node.contains(document.activeElement)) {
+        focusedRemoved.push({oldIndex: oldNodes.indexOf(card.node)});
       }
       disposeCard(card);
     }
@@ -632,6 +693,50 @@ export function mountImageFeed({
 
   function refreshLanguage() {
     for (const card of cards.values()) updateCard(card, card.record);
+  }
+
+  function updateCardSelection(card) {
+    const activeElement = container.ownerDocument?.activeElement;
+    const moveFocusToCheckbox = selectionMode && activeElement === card.button;
+    const moveFocusToButton = !selectionMode && activeElement === card.checkbox;
+    const selected = selectedIds.has(card.id);
+    card.checkbox.checked = selected;
+    card.checkbox.hidden = !selectionMode;
+    card.deleteButton.hidden = selectionMode || !onDeleteRecord || !canDeleteRecord(card.record);
+    card.node.classList.toggle('is-selected', selectionMode && selected);
+    if (selectionMode) {
+      card.button.setAttribute('aria-hidden', 'true');
+      card.button.tabIndex = -1;
+    } else {
+      card.button.removeAttribute('aria-hidden');
+      card.button.tabIndex = 0;
+    }
+    if (moveFocusToCheckbox) card.checkbox.focus({preventScroll: true});
+    else if (moveFocusToButton) card.button.focus({preventScroll: true});
+  }
+
+  function setSelection({mode = selectionMode, ids = selectedIds} = {}) {
+    const sourceIds = ids instanceof Set ? [...ids] : Array.isArray(ids) ? ids : [];
+    const nextIds = new Set(sourceIds.map(asId).filter(Boolean));
+    const previousIds = selectedIds;
+    const nextMode = Boolean(mode);
+    const modeChanged = nextMode !== selectionMode;
+    selectionMode = nextMode;
+    selectedIds = nextIds;
+    if (modeChanged) {
+      for (const card of cards.values()) updateCardSelection(card);
+      return;
+    }
+    for (const id of previousIds) {
+      if (nextIds.has(id)) continue;
+      const card = cards.get(id);
+      if (card) updateCardSelection(card);
+    }
+    for (const id of nextIds) {
+      if (previousIds.has(id)) continue;
+      const card = cards.get(id);
+      if (card) updateCardSelection(card);
+    }
   }
 
   function getCard(recordId) {
@@ -673,6 +778,7 @@ export function mountImageFeed({
 
   return {
     update,
+    setSelection,
     refreshLanguage,
     getCard,
     dispose,

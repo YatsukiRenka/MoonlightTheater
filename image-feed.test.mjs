@@ -12,7 +12,7 @@ import {
 import {imageFrameSourceKey} from './image-deck.mjs';
 import {createImageViewer} from './image-viewer.mjs';
 import {t as translateText} from './i18n.mjs';
-import {mountImageHistoryFeed} from './images.mjs';
+import {mountImageHistoryFeed, readImageHistoryForDisplay} from './images.mjs';
 
 class TestElement {
   [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
@@ -86,6 +86,8 @@ class TestElement {
   }
 
   setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name) { this.attributes.delete(name); }
   addEventListener(name, listener) { this.listeners.set(name, listener); }
   focus() { this.ownerDocument.activeElement = this; }
   showModal() { this.open = true; }
@@ -304,7 +306,7 @@ test('drawer feed opens shared viewer with stored prompt and heading copy action
   });
 
   feed.update({jobs: [], history: [record]});
-  container.children[0].listeners.get('click')();
+  container.children[0].children[0].listeners.get('click')();
   const dialog = document.body.children.find(child => child.classList.contains('image-viewer'));
   assert.equal(findClass(dialog, 'image-viewer-prompt-text').textContent, record.prompt);
   assert.ok(findClass(dialog, 'image-viewer-prompt-copy'), 'the drawer feed opens prompt with copy action');
@@ -467,7 +469,8 @@ test('partial job promotes into one History button while keeping its image nodes
 
   feed.update({jobs, history: [completedRecord], records});
 
-  const button = container.children[0];
+  const card = container.children[0];
+  const button = feed.getCard('batch-1');
   assert.equal(button.tagName, 'BUTTON');
   assert.ok(document.activeElement === button, 'the promoted batch keeps focus');
   assert.equal(viewEntry.promoted, true);
@@ -481,7 +484,7 @@ test('partial job promotes into one History button while keeping its image nodes
 
   feed.update({jobs, history: [completedRecord, completedRecord], records});
   assert.equal(container.children.length, 1);
-  assert.ok(container.children[0] === button, 'a repeated update keeps the promoted button');
+  assert.ok(container.children[0] === card, 'a repeated update keeps the promoted card');
   assert.ok(button.children[0].children[0] === firstImage, 'a repeated update keeps the first image node');
   assert.deepEqual(revoked, []);
 
@@ -560,7 +563,9 @@ test('batch tiles keep image identity accessible without rendering captions or r
 
   feed.update({history: [record]});
 
-  const tile = container.children[0];
+  const card = container.children[0];
+  const tile = card.children[0];
+  assert.equal(card.children.length, 3);
   assert.equal(tile.children.length, 1);
   assert.equal(tile.children[0].className, 'image-feed-stack');
   const count = tile.children[0].children.at(-1);
@@ -571,13 +576,115 @@ test('batch tiles keep image identity accessible without rendering captions or r
     assert.equal(translateText('×{n}', {n: 7}, language), '×7');
   }
   assert.equal(tile.attributes.get('aria-label'), imageFeedTileAccessibleName(record));
-  assert.equal(tile.style.getPropertyValue('--image-feed-card-width'), '50px');
-  assert.equal(tile.style.getPropertyValue('--image-feed-x'), '0px');
-  assert.equal(tile.style.getPropertyValue('--image-feed-y'), '0px');
+  assert.equal(card.style.getPropertyValue('--image-feed-card-width'), '50px');
+  assert.equal(card.style.getPropertyValue('--image-feed-x'), '0px');
+  assert.equal(card.style.getPropertyValue('--image-feed-y'), '0px');
   assert.equal(container.style.getPropertyValue('block-size'), '100px');
   assert.notEqual(imageFeedTileAccessibleName(record, 'en'), imageFeedTileAccessibleName(record, 'ja'));
   assert.equal(tile.children.some(child => child.className.includes('caption')
     || child.className.includes('rating')), false);
+});
+
+test('image tiles delete records and toggle real selection checkboxes without reopening images', t => {
+  const document = installFeedDom(t);
+  const container = new TestElement('div', document);
+  const first = {...batch('select-first', 2), castNo: 'S-21'};
+  const second = {...batch('select-second', 1), castNo: 'S-22'};
+  const deletions = [];
+  const toggles = [];
+  const opened = [];
+  let nextUrl = 0;
+  const feed = mountImageFeed({
+    container,
+    onOpen: value => opened.push(value),
+    onDeleteRecord: value => deletions.push(value),
+    selectionMode: false,
+    onToggleSelection: (...values) => toggles.push(values),
+    createObjectURL: () => 'blob:selection-' + (++nextUrl),
+    revokeObjectURL() {},
+  });
+  t.after(() => feed.dispose());
+  feed.update({history: [first, second]});
+
+  const firstCard = container.children[0];
+  const openButton = firstCard.children[0];
+  const checkbox = firstCard.children[1];
+  const deleteButton = firstCard.children[2];
+  assert.equal(checkbox.type, 'checkbox');
+  assert.equal(checkbox.hidden, true);
+  assert.equal(checkbox.getAttribute('aria-label'), '选择 Nº S-21');
+  deleteButton.listeners.get('click')({preventDefault() {}, stopPropagation() {}});
+  assert.equal(deletions.length, 1);
+  assert.ok(deletions[0].record === first, 'whole-record delete passes current record');
+  assert.ok(deletions[0].opener === deleteButton, 'delete identifies its focus-return button');
+
+  openButton.focus();
+  feed.setSelection({mode: true, ids: new Set(['select-first'])});
+  assert.equal(checkbox.hidden, false);
+  assert.equal(checkbox.checked, true);
+  assert.equal(deleteButton.hidden, true);
+  assert.equal(openButton.getAttribute('aria-hidden'), 'true');
+  assert.equal(openButton.tabIndex, -1);
+  assert.ok(document.activeElement === checkbox, 'selection mode moves focus to real checkbox');
+  assert.equal(firstCard.children[0] === openButton, true, 'selection keeps the mounted image button');
+  openButton.listeners.get('click')({shiftKey: true, stopPropagation() {}});
+  assert.deepEqual(toggles[0], ['select-first', false, {shiftKey: true}]);
+  assert.equal(opened.length, 0, 'selection mode disables the viewer action');
+
+  checkbox.checked = false;
+  checkbox.listeners.get('change')({shiftKey: true});
+  assert.deepEqual(toggles[1], ['select-first', false, {shiftKey: true}]);
+  feed.setSelection({mode: true, ids: []});
+  assert.equal(checkbox.checked, false);
+  feed.setSelection({mode: false, ids: []});
+  assert.equal(checkbox.hidden, true);
+  assert.equal(deleteButton.hidden, false);
+  assert.equal(openButton.getAttribute('aria-hidden'), null);
+  assert.ok(document.activeElement === openButton, 'leaving selection mode restores focus to tile action');
+  assert.equal(nextUrl, 2, 'selection changes keep existing image URLs');
+});
+
+test('image feed hides deletion while its record has an unfinished generation job', t => {
+  const document = installFeedDom(t);
+  const container = new TestElement('div', document);
+  const record = batch('unfinished-record', 1);
+  let generationRunning = true;
+  const deleted = [];
+  const feed = mountImageFeed({
+    container,
+    canDeleteRecord: () => !generationRunning,
+    onDeleteRecord: value => deleted.push(value),
+    createObjectURL: () => 'blob:unfinished',
+    revokeObjectURL() {},
+  });
+  t.after(() => feed.dispose());
+  feed.update({history: [record]});
+
+  const card = container.children[0];
+  const deleteButton = card.children[2];
+  assert.equal(deleteButton.hidden, true);
+  generationRunning = false;
+  feed.update({history: [record]});
+  assert.equal(deleteButton.hidden, false, 'data refresh reveals delete after generation finishes');
+  deleteButton.listeners.get('click')({preventDefault() {}, stopPropagation() {}});
+  assert.equal(deleted.length, 1);
+  assert.ok(deleted[0].record === record);
+});
+
+test('image feed hides deletion when caller provides no deletion handler', t => {
+  const document = installFeedDom(t);
+  const container = new TestElement('div', document);
+  const record = batch('no-delete-handler', 1);
+  const feed = mountImageFeed({
+    container,
+    createObjectURL: () => 'blob:no-delete-handler',
+    revokeObjectURL() {},
+  });
+  t.after(() => feed.dispose());
+  feed.update({history: [record]});
+
+  const deleteButton = container.children[0].children[2];
+  assert.equal(deleteButton.hidden, true);
 });
 
 test('two and three masonry columns fill the measured inner width after a drawer resize', t => {
@@ -678,8 +785,9 @@ test('History opens only matching feed frames and holds their order until a rati
   assert.deepEqual(counts.at(-1), [4, 2]);
   assert.ok(options.focusFallback('missing-record') === pressedFilter, 'missing records fall back to the selected filter');
   const originalTile = container.children[0];
-  originalTile.listeners.get('click')();
-  assert.ok(opened.opener === originalTile, 'the clicked tile is the viewer opener');
+  const originalOpenButton = originalTile.children[0];
+  originalOpenButton.listeners.get('click')();
+  assert.ok(opened.opener === originalOpenButton, 'the clicked tile is the viewer opener');
   assert.equal(opened.record, newer);
   assert.equal(opened.frameIndex, 0);
   assert.deepEqual(frameIds(opened.frames), [[newer.id, 0], [newer.id, 1], [older.id, 0]]);
@@ -708,7 +816,7 @@ test('History opens only matching feed frames and holds their order until a rati
   ratings.set(unrated.id, 'like');
   history.refreshRating(unrated.id);
   assert.deepEqual(tileIds(), [unrated.id, older.id]);
-  container.children[0].listeners.get('click')();
+  container.children[0].children[0].listeners.get('click')();
   scroller.hidden = true;
   history.hide();
   assert.equal(viewer.isOpen, false);
@@ -720,6 +828,54 @@ test('History opens only matching feed frames and holds their order until a rati
   history.update([older], criteria);
   assert.deepEqual(tileIds(), [older.id]);
   history.hide();
+});
+
+test('History stays readable when job status storage fails and hides image deletion', async t => {
+  const document = installFeedDom(t);
+  const container = new TestElement('div', document);
+  const record = batch('history-without-job-status', 40);
+  const unrelated = batch('unrelated-history-record', 20);
+  const snapshot = await readImageHistoryForDisplay({
+    readHistory: async () => [record, unrelated],
+    readJobStatuses: async () => { throw new Error('job store unavailable'); },
+  });
+  assert.equal(snapshot.statuses, null);
+
+  const deletions = [];
+  let opened;
+  const viewer = {
+    get isOpen() { return false; },
+    open(request) { opened = request; return true; },
+    update() {},
+    close() { return true; },
+    refreshLanguage() {},
+  };
+  const history = mountImageHistoryFeed({
+    container,
+    ratingForRecord: () => [],
+    onCountChange() {},
+    onDeleteRecord: value => deletions.push(value),
+    canDeleteRecord: () => snapshot.statuses !== null,
+    createObjectURL: () => 'blob:history-job-store-error',
+    revokeObjectURL() {},
+    createViewer: () => viewer,
+  });
+  try {
+    history.update(snapshot.records, {rating: '', query: ''});
+
+    assert.equal(container.children.length, 2, 'saved History records remain visible');
+    const target = container.children.find(card => card.dataset.batchId === record.id);
+    const unrelatedCard = container.children.find(card => card.dataset.batchId === unrelated.id);
+    assert.ok(target && unrelatedCard, 'both records render after the job status read fails');
+    assert.equal(target.children[2].hidden, true, 'delete is unavailable while job state is unknown');
+    target.children[2].listeners.get('click')({preventDefault() {}, stopPropagation() {}});
+    assert.equal(deletions.length, 0, 'hidden delete action cannot be activated');
+
+    unrelatedCard.children[0].listeners.get('click')();
+    assert.ok(opened.record === unrelated, 'unrelated record remains accessible in the viewer');
+  } finally {
+    history.hide();
+  }
 });
 
 test('the feed anchors its scroll on the nearest ancestor that really scrolls', async () => {

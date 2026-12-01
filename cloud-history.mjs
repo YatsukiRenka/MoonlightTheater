@@ -2,6 +2,8 @@ import {createCloudImageStore} from './cloud-image-store.mjs';
 import {makeImageRenditions} from './image-renditions.mjs';
 import {imageHistoryCanGrow, imageHistoryCloudFrame, imageHistoryIsCloudCache, mergeCloudImageHistory,
   readImageHistory, replaceImageHistoryWithCloud} from './image-history.mjs';
+import {readImageHistoryMarker, readImageHistoryMarkers, withImageHistoryDeletionLock} from './image-storage.mjs';
+import {migrateImageJobResultId} from './image-jobs.mjs';
 import {readImageJobStatus} from './image-jobs.mjs';
 import {imageHistoryByteLimit, readHistoryLimits} from './history-limits.mjs';
 import {t} from './i18n.mjs';
@@ -9,6 +11,19 @@ import {withWriteLock} from './storage-locks.mjs';
 
 const modeKey = 'moonlight-history-cloud-gallery';
 const validInterval = value => Number.isInteger(value) && value >= 1 && value <= 1440;
+
+export async function mergeUnmarkedImageHistory(records, {
+  readMarkers = readImageHistoryMarkers,
+  mergeHistory = mergeCloudImageHistory,
+  withCommitLock = withImageHistoryDeletionLock,
+} = {}) {
+  return withCommitLock(async () => {
+    const markers = await readMarkers();
+    const markedIds = new Set(markers.map(marker => marker.id));
+    const visibleRecords = records.filter(record => !markedIds.has(migrateImageJobResultId(record.id)));
+    return mergeHistory(visibleRecords);
+  });
+}
 
 export function createCloudHistory({storage, events = globalThis.window,
   makeStore = createCloudImageStore, makeRenditions = makeImageRenditions,
@@ -45,6 +60,7 @@ export function createCloudHistory({storage, events = globalThis.window,
 
   async function transfer(record, session = connected(), checkConsent = () => {}) {
     checkConsent();
+    if (await readImageHistoryMarker(record.id)) return null;
     if (store !== session) throw new Error(t('云图库连接已变更。'));
     const indices = record.imageIndices?.length === record.images?.length
       ? record.imageIndices : record.images.map((_, index) => index);
@@ -59,6 +75,7 @@ export function createCloudHistory({storage, events = globalThis.window,
     const generatedAt = Number.isFinite(record.time) ? Math.max(Date.now(), record.time + 1) : Date.now();
     const uploadOptions = record.cloud ? {generatedAt} : undefined;
     const cloud = {...await session.putBatch({...record, imageIndices: indices}, renditions, uploadOptions), imageIndices: indices};
+    if (cloud.skipped) return null;
     if (store !== session) throw new Error(t('云图库连接已变更。'));
     const previous = record.cloud;
     const clouds = previous ? [previous, ...(Array.isArray(previous.additional) ? previous.additional : [])] : [];
@@ -121,7 +138,9 @@ export function createCloudHistory({storage, events = globalThis.window,
       for (const record of originals) {
         onProgress(replaced, originals.length);
         try {
-          if (await replaceHistoryWithCloud(record, await transfer(record), readHistoryLimits(), readJobStatus)) replaced++;
+          const thin = await transfer(record);
+          if (!thin) continue;
+          if (await replaceHistoryWithCloud(record, thin, readHistoryLimits(), readJobStatus)) replaced++;
         } catch (error) {
           const failure = new Error(t('已将 {n} 批换为缩略图。本次遇到错误，余下本地原图继续保留。', {n: replaced}), {cause: error});
           failure.status = error.status ?? error.cause?.status;
@@ -138,7 +157,7 @@ export function createCloudHistory({storage, events = globalThis.window,
       let slots = limits.imageCount - originals.length;
       let bytes = imageHistoryByteLimit(limits) - originals.reduce((total, record) => total + record.size, 0);
       if (!limits.imageCount) {
-        return {...await mergeCloudImageHistory([]), unavailable: 0, limited: true};
+        return {...await mergeUnmarkedImageHistory([]), unavailable: 0, limited: true};
       }
       const {records, skipped} = await session.listBatches({limit: limits.imageCount});
       const localById = new Map(local.map(record => [record.id, record]));
@@ -194,7 +213,7 @@ export function createCloudHistory({storage, events = globalThis.window,
         }
       }
       if (store !== session) throw new Error(t('云图库连接已变更，请重新合并。'));
-      const result = await mergeCloudImageHistory(restored);
+      const result = await mergeUnmarkedImageHistory(restored);
       return {...result, limited: limited || result.skipped > 0, unavailable: skipped + failed};
     },
   };
