@@ -1,0 +1,230 @@
+/* API resources page. The rows read as one ledger and use the shared drawer for edits. */
+@layer pages {
+  .api-resource-table {
+    width: 100%;
+    margin-block-start: .5rem;
+    border-collapse: collapse;
+    border-block-end: 1px solid var(--line-2);
+    table-layout: fixed;
+    color: var(--ink);
+    font-size: var(--fs-2);
+    line-height: 1.4;
+  }
+
+  .api-resource-table th,
+  .api-resource-table td {
+    padding: .5rem .75rem;
+    border-block-end: 1px solid var(--line);
+    text-align: start;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+  }
+
+  .api-resource-table thead th {
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    letter-spacing: var(--track-cjk);
+  }
+
+  .api-resource-table tbody tr:last-child > * { border-block-end: 0; }
+
+  .api-resource-table thead th:nth-child(1) { width: 20%; }
+  .api-resource-table thead th:nth-child(2) { width: 20%; }
+  .api-resource-table thead th:nth-child(3) { width: 28%; }
+  .api-resource-table thead th:nth-child(4) { width: 12%; }
+  .api-resource-table thead th:nth-child(5) { width: 20%; }
+
+  .api-resource-table .resource-row-name { font-weight: 600; }
+
+  .api-resource-table .resource-model-name,
+  .api-resource-table .resource-model-count { display: block; }
+
+  .api-resource-table .resource-model-count {
+    margin-block-start: .125rem;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+  }
+
+  .api-resource-table .resource-row-status { color: var(--ink-2); }
+  .api-resource-table .resource-row-status.resource-ready { color: var(--ink); }
+
+  .api-resource-table .resource-row-actions button {
+    min-height: var(--h-s);
+    margin-inline-end: .75rem;
+  }
+
+  .resources-heading { min-width: 0; }
+
+  .settings-resource-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-width: 0;
+  }
+
+  .settings-resource-head > div:first-child { min-width: 0; }
+  .settings-resource-head h2 { margin: 0; font-size: var(--fs-3); }
+  .settings-resource-head .note { margin: .125rem 0 0; }
+  .settings-resource-head .page-actions { flex: none; }
+  #resourceFeedback:empty,
+  #designResourceFeedback:empty { display: none; }
+
+  .resource-empty {
+    min-width: 0;
+    margin: .75rem 0 1rem;
+    color: var(--ink-2);
+  }
+
+  .resource-empty { max-inline-size: 60ch; overflow-wrap: anywhere; }
+
+  #resourceConnection,
+  #resourceFeedback,
+  #designResourceFeedback { min-width: 0; overflow-wrap: anywhere; }
+
+  .drawer .drawer-body#apiResourceForm {
+    display: grid;
+    gap: .75rem;
+    overscroll-behavior: contain;
+  }
+
+  #apiResourceForm [data-resource-fields] {
+    display: grid;
+    min-inline-size: 0;
+    gap: .75rem;
+  }
+
+  #apiResourceForm .settinglabel { margin: 0; }
+
+  #apiResourceForm .resource-field {
+    display: grid;
+    gap: .5rem;
+    min-width: 0;
+  }
+
+  #apiResourceForm .resource-field .note { margin: 0; }
+
+  #apiResourceForm [data-provider-fields] {
+    display: grid;
+    gap: .75rem;
+    min-width: 0;
+  }
+
+  #apiResourceForm [data-provider-fields][hidden] { display: none; }
+
+  #apiResourceForm .resource-callback {
+    min-width: 0;
+  }
+
+  #apiResourceForm .resource-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem;
+    margin-block-start: .25rem;
+  }
+
+  #apiResourceForm [data-verify],
+  #apiResourceForm [type="submit"] {
+    position: relative;
+    min-height: var(--h-m);
+    max-inline-size: 100%;
+    padding-inline: 1.875rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #apiResourceForm [data-busy-indicator] {
+    position: absolute;
+    inset-block-start: calc(50% - .45em);
+    inset-inline-start: .625rem;
+    inline-size: .9em;
+    block-size: .9em;
+    overflow: hidden;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+  }
+
+  #apiResourceForm [data-busy-indicator]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+    transform: scaleX(.45);
+    transform-origin: right;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #apiResourceForm [data-busy-indicator]::after {
+      animation: resource-moon-phase var(--t4) steps(3, end) infinite alternate;
+    }
+
+    @keyframes resource-moon-phase {
+      from { transform: scaleX(.2); }
+      to { transform: scaleX(1); }
+    }
+  }
+
+  #apiResourceEditorFeedback:empty { display: none; }
+
+  #apiResourceEditorFeedback {
+    margin: 0;
+    color: var(--ink-2);
+  }
+
+  #apiResourceEditorFeedback.image-error { color: var(--error); }
+
+  @media (max-width: 59.999em) {
+    .settings-resource-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: .5rem;
+    }
+
+    .settings-resource-head .page-actions { justify-content: flex-start; }
+
+    .api-resource-table thead {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .api-resource-table,
+    .api-resource-table tbody { display: block; }
+
+    .api-resource-table .resource-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      border-block-start: 1px solid var(--line);
+      padding-block: .5rem;
+    }
+
+    .api-resource-table tbody :is(th, td) { padding: .25rem .375rem; border: 0; }
+    .api-resource-table .resource-row-actions { grid-column: 1 / -1; }
+    .api-resource-table .resource-row-actions button { min-height: var(--h-m); }
+  }
+
+  @media (max-width: 20rem) {
+    .api-resource-table .resource-row { grid-template-columns: minmax(0, 1fr); }
+    #apiResourceForm :is(.resource-actions, .resource-callback) button {
+      max-inline-size: 100%;
+      padding-inline: .875rem;
+      overflow-wrap: anywhere;
+      text-align: center;
+      white-space: normal;
+    }
+
+    #apiResourceEditor .drawer-head h2 {
+      min-inline-size: 0;
+      font-size: var(--fs-3);
+      overflow-wrap: anywhere;
+    }
+
+    #apiResourceEditor .drawer-head button { flex: none; }
+    #apiResourceForm .settinglabel { overflow-wrap: anywhere; }
+  }
+}

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build-site.mjs",
+    "build": "node tools/build-site.mjs",
     "test": "node --test"
   }
 }
