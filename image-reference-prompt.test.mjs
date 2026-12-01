@@ -1,15 +1,95 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import {generate, validate} from './engine.mjs';
 import {generateImage} from './image-client.mjs';
+import {readImageHistoryRecord} from './image-history.mjs';
+import {createFakeIndexedDB} from './image-history.test-support.mjs';
 import {ImageJobQueue, imageEndpointIdentity} from './image-jobs.mjs';
-import {dispatchImageJob, imageJobResultRecord} from './images.mjs';
+import {dispatchImageJob, imageJobResultRecord, saveImageJobBatch, submitImageJob} from './images.mjs';
 import {t} from './i18n.mjs';
-import {imagePromptWithReferenceCharacter, REFERENCE_CHARACTER_SENTENCE} from './image-reference-prompt.mjs';
+import {imageMaskContentRows, imagePromptForJob, imagePromptWithReferenceCharacter, REFERENCE_CHARACTER_SENTENCE} from './image-reference-prompt.mjs';
 
 const origin = 'https://moonlight.example';
 const fixturePNG = 'iVBORw0KGgoAAAANSUhEUg==';
 const reference = () => new File([Uint8Array.from(atob(fixturePNG), byte => byte.charCodeAt(0))], 'reference.png', {
   type: 'image/png',
+});
+
+const castPrompt = 'A full studio prompt describing an unrelated character.';
+const mask = () => ({type: 'mask', file: new File(['mask'], 'mask.png', {type: 'image/png'})});
+const maskPhrases = {
+  zh: {lead: '只重画参考图中被遮罩标出的区域，其余部分与参考图保持完全一致。在遮罩区域内画：',
+    eyes: '蓝色眼睛', hair: '浅粉色的头发', outfit: '白色百褶裙', extra: '粉色缎带镶边', separator: '，', end: '。'},
+  en: {lead: 'Repaint only the area of the reference image marked by the mask; keep everything else exactly as in the reference. In the masked area draw: ',
+    eyes: 'blue eyes', hair: 'pale pink hair', outfit: 'white pleated skirt', extra: 'pink ribbon trim', separator: ', ', end: '.'},
+  ja: {lead: '参考画像のうちマスクで示した部分だけを描き直し、それ以外は参考画像と完全に同じに保ってください。マスク部分に描くもの：',
+    eyes: '青の瞳', hair: '淡いピンクの髪', outfit: '白いプリーツスカート', extra: 'ピンクのリボン飾り', separator: '、', end: '。'},
+};
+
+function maskCast() {
+  const profile = validate(JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')));
+  const manual = {
+    eyeColor: [{id: 'manual-eyes', zh: '蓝色', en: 'blue', ja: '青', manual: true}],
+    hairColor: [{id: 'manual-hair', zh: '浅粉色', en: 'pale pink', ja: '淡いピンク', manual: true}],
+    outfit: [{id: 'manual-outfit', zh: '白色百褶裙', en: 'white pleated skirt', ja: '白いプリーツスカート', manual: true}],
+  };
+  const selection = {...generate(profile, 'redraw-skirt').selection, faceShape: 'unspecified', nonhuman: null,
+    eyeColor: 'manual-eyes', hairColor: 'manual-hair', outfit: 'manual-outfit'};
+  return language => imageMaskContentRows(profile, selection, language, manual, id => `display value for ${id}`);
+}
+
+test('masked redraw choices use studio order, localized labels, and only rows with prompt text', () => {
+  const rows = maskCast()('en');
+  const relevant = rows.filter(row => ['faceShape', 'hairColor', 'outfit', 'nonhuman'].includes(row.id));
+  assert.deepEqual(relevant.map(({id, group, label, value}) => [id, group, label, value]), [
+    ['hairColor', 'Hair', 'Hair color', 'display value for hairColor'],
+    ['outfit', 'Body and outfit', 'Outfit', 'display value for outfit'],
+  ]);
+});
+
+test('masked prompts use only selected rows in studio order and optional text in each prompt language', () => {
+  const getRows = maskCast();
+  const inputs = {references: [reference()], referenceCharacterPrompt: true, editLayer: mask()};
+  for (const [language, {lead, eyes, hair, outfit, extra, separator, end}] of Object.entries(maskPhrases)) {
+    const compose = (rowIds, text = '') => imagePromptForJob(castPrompt, language,
+      {...inputs, maskContent: {rowIds, text}}, getRows);
+    assert.equal(compose(['outfit']), lead + outfit + end);
+    assert.equal(compose(['outfit', 'hairColor', 'eyeColor']), lead + [eyes, hair, outfit].join(separator) + end);
+    assert.equal(compose([], ` ${extra} `), lead + extra + end);
+    assert.equal(compose(['outfit', 'faceShape', 'nonhuman'], extra), lead + [outfit, extra].join(separator) + end);
+    assert.equal(compose(['faceShape', 'nonhuman', 'obsolete'], '  '), null);
+  }
+});
+
+test('submitting an empty masked redraw shows a localized error, focuses redraw content, and queues nothing', () => {
+  const inputs = {references: [reference()], referenceCharacterPrompt: true, editLayer: mask(),
+    maskContent: {rowIds: [], text: '  '}};
+  const notices = [];
+  const enqueued = [];
+  let focusCount = 0;
+  const context = {prompt: castPrompt, language: 'en'};
+  const submission = {context, resource: {id: 'resource'}, model: 'image-model'};
+  submitImageJob(submission, {
+    controls: {capture: () => inputs, hasActiveMask: () => true, focusMaskContent() { focusCount++; }},
+    jobQueue: {enqueue: data => enqueued.push(data)}, getMaskContentRows: maskCast(),
+    showStatus: (message, error) => notices.push([message(), error]),
+  });
+
+  assert.deepEqual(enqueued, []);
+  assert.deepEqual(notices, [[t('请先选择要在涂抹区域里重画的内容。'), true]]);
+  assert.equal(focusCount, 1);
+  assert.equal(context.prompt, castPrompt);
+});
+
+test('removing a mask restores the reference sentence, and markup keeps normal reference behavior', () => {
+  const getRows = maskCast();
+  const inputs = {references: [reference()], referenceCharacterPrompt: true, editLayer: mask(),
+    maskContent: {rowIds: ['outfit'], text: ''}};
+  const normal = imagePromptWithReferenceCharacter(castPrompt, 'en', true, true);
+  assert.equal(imagePromptForJob(castPrompt, 'en', inputs, getRows), maskPhrases.en.lead + maskPhrases.en.outfit + '.');
+  assert.equal(imagePromptForJob(castPrompt, 'en', {...inputs, editLayer: undefined}, getRows), normal);
+  assert.equal(imagePromptForJob(castPrompt, 'en', {...inputs, editLayer: {type: 'markup'}}, getRows), normal);
 });
 
 test('reference character sentence follows prompt language and separates from prompt body', () => {
@@ -108,4 +188,65 @@ test('stored image job and History record retain prefixed prompt, and retry send
   await dispatchImageJob({snapshot}, dispatch);
   await dispatchImageJob({retried: true, snapshot}, dispatch);
   assert.deepEqual(sent, [prompt, prompt]);
+});
+
+test('masked job persists the composed prompt for retry and image History', async t => {
+  createFakeIndexedDB(t);
+  const resource = {id: 'gateway', provider: 'custom', config: {
+    url: 'https://gateway.example/v1/images/generations',
+    editsURL: 'https://gateway.example/v1/images/edits', format: 'openai', key: 'fixture-key',
+  }};
+  const stored = new Map();
+  const storage = {
+    async read() { return []; },
+    async write(record) { stored.set(record.id, structuredClone(record)); return true; },
+    async delete(id) { return stored.delete(id); },
+  };
+  const editLayer = mask();
+  const drawChoice = {rowIds: ['outfit'], text: 'pink ribbon trim'};
+  const captured = {references: [reference()], editLayer, options: {n: 1}, referenceCharacterPrompt: true,
+    maskContent: drawChoice};
+  const getRows = maskCast();
+  const expected = maskPhrases.en.lead + 'white pleated skirt, pink ribbon trim.';
+  const sent = [];
+  const dispatch = {getResource: () => resource, async request({prompt, editLayer}) {
+    sent.push([prompt, editLayer.type]);
+    if (sent.length === 1) throw new Error('First request failed.');
+    return {images: [{blob: new Blob(['finished image'], {type: 'image/png'}), mime: 'image/png'}]};
+  }};
+  const queue = new ImageJobQueue({storage, ownerId: 'redraw-test', clock: null, id: () => 'masked-job',
+    run: job => dispatchImageJob(job, dispatch)});
+  const context = {prompt: '', language: 'en', seed: 'REDRAW'};
+  const job = submitImageJob({context, resource, model: 'image-model'}, {
+    controls: {hasActiveMask: () => true, hasPaintedMask: () => false, capture: () => captured},
+    jobQueue: queue, getMaskContentRows: getRows,
+    showStatus: (message, error) => { if (error) assert.fail(message()); },
+  });
+  assert.ok(job, 'mask content is enough once the cast has a generated prompt');
+
+  const waitForStatus = async status => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const current = queue.get(job.id);
+      if (current?.status === status && current.settled && stored.get(job.id)?.status === status) return current;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.fail(`Expected masked job status ${status}.`);
+  };
+  await waitForStatus('failed');
+  assert.equal(stored.get(job.id).snapshot.context.prompt, expected);
+  assert.equal(stored.get(job.id).snapshot.editLayer.type, 'mask');
+  assert.equal(Object.hasOwn(stored.get(job.id).snapshot, 'maskContent'), false);
+  assert.equal(context.prompt, '');
+
+  drawChoice.text = 'Changed after submission';
+  assert.equal(queue.retry(job.id), true);
+  const completed = await waitForStatus('completed');
+  assert.deepEqual(sent, [[expected, 'mask'], [expected, 'mask']]);
+
+  const record = imageJobResultRecord(completed);
+  const limits = {imageCount: 2, imageBytes: 1000};
+  const {local, writeError} = await saveImageJobBatch(record, {limits, upload: false});
+  assert.ifError(writeError);
+  assert.equal(local.saved, true);
+  assert.equal((await readImageHistoryRecord(record.id)).prompt, expected);
 });

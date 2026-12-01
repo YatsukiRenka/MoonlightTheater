@@ -3,6 +3,17 @@ export const STUDIO_SETTINGS_INSET = 24;
 export const COMPACT_QUERY = '(max-width: 59.999em)';
 export const COMPACT_SHORT_QUERY = '(max-width: 59.999em) and (orientation: landscape) and (max-height: 29.999em)';
 
+export function studioRowSections(rows, groups) {
+  if (groups) return groups.map(({id, label}) => ({id, label, rows: rows.filter(row => row.group === id)}));
+
+  const firstGroupedRow = rows.findIndex(row => !row.lead);
+  if (firstGroupedRow === -1) return [{id: null, label: '', rows}];
+  return [
+    {id: null, label: '', rows: rows.slice(0, firstGroupedRow)},
+    {id: '', label: '其余设定', rows: rows.slice(firstGroupedRow)},
+  ];
+}
+
 // Pixel counterpart to the compact shell and moon seat in the mobile amendment.
 // `rem` is the root font size over 16, matching the wide studio mirror below.
 export function compactStudioLayout(width, rem = 1, layout = 'compact') {

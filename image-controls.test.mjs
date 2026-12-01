@@ -77,6 +77,10 @@ class MockElement {
     this.attributes.set(name, value);
   }
 
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+
   focus() {
     if (this.ownerDocument && !this.disabled && !this.hidden) this.ownerDocument.activeElement = this;
   }
@@ -116,21 +120,28 @@ function createHarness(t, initial, options = {}) {
     'imageAdvanced', 'imageShapeField', 'imageCountField', 'imageAdjustments', 'imageAdvancedFields',
     'imagePresentationAspectNote', 'imagePresentationAspectMessage', 'imageUsePresentationAspect',
     'imageAdvancedNote', 'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
+    'imageReferenceCharacterMaskNote', 'imageMaskRedrawContent', 'imageMaskContentDialog',
+    'imageMaskContentClose', 'imageMaskContentPainter', 'imageMaskContentReference', 'imageMaskContentDetails',
+    'imageMaskContentSummary', 'imageMaskContentValidation', 'imageMaskContentFinish',
     'imageReferenceList', 'imageReferenceStatus', 'imageReferenceMessage', 'imageEditLayerShortcut',
     'imageEditLayer', 'imageEditType', 'imageLayerFile',
     'imagePaintMask', 'imagePaintMaskAdvanced', 'imageMaskPainter', 'imageRepaintMask',
     'imageCancelPaintedMask', 'imagePaintedMaskLabel',
     'imageLayerLabel', 'imageLayerNote', 'imagePreset', 'imagePresetName', 'imagePresetStatus', 'applyImagePreset',
-    'saveImagePreset', 'renameImagePreset', 'deleteImagePreset',
+    'saveImagePreset', 'renameImagePreset', 'deleteImagePreset', 'imageDrawer', 'openImageDrawer', 'generatePrompt',
   ];
   const inputIds = new Set(['imageReferences', 'imageReferenceCharacter', 'imageLayerFile', 'imagePresetName']);
   const selectIds = new Set(['imageEditType', 'imagePreset']);
   const listIds = new Set(['imageReferenceList']);
-  const buttonIds = new Set(['imagePaintMask', 'imagePaintMaskAdvanced', 'imageRepaintMask', 'imageCancelPaintedMask']);
+  const buttonIds = new Set(['imagePaintMask', 'imagePaintMaskAdvanced', 'imageRepaintMask', 'imageCancelPaintedMask',
+    'imageMaskRedrawContent', 'imageMaskContentClose', 'imageMaskContentFinish']);
   const elements = new Map(ids.map(id => [id, new MockElement(inputIds.has(id) ? 'input'
     : selectIds.has(id) ? 'select' : listIds.has(id) ? 'ul'
       : id === 'imageAdvanced' ? 'details'
-        : id === 'imageMaskPainter' ? 'dialog'
+        : ['imageMaskPainter', 'imageMaskContentDialog'].includes(id) ? 'dialog'
+          : id === 'imageMaskContentDetails' ? 'details'
+            : id === 'imageMaskContentSummary' ? 'summary'
+              : id === 'imageMaskContentValidation' ? 'p'
         : id === 'imageReferenceStatus' ? 'p'
           : id === 'imageReferenceMessage' ? 'span'
             : buttonIds.has(id) || id === 'imageEditLayerShortcut' ? 'button' : 'div')]));
@@ -150,8 +161,14 @@ function createHarness(t, initial, options = {}) {
   elements.get('imageReferenceStatus').hidden = true;
   elements.get('imageEditLayerShortcut').hidden = true;
   elements.get('imageEditLayerShortcut').onclick = null;
+  elements.get('imageMaskContentDialog').open = false;
+  elements.get('imageMaskContentDialog').showModal = function() { this.open = true; };
+  elements.get('imageMaskContentDialog').close = function() { this.open = false; };
+  elements.get('imageMaskContentDetails').open = false;
+  elements.get('imageMaskContentValidation').hidden = true;
+  elements.get('imageMaskRedrawContent').hidden = true;
   elements.get('imageReferenceStatus').append(
-    elements.get('imageReferenceMessage'), elements.get('imageEditLayerShortcut'));
+    elements.get('imageReferenceMessage'), elements.get('imageEditLayerShortcut'), elements.get('imageMaskRedrawContent'));
   const referenceCharacterLabel = new MockElement('label');
   referenceCharacterLabel.ownerDocument = doc;
   referenceCharacterLabel.append(elements.get('imageReferenceCharacter'));
@@ -176,14 +193,26 @@ function createHarness(t, initial, options = {}) {
   return {controls, elements, writes, referenceCharacterLabel, document: doc};
 }
 
-function createPainterHarness(t, initial) {
+function createPainterHarness(t, initial, options = {}) {
   const sessions = [];
   const openMaskPainterImpl = options => {
     const session = {...options, closeCount: 0};
     sessions.push(session);
     return () => { session.closeCount++; };
   };
-  return {...createHarness(t, initial, {openMaskPainterImpl}), sessions};
+  return {...createHarness(t, initial, {...options, openMaskPainterImpl}), sessions};
+}
+
+function descendants(root) {
+  return root.children.flatMap(child => [child, ...descendants(child)]);
+}
+
+function redrawInputs(root) {
+  return descendants(root).filter(element => element.tagName === 'INPUT');
+}
+
+function fire(element, eventName) {
+  element.events.get(eventName)?.({currentTarget: element, target: element});
 }
 
 function beginPresetWrite(harness) {
@@ -650,8 +679,10 @@ test('active local editing appears in reference status and shortcut opens and fo
   shortcut.onclick();
   assert.equal(advanced.open, true, 'shortcut opens advanced settings');
   assert.ok(document.activeElement === layerType, 'shortcut focuses the edit-type select');
-  assert.equal(message.textContent, translate('已添加 {n} 张参考图。', {n: 1}),
-    'active sentence hides while advanced settings are open');
+  assert.equal(message.textContent, [translate('已添加 {n} 张参考图。', {n: 1}), translate('已启用局部编辑。')].join(' '),
+    'uploaded-mask status remains visible while advanced settings are open');
+  assert.equal(elements.get('imageMaskRedrawContent').hidden, false,
+    'uploaded-mask redraw control remains available while advanced settings are open');
   advanced.events.get('toggle')?.();
   assert.equal(shortcut.hidden, true, 'shortcut hides while advanced settings are open');
 
@@ -702,6 +733,213 @@ test('paint actions require an attached reference and an OpenAI edit model', t =
   assert.equal(sessions.length, 0, 'availability changes do not open the painter');
 });
 
+test('mask redraw controls share ordered eligible rows, text, and uploaded-mask state while markup stays separate', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
+  const rows = [
+    {id: 'hair', groupId: 0, group: 'Appearance', label: 'Hair', value: 'Pink', prompt: 'pink hair'},
+    {id: 'shoe', groupId: 1, group: 'Clothing', label: 'Shoes', value: 'Loafers', prompt: 'black loafers'},
+    {id: 'manual', groupId: 2, group: 'Clothing', label: 'Custom', value: 'Velvet trim', prompt: 'velvet trim'},
+    {id: 'empty', groupId: 2, group: 'Clothing', label: 'Empty', value: '', prompt: ''},
+    {id: 'omitted', groupId: 2, group: 'Clothing', label: 'Not prompted', value: 'Blue eyes', prompt: ''},
+  ];
+  const {controls, elements} = createHarness(t, createImagePreferences(), {
+    getMaskContentRows: () => rows,
+  });
+  const reference = new File(['reference'], 'reference.png', {type: 'image/png'});
+  const uploadedMask = new File(['mask'], 'uploaded-mask.png', {type: 'image/png'});
+  const uploadedMarkup = new File(['markup'], 'uploaded-markup.png', {type: 'image/png'});
+  const layerType = elements.get('imageEditType');
+  const layerFile = elements.get('imageLayerFile');
+  const painterRoot = elements.get('imageMaskContentPainter');
+  const referenceRoot = elements.get('imageMaskContentReference');
+  const launcher = elements.get('imageMaskRedrawContent');
+  const dialog = elements.get('imageMaskContentDialog');
+  const referencePrompt = elements.get('imageReferenceCharacter');
+  const referenceNote = elements.get('imageReferenceCharacterMaskNote');
+
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  controls.addReference(reference);
+  layerType.value = 'mask';
+  layerType.onchange();
+  layerFile.files = [uploadedMask];
+  layerFile.onchange();
+  elements.get('imageAdvanced').open = true;
+  fire(elements.get('imageAdvanced'), 'toggle');
+
+  assert.equal(controls.hasActiveMask(), true, 'an uploaded mask counts as active local editing');
+  assert.equal(launcher.hidden, false, 'redraw control appears beside uploaded-mask status');
+  assert.equal(elements.get('imageReferenceStatus').hidden, false, 'uploaded-mask status remains visible with Advanced open');
+  assert.equal(referencePrompt.disabled, true, 'reference-character switch is disabled during masked editing');
+  assert.equal(referenceNote.hidden, false, 'disabled switch explains masked editing behavior');
+  assert.equal(referencePrompt.attributes.get('aria-describedby'), 'imageReferenceCharacterMaskNote', 'note is attached to the disabled switch');
+
+  const painterInputs = redrawInputs(painterRoot);
+  const referenceInputs = redrawInputs(referenceRoot);
+  assert.equal(painterInputs.length, 4, 'empty or omitted prompt rows are not offered, plus one note field');
+  assert.equal(referenceInputs.length, painterInputs.length, 'reference dialog shows same controls');
+  const painterChecks = painterInputs.filter(input => input.type === 'checkbox');
+  const referenceChecks = referenceInputs.filter(input => input.type === 'checkbox');
+  const painterText = painterInputs.find(input => input.type === 'text');
+  const referenceText = referenceInputs.find(input => input.type === 'text');
+  assert.deepEqual(painterChecks.map(input => input.value), ['hair', 'shoe', 'manual'], 'rows follow studio order');
+  const [groups, supplement] = painterRoot.children;
+  assert.equal(groups.querySelectorAll('fieldset').length, 3,
+    'equal group labels stay separate when group IDs differ');
+  assert.ok(painterText.parentElement === supplement, 'note follows the scroll region in its own field');
+  assert.equal(launcher.textContent, translate('重画内容：未选择'), 'empty selection is explicit');
+  painterText.value = '   ';
+  fire(painterText, 'input');
+  assert.equal(launcher.textContent, translate('重画内容：未选择'), 'spaces do not appear as selected content');
+  painterText.value = 'replace the trim';
+  fire(painterText, 'input');
+  assert.equal(launcher.textContent, translate('重画内容：{items}', {items: translate('补充说明')}),
+    'free-text-only choice appears in launcher summary');
+  painterText.value = '';
+  fire(painterText, 'input');
+
+  painterChecks[2].checked = true;
+  fire(painterChecks[2], 'change');
+  painterChecks[0].checked = true;
+  fire(painterChecks[0], 'change');
+  assert.equal(referenceChecks[0].checked, true, 'painter choice immediately appears in reference dialog');
+  assert.equal(referenceChecks[2].checked, true, 'choice mirrors across every group');
+  assert.equal(launcher.textContent, translate('重画内容：{items}', {items: 'Hair、Custom'}), 'launcher names selected rows in table order');
+
+  assert.equal(painterText.maxLength, 200, 'supplement input enforces 200 characters');
+  painterText.value = 'x'.repeat(201);
+  fire(painterText, 'input');
+  assert.equal(painterText.value.length, 200, 'supplement text is capped at 200 characters');
+  painterText.value = 'satin ribbon';
+  fire(painterText, 'input');
+  assert.equal(referenceText.value, 'satin ribbon', 'supplement text mirrors across both views');
+  assert.deepEqual(controls.capture().maskContent, {rowIds: ['hair', 'manual'], text: 'satin ribbon'},
+    'capture supplies ordered selections and supplement for uploaded masks');
+
+  launcher.events.get('click')();
+  assert.equal(dialog.open, true, 'reference control opens its separate native dialog');
+  referenceChecks[1].checked = true;
+  fire(referenceChecks[1], 'change');
+  assert.equal(painterChecks[1].checked, true, 'reference dialog change mirrors to painter');
+  controls.closeMaskContent();
+  assert.equal(dialog.open, false, 'drawer cleanup closes the reference dialog');
+
+  setLanguage('en');
+  controls.refreshLanguage();
+  assert.equal(launcher.textContent, translate('重画内容：{items}', {items: 'Hair, Shoes, Custom'}, 'en'), 'launcher follows page language');
+
+  layerType.value = 'markup';
+  layerType.onchange();
+  layerFile.files = [uploadedMarkup];
+  layerFile.onchange();
+  assert.equal(controls.hasActiveMask(), false, 'markup is excluded from mask redraw flow');
+  assert.equal(controls.capture().editLayer.type, 'markup', 'markup layer still captures through its existing path');
+  assert.equal(Object.hasOwn(controls.capture(), 'maskContent'), false, 'markup capture has no redraw content');
+  assert.equal(launcher.hidden, true, 'mask redraw control hides for markup');
+  assert.equal(referencePrompt.disabled, false, 'reference-character switch re-enables for markup');
+  assert.equal(referenceNote.hidden, true, 'mask-only switch note hides for markup');
+  assert.equal(referencePrompt.attributes.has('aria-describedby'), false, 'hidden note leaves no stale ID reference');
+});
+
+test('painter chooser puts its heading and validation before the redraw controls', () => {
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  const panelStart = html.indexOf('class="mask-redraw-panel"');
+  const heading = html.indexOf('<h3 class="mask-redraw-wide-heading"');
+  const validation = html.indexOf('id="imageMaskContentValidation"');
+  const controls = html.indexOf('id="imageMaskContentPainter"');
+  assert.ok(panelStart >= 0 && panelStart < heading, 'wide heading is in the chooser panel');
+  assert.ok(heading < validation && validation < controls, 'validation follows the heading and precedes the choices');
+});
+
+test('painter choice stays summarized while collapsed and missing choices can open validation', t => {
+  const originalMatchMedia = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
+  Object.defineProperty(globalThis, 'matchMedia', {
+    configurable: true,
+    value: query => ({matches: query === '(max-width: 59.999em)', addEventListener() {}}),
+  });
+  t.after(() => {
+    if (originalMatchMedia) Object.defineProperty(globalThis, 'matchMedia', originalMatchMedia);
+    else delete globalThis.matchMedia;
+  });
+
+  const rows = [{id: 'outfit', groupId: 0, group: 'Clothing', label: 'Outfit', value: 'Blue coat', prompt: 'a blue coat'}];
+  const {controls, elements, sessions} = createPainterHarness(t, createImagePreferences(), {
+    getMaskContentRows: () => rows,
+  });
+  const reference = new File(['reference'], 'reference.png', {type: 'image/png'});
+  const paintedMask = new File(['painted'], 'painted-mask.png', {type: 'image/png'});
+  const secondMask = new File(['second'], 'second-mask.png', {type: 'image/png'});
+  const paint = elements.get('imagePaintMask');
+  const layerType = elements.get('imageEditType');
+  const layerFile = elements.get('imageLayerFile');
+  const details = elements.get('imageMaskContentDetails');
+  const summary = elements.get('imageMaskContentSummary');
+  const validation = elements.get('imageMaskContentValidation');
+  const finish = elements.get('imageMaskContentFinish');
+  const root = elements.get('imageMaskContentPainter');
+
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  controls.addReference(reference);
+  paint.onclick();
+  assert.equal(details.open, false, 'compact painter starts collapsed before first stroke');
+  assert.equal(summary.textContent, translate('重画内容：未选择'), 'collapsed summary shows empty choice');
+  assert.equal(sessions[0].canComplete(), false, 'missing choice blocks completion');
+  assert.equal(details.open, true, 'blocked completion opens redraw choices inside the painter');
+  assert.equal(validation.hidden, false, 'validation appears inside the painter');
+  assert.equal(validation.textContent, translate('请先选择要在涂抹区域里重画的内容。'));
+  assert.ok(elements.get('imageMaskPainter').ownerDocument.activeElement === validation,
+    'focus moves to the visible validation message');
+  let [choice, supplement] = redrawInputs(root);
+  choice.checked = true;
+  fire(choice, 'change');
+  supplement.value = 'draft note';
+  fire(supplement, 'input');
+  assert.equal(details.open, true, 'choice editing stays open after validation opens it');
+  assert.equal(summary.textContent, translate('重画内容：{items}', {items: 'Outfit'}),
+    'summary reflects the current row selection');
+  assert.equal(validation.hidden, true, 'choosing redraw content clears validation');
+  assert.equal(sessions[0].canComplete(), true, 'a selected row allows completion');
+  fire(finish, 'click');
+  assert.equal(details.open, false, 'finish choice closes the disclosure');
+  assert.ok(elements.get('imageMaskPainter').ownerDocument.activeElement === summary,
+    'focus returns to the summary after closing');
+  sessions[0].onClose();
+  assert.deepEqual(controls.capture().editLayer, undefined, 'cancelled first painting creates no active mask');
+  assert.deepEqual(controls.capture().maskContent, undefined, 'cancelled draft choice is not captured');
+  assert.equal(summary.textContent, translate('重画内容：未选择'), 'cancel resets the summary');
+  [choice, supplement] = redrawInputs(root);
+  assert.equal(choice.checked, false, 'cancelled draft selection resets');
+  assert.equal(supplement.value, '', 'cancelled draft note resets');
+
+  paint.onclick();
+  [choice, supplement] = redrawInputs(root);
+  choice.checked = true;
+  fire(choice, 'change');
+  supplement.value = 'keep coat';
+  fire(supplement, 'input');
+  sessions[1].onComplete({file: paintedMask, strokes: [
+    {tool: 'paint', radius: 8, points: [{x: 20, y: 20}]},
+  ]});
+  assert.deepEqual(controls.capture().maskContent, {rowIds: ['outfit'], text: 'keep coat'},
+    'choice stays with active painted mask');
+  elements.get('imageRepaintMask').onclick();
+  assert.equal(sessions[2].strokes.length, 1, 'repaint starts with an existing stroke');
+  assert.equal(details.open, false, 'compact repaint with existing strokes starts collapsed');
+  assert.equal(summary.textContent, translate('重画内容：{items}', {items: 'Outfit'}),
+    'collapsed summary still shows the active painted mask choice');
+  sessions[2].onClose();
+
+  elements.get('imageCancelPaintedMask').onclick();
+  assert.equal(controls.hasActiveMask(), false, 'cancelling mask removes active editing');
+  assert.deepEqual(controls.capture().maskContent, undefined, 'removed painted mask has no redraw choice');
+  layerType.value = 'mask';
+  layerType.onchange();
+  layerFile.files = [secondMask];
+  layerFile.onchange();
+  assert.deepEqual(controls.capture().maskContent, {rowIds: [], text: ''},
+    'next uploaded mask starts with empty redraw choice');
+});
+
 test('painting stores a PNG mask, reopens with session strokes, and cancellation preserves the active mask', t => {
   const originalLanguage = lang;
   t.after(() => setLanguage(originalLanguage));
@@ -723,6 +961,18 @@ test('painting stores a PNG mask, reopens with session strokes, and cancellation
   assert.ok(sessions[0].file === reference, 'painter uses first reference picture');
   assert.ok(sessions[0].dialog === elements.get('imageMaskPainter'), 'painter receives app dialog');
   assert.deepEqual(sessions[0].strokes, [], 'new painting starts without strokes');
+  const details = elements.get('imageMaskContentDetails');
+  const validation = elements.get('imageMaskContentValidation');
+  assert.equal(details.open, true, 'wide painter always shows redraw choices');
+  assert.equal(sessions[0].canComplete(), false, 'wide painter still requires a choice for a painted mask');
+  assert.equal(details.open, true, 'wide painter leaves the existing chooser open');
+  assert.equal(validation.hidden, false, 'wide painter displays validation inside the chooser');
+  assert.equal(validation.textContent, translate('请先选择要在涂抹区域里重画的内容。'));
+  const [supplement] = redrawInputs(elements.get('imageMaskContentPainter'));
+  supplement.value = 'keep coat';
+  fire(supplement, 'input');
+  assert.equal(validation.hidden, true, 'entering a note clears validation');
+  assert.equal(sessions[0].canComplete(), true, 'a note alone allows completion');
 
   sessions[0].onComplete({file: paintedMask, strokes});
   assert.equal(controls.hasPaintedMask(), true, 'completed painting is marked for job persistence');

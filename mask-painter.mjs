@@ -185,7 +185,7 @@ function setCanvasPreviewSize(canvas, width, height) {
   canvas.height = Math.max(1, Math.round(height * scale));
 }
 
-export function openMaskPainter({dialog, file, strokes = [], t = value => value, onComplete, onClose} = {}) {
+export function openMaskPainter({dialog, file, strokes = [], t = value => value, canComplete, onComplete, onClose} = {}) {
   if (!dialog || !file || dialog.open) return () => {};
 
   const find = selector => dialog.querySelector(selector);
@@ -421,6 +421,11 @@ export function openMaskPainter({dialog, file, strokes = [], t = value => value,
         FileType: windowObject.File,
       });
       if (closed) return;
+      if (maskFile && canComplete?.() === false) {
+        exporting = false;
+        updateTools();
+        return;
+      }
       releaseResources();
       onComplete?.(maskFile ? {file: maskFile, strokes: resultStrokes} : null);
     } catch {

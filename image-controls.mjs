@@ -3,10 +3,14 @@ import {localizeAppError} from './app-errors.mjs';
 import {lang, t} from './i18n.mjs';
 import {imageAspectMatch, imageCapabilities, imageOptionFields, imageOptionRatio, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
 import {
+  availableMaskRedrawRows, maskRedrawSummary, mountMaskRedrawContent, normalizeMaskRedrawSelection,
+} from './mask-redraw-content.mjs';
+import {
   applyImagePreset, deleteImagePreset, renameImagePreset, resolveImagePreference, saveImagePreset,
   setReferenceCharacterPrompt, updateImagePreference,
 } from './image-preferences.mjs';
 import {openMaskPainter} from './mask-painter.mjs';
+import {COMPACT_QUERY} from './studio-layout.mjs';
 
 const presentationAspectLabels = {landscape: '横图', portrait: '竖图', square: '方图'};
 const presentationAspectActions = {landscape: '改用横图尺寸', portrait: '改用竖图尺寸', square: '改用方图尺寸'};
@@ -44,7 +48,10 @@ const presetErrors = {
   'preset-not-found': '找不到此预设。',
 };
 
-export function initializeImageControls(initialPreferences, mutate, {openMaskPainterImpl = openMaskPainter} = {}) {
+export function initializeImageControls(initialPreferences, mutate, {
+  openMaskPainterImpl = openMaskPainter,
+  getMaskContentRows = () => [],
+} = {}) {
   const byId = id => document.getElementById(id);
   const advanced = byId('imageAdvanced');
   const size = byId('imageShapeField');
@@ -60,10 +67,20 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
   const paint = byId('imagePaintMask');
   const paintAdvanced = byId('imagePaintMaskAdvanced');
   const repaint = byId('imageRepaintMask');
+  const maskContentLauncher = byId('imageMaskRedrawContent');
+  const maskContentDialog = byId('imageMaskContentDialog');
+  const maskContentDialogClose = byId('imageMaskContentClose');
+  const painterMaskContent = byId('imageMaskContentPainter');
+  const referenceMaskContent = byId('imageMaskContentReference');
+  const painterMaskContentDetails = byId('imageMaskContentDetails');
+  const painterMaskContentSummary = byId('imageMaskContentSummary');
+  const painterMaskContentValidation = byId('imageMaskContentValidation');
+  const painterMaskContentFinish = byId('imageMaskContentFinish');
   const cancelPainted = byId('imageCancelPaintedMask');
   const painterDialog = byId('imageMaskPainter');
   const referenceControls = byId('imageReferenceControls');
   const referenceCharacterPrompt = byId('imageReferenceCharacter');
+  const referenceCharacterMaskNote = byId('imageReferenceCharacterMaskNote');
   const referenceCharacterLabel = referenceCharacterPrompt?.closest('label');
   const list = byId('imageReferenceList');
   const notice = byId('imageReferenceStatus');
@@ -101,6 +118,82 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
   let latestChange = 0;
   let pendingChanges = 0;
   let deferredPreferences = null;
+  let maskContentRows = [];
+  let maskContentSelection = {rowIds: [], text: ''};
+
+  function hasActiveMask() {
+    return layerType.value === 'mask' && Boolean(layerFile.files[0]);
+  }
+
+  function hasMaskContentSelection() {
+    return Boolean(maskContentSelection.rowIds.length || maskContentSelection.text.trim());
+  }
+
+  function renderMaskContentSummary() {
+    const summary = maskRedrawSummary(maskContentSelection, maskContentRows, t);
+    for (const target of [maskContentLauncher, painterMaskContentSummary]) {
+      if (target && target.textContent !== summary) target.textContent = summary;
+    }
+  }
+
+  function setPainterContentValidation(visible) {
+    if (!painterMaskContentValidation) return;
+    painterMaskContentValidation.textContent = visible ? t('请先选择要在涂抹区域里重画的内容。') : '';
+    painterMaskContentValidation.hidden = !visible;
+  }
+
+  const maskContentViews = [painterMaskContent, referenceMaskContent]
+    .filter(Boolean)
+    .map(root => mountMaskRedrawContent(root, {
+      t,
+      onChange(selection) {
+        maskContentSelection = normalizeMaskRedrawSelection(selection, maskContentRows);
+        for (const view of maskContentViews) view.setSelection(maskContentSelection);
+        renderMaskContentSummary();
+        if (hasMaskContentSelection()) setPainterContentValidation(false);
+      },
+    }));
+
+  function refreshMaskContent() {
+    if (!hasActiveMask() && !painterSession) return;
+    maskContentRows = availableMaskRedrawRows(getMaskContentRows());
+    maskContentSelection = normalizeMaskRedrawSelection(maskContentSelection, maskContentRows);
+    for (const view of maskContentViews) {
+      view.setRows(maskContentRows);
+      view.setSelection(maskContentSelection);
+    }
+    renderMaskContentSummary();
+    if (painterMaskContentValidation && !painterMaskContentValidation.hidden) {
+      setPainterContentValidation(!hasMaskContentSelection());
+    }
+  }
+
+  function resetMaskContent() {
+    maskContentSelection = {rowIds: [], text: ''};
+    for (const view of maskContentViews) view.setSelection(maskContentSelection);
+    renderMaskContentSummary();
+    setPainterContentValidation(false);
+  }
+
+  function restoreMaskContentFocus() {
+    const drawer = byId('imageDrawer');
+    let target;
+    if (drawer?.hidden) target = byId('openImageDrawer') ?? byId('generatePrompt');
+    else if (maskContentLauncher?.hidden) target = add.disabled ? referenceControls : add;
+    target?.focus();
+  }
+
+  function closeMaskContent({restoreFocus = false} = {}) {
+    if (!maskContentDialog?.open) return;
+    maskContentDialog.close();
+    if (restoreFocus) queueMicrotask(restoreMaskContentFocus);
+  }
+
+  const compactPainterViewport = globalThis.matchMedia?.(COMPACT_QUERY);
+  compactPainterViewport?.addEventListener?.('change', event => {
+    if (!painterDialog?.open || !painterMaskContentDetails) return;
+    painterMaskContentDetails.open = !event.matches;
+  });
 
   if (referenceCharacterPrompt) referenceCharacterPrompt.checked = preferences.referenceCharacterPrompt;
 
@@ -271,6 +364,7 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
     else if (!items.length) layerNote.textContent = t('先添加参考图，才能限定修改区域。');
     else if (showUpload) layerNote.textContent = t('遮罩或标注图须与第一张参考图尺寸一致。');
     else layerNote.textContent = t('不需要遮罩也能使用参考图。只在想限定修改区域时才用。');
+    if (hasActiveMask()) refreshMaskContent();
     renderReferenceStatus();
   }
 
@@ -420,9 +514,18 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
     const message = noticeText || (referenceAvailabilityMessage && t(referenceAvailabilityMessage));
     const showUploadedLayer = !paintedStrokes && !advanced.open && !layerType.disabled
       && Boolean(layerType.value && layerFile.files[0]);
-    const text = [message, paintedStrokes || showUploadedLayer ? t('已启用局部编辑。') : ''].filter(Boolean).join(' ');
+    const activeMask = hasActiveMask();
+    const text = [message, paintedStrokes || showUploadedLayer || activeMask ? t('已启用局部编辑。') : ''].filter(Boolean).join(' ');
     if (referenceMessage.textContent !== text) referenceMessage.textContent = text;
+    if (referenceCharacterPrompt) {
+      referenceCharacterPrompt.disabled = activeMask;
+      if (activeMask) referenceCharacterPrompt.setAttribute('aria-describedby', 'imageReferenceCharacterMaskNote');
+      else referenceCharacterPrompt.removeAttribute('aria-describedby');
+    }
+    if (referenceCharacterMaskNote) referenceCharacterMaskNote.hidden = !activeMask;
     layerShortcut.hidden = !showUploadedLayer;
+    if (maskContentLauncher) maskContentLauncher.hidden = !activeMask;
+    renderMaskContentSummary();
     repaint.hidden = !paintedStrokes;
     cancelPainted.hidden = !paintedStrokes;
     notice.hidden = !text;
@@ -430,29 +533,43 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
   }
 
   function clearEditLayer() {
+    closeMaskContent({restoreFocus: true});
     layerType.value = '';
     layerFile.value = '';
     paintedStrokes = null;
+    resetMaskContent();
   }
 
   function closePainter() {
     const session = painterSession;
     painterSession = null;
     session?.close?.();
+    if (!hasActiveMask()) resetMaskContent();
     return session?.opener;
   }
 
   function startPainting(opener) {
     const first = items[0];
     if (!first || layerType.disabled || painterSession) return;
+    const strokes = paintedStrokes ?? [];
     const session = {opener};
     painterSession = session;
+    refreshMaskContent();
     opener.focus({preventScroll: true});
+    setPainterContentValidation(false);
+    if (painterMaskContentDetails) painterMaskContentDetails.open = !compactPainterViewport?.matches;
     session.close = openMaskPainterImpl({
       dialog: painterDialog,
       file: first.file,
-      strokes: paintedStrokes ?? [],
+      strokes,
       t,
+      canComplete() {
+        if (hasMaskContentSelection()) return true;
+        if (painterMaskContentDetails) painterMaskContentDetails.open = true;
+        setPainterContentValidation(true);
+        painterMaskContentValidation?.focus();
+        return false;
+      },
       onComplete(result) {
         if (painterSession !== session || items[0] !== first) return;
         painterSession = null;
@@ -469,6 +586,7 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
       },
       onClose() {
         if (painterSession === session) painterSession = null;
+        if (!hasActiveMask()) resetMaskContent();
       },
     });
   }
@@ -497,7 +615,10 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
         items.splice(index, 1);
         const droppedMask = index === 0 && Boolean(paintedStrokes);
         if (droppedMask) clearEditLayer();
-        else if (index === 0) layerFile.value = '';
+        else if (index === 0) {
+          if (hasActiveMask()) resetMaskContent();
+          layerFile.value = '';
+        }
         noticeMessage = droppedMask ? () => t('第一张参考图已更换，已取消局部编辑。') : '';
         renderSettings();
         renderReferences();
@@ -544,15 +665,28 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
     preferences = change(preferences);
     void commitChange(change).catch(showPresetError);
   });
+  if (maskContentLauncher && maskContentDialog?.showModal) {
+    maskContentLauncher.addEventListener('click', () => {
+      if (hasActiveMask() && !maskContentDialog.open) maskContentDialog.showModal();
+    });
+  }
+  maskContentDialogClose?.addEventListener('click', () => maskContentDialog?.close());
+  painterMaskContentFinish?.addEventListener('click', () => {
+    if (!compactPainterViewport?.matches || !painterMaskContentDetails) return;
+    painterMaskContentDetails.open = false;
+    painterMaskContentSummary?.focus({preventScroll: true});
+  });
   usePresentationAspect.onclick = () => applyPresentationAspect(presentationAspect, {focusAfter: true})
     .catch(showPresetError);
   layerType.onchange = () => {
     paintedStrokes = null;
     layerFile.value = '';
+    resetMaskContent();
     renderEditLayer();
   };
   layerFile.onchange = () => {
     paintedStrokes = null;
+    if (layerType.value === 'mask' && !layerFile.files[0]) resetMaskContent();
     renderEditLayer();
   };
   paint.onclick = () => startPainting(paint);
@@ -607,6 +741,7 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
       presetName.value = presetNameDraft;
       updatePresetActions();
       updateReferenceLabels();
+      refreshMaskContent();
       showPresetStatus(presetStatusMessage, presetStatusError);
 
       if (activeName) queueMicrotask(() => {
@@ -643,7 +778,11 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
       }
     },
     hasPaintedMask() { return Boolean(paintedStrokes); },
+    hasActiveMask,
     closePainter,
+    focusMaskContent() { maskContentLauncher?.focus(); },
+    refreshMaskContent,
+    closeMaskContent,
     capture() {
       const references = items.map(item => item.file);
       if (references.length && !canAttach) throw new Error(t('当前接口未配置参考图编辑地址。请配置地址或移除参考图。'));
@@ -654,7 +793,8 @@ export function initializeImageControls(initialPreferences, mutate, {openMaskPai
       prepareImageOptions(caps, current, references.length > 0);
       return {options: {...current}, references, ratio: imageOptionRatio(caps, current),
         referenceCharacterPrompt: preferences.referenceCharacterPrompt,
-        editLayer: type && file ? {type, file} : undefined};
+        editLayer: type && file ? {type, file} : undefined,
+        ...(type === 'mask' && file ? {maskContent: normalizeMaskRedrawSelection(maskContentSelection, maskContentRows)} : {})};
     },
     addReference(file) { return addReferenceFiles([file]); },
   };

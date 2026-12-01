@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {t} from './i18n.mjs';
-import {imagePromptWithReferenceCharacter} from './image-reference-prompt.mjs';
+import {imagePromptForJob, imagePromptWithReferenceCharacter} from './image-reference-prompt.mjs';
 import {
   buildImageViewerOrder,
   clampImageViewerPan,
@@ -259,14 +259,18 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
   assert.ok(doc.activeElement === opener, 'reopening and closing still returns focus to the opener');
 });
 
-test('prompt stays above note and follows stepped or replaced records', () => {
+test('prompt stays above note and displays and copies the stored masked job prompt', async () => {
   const doc = fakeDocument();
+  const copied = [];
+  doc.defaultView.navigator = {clipboard: {async writeText(text) { copied.push(text); }}};
   const opener = doc.createElement('button');
   doc.body.append(opener);
   doc.activeElement = opener;
   const first = {id: 'first', language: 'en',
     prompt: imagePromptWithReferenceCharacter('first line\nsecond line', 'en', true, true), images: [image('first')]};
-  const second = {id: 'second', language: 'ja', prompt: '日本語の prompt', images: [image('second')]};
+  const maskedPrompt = imagePromptForJob('Studio prompt', 'ja', {editLayer: {type: 'mask'},
+    maskContent: {text: '白いスカート'}});
+  const second = {id: 'second', language: 'ja', prompt: maskedPrompt, images: [image('second')]};
   const withoutPrompt = {id: 'empty', language: 'en', prompt: ' \n  ', images: [image('empty')]};
   const viewer = createImageViewer({document: doc, mountDeck: mountTestDeck(doc)});
 
@@ -291,8 +295,10 @@ test('prompt stays above note and follows stepped or replaced records', () => {
   assert.equal(promptText.lang, 'en');
 
   findClass(dialog, 'is-next').listeners.get('click')[0]();
-  assert.equal(promptText.textContent, second.prompt);
+  assert.equal(promptText.textContent, maskedPrompt);
   assert.equal(promptText.lang, 'ja');
+  await copy.listeners.get('click')[0]();
+  assert.deepEqual(copied, [maskedPrompt]);
 
   viewer.update([{record: {...second, language: 'zh', prompt: 'replacement prompt'}}]);
   assert.equal(promptText.textContent, 'replacement prompt');

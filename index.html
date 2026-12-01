@@ -140,10 +140,12 @@
             </div>
             <label class="image-reference-character settinglabel" hidden><span data-i18n="按参考图画这个角色">按参考图画这个角色</span><input id="imageReferenceCharacter" type="checkbox" checked></label>
           </div>
+          <p class="note image-reference-character-note" id="imageReferenceCharacterMaskNote" data-i18n="局部编辑时不使用" hidden>局部编辑时不使用</p>
           <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
           <p class="note" id="imageReferenceStatus" tabindex="-1" hidden>
             <span id="imageReferenceMessage" role="status"></span>
             <button class="link" type="button" id="imageEditLayerShortcut" aria-controls="imageAdvanced" data-i18n="打开局部编辑" hidden>打开局部编辑</button>
+            <button class="link image-mask-content-launcher" type="button" id="imageMaskRedrawContent" aria-haspopup="dialog" aria-controls="imageMaskContentDialog" hidden>重画内容：未选择</button>
             <button class="link" type="button" id="imageRepaintMask" aria-haspopup="dialog" aria-controls="imageMaskPainter" data-i18n="重新涂抹" hidden>重新涂抹</button>
             <button class="link" type="button" id="imageCancelPaintedMask" data-i18n="取消局部编辑" hidden>取消局部编辑</button>
           </p>
@@ -510,6 +512,15 @@
         <canvas data-mask-overlay aria-hidden="true"></canvas>
       </div>
     </div>
+    <details class="mask-redraw-disclosure" id="imageMaskContentDetails">
+      <summary id="imageMaskContentSummary">重画内容：未选择</summary>
+      <div class="mask-redraw-panel">
+        <h3 class="mask-redraw-wide-heading" data-i18n="重画内容">重画内容</h3>
+        <p class="note mask-redraw-validation" id="imageMaskContentValidation" tabindex="-1" hidden></p>
+        <div class="mask-redraw-content" id="imageMaskContentPainter"></div>
+        <button class="pill sm mask-redraw-finish" type="button" id="imageMaskContentFinish" data-i18n="完成选择">完成选择</button>
+      </div>
+    </details>
     <p class="note mask-painter-status" data-mask-status role="status" hidden></p>
     <footer class="mask-painter-footer">
       <div class="mask-painter-tools" role="group" aria-labelledby="imageMaskPainterToolsLabel">
@@ -526,6 +537,15 @@
       </div>
     </footer>
   </div>
+</dialog>
+<dialog id="imageMaskContentDialog" class="mask-content-dialog" aria-labelledby="imageMaskContentTitle">
+  <div class="dialoghead">
+    <h2 id="imageMaskContentTitle" data-i18n="重画内容">重画内容</h2>
+    <button class="icon-btn" type="button" id="imageMaskContentClose" aria-label="关闭重画内容">
+      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3 3 10 10M13 3 3 13"/></svg>
+    </button>
+  </div>
+  <div class="mask-redraw-content" id="imageMaskContentReference"></div>
 </dialog>
 <div class="toast-stack" id="toastStack" tabindex="-1" aria-label="通知"></div>
 <div class="vh" id="toastPolite" aria-live="polite" aria-relevant="additions"></div>

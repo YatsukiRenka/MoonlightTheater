@@ -883,6 +883,36 @@ function renderPart(profile, model, selection, part, lang, manual) {
  return value;
 }
 
+function promptPartForRow(model, key) {
+ for (const paragraph of model.prompt) {
+  for (const sentence of paragraph) {
+   const parts = Array.isArray(sentence) ? sentence : sentence.parts;
+   const index = parts.findIndex(part => part.row === key);
+   if (index !== -1) return {parts, index};
+  }
+ }
+ return undefined;
+}
+
+function legacyRowWrap(parts, index, lang) {
+ let wrap = '';
+ for (let next = index + 1; next < parts.length && parts[next].text; next++) {
+  wrap += Object.hasOwn(parts[next].text, lang) ? parts[next].text[lang] : parts[next].text.en;
+ }
+ return wrap.replace(/[\s,，、。.!！?？]+$/u, '');
+}
+
+export function renderPromptRow(profile, selection, key, lang, manual) {
+ const model = modelFor(profile);
+ const promptPart = promptPartForRow(model, key);
+ if (!promptPart) return '';
+ const part = promptPart.parts[promptPart.index];
+ if (!promptValue(profile, selection, key, lang, manual).trim()) return '';
+ const value = renderPart(profile, model, selection, part, lang, manual);
+ if (!value || model.schemaVersion !== 1 || part.format !== 'colorName') return value;
+ return value + legacyRowWrap(promptPart.parts, promptPart.index, lang);
+}
+
 const promptPunctuation = {
  zh: {trim: /[。.!]+$/, between: '。', end: '。'},
  ja: {trim: /[。.!！？?]+$/, between: '。', end: '。'},

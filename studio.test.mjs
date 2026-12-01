@@ -9,7 +9,7 @@ import {importManualMaterials, resolveManualMaterial} from './manual-materials.m
 import {catalogPrice, modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {importDesignLibrary} from './design-library.mjs';
 import {imageCapabilities, imageOptionFields, prepareImageOptions} from './image-options.mjs';
-import {compactStudioLayout, promptFocusDestination, studioPromptState, studioZones, studioZonesAt} from './studio-layout.mjs';
+import {compactStudioLayout, promptFocusDestination, studioPromptState, studioRowSections, studioZones, studioZonesAt} from './studio-layout.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8')));
 const savedSeed = 'TESTSEED';
@@ -58,6 +58,20 @@ test('a prompt needs a generated cast, and the drawer covers it without changing
   assert.deepEqual(studioPromptState(true, false, false), {open: false, exposed: false});
   assert.deepEqual(studioPromptState(true, true, false), {open: true, exposed: true});
   assert.deepEqual(studioPromptState(true, true, true), {open: true, exposed: false});
+});
+
+test('studio row sections preserve the legacy lead rows and use declared group order for custom libraries', () => {
+  const [lead, other] = studioRowSections(rowsFor(profile, 'studio'));
+  assert.equal(lead.label, '');
+  assert.deepEqual(lead.rows.map(row => row.id), ['palette', 'hair', 'expression', 'outfit', 'pose']);
+  assert.equal(other.label, '其余设定');
+  assert.equal(other.rows[0].id, 'silhouette');
+
+  const rows = [{id: 'boots', group: 'clothes'}, {id: 'hairColor', group: 'hair'}, {id: 'skirt', group: 'clothes'}];
+  const groups = [{id: 'hair', label: 'Hair'}, {id: 'clothes', label: 'Clothes'}];
+  assert.deepEqual(studioRowSections(rows, groups).map(({id, rows}) => [id, rows.map(row => row.id)]), [
+    ['hair', ['hairColor']], ['clothes', ['boots', 'skirt']],
+  ]);
 });
 
 test('replaying a saved seed restores the generated cast, including any edited prompt', () => {

@@ -11,7 +11,7 @@ export const assets = [
   'cast-editor.mjs', 'cast-session.mjs', 'studio-layout.mjs', 'model-persistence.mjs', 'storage-locks.mjs',
   'ai-fill-dialog.mjs', 'ai-fill-client.mjs', 'ai-fill-cast.mjs',
   'image-settings.mjs', 'image-client.mjs', 'api-resources.mjs', 'image-history.mjs', 'image-storage.mjs', 'image-usage.mjs', 'manual-materials.mjs',
-  'image-options.mjs', 'image-controls.mjs', 'mask-painter.mjs', 'image-stream.mjs', 'image-deck.mjs', 'image-rating-sync.mjs', 'design-library.mjs',
+  'image-options.mjs', 'image-controls.mjs', 'mask-painter.mjs', 'mask-redraw-content.mjs', 'image-stream.mjs', 'image-deck.mjs', 'image-rating-sync.mjs', 'design-library.mjs',
   'image-preferences.mjs', 'image-reference-prompt.mjs', 'image-jobs.mjs', 'image-job-view.mjs', 'image-drawer.mjs', 'sky.mjs', 'sky-poses.mjs',
   'image-feed.mjs', 'image-viewer.mjs',
   'history-limits.mjs', 'history-archive.mjs', 'history-backup.mjs', 'prompt-drafts.mjs', 'prompt-history.mjs', 'google-oauth.mjs', 'drive-history.mjs', 'image-file.mjs',

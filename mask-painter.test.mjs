@@ -6,6 +6,7 @@ import {
   fittedImageRect,
   interpolateStrokePoints,
   mapPointerToNatural,
+  openMaskPainter,
   replayMaskStrokes,
   undoLastStroke,
 } from './mask-painter.mjs';
@@ -101,6 +102,103 @@ function createRasterCanvas() {
   }};
   return {canvas, context, documentObject};
 }
+
+test('painter validates completed non-empty masks and stays open when completion is declined', async () => {
+  const {canvas: exportCanvas} = createRasterCanvas();
+  class TestFile {
+    constructor(parts, name, options) {
+      this.name = name;
+      this.type = options.type;
+      this.size = parts[0].size;
+    }
+  }
+  const documentObject = {
+    defaultView: {
+      URL,
+      File: TestFile,
+      getComputedStyle: () => ({getPropertyValue: () => ''}),
+    },
+    createElement(tagName) {
+      assert.equal(tagName, 'canvas');
+      return exportCanvas;
+    },
+  };
+  class PainterElement extends EventTarget {
+    constructor(tagName) {
+      super();
+      this.tagName = tagName;
+      this.dataset = {};
+      this.style = {setProperty() {}};
+    }
+    setAttribute() {}
+    removeAttribute() {}
+    focus() { documentObject.activeElement = this; }
+    [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
+  }
+
+  const surface = new PainterElement('DIV');
+  surface.getBoundingClientRect = () => ({left: 0, top: 0, width: 100, height: 100});
+  const image = Object.assign(new PainterElement('IMG'), {naturalWidth: 100, naturalHeight: 100});
+  const canvas = new PainterElement('CANVAS');
+  canvas.getContext = () => ({setTransform() {}, clearRect() {}, beginPath() {}, arc() {}, fill() {}});
+  const paint = new PainterElement('BUTTON');
+  paint.dataset.maskTool = 'paint';
+  const parts = new Map([
+    ['[data-mask-painter]', surface], ['[data-mask-image]', image], ['[data-mask-overlay]', canvas],
+    ['[data-mask-size]', new PainterElement('INPUT')], ['[data-mask-size-preview]', new PainterElement('SPAN')],
+    ['[data-mask-undo]', new PainterElement('BUTTON')], ['[data-mask-clear]', new PainterElement('BUTTON')],
+    ['[data-mask-done]', new PainterElement('BUTTON')], ['[data-mask-cancel]', new PainterElement('BUTTON')],
+  ]);
+  const dialog = Object.assign(new PainterElement('DIALOG'), {
+    ownerDocument: documentObject, open: false,
+    querySelector: selector => parts.get(selector), querySelectorAll: () => [paint],
+    showModal() { this.open = true; }, close() { this.open = false; },
+  });
+  let validationCalls = 0;
+  let completedMasks = 0;
+  let completionResult;
+  const done = parts.get('[data-mask-done]');
+  const clear = parts.get('[data-mask-clear]');
+  const close = openMaskPainter({
+    dialog,
+    file: new Blob(['reference']),
+    canComplete() {
+      validationCalls++;
+      return false;
+    },
+    onComplete(result) {
+      completedMasks++;
+      completionResult = result;
+    },
+  });
+  const pointer = (type, pointerId) => canvas.dispatchEvent(Object.assign(new Event(type, {cancelable: true}), {
+    pointerId, clientX: 50, clientY: 50, button: 0,
+  }));
+  try {
+    assert.equal(dialog.open, true);
+    image.dispatchEvent(new Event('load'));
+    pointer('pointerdown', 1);
+    pointer('pointerup', 1);
+    assert.equal(validationCalls, 0, 'painting does not trigger completion validation');
+
+    done.dispatchEvent(new Event('click'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(validationCalls, 1, 'non-empty mask invokes completion validation');
+    assert.equal(dialog.open, true, 'declined completion keeps the painter open');
+    assert.equal(done.disabled, false, 'done button is restored for another attempt');
+    assert.equal(completedMasks, 0, 'declined mask is not delivered to caller');
+
+    clear.dispatchEvent(new Event('click'));
+    done.dispatchEvent(new Event('click'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(validationCalls, 1, 'empty mask bypasses redraw-content validation');
+    assert.equal(dialog.open, false, 'empty mask keeps its existing completion behavior');
+    assert.equal(completedMasks, 1);
+    assert.equal(completionResult, null);
+  } finally {
+    close();
+  }
+});
 
 test('pointer mapping accounts for letterboxing and caps image enlargement at two times', () => {
   const fitted = fittedImageRect({left: 10, top: 20, width: 300, height: 300}, 400, 200);

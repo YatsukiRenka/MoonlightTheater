@@ -191,6 +191,15 @@
 
   .image-reference-controls .note { margin: 0; }
 
+  .image-reference-controls .image-reference-character-note { margin-block-start: -.25rem; }
+
+  .image-mask-content-launcher {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-align: start;
+  }
+
   #imageEditLayerShortcut {
     max-inline-size: 100%;
     font-size: inherit;
@@ -250,7 +259,7 @@
 
   .mask-painter-shell {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto;
     inline-size: 100%;
     block-size: 100%;
     min-inline-size: 0;
@@ -327,6 +336,172 @@
   .mask-painter-status {
     margin: 0;
     padding-inline: clamp(1rem, 3vw, 2.5rem);
+  }
+
+  .mask-redraw-disclosure {
+    position: relative;
+    min-inline-size: 0;
+    border-block-start: 1px solid var(--line);
+  }
+
+  .mask-redraw-disclosure > summary { display: none; }
+
+  .mask-redraw-validation {
+    margin: 0;
+    color: var(--error);
+    text-align: start;
+  }
+
+  .mask-redraw-finish { display: none; }
+
+  .mask-redraw-wide-heading {
+    margin: 0;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    line-height: var(--lh-label);
+  }
+
+  .mask-redraw-content {
+    min-inline-size: 0;
+    padding: .5rem clamp(1rem, 3vw, 2.5rem);
+  }
+
+  .mask-redraw-groups {
+    display: grid;
+    gap: .25rem;
+    max-block-size: min(15rem, 28dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .mask-redraw-group {
+    display: grid;
+    gap: .125rem;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .mask-redraw-group legend {
+    max-inline-size: 100%;
+    padding: 0;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    line-height: var(--lh-label);
+    overflow-wrap: anywhere;
+  }
+
+  .mask-redraw-option {
+    display: flex;
+    align-items: center;
+    gap: .625rem;
+    min-inline-size: 0;
+    min-block-size: 2.5rem;
+    padding-inline: .375rem;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+
+  .mask-redraw-option input[type="checkbox"] {
+    position: relative;
+    flex: none;
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    min-block-size: 1.125rem;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--edge);
+    border-radius: 2px;
+    background: var(--paper);
+    appearance: none;
+    cursor: pointer;
+  }
+
+  .mask-redraw-option input[type="checkbox"]::before {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 50%;
+    inline-size: .55rem;
+    block-size: .3rem;
+    border-inline-start: 1.5px solid var(--paper);
+    border-block-end: 1.5px solid var(--paper);
+    content: "";
+    opacity: 0;
+    rotate: -45deg;
+    translate: -50% -65%;
+  }
+
+  .mask-redraw-option input[type="checkbox"]:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  .mask-redraw-option input[type="checkbox"]:checked::before { opacity: 1; }
+
+  .mask-redraw-option input[type="checkbox"]:disabled { cursor: default; opacity: .4; }
+
+  .mask-redraw-option input[type="checkbox"]:active:not(:disabled) { scale: .97; }
+
+  @media (hover: hover) {
+    .mask-redraw-option:hover input[type="checkbox"]:not(:checked, :disabled) { border-color: var(--accent); }
+  }
+
+  .mask-redraw-row-text {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .mask-redraw-supplement {
+    display: grid;
+    gap: .25rem;
+    min-inline-size: 0;
+    margin-block-start: .375rem;
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+  }
+
+  .mask-redraw-supplement-input {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .mask-content-dialog {
+    position: fixed;
+    inline-size: min(32rem, calc(100vw - 1.5rem));
+    max-block-size: min(90dvh, calc(100dvh - 1.5rem));
+    margin: auto;
+    padding: 1.5rem;
+    border: 1px solid var(--line-2);
+    border-radius: 0;
+    background: var(--paper-2);
+    color: var(--ink);
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-shadow: var(--shadow);
+  }
+
+  .mask-content-dialog::backdrop {
+    background: var(--scrim);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .mask-content-dialog .dialoghead { margin-block-end: .75rem; }
+
+  .mask-content-dialog .mask-redraw-content { padding: 0; }
+
+  .mask-content-dialog .mask-redraw-groups { max-block-size: min(52dvh, 28rem); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .mask-content-dialog { transition: opacity var(--t1) var(--ease); }
+
+    @starting-style {
+      .mask-content-dialog[open] { opacity: 0; }
+    }
   }
 
   .mask-painter-footer {
@@ -425,6 +600,54 @@
   .mask-painter-actions { margin-inline-start: auto; }
 
   .mask-painter-actions > button { min-inline-size: 5.5rem; }
+
+  @media (min-width: 60em) {
+    .mask-painter-shell {
+      grid-template:
+        "header header" auto
+        "stage redraw" minmax(0, 1fr)
+        "status status" auto
+        "footer footer" auto
+        / minmax(0, 1fr) clamp(280px, calc(100vw / 6 + 120px), 400px);
+    }
+
+    .mask-painter-header { grid-area: header; }
+    .mask-painter-stage { grid-area: stage; }
+    .mask-painter-status { grid-area: status; }
+    .mask-painter-footer { grid-area: footer; }
+
+    .mask-redraw-disclosure {
+      grid-area: redraw;
+      min-block-size: 0;
+      border-block-start: 0;
+      border-inline-start: 1px solid var(--line);
+    }
+
+    .mask-redraw-panel {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      gap: .5rem;
+      padding: .75rem 1rem;
+    }
+
+    .mask-redraw-validation { overflow-wrap: anywhere; }
+
+    .mask-redraw-disclosure .mask-redraw-content {
+      display: grid;
+      flex: 1;
+      grid-template-rows: minmax(0, 1fr) auto;
+      min-block-size: 0;
+      padding: 0;
+    }
+
+    .mask-redraw-disclosure .mask-redraw-groups {
+      align-content: start;
+      max-block-size: none;
+      padding: calc(var(--focus-w) + var(--focus-gap));
+    }
+  }
 
   .image-feed-scroll {
     --ink-2: var(--image-drawer-feed-quiet-ink);
@@ -567,6 +790,19 @@
 
   /* Compact: the drawer is the whole window, with a bar of its own to close it. */
   @media (max-width: 59.999em) {
+    .mask-painter-shell {
+      grid-template-rows: auto minmax(50dvh, 1fr) auto auto auto;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .mask-painter-stage { padding-block: 0; }
+
+    .mask-painter-footer {
+      position: relative;
+      z-index: 1;
+    }
+
     /* All of the page is behind it, so more paper and more blur than beside a desktop page. */
     #imageDrawerLayer,
     :root[data-theme="light"] #imageDrawerLayer {
@@ -610,6 +846,63 @@
 
     .image-reference-list { --image-reference-size: 4.5rem; }
 
+    .mask-redraw-disclosure { z-index: 2; }
+
+    .mask-redraw-disclosure > summary {
+      display: list-item;
+      min-block-size: 2.75rem;
+      padding: .5rem var(--image-drawer-inline-padding, var(--margin, 1rem));
+      color: var(--ink-2);
+      cursor: pointer;
+      overflow-wrap: anywhere;
+    }
+
+    .mask-redraw-wide-heading { display: none; }
+
+    .mask-redraw-disclosure > .mask-redraw-panel {
+      position: absolute;
+      z-index: 3;
+      inset-inline: 0;
+      inset-block-end: 100%;
+      display: none;
+      grid-template-columns: minmax(0, 1fr);
+      gap: .5rem;
+      max-block-size: min(40dvh, 20rem);
+      overflow-y: auto;
+      padding: .75rem var(--image-drawer-inline-padding, var(--margin, 1rem));
+      border: 1px solid var(--line-2);
+      background: color-mix(in srgb, var(--paper) 96%, transparent);
+      box-shadow: var(--shadow);
+      overscroll-behavior: contain;
+      scrollbar-gutter: stable;
+    }
+
+    .mask-redraw-disclosure[open] > .mask-redraw-panel { display: grid; }
+
+    .mask-redraw-disclosure .mask-redraw-content {
+      padding: 0;
+    }
+
+    .mask-redraw-disclosure .mask-redraw-groups {
+      max-block-size: none;
+      overflow: visible;
+    }
+
+    .mask-redraw-option { min-block-size: 2.75rem; }
+
+    .mask-redraw-finish {
+      display: inline-flex;
+      justify-content: center;
+      min-block-size: 2.75rem;
+      inline-size: 100%;
+    }
+
+    .mask-content-dialog {
+      inline-size: calc(100vw - 1.5rem);
+      max-block-size: calc(100dvh - 1.5rem);
+      padding: 1rem;
+    }
+
     .image-remove-reference {
       --image-remove-size: 1.5rem;
       --image-remove-hit-size: 2.75rem;
@@ -650,6 +943,33 @@
     body:has(#studio[data-prompt="open"]) #imageDrawerLayer:not([data-image-drawer-state="closing"]) #imageDrawerHandle { visibility: hidden; }
   }
 
+  @media (max-width: 59.999em) and (min-width: 44em) and (orientation: landscape) and (min-height: 22em) {
+    .mask-painter-footer {
+      flex-wrap: nowrap;
+      gap: .5rem;
+      padding-block: .375rem max(.375rem, env(safe-area-inset-bottom));
+    }
+
+    .mask-painter-tools {
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      gap: .375rem;
+      min-inline-size: 0;
+    }
+
+    .mask-painter-size { gap: .375rem; }
+
+    .mask-painter-size input[type="range"] { inline-size: clamp(4.5rem, 12vw, 6rem); }
+
+    .mask-painter-actions {
+      flex: none;
+      inline-size: auto;
+      margin-inline-start: auto;
+    }
+
+    .mask-painter-actions > button { flex: 0 1 auto; }
+  }
+
   @media (max-width: 59.999em) and (orientation: landscape) and (max-height: 29.999em) {
     #imageDrawerHandle { inset-block-start: 50%; }
   }
@@ -677,5 +997,12 @@
     }
     .image-form { background: Canvas; }
     #imageDrawerGrip::before { background: CanvasText; }
+
+    .mask-redraw-option input[type="checkbox"] {
+      appearance: auto;
+      accent-color: Highlight;
+    }
+
+    .mask-redraw-option input[type="checkbox"]::before { content: none; }
   }
 }

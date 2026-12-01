@@ -23,7 +23,7 @@ import {
 } from './api-resources.mjs';
 import {authorizeGoogle, currentGoogleToken, describeImageResources, generateImage} from './image-client.mjs';
 import {hasGeneratedPrompt} from './prompt-history.mjs';
-import {imagePromptWithReferenceCharacter} from './image-reference-prompt.mjs';
+import {imagePromptForJob} from './image-reference-prompt.mjs';
 
 function imageBlob(image) {
   if (image instanceof Blob) return image;
@@ -98,6 +98,33 @@ export async function dispatchImageJob(job, {getResource, getAuthorization = () 
   } catch (error) {
     if (error.status === 401) onUnauthorized?.(authorization);
     throw error;
+  }
+}
+
+export function submitImageJob({context, resource, model}, {controls, jobQueue, showStatus, getMaskContentRows}) {
+  if (!hasGeneratedPrompt(context)) return;
+  if (!controls.hasActiveMask() && !context.prompt.trim()) {
+    showStatus(() => t('请先填写完整提示词。'), true);
+    return;
+  }
+  if (!resource) return;
+
+  try {
+    const captured = controls.capture();
+    const prompt = imagePromptForJob(context.prompt, context.language, captured, getMaskContentRows);
+    if (prompt === null) {
+      showStatus(() => t('请先选择要在涂抹区域里重画的内容。'), true);
+      controls.focusMaskContent();
+      return;
+    }
+    showStatus('');
+    const {options, references, ratio, editLayer} = captured;
+    return jobQueue.enqueue({
+      resourceId: resource.id, resource, model, context: {...context, prompt}, options, references, ratio, editLayer,
+      sessionOnlyEditLayer: controls.hasPaintedMask(),
+    });
+  } catch (error) {
+    showStatus(() => localizeAppError(error), true);
   }
 }
 
@@ -388,7 +415,8 @@ export function mountImageHistoryFeed({
 }
 
 export function initializeImages(getPrompt, cloud, {
-  notify = () => {}, getPresentationAspect = () => undefined, imageRatings = () => null, ratingForImage, onRateImage, canRate,
+  notify = () => {}, getPresentationAspect = () => undefined, getMaskContentRows = () => [],
+  imageRatings = () => null, ratingForImage, onRateImage, canRate,
   onDeleteRecord, onHistoryVisible, onHistorySelect,
   onRemoteHistoryChange = () => {},
 } = {}) {
@@ -411,7 +439,8 @@ export function initializeImages(getPrompt, cloud, {
   const historyStatus = byId('imageHistoryStatus');
 
   const selection = readImageSelection();
-  const controls = initializeImageControls(readImagePreferences(selection), change => mutateImagePreferences(change, selection));
+  const controls = initializeImageControls(readImagePreferences(selection),
+    change => mutateImagePreferences(change, selection), {getMaskContentRows});
   const ratingOptions = {ratingForImage, canRate, onRateImage: onRateImage && ((record, index, feedback) => {
     const previousRatings = historyFeed.viewer.isOpen ? imageRatings(record) : undefined;
     const changed = onRateImage(record, index, feedback);
@@ -872,6 +901,7 @@ export function initializeImages(getPrompt, cloud, {
     promptRequired.textContent = t('请先生成提示词');
     promptRequired.hidden = hasGeneratedPrompt(context);
     controls.setPresentationAspect(getPresentationAspect());
+    controls.refreshMaskContent();
   }
 
   async function matchPresentationAspect(aspect) {
@@ -1295,27 +1325,8 @@ export function initializeImages(getPrompt, cloud, {
   form.onsubmit = event => {
     event.preventDefault();
     if (generate.disabled) return;
-    const context = getPrompt();
-    if (!hasGeneratedPrompt(context)) return;
-    if (!context.prompt.trim()) {
-      showStatus(() => t('请先填写完整提示词。'), true);
-      return;
-    }
-    const selected = resources.get(resourceSelect.value);
-    if (!selected) return;
-    try {
-      const {referenceCharacterPrompt, ...inputs} = controls.capture();
-      const imageContext = {...context, prompt: imagePromptWithReferenceCharacter(context.prompt, context.language,
-        inputs.references.length > 0, referenceCharacterPrompt)};
-      showStatus('');
-      jobQueue.enqueue({
-        resourceId: selected.id, resource: selected,
-        model: model.value, context: imageContext, ...inputs,
-        sessionOnlyEditLayer: controls.hasPaintedMask(),
-      });
-    } catch (error) {
-      showStatus(() => localizeAppError(error), true);
-    }
+    submitImageJob({context: getPrompt(), resource: resources.get(resourceSelect.value), model: model.value},
+      {controls, jobQueue, showStatus, getMaskContentRows});
   };
 
   refreshAvailability();
@@ -1346,6 +1357,7 @@ export function initializeImages(getPrompt, cloud, {
     subscribeJobEvents,
     openFeed, closeOverlays() {
       controls.closePainter();
+      controls.closeMaskContent();
       viewer.close();
       historyFeed.viewer.close();
     }, announceFeedHistoryChange};

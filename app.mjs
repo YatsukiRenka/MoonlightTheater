@@ -1,6 +1,7 @@
 import {rowsFor, rowFor as describeRow, rowPromptOmitted, rowShortName, localizedText, pool, materialChoices, availableSelection, generate, hasCastRowReroll, validate, promptValue, renderPrompt, withBuiltInJapanese} from './engine.mjs';
 import {icon, glyph} from './icons.mjs';
 import {initializeImages} from './images.mjs';
+import {imageMaskContentRows} from './image-reference-prompt.mjs';
 import {drawAiFillWithFallback} from './ai-fill-cast.mjs';
 import {aiFillLibraryChanged, mountAiFillDialog} from './ai-fill-dialog.mjs';
 import {manualTextLimit, resolveManualMaterial} from './manual-materials.mjs';
@@ -20,7 +21,7 @@ import {mountInstrument,phaseLitPath,phaseOf} from './instrument.mjs';
 import {createPointerReadingState} from './pointer-reading.mjs';
 import {initializeImageDrawer} from './image-drawer.mjs';
 import {mountSky} from './sky.mjs';
-import {COMPACT_QUERY, promptFocusDestination, studioPromptState} from './studio-layout.mjs';
+import {COMPACT_QUERY, promptFocusDestination, studioPromptState, studioRowSections} from './studio-layout.mjs';
 import {tritone} from './moon-surface.mjs';
 import {focusPageHeading, setupAboutDialog, setupPageNavigation} from './masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
@@ -685,9 +686,9 @@ function labelFor(k,s,profile=characterProfile(),manual=manualFor(s,model.manual
  return entryText(k,s,entry,profile,manual)||t('无');
 }
 const named=(dict,id)=>Object.hasOwn(dict,id)?dict[id]:undefined;
-function short(k,s,profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile)){
+function short(k,s,profile=characterProfile(),manual=manualFor(s,model.manualMaterials,profile),language=lang){
  const entry=choicesFor(k,s,profile,manual).find(choice=>choice.id===s[k]);
- return entryText(k,s,entry,profile,manual,lang,true)||t('无');
+ return entryText(k,s,entry,profile,manual,language,true)||t('无',undefined,language);
 }
 function paletteInks(profile,selection,manual){
  const palette=rowsFor(profile).find(row=>row.kind==='palette');
@@ -903,8 +904,8 @@ function syncRows(profile=characterProfile()){
  const groups=profile.schemaVersion===2?profile.groups:null;
  const layout=JSON.stringify([groups?.map(group=>group.id),descriptors.map(row=>[row.id,row.group,Boolean(row.lead)])]);
  if(studioRowLayout===layout)return false;
- const grouped=groups?.map(group=>[group.id,descriptors.filter(row=>row.group===group.id)]);
- const ids=(grouped?grouped.flatMap(([,rows])=>rows):descriptors).map(row=>row.id);
+ const sections=studioRowSections(descriptors,groups);
+ const ids=sections.flatMap(({rows})=>rows.map(row=>row.id));
 
  const existing=[...body.querySelectorAll('tr[data-key]')];
  const active=document.activeElement;
@@ -932,8 +933,10 @@ function syncRows(profile=characterProfile()){
   group.innerHTML='<th colspan="4" scope="colgroup" role="rowheader"></th>';
   return group;
  };
- const children=grouped?grouped.flatMap(([group,rows])=>[groupRow(group),...rows.map(row=>byKey.get(row.id))]):descriptors
-  .flatMap((row,index)=>!row.lead&&(index===0||descriptors[index-1].lead)?[groupRow(''),byKey.get(row.id)]:[byKey.get(row.id)]);
+ const children=sections.flatMap(({id,rows})=>{
+  const entries=rows.map(row=>byKey.get(row.id));
+  return id===null?entries:[groupRow(id),...entries];
+ });
  body.replaceChildren(...children);
  studioRowLayout=layout;
 
@@ -1722,6 +1725,11 @@ const cloudHistory=createCloudHistory();
 function imageRatingsForHistory(record){
  return findImageRatings([...model.history,...Object.values(model.imageRatingOwners)],record);
 }
+function getMaskContentRows(language=lang){
+ if(!cur())return [];
+ const selection=sel(),profile=characterProfile(),manual=manualFor(selection,model.manualMaterials,profile);
+ return imageMaskContentRows(profile,selection,language,manual,id=>short(id,selection,profile,manual,language));
+}
 imageViews=initializeImages(()=>{
  const record=cur();
  if(!record)return null;
@@ -1730,6 +1738,7 @@ imageViews=initializeImages(()=>{
   castNo:formatSeed(seed,variant),castSnapshot:{id,seed,time,selection:{...selection}}};
 },cloudHistory,{
  notify,
+ getMaskContentRows,
  getPresentationAspect:()=>currentPresentation()?.aspect,
  imageRatings:imageRatingsForHistory,
  ratingForImage(record,imageIndex){
