@@ -34,7 +34,7 @@ function japaneseFree(value) {
   .map(([key, item]) => [key, japaneseFree(item)]));
 }
 
-test('untouched 0.1.0 library updates to exact 0.2.0 release', () => {
+test(`untouched 0.1.0 library updates to exact ${newRelease.profileVersion} release`, () => {
  const {profile, report} = mergeOfficialRelease(copy(oldRelease), oldRelease, newRelease);
 
  assert.deepEqual(profile, newRelease);

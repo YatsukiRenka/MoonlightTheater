@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, writeModelRevision} from './model-persistence.mjs';
 import {archivedManualMaterialKey} from './manual-materials.mjs';
+
+const currentLibraryVersion = JSON.parse(readFileSync(new URL('./library/official.json', import.meta.url), 'utf8')).profileVersion;
 
 const cast = (id, time = 1, extra = {}) => ({id, time, seed: id, prompt: {zh: id, en: id}, selection: {hair: id}, ...extra});
 const model = (history = [], extra = {}) => ({schemaVersion: 1, history, current: history.at(-1) ?? null,
@@ -27,7 +30,7 @@ async function concurrentLibraryDecision() {
   const {model: declined} = await mutateModelRevision({
     storage, key: 'history', knownModel: base, writerId: 'decline-tab',
     mutate(current) {
-      current.prefs.declinedLibraryVersion = '0.2.0';
+      current.prefs.declinedLibraryVersion = currentLibraryVersion;
       return {model: current, commit: true};
     },
   });
@@ -312,7 +315,7 @@ test('same-revision preference collision preserves independent values', async ()
 
   assert.equal(saved.committed, true);
   assert.equal(saved.model.prefs.exploration, .8);
-  assert.equal(saved.model.prefs.declinedLibraryVersion, '0.2.0');
+  assert.equal(saved.model.prefs.declinedLibraryVersion, currentLibraryVersion);
   assert.equal(writes, 1);
 });
 
@@ -322,20 +325,20 @@ test('same-revision preference merge keeps independent changes in either input o
   for (const [primary, secondary] of [[declined, exploration], [exploration, declined]]) {
     const merged = mergeCommittedModels(primary, secondary, {combineConcurrent: true});
 
-    assert.equal(merged.prefs.declinedLibraryVersion, '0.2.0');
+    assert.equal(merged.prefs.declinedLibraryVersion, currentLibraryVersion);
     assert.equal(merged.prefs.exploration, .8);
   }
 });
 
 test('same-revision legacy preference collisions keep primary values and fill missing values', () => {
   const primary = model([], {prefs: {exploration: .8}, storageRevision: 5, storageWriter: 'primary-tab'});
-  const secondary = model([], {prefs: {exploration: .5, declinedLibraryVersion: '0.2.0'},
+  const secondary = model([], {prefs: {exploration: .5, declinedLibraryVersion: currentLibraryVersion},
     storageRevision: 5, storageWriter: 'secondary-tab'});
 
   const merged = mergeCommittedModels(primary, secondary, {combineConcurrent: true});
 
   assert.equal(merged.prefs.exploration, .8);
-  assert.equal(merged.prefs.declinedLibraryVersion, '0.2.0');
+  assert.equal(merged.prefs.declinedLibraryVersion, currentLibraryVersion);
 });
 
 test('skipWrite rejects mutation without repairing or post-processing a collision', async () => {

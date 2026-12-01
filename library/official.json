@@ -1,6 +1,6 @@
 {
  "schemaVersion": 2,
- "profileVersion": "0.2.0",
+ "profileVersion": "0.2.1",
  "note": "官方设计库第 2 版：一个词条只描述一件事。展示形式只描述取景，背景由“背景与场景”一行决定。zh/en/ja 为可直接拼接的提示词片段；文字中的 {main}、{sub}、{accent} 会替换为所选配色的颜色名。部分配色取自和田三造《配色辞典》。",
  "settings": {
   "exploration": 0.18,

@@ -9,6 +9,7 @@ import {
  applyLibraryRelease,
  applyLibrarySave,
  checkLibraryRelease,
+ createLibraryReleaseLoader,
  createLibrarySnapshotStorage,
  declineLibraryRelease,
  initializeLibraryModel,
@@ -18,12 +19,14 @@ import {
 } from './library-session.mjs';
 import {compatibilityIssue, generate, nativeEntries, renderPrompt, rowsFor, validate} from './engine.mjs';
 import {applyPromptDrafts} from './prompt-drafts.mjs';
-import {feedbackForTarget, makePromptBackup, mergePromptBackup, validatePromptBackup} from './prompt-history.mjs';
+import {feedbackForImageResult, feedbackForTarget, makePromptBackup, mergePromptBackup, validatePromptBackup, withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
 
-const [official, oldRelease] = await Promise.all([
+const [official, oldRelease, previewRelease] = await Promise.all([
  readFile(new URL('./library/official.json', import.meta.url), 'utf8').then(JSON.parse),
  readFile(new URL('./library/releases/0.1.0.json', import.meta.url), 'utf8').then(JSON.parse),
+ readFile(new URL('./library/releases/0.2.0.json', import.meta.url), 'utf8').then(JSON.parse),
 ]);
+const lastPreview = {...official, profileVersion: previewRelease.profileVersion};
 
 function copy(value) {
  return structuredClone(value);
@@ -112,16 +115,20 @@ function storedModel(profile = oldRelease) {
  }, official);
 }
 
-async function offerFor(model) {
+async function offerFor(model, release = oldRelease) {
  return checkLibraryRelease(model, official, async version => {
-  assert.equal(version, oldRelease.profileVersion);
-  return copy(oldRelease);
+  assert.equal(version, release.profileVersion);
+  return copy(release);
  });
 }
 
-function saveWithCarriedCast(state, profile) {
+function saveWithCarriedCast(state, profile, {preserveCast = false} = {}) {
+ const id = saveLibrarySnapshot(state, profile, {id: `official-${official.profileVersion}`});
+ if (preserveCast) {
+  pruneLibrarySnapshots(state);
+  return;
+ }
  const source = state.profiles[state.current.profileId];
- const id = saveLibrarySnapshot(state, profile, {id: 'official-0.2.0'});
  const migrated = migrateCurrentCast(state, source, profile, id, state.manualMaterials,
   {id: 'current-under-new-release', language: 'zh', time: 1796030835000});
  state.current = migrated.current;
@@ -147,12 +154,12 @@ function editOldOnlyRows(profile) {
  profile.pools.outfit[0].weight += 0.25;
 }
 
-test('new model starts with official 0.2.0 library and its declared rows', () => {
+test('new model starts with current official library and its declared rows', () => {
  const model = initializeLibraryModel(null, official);
 
  assert.equal(model.schemaVersion, 1);
  assert.equal(model.profiles.initial, official);
- assert.equal(model.profiles.initial.profileVersion, '0.2.0');
+ assert.equal(model.profiles.initial.profileVersion, official.profileVersion);
  assert.equal(rowsFor(model.profiles.initial).length, rowsFor(official).length);
  assert.equal(model.profiles.initial.groups.length, official.groups.length);
  assert.equal(model.profiles.initial.palettes.length, official.palettes.length);
@@ -223,7 +230,7 @@ function startupFailureFixture() {
    unavailableHistoryRecord('release-0.1', 'initial', '0.1.0'),
    ...Array.from({length: 5}, (_, index) => unavailableHistoryRecord(`missing-${index}`, 'profile-32798957', '0.1.0')),
   ],
-  current: {id: 'current', seed: 'DDC745DF', profileId: 'initial', profileVersion: '0.2.0', selection,
+  current: {id: 'current', seed: 'DDC745DF', profileId: 'initial', profileVersion: official.profileVersion, selection,
    prompt: {zh: 'Current prompt', en: 'Current prompt', ja: 'Current prompt'}},
   locks: [],
   manualMaterials: {},
@@ -237,7 +244,7 @@ test('startup fixture repairs harmless 0.1 leftovers, keeps six prompts, and rem
   onUnreadableProfile(profile) { unreadable = profile; },
  });
 
- assert.equal(model.profiles.initial.profileVersion, '0.2.0');
+ assert.equal(model.profiles.initial.profileVersion, official.profileVersion);
  assert.equal(Object.keys(model.profiles).length, 1);
  assert.equal(Object.hasOwn(model.profiles.initial.pools, 'face'), false);
  assert.equal(Object.hasOwn(model.profiles.initial.pools, 'hair'), false);
@@ -299,10 +306,10 @@ test('unrepairable current profile is quarantined and its cast migrates onto off
  assert.equal(savedCopies.length, 1);
  assert.equal(savedCopies[0].profileId, 'initial');
  assert.equal(savedCopies[0].profile.settings.similarityThreshold, 2);
- assert.equal(initialized.profiles.initial.profileVersion, '0.2.0');
+ assert.equal(initialized.profiles.initial.profileVersion, official.profileVersion);
  assert.equal(initialized.current.id, 'recovered-current');
  assert.equal(initialized.current.profileId, 'initial');
- assert.equal(initialized.current.profileVersion, '0.2.0');
+ assert.equal(initialized.current.profileVersion, official.profileVersion);
  assert.equal(initialized.current.seed, model.current.seed);
  assert.equal(initialized.current.selection.hairLength, 'long');
  assert.equal(initialized.current.selection.hairTexture, 'straight');
@@ -317,7 +324,7 @@ test('unreadable configured library carries valid current cast onto its official
  model.profiles.damagedLibrary = damaged;
  model.library = 'damagedLibrary';
  const selection = generate(official, 'A1234567').selection;
- model.current = {id: 'current-before-recovery', seed: 'A1234567', profileId: 'initial', profileVersion: '0.2.0',
+ model.current = {id: 'current-before-recovery', seed: 'A1234567', profileId: 'initial', profileVersion: official.profileVersion,
   selection, prompt: {zh: 'Current prompt', en: 'Current prompt', ja: 'Current prompt'}};
  const savedCopies = [];
 
@@ -332,7 +339,7 @@ test('unreadable configured library carries valid current cast onto its official
  assert.equal(initialized.library, 'damagedLibrary');
  assert.equal(initialized.active, 'damagedLibrary');
  assert.equal(initialized.current.profileId, 'damagedLibrary');
- assert.equal(initialized.current.profileVersion, '0.2.0');
+ assert.equal(initialized.current.profileVersion, official.profileVersion);
  assert.equal(initialized.current.seed, model.current.seed);
 });
 
@@ -343,7 +350,7 @@ test('missing configured library starts with official defaults and preserves val
 
  const initialized = initializeLibraryModel(model, official);
 
- assert.equal(initialized.profiles['missing-library'].profileVersion, '0.2.0');
+ assert.equal(initialized.profiles['missing-library'].profileVersion, official.profileVersion);
  assert.equal(initialized.prefs.branch, '');
  assert.equal(initialized.prefs.style, official.settings.defaultStyle);
  assert.equal(initialized.prefs.styleAuto, true);
@@ -368,7 +375,7 @@ test('record and current version mismatches retain prompts but point at unavaila
  assert.ok(initialized.history[0].profileId.length <= 128);
  assert.equal(Object.hasOwn(initialized.profiles, initialized.current.profileId), false);
  assert.equal(Object.hasOwn(initialized.profiles, initialized.history[0].profileId), false);
- assert.equal(initialized.profiles.initial.profileVersion, '0.2.0');
+ assert.equal(initialized.profiles.initial.profileVersion, official.profileVersion);
 });
 
 test('official fallback carries values without interpreting a cast through a mismatched unreadable library', () => {
@@ -379,7 +386,7 @@ test('official fallback carries values without interpreting a cast through a mis
  const seed = 'ACE12345';
  const streak = nativeEntries(official, 'streak')[0].id;
  const {selection} = generate(official, seed, {fixed: {streak}});
- model.current = {id: 'original', profileId: 'initial', profileVersion: '0.2.0', seed,
+ model.current = {id: 'original', profileId: 'initial', profileVersion: official.profileVersion, seed,
   selection, generated: false};
 
  const recovered = initializeLibraryModel(model, official);
@@ -430,10 +437,130 @@ test('live 0.1.0 model applies untouched release and keeps history and old snaps
  assert.equal(model.current.seed, live.current.seed);
  assert.equal(formatSeed(model.current.seed, model.current.variant), 'DDC745DF');
  assert.equal(model.current.profileId, model.library);
- assert.equal(model.profiles[model.library].profileVersion, '0.2.0');
+ assert.equal(model.profiles[model.library].profileVersion, official.profileVersion);
  assert.equal(JSON.stringify(model.history), historyBefore);
  assert.equal(JSON.stringify(model.profiles.initial), oldProfileBefore);
  assert.ok(model.profiles.initial, 'history still references old library snapshot');
+});
+
+test('untouched 0.2.0 automatically installs the official update and keeps the live cast intact', async () => {
+ const model = storedModel(previewRelease);
+ const outfit = {id: 'manual-preview-outfit', zh: '自定外套', en: 'Custom coat', ja: '手作りのコート'};
+ model.manualMaterials = {outfit: [outfit]};
+ const seed = 'A13DF29B';
+ const {selection} = generate(previewRelease, seed, {
+  fixed: {outfit: outfit.id, skinTone: 'deep', hairLength: 'long'}, manual: model.manualMaterials,
+ });
+ const drawn = editCastRecord(previewRelease, model.library, selection, model.manualMaterials,
+  {id: 'preview-cast', seed, language: 'en', time: 1796030834000});
+ const current = withFeedbackForImageResult(withFeedbackForTarget({
+  ...drawn, generated: true, variant: 2, variantCount: 3,
+ }, 'design', {rating: '喜欢', note: 'Keep this design', time: 1796030834500}),
+ 'preview-image-result', 0, {rating: '喜欢', note: 'Keep this image', time: 1796030834600});
+ model.current = current;
+ model.history = [copy(current)];
+ model.imageRatingOwners = {archived: {...copy(current), id: 'archived'}};
+ model.locks = ['outfit', 'hairLength'];
+ model.prefs.branch = selection.branch;
+ const offer = await offerFor(model, previewRelease);
+ assert.equal(offer.report.changed, false);
+ const storage = modelStorage(model);
+
+ const saved = await mutateModelRevision({storage, key: 'model', knownModel: model, writerId: 'preview-tab',
+  mutate: latest => applyWithCarriedCast(latest, offer),
+ });
+ const updated = initializeLibraryModel(readStoredModel(storage, 'model'), official);
+
+ assert.equal(saved.committed, true);
+ assert.equal(saved.result.version, official.profileVersion);
+ assert.deepEqual(saved.result.report.notCarriedOver, []);
+ assert.deepEqual(updated.profiles[updated.library], official);
+ assert.deepEqual(updated.current, current);
+ assert.equal(formatSeed(updated.current.seed, updated.current.variant), formatSeed(seed, current.variant));
+ assert.deepEqual(updated.locks, model.locks);
+ assert.deepEqual(updated.prefs, model.prefs);
+ assert.deepEqual(updated.history, model.history);
+ assert.deepEqual(updated.manualMaterials, model.manualMaterials);
+ assert.deepEqual(updated.imageRatingOwners, model.imageRatingOwners);
+ assert.equal(feedbackForTarget(updated.current, 'design').note, 'Keep this design');
+ assert.equal(feedbackForImageResult(updated.current, 'preview-image-result', 0).note, 'Keep this image');
+});
+
+test('0.2.0 stock snapshots with missing Japanese and presentation aspects are still untouched', async () => {
+ const stock = copy(previewRelease);
+ delete stock.pools.outfit[0].ja;
+ delete stock.presentations.find(entry => entry.id === 'avatar').ja;
+ stock.presentations = stock.presentations.map(({aspect, ...entry}) => Object.fromEntries(Object.entries(entry).reverse()));
+ const reordered = Object.fromEntries(Object.entries(stock).reverse());
+ for (const snapshot of [reordered, previewRelease, lastPreview]) {
+  const model = storedModel(snapshot);
+  const offer = await offerFor(model, previewRelease);
+  assert.ok(offer, 'stored 0.2.0 should have an update available');
+  assert.deepEqual(offer.report, {changed: false, kept: [], notCarriedOver: []});
+  assert.deepEqual(offer.profile, official);
+ }
+});
+
+test('the last 0.2.0 preview keeps a deletion of one of its new materials', async () => {
+ const edited = copy(lastPreview);
+ edited.pools.outfit = edited.pools.outfit.filter(entry => entry.id !== 'nightgown');
+ const offer = await offerFor(storedModel(edited), previewRelease);
+
+ assert.deepEqual(offer.report, {
+  changed: true, kept: [{row: 'outfit', id: 'nightgown', action: 'deleted'}], notCarriedOver: [],
+ });
+ assert.equal(offer.profile.pools.outfit.some(entry => entry.id === 'nightgown'), false);
+});
+
+test('edited 0.2.0 offers an update, remembers decline across reload, and merges on acceptance', async () => {
+ const edited = copy(previewRelease);
+ delete edited.presentations.find(entry => entry.id === 'avatar').aspect;
+ edited.presentations.find(entry => entry.id === 'portrait_poster').aspect = 'square';
+ const changed = edited.pools.skinTone.find(entry => entry.id === 'deep');
+ changed.weight = 3;
+ const added = {id: 'preview-custom-outfit', zh: '自定外套', en: 'Custom coat', ja: '手作りのコート', weight: 1, tags: []};
+ edited.pools.outfit.push(added);
+ edited.pools.outfit = edited.pools.outfit.filter(entry => entry.id !== 'qipao');
+ edited.settings.similarityThreshold = 0.64;
+ edited.rules.similarityWeights.hairLength = 0.03;
+ validate(edited);
+ const model = storedModel(edited);
+ const offer = await offerFor(model, previewRelease);
+ assert.equal(offer.report.changed, true);
+ const automatic = applyLibraryRelease(model, offer, official, {save() { assert.fail('edited update needs acceptance'); }});
+ assert.equal(automatic.commit, false);
+ assert.equal(model.library, 'initial');
+
+ const storage = modelStorage(model);
+ const declined = await mutateModelRevision({storage, key: 'model', knownModel: model, writerId: 'preview-tab',
+  mutate: latest => declineLibraryRelease(latest, offer, official),
+ });
+ assert.equal(declined.committed, true);
+ const reloaded = initializeLibraryModel(readStoredModel(storage, 'model'), official);
+ assert.equal(reloaded.prefs.declinedLibraryVersion, official.profileVersion);
+ const declinedOffer = await offerFor(reloaded, previewRelease);
+ assert.equal(declinedOffer.declined, true);
+ const stillDeclined = applyLibraryRelease(reloaded, declinedOffer, official,
+  {save() { assert.fail('declined update needs explicit acceptance'); }});
+ assert.equal(stillDeclined.commit, false);
+
+ const accepted = applyLibraryRelease(reloaded, declinedOffer, official, {
+  accept: true,
+  save: (state, profile) => saveLibrarySnapshot(state, profile, {id: 'accepted-preview-update'}),
+ });
+ const profile = reloaded.profiles[reloaded.library];
+ assert.equal(accepted.commit, true);
+ assert.equal(profile.profileVersion, official.profileVersion);
+ assert.equal(profile.pools.skinTone.find(entry => entry.id === changed.id).weight, changed.weight);
+ assert.deepEqual(profile.pools.outfit.find(entry => entry.id === added.id), added);
+ assert.equal(profile.pools.outfit.some(entry => entry.id === 'qipao'), false);
+ assert.equal(profile.settings.similarityThreshold, edited.settings.similarityThreshold);
+ assert.equal(profile.presentations.find(entry => entry.id === 'avatar').aspect, 'square');
+ assert.equal(profile.presentations.find(entry => entry.id === 'portrait_poster').aspect, 'square');
+ assert.equal(profile.rules.similarityWeights.hairLength, official.rules.similarityWeights.hairLength);
+ assert.deepEqual(accepted.result.report.notCarriedOver, [{section: 'rules', fields: ['similarityWeights.hairLength']}]);
+ assert.ok(accepted.result.report.kept.some(entry => entry.id === 'portrait_poster' && entry.fields.includes('aspect')));
+ assert.ok(accepted.result.report.kept.every(entry => entry.id !== 'avatar'));
 });
 
 test('replacing default presentation carries a valid current cast and checks the next draw', () => {
@@ -518,7 +645,9 @@ test('edited library waits for acceptance and reports old-only edits after merge
  const edited = copy(oldRelease);
  editOldOnlyRows(edited);
  validate(edited);
- const model = storedModel(edited);
+ const live = liveModelFixture();
+ live.profiles.initial = edited;
+ const model = initializeLibraryModel(live, official);
  const offer = await offerFor(model);
  assert.equal(offer.report.changed, true);
  let saveCalls = 0;
@@ -532,16 +661,21 @@ test('edited library waits for acceptance and reports old-only edits after merge
 
  const accepted = applyLibraryRelease(model, offer, official, {
   accept: true,
-  save(state, profile) {
+  save(state, profile, options) {
    saveCalls++;
-   saveLibrarySnapshot(state, profile, {id: 'accepted-0.2.0'});
+   return saveWithCarriedCast(state, profile, options);
   },
  });
  assert.equal(accepted.commit, true);
  assert.equal(saveCalls, 1);
  assert.deepEqual(new Set(accepted.result.report.notCarriedOver.map(entry => entry.row)),
   new Set(['hair', 'pose', 'face']));
- assert.equal(model.profiles[model.library].profileVersion, '0.2.0');
+ assert.equal(model.profiles[model.library].profileVersion, official.profileVersion);
+ assert.equal(model.current.profileId, model.library);
+ assert.equal(model.current.selection.hairLength, 'long');
+ assert.equal(model.current.selection.hairTexture, 'straight');
+ assert.equal(model.current.selection.skinTone, 'unspecified');
+ assert.equal(model.current.selection.background, 'white');
  const outfit = edited.pools.outfit[0];
  assert.equal(model.profiles[model.library].pools.outfit.find(entry => entry.id === outfit.id).weight, outfit.weight);
 });
@@ -554,7 +688,7 @@ test('declined version stays available as an offer and applies only after explic
 
  const decline = declineLibraryRelease(model, offer, official);
  assert.equal(decline.commit, true);
- assert.equal(model.prefs.declinedLibraryVersion, '0.2.0');
+ assert.equal(model.prefs.declinedLibraryVersion, official.profileVersion);
  const stillAvailable = await offerFor(model);
  assert.ok(stillAvailable);
  assert.equal(stillAvailable.declined, true);
@@ -578,20 +712,28 @@ test('declining an explicit offer persists even when imported release has no edi
  const decline = declineLibraryRelease(model, offer, official);
 
  assert.equal(decline.commit, true);
- assert.equal(model.prefs.declinedLibraryVersion, '0.2.0');
+ assert.equal(model.prefs.declinedLibraryVersion, official.profileVersion);
  assert.equal((await offerFor(model)).declined, true);
 });
 
 test('missing release leaves old library intact for later retry', async () => {
- const model = storedModel();
+ const model = storedModel(previewRelease);
  const before = copy(model);
- const offer = await checkLibraryRelease(model, official, async () => {
-  throw new Error('offline');
+ const statuses = [404, 404, 500, 200];
+ const requested = [];
+ const loadRelease = createLibraryReleaseLoader(async url => {
+  requested.push(url);
+  const status = statuses.shift();
+  return new Response(status === 200 ? JSON.stringify(previewRelease) : null, {status});
  });
 
- assert.equal(offer, null);
+ assert.equal(await loadRelease(previewRelease.profileVersion), null);
+ assert.equal(await checkLibraryRelease(model, official, loadRelease), null);
+ assert.equal(await checkLibraryRelease(model, official, loadRelease), null);
  assert.deepEqual(model, before);
- assert.equal((await offerFor(model)).version, '0.2.0');
+ assert.equal((await checkLibraryRelease(model, official, loadRelease)).version, official.profileVersion);
+ assert.equal((await checkLibraryRelease(model, official, loadRelease)).version, official.profileVersion);
+ assert.deepEqual(requested, Array(4).fill('./library/releases/0.2.0.json'));
 });
 
 test('two simultaneous model transactions create one library snapshot', async () => {
@@ -626,7 +768,7 @@ test('two simultaneous model transactions create one library snapshot', async ()
  const [first, second] = await Promise.all([apply('tab-1'), apply('tab-2')]);
  const saved = readStoredModel(storage, 'model');
  assert.equal(snapshotCount, 1);
- assert.equal(saved.profiles[saved.library].profileVersion, '0.2.0');
+ assert.equal(saved.profiles[saved.library].profileVersion, official.profileVersion);
  assert.equal(saved.storageRevision, 1);
  assert.equal(Number(first.committed) + Number(second.committed), 1);
  assert.equal([first, second].filter(transaction => transaction.result !== null).length, 1);
@@ -709,7 +851,7 @@ test('library update undo restores the cast read under the write lock', async ()
  restoreCapturedCast(model, result.checkpoint);
  assert.deepEqual(model.current, otherTab.current);
  assert.deepEqual(model.locks, otherTab.locks);
- assert.equal(model.library, 'official-0.2.0');
+ assert.equal(model.library, `official-${official.profileVersion}`);
 });
 
 test('prepared library update cannot overwrite a changed source with the same snapshot ID', async () => {
@@ -742,7 +884,7 @@ test('reapplying after old-tab rollback reuses existing release snapshot', async
  });
 
  assert.equal(model.library, 'first-update');
- assert.equal(Object.values(model.profiles).filter(profile => profile.profileVersion === '0.2.0').length, 1);
+ assert.equal(Object.values(model.profiles).filter(profile => profile.profileVersion === official.profileVersion).length, 1);
 });
 
 test('snapshot pruning retains cast, history, and parent profile references', () => {

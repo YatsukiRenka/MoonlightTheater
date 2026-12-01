@@ -163,7 +163,7 @@ test('all undo points protect their cast and parent library IDs until they leave
 test('restoring history without its snapshot uses current library IDs and preserves original prompt and rating identity', () => {
   const seed = 'pruned-library-restore';
   const original = generate(officialProfile, seed, {fixed: {presentation: 'avatar', background: 'bokeh'}}).selection;
-  const record = {...cast(1), profileId: 'pruned-library', profileVersion: '0.2.0',
+  const record = {...cast(1), profileId: 'pruned-library', profileVersion: officialProfile.profileVersion,
     selection: {...original, hair: 'removed-hair', style: 'removed-style', presentation: 'removed-presentation',
       oldOnlyRow: 'old-only-value'}};
   const state = model();

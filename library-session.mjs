@@ -1,5 +1,5 @@
 import {nativeEntries, rowFor, rowsFor, validate} from './engine.mjs';
-import {applyCarriedLocks, captureCast, migrateCurrentCast} from './cast-session.mjs';
+import {applyCarriedLocks, captureCast, castRowsDiffer, migrateCurrentCast} from './cast-session.mjs';
 import {pruneUnmatchedModelData} from './design-library.mjs';
 import {mergeOfficialRelease} from './library-upgrade.mjs';
 import {sameStoredModel} from './model-persistence.mjs';
@@ -303,6 +303,33 @@ export function initializeLibraryModel(stored, official, {
  return normalizeLibraryModel(model);
 }
 
+export async function readLibraryProfile(request, url, {allowNotFound = false} = {}) {
+ const response = await request(url);
+ if (allowNotFound && response.status === 404) return null;
+ if (!response.ok) throw Error(`Library request failed (${response.status})`);
+ return validate(await response.json());
+}
+
+export function createLibraryReleaseLoader(request) {
+ const requests = new Map();
+ return function loadRelease(version) {
+  if (!/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version ?? '')) {
+   return Promise.reject(Error('Invalid library release version'));
+  }
+  if (!requests.has(version)) {
+   const pending = readLibraryProfile(request, `./library/releases/${version}.json`, {allowNotFound: true});
+   requests.set(version, pending.then(release => {
+    if (release === null) requests.delete(version);
+    return release;
+   }, error => {
+    requests.delete(version);
+    throw error;
+   }));
+  }
+  return requests.get(version);
+ };
+}
+
 export async function checkLibraryRelease(state, official, loadRelease) {
  const sourceId = state?.library;
  const sourceProfile = state?.profiles?.[sourceId];
@@ -312,6 +339,7 @@ export async function checkLibraryRelease(state, official, loadRelease) {
  let release;
  try {
   release = await loadRelease(sourceProfile.profileVersion);
+  if (release === null) return null;
   validate(release);
  } catch {
   return null;
@@ -350,7 +378,14 @@ export function applyLibraryRelease(state, offer, official, {accept = false, sav
  if (!accept && report.changed) return {model: state, commit: false, result: null};
  if (typeof save !== 'function') throw new TypeError('Library update needs a save callback');
 
- const saved = applyLibrarySave(state, offer.sourceId, profile, {save, replace: true});
+ // Keep a same-layout cast tied to its saved snapshot, including prompt and rating ownership.
+ const currentProfileId = state.current?.profileId;
+ const currentProfile = Object.hasOwn(state.profiles, currentProfileId) && state.profiles[currentProfileId];
+ const preserveCast = Boolean(currentProfile && !castRowsDiffer(currentProfile, profile));
+ const saved = applyLibrarySave(state, offer.sourceId, profile, {
+  save: (state, profile) => save(state, profile, {preserveCast}),
+  replace: !preserveCast,
+ });
  return {
   ...saved,
   result: {

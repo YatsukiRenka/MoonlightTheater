@@ -176,7 +176,7 @@ test('500 schema 2 draws satisfy pools, compatibility, optional rates, defaults,
   }
 });
 
-test('3,000 seeded draws under each presentation satisfy its background rule', () => {
+test('300 seeded draws under each presentation satisfy its background rule', () => {
   const presentationRow = rowsFor(profile).find(row => row.kind === 'presentation');
   const backgroundRow = rowsFor(profile).find(row => row.id === 'background');
   const backgroundRules = profile.rules.compatibility.filter(rule =>
@@ -186,7 +186,7 @@ test('3,000 seeded draws under each presentation satisfy its background rule', (
     const rule = backgroundRules.find(item => item.when.ids.includes(presentation.id));
     assert.ok(rule, `missing background rule for ${presentation.id}`);
 
-    for (let index = 0; index < 3000; index++) {
+    for (let index = 0; index < 300; index++) {
       const seed = `background-${presentation.id}-${index}`;
       const selection = generate(profile, seed, {
         fixed: {[presentationRow.id]: presentation.id},

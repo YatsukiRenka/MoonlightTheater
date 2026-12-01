@@ -36,17 +36,13 @@ import {applyPromptDrafts,createPromptDrafts} from './prompt-drafts.mjs';
 import {onImageHistoryEviction} from './image-history.mjs';
 import {createUnreadableLibraryRecovery, downloadJSON, modelStorageKey, readStartupModel, unreadableLibraryKey} from './local-recovery.mjs';
 import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, validateModelProfiles, writeModelRevision} from './model-persistence.mjs';
-import {applyLibraryRelease, applyLibrarySave, checkLibraryRelease, createLibrarySnapshotStorage, declineLibraryRelease, initializeLibraryModel, normalizeLibraryModel, pruneLibrarySnapshots, saveLibrarySnapshot} from './library-session.mjs';
+import {applyLibraryRelease, applyLibrarySave, checkLibraryRelease, createLibraryReleaseLoader, createLibrarySnapshotStorage, declineLibraryRelease, initializeLibraryModel, normalizeLibraryModel, pruneLibrarySnapshots, readLibraryProfile, saveLibrarySnapshot} from './library-session.mjs';
 // Draws every native select in the dialogs and the image studio as a listbox.
 import './fancy-select.mjs';
 const bootCurtain=startBootCurtain();
 const $=id=>document.getElementById(id),storage=modelStorageKey;
-async function readProfile(url){
- const response=await fetch(url);
- if(!response.ok)throw Error(`Library request failed (${response.status})`);
- return validate(await response.json());
-}
-const base=await readProfile('./library/official.json');
+const requestLibraryProfile=url=>fetch(url);
+const base=await readLibraryProfile(requestLibraryProfile,'./library/official.json');
 const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const label=(key,profile=characterProfile())=>{
  const row=describeRow(profile,key);
@@ -254,15 +250,7 @@ promptDrafts.recover((castId,language)=>{
  return hasGeneratedPrompt(record)?(record.editTimes?.[language]??record.time):null;
 });
 function profileId(){return 'profile-'+newSeed()}
-const releaseRequests=new Map();
-function loadRelease(version){
- if(!/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(version??''))return Promise.reject(Error('Invalid library release version'));
- if(!releaseRequests.has(version)){
-  const url=version==='0.1.0'?'./library/releases/0.1.0.json':`./library/releases/${version}.json`;
-  releaseRequests.set(version,readProfile(url).catch(error=>{releaseRequests.delete(version);throw error}));
- }
- return releaseRequests.get(version);
-}
+const loadRelease=createLibraryReleaseLoader(requestLibraryProfile);
 const localizedProfiles=new WeakMap();
 let schemaOneBase,schemaOneRequested=false;
 function localizedProfile(profile){
@@ -274,6 +262,7 @@ function enrichSchemaOneProfiles(){
  if(schemaOneRequested||!Object.values(model.profiles).some(profile=>profile.schemaVersion===1))return;
  schemaOneRequested=true;
  void loadRelease('0.1.0').then(profile=>{
+  if(!profile)return;
   schemaOneBase=profile;
   if(characterProfile().schemaVersion===1)draw();
   if(currentPage==='library'&&libraryProfile().schemaVersion===1)libraryPage.refresh();
@@ -296,7 +285,7 @@ function generatedPrompt(record,language){
 async function generateCastPrompt(record){
  return Object.fromEntries(['zh','en','ja'].map(language=>[language,generatedPrompt(record,language)]));
 }
-function updateLibraryState(state,profile,{replace=false,reuse=false,manual=state.manualMaterials,exploration=state.prefs.exploration}={}){
+function updateLibraryState(state,profile,{replace=false,reuse=false,preserveCast=false,manual=state.manualMaterials,exploration=state.prefs.exploration}={}){
  const previous=state.current;
  const oldLibrary=state.profiles[state.library];
  const source=localizedProfile(state.profiles[previous?.profileId]??oldLibrary);
@@ -309,7 +298,7 @@ function updateLibraryState(state,profile,{replace=false,reuse=false,manual=stat
  }
  const id=saveLibrarySnapshot(next,profile,{id:profileId(),reuse});
  let edit;
- if(previous&&replace&&(castRowsDiffer(source,profile)||previous.profileId!==id)){
+ if(previous&&replace&&!preserveCast&&(castRowsDiffer(source,profile)||previous.profileId!==id)){
   const language=lang;
   const previousPresentation=castPresentation(state,source);
   const result=migrateCurrentCast(next,source,localizedProfile(profile),id,manual,{id:crypto.randomUUID(),time:Date.now(),language});
@@ -342,7 +331,7 @@ async function saveLibrary(profile,{offer=null,accept=false,imported=false,...op
  try{
   const result=await transactStoredModel(latest=>{
    if(offer)return applyLibraryRelease(latest,offer,base,{
-    accept,save:(state,merged)=>updateLibraryState(state,merged,{replace:true,reuse:true}),
+    accept,save:(state,merged,{preserveCast})=>updateLibraryState(state,merged,{replace:true,reuse:true,preserveCast}),
    });
    return applyLibrarySave(latest,sourceId,profile,{
     replace:options.replace,importedFor:imported?base.profileVersion:undefined,

@@ -1,6 +1,6 @@
 # The official design library
 
-`official.json` is the design library a new visitor starts with. `releases/` keeps every earlier release, so a library that a user edited can be compared with the release it came from when a newer one is offered.
+`official.json` is the design library a new visitor starts with. `releases/` keeps earlier library builds, so a library that a user edited can be compared with the build it came from when a newer one is offered.
 
 `profile.json` in the repository root is release 0.1.0 under its old address. Pages that still run older code fetch it; do not change or remove it.
 
@@ -8,8 +8,11 @@
 
 | Version | Schema | Changes |
 | --- | --- | --- |
+| 0.2.1 | 2 | 25 rows, 361 pool entries, 105 palettes and eight presentations. Adds an unspecified entry to each drawn row, 28 hairstyles, barefoot, bare legs, nightgown and cool fair. Skin tones other than unspecified have weight 0. Pajama no longer forces legwear to none. Rules keep short twin tails off long hair and allow an unspecified avatar background. |
 | 0.2.0 | 2 | 25 rows, 315 pool entries, 105 palettes and eight presentations. One entry describes one thing. Hair has separate length, texture, hairstyle, bangs and streak rows. Pose has view angle and action. Face shape, eye shape, skin tone and background each have their own rows. The file declares the rows, groups, prompt layout and compatibility rules. Palettes have hex values and outfit colours by role. Presentations set the framing for full-body, half-body and bust illustrations on white, a character avatar, full-body and half-body scene illustrations, and landscape and portrait posters. The background row supplies the backdrop from five plain options and 24 scenes. |
 | 0.1.0 | 1 | First release: 17 rows fixed in the code, 12 palettes. |
+
+0.2.0 was an unpublished development build. Its release file stays in the repository for local previews and is excluded from the deployed site.
 
 ## Format of schema 2
 
