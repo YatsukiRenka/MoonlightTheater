@@ -8,11 +8,12 @@
 
 | Version | Schema | Changes |
 | --- | --- | --- |
+| 0.2.2 | 2 | 25 rows, 384 pool entries, 105 palettes and eight presentations. Adds 23 footwear entries and 14 art styles (17 in all). |
 | 0.2.1 | 2 | 25 rows, 361 pool entries, 105 palettes and eight presentations. Adds an unspecified entry to each drawn row, 28 hairstyles, barefoot, bare legs, nightgown and cool fair. Skin tones other than unspecified have weight 0. Pajama no longer forces legwear to none. Rules keep short twin tails off long hair and allow an unspecified avatar background. |
 | 0.2.0 | 2 | 25 rows, 315 pool entries, 105 palettes and eight presentations. One entry describes one thing. Hair has separate length, texture, hairstyle, bangs and streak rows. Pose has view angle and action. Face shape, eye shape, skin tone and background each have their own rows. The file declares the rows, groups, prompt layout and compatibility rules. Palettes have hex values and outfit colours by role. Presentations set the framing for full-body, half-body and bust illustrations on white, a character avatar, full-body and half-body scene illustrations, and landscape and portrait posters. The background row supplies the backdrop from five plain options and 24 scenes. |
 | 0.1.0 | 1 | First release: 17 rows fixed in the code, 12 palettes. |
 
-0.2.0 was an unpublished development build. Its release file stays in the repository for local previews and is excluded from the deployed site.
+0.2.0 and 0.2.1 are unpublished development builds. Their release files stay in the repository for local previews and are excluded from the deployed site.
 
 ## Format of schema 2
 

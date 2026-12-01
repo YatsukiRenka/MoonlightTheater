@@ -5,9 +5,8 @@ function clone(value) {
  return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
-function restorePreviewPresentationAspects(userLibrary, oldRelease) {
- // Early 0.2.0 previews were saved before presentation aspects existed.
- if (oldRelease.profileVersion !== '0.2.0' || !Array.isArray(userLibrary.presentations)) return userLibrary;
+function restoreMissingPresentationAspects(userLibrary, oldRelease) {
+ if (!Array.isArray(userLibrary.presentations) || !Array.isArray(oldRelease.presentations)) return userLibrary;
  const aspects = new Map(oldRelease.presentations.map(entry => [entry.id, entry.aspect]));
  const presentations = userLibrary.presentations.map(entry => {
   const aspect = aspects.get(entry.id);
@@ -37,15 +36,6 @@ function equalIgnoringMissingJapanese(value, baseline) {
   return true;
  }
  return false;
-}
-
-function comparisonRelease(storedLibrary, release, official) {
- // The last local 0.2.0 build already had 0.2.1 content and its new row declarations.
- if (release.profileVersion === '0.2.0' && official.profileVersion === '0.2.1'
-  && equalIgnoringMissingJapanese(storedLibrary.rows, official.rows)) {
-  return {...official, profileVersion: release.profileVersion};
- }
- return release;
 }
 
 function changedFields(value, baseline, prefix = '') {
@@ -458,11 +448,10 @@ function mergeSettings(userLibrary, oldRelease, profile, report) {
  }
 }
 
-export function mergeOfficialRelease(storedLibrary, release, newRelease) {
- validate(release);
+export function mergeOfficialRelease(storedLibrary, oldRelease, newRelease) {
+ validate(oldRelease);
  validate(newRelease);
- const oldRelease = comparisonRelease(storedLibrary, release, newRelease);
- const userLibrary = restorePreviewPresentationAspects(storedLibrary, oldRelease);
+ const userLibrary = restoreMissingPresentationAspects(storedLibrary, oldRelease);
  const report = {
   changed: !equalIgnoringMissingJapanese(userLibrary, oldRelease),
   kept: [],

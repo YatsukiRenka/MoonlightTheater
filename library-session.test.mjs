@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readdir, readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {applyCarriedLocks, castChange, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback} from './cast-session.mjs';
+import {applyCarriedLocks, castChange, castRowsDiffer, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback} from './cast-session.mjs';
 import {importDesignLibrary} from './design-library.mjs';
 import {drawWithSimilarity, formatSeed, seededPresentation} from './ephemeris.mjs';
 import {mutateModelRevision, readStoredModel, writeModelRevision} from './model-persistence.mjs';
@@ -21,12 +21,15 @@ import {compatibilityIssue, generate, nativeEntries, renderPrompt, rowsFor, vali
 import {applyPromptDrafts} from './prompt-drafts.mjs';
 import {feedbackForImageResult, feedbackForTarget, makePromptBackup, mergePromptBackup, validatePromptBackup, withFeedbackForImageResult, withFeedbackForTarget} from './prompt-history.mjs';
 
-const [official, oldRelease, previewRelease] = await Promise.all([
+const releaseDirectory = new URL('./library/releases/', import.meta.url);
+const [official, releaseFiles] = await Promise.all([
  readFile(new URL('./library/official.json', import.meta.url), 'utf8').then(JSON.parse),
- readFile(new URL('./library/releases/0.1.0.json', import.meta.url), 'utf8').then(JSON.parse),
- readFile(new URL('./library/releases/0.2.0.json', import.meta.url), 'utf8').then(JSON.parse),
+ readdir(releaseDirectory),
 ]);
-const lastPreview = {...official, profileVersion: previewRelease.profileVersion};
+const releases = new Map(await Promise.all(releaseFiles.filter(file => file.endsWith('.json')).sort()
+ .map(async file => [file, JSON.parse(await readFile(new URL(file, releaseDirectory), 'utf8'))])));
+const oldRelease = releases.get('0.1.0.json');
+const previewRelease = releases.get('0.2.0.json');
 
 function copy(value) {
  return structuredClone(value);
@@ -502,31 +505,80 @@ test('stored 0.2.0 with stale rule keys automatically updates and preserves user
  assert.equal(feedbackForImageResult(updated.current, 'preview-image-result', 0).note, 'Keep this image');
 });
 
-test('0.2.0 stock snapshots with missing Japanese and presentation aspects are still untouched', async () => {
- const stock = copy(previewRelease);
- delete stock.pools.outfit[0].ja;
- delete stock.presentations.find(entry => entry.id === 'avatar').ja;
- stock.presentations = stock.presentations.map(({aspect, ...entry}) => Object.fromEntries(Object.entries(entry).reverse()));
- const reordered = Object.fromEntries(Object.entries(stock).reverse());
- for (const snapshot of [reordered, previewRelease, lastPreview]) {
-  const model = storedModel(snapshot);
-  const offer = await offerFor(model, previewRelease);
-  assert.ok(offer, 'stored 0.2.0 should have an update available');
+for (const [file, release] of releases) {
+ test(`${file} stock snapshot automatically updates and retains saved user data`, async () => {
+  const stored = storedModel(release);
+  const outfit = {id: 'manual-release-outfit', zh: '自定外套', en: 'Custom coat', ja: '手作りのコート'};
+  const manual = {outfit: [outfit]};
+  const seed = 'A13DF29B';
+  const {selection} = generate(release, seed, {fixed: {outfit: outfit.id}, manual});
+  const drawn = editCastRecord(release, stored.library, selection, manual,
+   {id: 'release-cast', seed, language: 'en', time: 1796030834000});
+  const current = {...drawn, generated: true, variant: 2, variantCount: 3};
+  Object.assign(stored, {current, history: [copy(current)], locks: ['outfit'], manualMaterials: manual});
+  const storage = modelStorage(stored);
+  const model = initializeLibraryModel(readStoredModel(storage, 'model'), official);
+  const offer = await offerFor(model, release);
+  assert.equal(offer?.report.changed, false);
+
+  const saved = await mutateModelRevision({storage, key: 'model', knownModel: model, writerId: 'release-tab',
+   validateProfile: validate, mutate: latest => applyWithCarriedCast(latest, offer),
+  });
+  const updated = readStoredModel(storage, 'model');
+
+  assert.equal(saved.committed, true);
+  assert.deepEqual(updated.profiles[updated.library], official);
+  assert.equal(formatSeed(updated.current.seed, updated.current.variant), formatSeed(seed, current.variant));
+  assert.equal(updated.current.variantCount, current.variantCount);
+  assert.equal(updated.current.generated, current.generated);
+  assert.equal(updated.current.selection.outfit, outfit.id);
+  assert.equal(compatibilityIssue(updated.profiles[updated.current.profileId], updated.current.selection, manual), undefined);
+  if (!castRowsDiffer(release, official)) assert.deepEqual(updated.current, current);
+  assert.deepEqual(updated.locks, stored.locks);
+  assert.deepEqual(updated.history, stored.history);
+  assert.deepEqual(updated.manualMaterials, stored.manualMaterials);
+  assert.deepEqual(updated.profiles[stored.library], release);
+ });
+
+ test(`${file} stock snapshot with reordered keys and missing optional metadata is still untouched`, async () => {
+  const stock = copy(release);
+  delete stock.pools.outfit[0].ja;
+  stock.presentations = stock.presentations.map(({aspect, ja, ...entry}) => Object.fromEntries(Object.entries(entry).reverse()));
+  const reordered = Object.fromEntries(Object.entries(stock).reverse());
+  const offer = await offerFor(storedModel(reordered), release);
+
+  assert.ok(offer);
   assert.deepEqual(offer.report, {changed: false, kept: [], notCarriedOver: []});
   assert.deepEqual(offer.profile, official);
- }
-});
-
-test('the last 0.2.0 preview keeps a deletion of one of its new materials', async () => {
- const edited = copy(lastPreview);
- edited.pools.outfit = edited.pools.outfit.filter(entry => entry.id !== 'nightgown');
- const offer = await offerFor(storedModel(edited), previewRelease);
-
- assert.deepEqual(offer.report, {
-  changed: true, kept: [{row: 'outfit', id: 'nightgown', action: 'deleted'}], notCarriedOver: [],
  });
- assert.equal(offer.profile.pools.outfit.some(entry => entry.id === 'nightgown'), false);
-});
+
+ test(`${file} edited snapshot offers an update and keeps edits on acceptance`, async () => {
+  const edited = copy(release);
+  const outfit = {id: 'edited-release-outfit', zh: '自定外套', en: 'Custom coat', ja: '手作りのコート', weight: 1, tags: []};
+  edited.pools.outfit.push(outfit);
+  edited.settings.similarityThreshold = 0.61;
+  const model = storedModel(edited);
+  const sourceId = model.library;
+  const offer = await offerFor(model, release);
+  assert.equal(offer?.report.changed, true);
+
+  const waiting = applyLibraryRelease(model, offer, official,
+   {save() { assert.fail('edited release needs acceptance'); }});
+  assert.equal(waiting.commit, false);
+  assert.equal(model.library, sourceId);
+  assert.deepEqual(model.profiles[sourceId], edited);
+
+  const accepted = applyLibraryRelease(model, offer, official, {
+   accept: true,
+   save: (state, profile) => saveLibrarySnapshot(state, profile, {id: 'accepted-release-update'}),
+  });
+  const updated = model.profiles[model.library];
+  assert.equal(accepted.commit, true);
+  assert.equal(updated.profileVersion, official.profileVersion);
+  assert.deepEqual(updated.pools.outfit.find(entry => entry.id === outfit.id), outfit);
+  assert.equal(updated.settings.similarityThreshold, edited.settings.similarityThreshold);
+ });
+}
 
 test('edited 0.2.0 offers an update, remembers decline across reload, and merges on acceptance', async () => {
  const edited = copy(previewRelease);

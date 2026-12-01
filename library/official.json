@@ -1,6 +1,6 @@
 {
  "schemaVersion": 2,
- "profileVersion": "0.2.1",
+ "profileVersion": "0.2.2",
  "note": "官方设计库第 2 版：一个词条只描述一件事。展示形式只描述取景，背景由“背景与场景”一行决定。zh/en/ja 为可直接拼接的提示词片段；文字中的 {main}、{sub}、{accent} 会替换为所选配色的颜色名。部分配色取自和田三造《配色辞典》。",
  "settings": {
   "exploration": 0.18,
@@ -7542,6 +7542,160 @@
    "zh": "清晰的平面赛璐璐插画，简洁造型，明确的深浅关系与图形化高光，精致五官",
    "en": "graphic cel-shaded anime illustration, simplified shapes, clear light-dark contrast, graphic highlights and delicate facial features",
    "ja": "グラフィカルなセル塗りのアニメイラスト。形を簡潔にまとめ、明暗を明確に分け、印象的なハイライトと繊細な顔立ち"
+  },
+  {
+   "id": "anime_screencap",
+   "name": {
+    "zh": "动画截图风",
+    "en": "Anime screenshot",
+    "ja": "アニメの場面写風"
+   },
+   "zh": "日系电视动画截图风格，赛璐璐上色，均匀的线条，两段式阴影，色彩明快",
+   "en": "Japanese TV anime screenshot style, cel shading, even line weight, two-tone shadows, bright colours",
+   "ja": "日本のテレビアニメの場面写風、セル塗り、均一な線、二段階の影、明るい色彩"
+  },
+  {
+   "id": "retro_cel",
+   "name": {
+    "zh": "复古赛璐璐",
+    "en": "Retro cel",
+    "ja": "レトロセル画"
+   },
+   "zh": "九十年代日本动画风格，手绘赛璐璐质感，略粗的线条，柔和的胶片色调与轻微颗粒",
+   "en": "1990s Japanese animation style, hand-painted cel look, slightly thick lines, soft film tones with light grain",
+   "ja": "90年代の日本アニメ風、手描きセル画の質感、やや太い線、柔らかなフィルム調の色味と軽い粒子感"
+  },
+  {
+   "id": "light_novel",
+   "name": {
+    "zh": "轻小说插画",
+    "en": "Light novel illustration",
+    "ja": "ライトノベル挿絵"
+   },
+   "zh": "日系轻小说封面插画风格，精细线稿，通透的肤色与发丝高光，柔和渐变上色",
+   "en": "Japanese light novel cover illustration style, fine line art, translucent skin and glossy hair highlights, soft gradient colouring",
+   "ja": "日本のライトノベル表紙イラスト風、繊細な線画、透明感のある肌と髪のハイライト、柔らかなグラデーション塗り"
+  },
+  {
+   "id": "game_splash",
+   "name": {
+    "zh": "游戏立绘",
+    "en": "Game character art",
+    "ja": "ゲームの立ち絵"
+   },
+   "zh": "日系手游角色立绘风格，精致的细节刻画，华丽的光效与材质表现，明暗层次丰富",
+   "en": "Japanese mobile game character art style, finely rendered details, rich lighting effects and materials, deep tonal range",
+   "ja": "日本のスマホゲームの立ち絵風、緻密な描き込み、華やかな光の効果と質感表現、豊かな明暗"
+  },
+  {
+   "id": "thick_paint",
+   "name": {
+    "zh": "厚涂",
+    "en": "Painterly",
+    "ja": "厚塗り"
+   },
+   "zh": "日系厚涂插画，笔触可见，体积感明确的光影，柔和的边缘过渡，色彩浓郁",
+   "en": "Japanese painterly illustration, visible brushwork, volumetric light and shadow, soft edge transitions, rich colours",
+   "ja": "日本の厚塗りイラスト、筆跡の見える塗り、立体感のある光と影、柔らかな境界、濃密な色彩"
+  },
+  {
+   "id": "watercolor",
+   "name": {
+    "zh": "透明水彩",
+    "en": "Watercolour",
+    "ja": "透明水彩"
+   },
+   "zh": "透明水彩插画，纸张纹理，颜料自然晕染与留白，线稿轻淡",
+   "en": "transparent watercolour illustration, paper texture, natural pigment bleeds and unpainted white, light line art",
+   "ja": "透明水彩イラスト、紙の質感、絵の具の自然なにじみと塗り残し、淡い線画"
+  },
+  {
+   "id": "line_tint",
+   "name": {
+    "zh": "线稿淡彩",
+    "en": "Ink line with light tint",
+    "ja": "線画と淡彩"
+   },
+   "zh": "清晰的墨线线稿配淡彩，大面积留白，少量淡色点染",
+   "en": "crisp ink line art with a light tint, large areas left white, a few pale washes of colour",
+   "ja": "くっきりしたペン線に淡彩、広い余白、わずかな淡い色の差し"
+  },
+  {
+   "id": "sketch",
+   "name": {
+    "zh": "铅笔素描",
+    "en": "Pencil sketch",
+    "ja": "鉛筆スケッチ"
+   },
+   "zh": "铅笔素描风格，可见的排线与草稿线，黑白灰调子，纸面质感",
+   "en": "pencil sketch style, visible hatching and construction lines, grayscale tones, paper texture",
+   "ja": "鉛筆スケッチ風、見えるハッチングと下描き線、白黒の濃淡、紙の質感"
+  },
+  {
+   "id": "manga_mono",
+   "name": {
+    "zh": "黑白漫画",
+    "en": "Monochrome manga",
+    "ja": "モノクロ漫画"
+   },
+   "zh": "日本黑白漫画风格，墨线与网点纸，高对比黑白，无彩色",
+   "en": "Japanese black-and-white manga style, ink lines and screentone, high-contrast monochrome, no colour",
+   "ja": "日本のモノクロ漫画風、ペン線とスクリーントーン、高コントラストの白黒、色なし"
+  },
+  {
+   "id": "flat_vector",
+   "name": {
+    "zh": "扁平插画",
+    "en": "Flat vector",
+    "ja": "フラットイラスト"
+   },
+   "zh": "扁平矢量插画风格，几何化造型，无线稿，纯色色块与少量渐变",
+   "en": "flat vector illustration style, geometric shapes, no outlines, solid colour blocks with a few gradients",
+   "ja": "フラットなベクターイラスト風、幾何学的な造形、線画なし、単色の色面と少しのグラデーション"
+  },
+  {
+   "id": "ink_wash",
+   "name": {
+    "zh": "水墨",
+    "en": "Ink wash",
+    "ja": "水墨画"
+   },
+   "zh": "水墨画风格，浓淡墨色晕染，大面积留白，少量淡彩点缀",
+   "en": "ink wash painting style, graded washes of ink, large areas left blank, a few touches of pale colour",
+   "ja": "水墨画風、濃淡のある墨のにじみ、広い余白、わずかな淡彩"
+  },
+  {
+   "id": "pixel",
+   "name": {
+    "zh": "像素画",
+    "en": "Pixel art",
+    "ja": "ドット絵"
+   },
+   "zh": "像素艺术风格，有限的色板，清晰的像素边缘，无抗锯齿",
+   "en": "pixel art style, limited palette, crisp pixel edges, no anti-aliasing",
+   "ja": "ドット絵風、限られた色数、くっきりしたピクセルの縁、アンチエイリアスなし"
+  },
+  {
+   "id": "toon_3d",
+   "name": {
+    "zh": "三渲二",
+    "en": "Toon-shaded 3D",
+    "ja": "トゥーンレンダリング"
+   },
+   "zh": "三渲二风格的3D角色渲染，卡通着色，干净的描边，柔和的全局光照",
+   "en": "toon-shaded 3D character render, cartoon shading, clean outlines, soft global illumination",
+   "ja": "トゥーンシェーディングの3Dキャラクターレンダリング、アニメ調の陰影、きれいなアウトライン、柔らかな全体照明"
+  },
+  {
+   "id": "chibi",
+   "name": {
+    "zh": "Q版",
+    "en": "Chibi",
+    "ja": "ちびキャラ"
+   },
+   "zh": "Q版二头身画风，圆润简化的造型，大头小身体，线条简洁",
+   "en": "chibi style with two-heads-tall proportions, rounded simplified shapes, a large head on a small body, simple lines",
+   "ja": "二頭身のちびキャラ風、丸く簡略化した造形、大きな頭と小さな体、シンプルな線"
   }
  ],
  "presentations": [
@@ -10765,6 +10919,280 @@
      "airy",
      "soft",
      "casual"
+    ]
+   },
+   {
+    "id": "t_strap",
+    "zh": "T字带皮鞋",
+    "en": "T-strap leather shoes",
+    "ja": "Tストラップの革靴",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "doll",
+     "tailored"
+    ]
+   },
+   {
+    "id": "platform_mary_jane",
+    "zh": "厚底玛丽珍鞋",
+    "en": "platform Mary Janes",
+    "ja": "厚底のメリージェーン",
+    "weight": 3,
+    "tags": [
+     "gothic",
+     "doll",
+     "sweet",
+     "pop"
+    ]
+   },
+   {
+    "id": "ribbon_shoes",
+    "zh": "系蝴蝶结的圆头鞋",
+    "en": "round-toe shoes tied with ribbon bows",
+    "ja": "リボンを結んだ丸いつま先の靴",
+    "weight": 2,
+    "tags": [
+     "sweet",
+     "doll",
+     "airy"
+    ]
+   },
+   {
+    "id": "oxford",
+    "zh": "系带牛津鞋",
+    "en": "lace-up oxford shoes",
+    "ja": "レースアップのオックスフォードシューズ",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "cool",
+     "casual"
+    ]
+   },
+   {
+    "id": "saddle",
+    "zh": "黑白拼色的马鞍鞋",
+    "en": "black-and-white saddle shoes",
+    "ja": "白黒のサドルシューズ",
+    "weight": 1,
+    "tags": [
+     "pop",
+     "casual",
+     "tailored"
+    ]
+   },
+   {
+    "id": "chunky_loafers",
+    "zh": "厚底乐福鞋",
+    "en": "chunky platform loafers",
+    "ja": "厚底のローファー",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "cool",
+     "tailored"
+    ]
+   },
+   {
+    "id": "canvas_low",
+    "zh": "低帮帆布鞋",
+    "en": "low-top canvas sneakers",
+    "ja": "ローカットのキャンバススニーカー",
+    "weight": 3,
+    "tags": [
+     "casual",
+     "pop",
+     "sweet"
+    ]
+   },
+   {
+    "id": "chunky_sneakers",
+    "zh": "厚底老爹鞋",
+    "en": "chunky dad sneakers",
+    "ja": "厚底のダッドスニーカー",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "graphic",
+     "casual"
+    ]
+   },
+   {
+    "id": "slip_on",
+    "zh": "一脚蹬懒人鞋",
+    "en": "slip-on shoes",
+    "ja": "スリッポン",
+    "weight": 1,
+    "tags": [
+     "casual",
+     "soft"
+    ]
+   },
+   {
+    "id": "mid_boots",
+    "zh": "中筒靴",
+    "en": "mid-calf boots",
+    "ja": "ミドル丈のブーツ",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "tailored",
+     "cool"
+    ]
+   },
+   {
+    "id": "buckle_boots",
+    "zh": "多搭扣的中筒靴",
+    "en": "mid-calf boots with several buckles",
+    "ja": "バックルがいくつも付いたミドル丈ブーツ",
+    "weight": 2,
+    "tags": [
+     "gothic",
+     "graphic",
+     "cool"
+    ]
+   },
+   {
+    "id": "riding_boots",
+    "zh": "平底骑士靴",
+    "en": "flat riding boots",
+    "ja": "フラットな乗馬ブーツ",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "elegant",
+     "cool"
+    ]
+   },
+   {
+    "id": "thigh_boots",
+    "zh": "过膝长靴",
+    "en": "over-the-knee boots",
+    "ja": "ニーハイブーツ",
+    "weight": 1,
+    "tags": [
+     "elegant",
+     "gothic",
+     "pop"
+    ]
+   },
+   {
+    "id": "fur_boots",
+    "zh": "毛绒雪地靴",
+    "en": "fluffy snow boots",
+    "ja": "もこもこのスノーブーツ",
+    "weight": 2,
+    "tags": [
+     "soft",
+     "sweet",
+     "casual"
+    ]
+   },
+   {
+    "id": "pumps",
+    "zh": "尖头高跟鞋",
+    "en": "pointed-toe high heels",
+    "ja": "ポインテッドトゥのハイヒール",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "tailored"
+    ]
+   },
+   {
+    "id": "kitten_heels",
+    "zh": "小猫跟鞋",
+    "en": "kitten heels",
+    "ja": "キトンヒールの靴",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "sweet",
+     "tailored"
+    ]
+   },
+   {
+    "id": "strappy_sandals",
+    "zh": "绑带罗马凉鞋",
+    "en": "lace-up gladiator sandals",
+    "ja": "編み上げのグラディエーターサンダル",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "elegant",
+     "casual"
+    ]
+   },
+   {
+    "id": "wedge_sandals",
+    "zh": "坡跟凉鞋",
+    "en": "wedge sandals",
+    "ja": "ウェッジソールのサンダル",
+    "weight": 1,
+    "tags": [
+     "airy",
+     "casual",
+     "sweet"
+    ]
+   },
+   {
+    "id": "geta",
+    "zh": "木屐",
+    "en": "wooden geta sandals",
+    "ja": "下駄",
+    "weight": 1,
+    "tags": [
+     "airy",
+     "elegant"
+    ]
+   },
+   {
+    "id": "zori",
+    "zh": "草履与白色足袋",
+    "en": "zori sandals with white tabi socks",
+    "ja": "草履と白足袋",
+    "weight": 1,
+    "tags": [
+     "airy",
+     "elegant",
+     "tailored"
+    ]
+   },
+   {
+    "id": "cloth_shoes",
+    "zh": "绣花布鞋",
+    "en": "embroidered cloth shoes",
+    "ja": "刺繍入りの布靴",
+    "weight": 1,
+    "tags": [
+     "airy",
+     "elegant",
+     "soft"
+    ]
+   },
+   {
+    "id": "slippers",
+    "zh": "毛绒拖鞋",
+    "en": "fluffy slippers",
+    "ja": "もこもこのスリッパ",
+    "weight": 1,
+    "tags": [
+     "soft",
+     "sweet",
+     "casual"
+    ]
+   },
+   {
+    "id": "roller_skates",
+    "zh": "四轮溜冰鞋",
+    "en": "quad roller skates",
+    "ja": "ローラースケート",
+    "weight": 1,
+    "tags": [
+     "pop",
+     "playful",
+     "graphic"
     ]
    }
   ],
