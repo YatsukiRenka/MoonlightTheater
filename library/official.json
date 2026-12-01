@@ -87,7 +87,10 @@
     "ja": "輪郭"
    },
    "group": "face",
-   "draw": 7
+   "draw": 7,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "eyeShape",
@@ -97,7 +100,10 @@
     "ja": "目の形"
    },
    "group": "face",
-   "draw": 8
+   "draw": 8,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "eyeColor",
@@ -121,7 +127,10 @@
    },
    "group": "face",
    "draw": 14,
-   "lead": true
+   "lead": true,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "hairColor",
@@ -144,7 +153,10 @@
     "ja": "髪の長さ"
    },
    "group": "hair",
-   "draw": 9
+   "draw": 9,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "hairTexture",
@@ -154,7 +166,10 @@
     "ja": "髪質"
    },
    "group": "hair",
-   "draw": 10
+   "draw": 10,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "hairTie",
@@ -165,7 +180,10 @@
    },
    "group": "hair",
    "draw": 11,
-   "lead": true
+   "lead": true,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "bangs",
@@ -175,7 +193,10 @@
     "ja": "前髪"
    },
    "group": "hair",
-   "draw": 12
+   "draw": 12,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "streak",
@@ -219,7 +240,10 @@
     "ja": "体型"
    },
    "group": "body",
-   "draw": 6
+   "draw": 6,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "outfit",
@@ -230,7 +254,10 @@
    },
    "group": "body",
    "draw": 15,
-   "lead": true
+   "lead": true,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "legwear",
@@ -243,7 +270,8 @@
    "draw": 18,
    "omittedIds": [
     "none",
-    "bare"
+    "bare",
+    "unspecified"
    ]
   },
   {
@@ -254,7 +282,10 @@
     "ja": "靴"
    },
    "group": "body",
-   "draw": 19
+   "draw": 19,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "headAccessory",
@@ -329,7 +360,10 @@
    "group": "picture",
    "draw": 21,
    "ignoreAffinity": true,
-   "aiFill": false
+   "aiFill": false,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "action",
@@ -342,7 +376,10 @@
    "draw": 22,
    "lead": true,
    "ignoreAffinity": true,
-   "aiFill": false
+   "aiFill": false,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "background",
@@ -353,7 +390,10 @@
    },
    "group": "picture",
    "draw": 24,
-   "aiFill": false
+   "aiFill": false,
+   "omittedIds": [
+    "unspecified"
+   ]
   },
   {
    "id": "branch",
@@ -7600,6 +7640,14 @@
  "pools": {
   "silhouette": [
    {
+    "id": "unspecified",
+    "zh": "不指定体态",
+    "en": "build not specified",
+    "ja": "体型は指定しない",
+    "weight": 0,
+    "tags": []
+   },
+   {
     "id": "petite",
     "zh": "娇小纤巧的萌系身形",
     "en": "petite delicate build",
@@ -7675,6 +7723,14 @@
    }
   ],
   "faceShape": [
+   {
+    "id": "unspecified",
+    "zh": "不指定脸型",
+    "en": "face shape not specified",
+    "ja": "輪郭は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "round",
     "zh": "略圆的脸颊，短而柔和的下巴",
@@ -7774,6 +7830,14 @@
    }
   ],
   "eyeShape": [
+   {
+    "id": "unspecified",
+    "zh": "不指定眼型",
+    "en": "eye shape not specified",
+    "ja": "目の形は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "almond",
     "zh": "略大的杏眼",
@@ -7877,6 +7941,14 @@
   ],
   "hairLength": [
    {
+    "id": "unspecified",
+    "zh": "不指定发长",
+    "en": "hair length not specified",
+    "ja": "髪の長さは指定しない",
+    "weight": 0,
+    "tags": []
+   },
+   {
     "id": "short",
     "zh": "及耳短发",
     "en": "ear-length short hair",
@@ -7943,6 +8015,14 @@
    }
   ],
   "hairTexture": [
+   {
+    "id": "unspecified",
+    "zh": "不指定发质",
+    "en": "hair texture not specified",
+    "ja": "髪質は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "straight",
     "zh": "顺直发丝",
@@ -8070,6 +8150,14 @@
    }
   ],
   "hairTie": [
+   {
+    "id": "unspecified",
+    "zh": "不指定扎法",
+    "en": "hairstyle not specified",
+    "ja": "結び方は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "down",
     "zh": "自然披发",
@@ -8334,9 +8422,348 @@
      "elegant",
      "doll"
     ]
+   },
+   {
+    "id": "mid_twins",
+    "zh": "中等高度的双马尾",
+    "en": "twin tails tied at mid height",
+    "ja": "中くらいの高さのツインテール",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "pop",
+     "doll"
+    ]
+   },
+   {
+    "id": "short_twins",
+    "zh": "短短的小双马尾",
+    "en": "short little twin tails",
+    "ja": "短い小さなツインテール",
+    "weight": 2,
+    "tags": [
+     "playful",
+     "sweet",
+     "pop"
+    ]
+   },
+   {
+    "id": "one_side_up",
+    "zh": "一侧扎起一小束，其余披下",
+    "en": "one-side-up with the rest worn down",
+    "ja": "ワンサイドアップ、残りの髪は下ろす",
+    "weight": 3,
+    "tags": [
+     "sweet",
+     "playful",
+     "pop"
+    ]
+   },
+   {
+    "id": "half_ponytail",
+    "zh": "半扎高马尾，其余披下",
+    "en": "half-up high ponytail with the rest worn down",
+    "ja": "ハーフアップのポニーテール、残りの髪は下ろす",
+    "weight": 3,
+    "tags": [
+     "pop",
+     "sweet",
+     "casual"
+    ]
+   },
+   {
+    "id": "braided_ponytail",
+    "zh": "编成麻花的高马尾",
+    "en": "high ponytail braided into a plait",
+    "ja": "三つ編みにした高めのポニーテール",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "cool",
+     "pop"
+    ]
+   },
+   {
+    "id": "folded_ponytail",
+    "zh": "向上折起、用发夹固定的折叠马尾",
+    "en": "folded ponytail clipped up at the back",
+    "ja": "バレッタで留めた折り返しポニーテール",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "tailored"
+    ]
+   },
+   {
+    "id": "wrapped_ponytail",
+    "zh": "用发带缠绕束起的长马尾",
+    "en": "long ponytail wrapped with a hair tie along its length",
+    "ja": "髪紐を巻きつけて束ねた長いポニーテール",
+    "weight": 1,
+    "tags": [
+     "elegant",
+     "airy",
+     "tailored"
+    ]
+   },
+   {
+    "id": "half_bun",
+    "zh": "半丸子头，其余披下",
+    "en": "half-up bun with the rest worn down",
+    "ja": "ハーフアップのお団子、残りの髪は下ろす",
+    "weight": 3,
+    "tags": [
+     "casual",
+     "pop",
+     "sweet"
+    ]
+   },
+   {
+    "id": "messy_bun",
+    "zh": "松散随意的丸子头",
+    "en": "loose messy bun",
+    "ja": "ゆるく無造作なお団子ヘア",
+    "weight": 2,
+    "tags": [
+     "casual",
+     "soft"
+    ]
+   },
+   {
+    "id": "braided_bun",
+    "zh": "编发盘成的低发髻",
+    "en": "low bun made of braided hair",
+    "ja": "三つ編みをまとめた低めのシニヨン",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "tailored",
+     "airy"
+    ]
+   },
+   {
+    "id": "bun_braids",
+    "zh": "双丸子头垂下两条细辫",
+    "en": "twin buns with two thin braids hanging down",
+    "ja": "ツインお団子から細い三つ編みを二本垂らす",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "playful",
+     "doll"
+    ]
+   },
+   {
+    "id": "top_knot",
+    "zh": "头顶扎一个小揪揪",
+    "en": "small top knot",
+    "ja": "頭のてっぺんの小さなちょんまげ結び",
+    "weight": 1,
+    "tags": [
+     "playful",
+     "casual",
+     "pop"
+    ]
+   },
+   {
+    "id": "french_braid",
+    "zh": "从头顶编下的法式长辫",
+    "en": "long French braid starting at the crown",
+    "ja": "頭頂から編み下ろしたフレンチブレイド",
+    "weight": 2,
+    "tags": [
+     "tailored",
+     "elegant",
+     "casual"
+    ]
+   },
+   {
+    "id": "fishtail",
+    "zh": "松软的鱼骨辫",
+    "en": "soft fishtail braid",
+    "ja": "ゆるいフィッシュボーン",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "soft",
+     "elegant"
+    ]
+   },
+   {
+    "id": "twin_french",
+    "zh": "贴着头皮的双侧编发辫",
+    "en": "two tight braids along the scalp",
+    "ja": "頭皮に沿って編んだ二本のコーンロウ風ブレイド",
+    "weight": 2,
+    "tags": [
+     "pop",
+     "casual",
+     "cool"
+    ]
+   },
+   {
+    "id": "waterfall",
+    "zh": "瀑布编发，其余长发披下",
+    "en": "waterfall braid with the rest of the hair down",
+    "ja": "ウォーターフォールブレイド、残りの髪は下ろす",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "elegant",
+     "sweet"
+    ]
+   },
+   {
+    "id": "braided_half_up",
+    "zh": "两侧细辫在脑后汇合的半扎发",
+    "en": "half-up style with thin side braids joined at the back",
+    "ja": "両サイドの細い三つ編みを後ろで合わせたハーフアップ",
+    "weight": 3,
+    "tags": [
+     "airy",
+     "elegant",
+     "doll"
+    ]
+   },
+   {
+    "id": "crown_twist",
+    "zh": "两侧发束扭转向后固定",
+    "en": "side sections twisted back and pinned",
+    "ja": "両サイドをねじって後ろで留める",
+    "weight": 2,
+    "tags": [
+     "elegant",
+     "soft"
+    ]
+   },
+   {
+    "id": "front_braids",
+    "zh": "两鬓各编一条细辫，其余披下",
+    "en": "a thin braid at each temple with the rest worn down",
+    "ja": "両こめかみに細い三つ編み、残りの髪は下ろす",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "cool",
+     "casual"
+    ]
+   },
+   {
+    "id": "horn_braids",
+    "zh": "向两侧翘起的羊角辫",
+    "en": "short braids sticking out to each side",
+    "ja": "左右にはねた短いおさげ",
+    "weight": 1,
+    "tags": [
+     "playful",
+     "sweet"
+    ]
+   },
+   {
+    "id": "tied_low_twins",
+    "zh": "在发尾处松松束起的低双束",
+    "en": "two low bunches loosely tied near the ends",
+    "ja": "毛先近くでゆるく結んだ低めの二つ結び",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "elegant",
+     "soft"
+    ]
+   },
+   {
+    "id": "over_shoulder",
+    "zh": "长发拨到一侧肩前",
+    "en": "long hair swept over one shoulder",
+    "ja": "長い髪を片方の肩の前に流す",
+    "weight": 3,
+    "tags": [
+     "elegant",
+     "soft",
+     "airy"
+    ]
+   },
+   {
+    "id": "ear_tuck",
+    "zh": "一侧头发别到耳后",
+    "en": "hair tucked behind one ear",
+    "ja": "片側の髪を耳にかける",
+    "weight": 3,
+    "tags": [
+     "cool",
+     "tailored",
+     "casual"
+    ]
+   },
+   {
+    "id": "slicked_back",
+    "zh": "全部向后梳拢",
+    "en": "hair combed straight back",
+    "ja": "髪を全体に後ろへ流す",
+    "weight": 1,
+    "tags": [
+     "tailored",
+     "cool",
+     "graphic"
+    ]
+   },
+   {
+    "id": "wolf_tail",
+    "zh": "后颈留一束细长的小辫",
+    "en": "a thin long tail of hair left at the nape",
+    "ja": "襟足に細長い尻尾髪を残す",
+    "weight": 2,
+    "tags": [
+     "cool",
+     "pop",
+     "graphic"
+    ]
+   },
+   {
+    "id": "twin_loops",
+    "zh": "古风双环髻",
+    "en": "traditional twin looped buns",
+    "ja": "古風な輪の形のツインお団子",
+    "weight": 1,
+    "tags": [
+     "airy",
+     "doll",
+     "elegant"
+    ]
+   },
+   {
+    "id": "hanfu_updo",
+    "zh": "古风盘发，垂下两缕鬓发",
+    "en": "traditional Chinese updo with two loose side locks",
+    "ja": "中華風のまとめ髪、両脇に後れ毛を垂らす",
+    "weight": 2,
+    "tags": [
+     "airy",
+     "elegant"
+    ]
+   },
+   {
+    "id": "wafu_updo",
+    "zh": "和风盘发",
+    "en": "Japanese-style updo",
+    "ja": "和風のまとめ髪",
+    "weight": 1,
+    "tags": [
+     "elegant",
+     "airy",
+     "tailored"
+    ]
    }
   ],
   "bangs": [
+   {
+    "id": "unspecified",
+    "zh": "不指定刘海",
+    "en": "bangs not specified",
+    "ja": "前髪は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "blunt",
     "zh": "齐刘海",
@@ -8561,6 +8988,14 @@
    }
   ],
   "expression": [
+   {
+    "id": "unspecified",
+    "zh": "不指定表情",
+    "en": "expression not specified",
+    "ja": "表情は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "neutral",
     "zh": "安静自然的淡漠表情",
@@ -8847,6 +9282,14 @@
    }
   ],
   "outfit": [
+   {
+    "id": "unspecified",
+    "zh": "不指定服装",
+    "en": "outfit not specified",
+    "ja": "衣装は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "sweet_jsk",
     "zh": "甜系吊带裙搭配泡泡袖衬衫，适量蝴蝶结",
@@ -9433,6 +9876,18 @@
      "cool",
      "casual"
     ]
+   },
+   {
+    "id": "nightgown",
+    "zh": "宽松的棉质睡裙，圆领与小荷叶边",
+    "en": "loose cotton nightgown with a round collar and small frills",
+    "ja": "ゆったりしたコットンのネグリジェ、丸襟と小さなフリル",
+    "weight": 2,
+    "tags": [
+     "soft",
+     "sweet",
+     "airy"
+    ]
    }
   ],
   "headAccessory": [
@@ -9937,6 +10392,14 @@
   ],
   "legwear": [
    {
+    "id": "unspecified",
+    "zh": "不指定袜装",
+    "en": "legwear not specified",
+    "ja": "靴下は指定しない",
+    "weight": 0,
+    "tags": []
+   },
+   {
     "id": "white_tights",
     "zh": "奶白色哑光不透明裤袜",
     "en": "milky white matte opaque tights",
@@ -10102,9 +10565,29 @@
      "playful",
      "pop"
     ]
+   },
+   {
+    "id": "bare_legs",
+    "zh": "光腿，不穿袜子",
+    "en": "bare legs, no socks",
+    "ja": "素足、靴下なし",
+    "weight": 1,
+    "tags": [
+     "casual",
+     "airy",
+     "pop"
+    ]
    }
   ],
   "footwear": [
+   {
+    "id": "unspecified",
+    "zh": "不指定鞋型",
+    "en": "footwear not specified",
+    "ja": "靴は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "mary_jane",
     "zh": "圆头玛丽珍皮鞋",
@@ -10270,6 +10753,18 @@
      "casual",
      "playful",
      "pop"
+    ]
+   },
+   {
+    "id": "barefoot",
+    "zh": "赤脚，不穿鞋",
+    "en": "barefoot, no shoes",
+    "ja": "裸足、靴なし",
+    "weight": 1,
+    "tags": [
+     "airy",
+     "soft",
+     "casual"
     ]
    }
   ],
@@ -10572,6 +11067,14 @@
   ],
   "viewAngle": [
    {
+    "id": "unspecified",
+    "zh": "不指定视角",
+    "en": "view angle not specified",
+    "ja": "視点は指定しない",
+    "weight": 0,
+    "tags": []
+   },
+   {
     "id": "front",
     "zh": "正面视角",
     "en": "front view",
@@ -10645,6 +11148,14 @@
    }
   ],
   "action": [
+   {
+    "id": "unspecified",
+    "zh": "不指定动作",
+    "en": "action not specified",
+    "ja": "動作は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "relaxed",
     "zh": "自然站立，双手放松",
@@ -10836,7 +11347,7 @@
     "zh": "不指定肤色",
     "en": "skin tone not specified",
     "ja": "肌の色は指定しない",
-    "weight": 5,
+    "weight": 1,
     "tags": [
      "sweet",
      "cool",
@@ -10857,7 +11368,7 @@
     "zh": "白皙的肤色",
     "en": "fair skin",
     "ja": "色白の肌",
-    "weight": 5,
+    "weight": 0,
     "tags": [
      "sweet",
      "cool",
@@ -10868,11 +11379,25 @@
     ]
    },
    {
+    "id": "cool_fair",
+    "zh": "冷白皮，白皙通透、略带冷调的肤色",
+    "en": "cool-toned fair skin, pale and translucent with a slightly cool undertone",
+    "ja": "青みのある透明感のある色白の肌",
+    "weight": 0,
+    "tags": [
+     "cool",
+     "gothic",
+     "elegant",
+     "doll",
+     "airy"
+    ]
+   },
+   {
     "id": "porcelain",
     "zh": "瓷白通透的肤色",
     "en": "translucent porcelain-pale skin",
     "ja": "透き通るような陶器肌",
-    "weight": 2,
+    "weight": 0,
     "tags": [
      "gothic",
      "doll",
@@ -10885,7 +11410,7 @@
     "zh": "自然偏暖的肤色",
     "en": "natural warm-toned skin",
     "ja": "自然で温かみのある肌",
-    "weight": 3,
+    "weight": 0,
     "tags": [
      "casual",
      "sweet",
@@ -10898,7 +11423,7 @@
     "zh": "透着粉润的肤色",
     "en": "rosy peach-toned skin",
     "ja": "血色のよい桃色がかった肌",
-    "weight": 2,
+    "weight": 0,
     "tags": [
      "sweet",
      "soft",
@@ -10910,7 +11435,7 @@
     "zh": "健康的小麦色肤色",
     "en": "healthy wheat-toned skin",
     "ja": "健康的な小麦色の肌",
-    "weight": 2,
+    "weight": 0,
     "tags": [
      "pop",
      "casual",
@@ -10922,7 +11447,7 @@
     "zh": "日晒后的蜜色肤色",
     "en": "sun-tanned honey-toned skin",
     "ja": "日焼けした蜂蜜色の肌",
-    "weight": 1,
+    "weight": 0,
     "tags": [
      "pop",
      "casual",
@@ -10934,7 +11459,7 @@
     "zh": "褐色肤色",
     "en": "brown skin",
     "ja": "褐色の肌",
-    "weight": 1,
+    "weight": 0,
     "tags": [
      "graphic",
      "pop",
@@ -10947,7 +11472,7 @@
     "zh": "深褐色肤色",
     "en": "deep brown skin",
     "ja": "深い褐色の肌",
-    "weight": 1,
+    "weight": 0,
     "tags": [
      "graphic",
      "elegant",
@@ -10956,6 +11481,14 @@
    }
   ],
   "background": [
+   {
+    "id": "unspecified",
+    "zh": "不指定背景",
+    "en": "background not specified",
+    "ja": "背景は指定しない",
+    "weight": 0,
+    "tags": []
+   },
    {
     "id": "white",
     "zh": "纯白背景",
@@ -11404,7 +11937,6 @@
       "yukata",
       "suit",
       "evening",
-      "pajama",
       "furisode"
      ]
     },
@@ -11445,7 +11977,27 @@
      "low_side_tail",
      "bun_tails",
      "ring_braids",
-     "tied_ends"
+     "tied_ends",
+     "mid_twins",
+     "half_ponytail",
+     "braided_ponytail",
+     "folded_ponytail",
+     "wrapped_ponytail",
+     "messy_bun",
+     "braided_bun",
+     "bun_braids",
+     "french_braid",
+     "fishtail",
+     "twin_french",
+     "waterfall",
+     "braided_half_up",
+     "front_braids",
+     "horn_braids",
+     "tied_low_twins",
+     "over_shoulder",
+     "twin_loops",
+     "hanfu_updo",
+     "wafu_updo"
     ],
     "message": {
      "zh": "及耳短发扎不成这种发型",
@@ -11467,12 +12019,36 @@
      "single_braid",
      "ring_braids",
      "tied_ends",
-     "braided_crown"
+     "braided_crown",
+     "wrapped_ponytail",
+     "french_braid",
+     "fishtail",
+     "tied_low_twins",
+     "over_shoulder",
+     "hanfu_updo"
     ],
     "message": {
      "zh": "及肩的长度扎不成这种发型",
      "en": "Shoulder-length hair is too short for this hairstyle",
      "ja": "肩までの長さではこの結び方はできません"
+    }
+   },
+   {
+    "when": {
+     "row": "hairLength",
+     "ids": [
+      "long",
+      "very_long"
+     ]
+    },
+    "row": "hairTie",
+    "deny": [
+     "short_twins"
+    ],
+    "message": {
+     "zh": "这么长的头发扎不成这种发型",
+     "en": "Hair this long does not fit this hairstyle",
+     "ja": "この長さの髪ではこの結び方になりません"
     }
    },
    {
@@ -11544,7 +12120,8 @@
      "soft_solid",
      "gradient",
      "shapes",
-     "bokeh"
+     "bokeh",
+     "unspecified"
     ],
     "message": {
      "zh": "头像使用简洁背景，不使用场景",
