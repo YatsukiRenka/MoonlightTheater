@@ -140,18 +140,21 @@
             <label class="image-reference-character settinglabel" hidden><span data-i18n="按参考图画这个角色">按参考图画这个角色</span><input id="imageReferenceCharacter" type="checkbox" checked></label>
           </div>
           <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
-          <p class="note" id="imageReferenceStatus" role="status" tabindex="-1" hidden></p>
-          <div id="imageEditLayer" class="image-edit-layer" hidden>
-            <label class="settinglabel">局部编辑<select id="imageEditType"></select></label>
-            <label class="settinglabel" id="imageLayerLabel" hidden>上传透明 PNG<input type="file" id="imageLayerFile" accept="image/png" aria-describedby="imageLayerNote"></label>
-            <p class="note" id="imageLayerNote" data-i18n="遮罩或标注图须与第一张参考图尺寸一致。" hidden>遮罩或标注图须与第一张参考图尺寸一致。</p>
-          </div>
+          <p class="note" id="imageReferenceStatus" tabindex="-1" hidden>
+            <span id="imageReferenceMessage" role="status"></span>
+            <button class="link" type="button" id="imageEditLayerShortcut" aria-controls="imageAdvanced" data-i18n="打开局部编辑" hidden>打开局部编辑</button>
+          </p>
         </div>
         <details id="imageAdvanced" class="image-advanced" hidden>
           <summary>高级图像设置<i data-icon="down" aria-hidden="true"></i></summary>
           <div class="image-advanced-scroll">
             <fieldset id="imageAdvancedFields"></fieldset>
             <p class="note" id="imageAdvancedNote" hidden></p>
+            <div id="imageEditLayer" class="image-edit-layer" hidden>
+              <label class="settinglabel"><span class="fs-name" data-i18n="局部编辑（可选）">局部编辑（可选）</span><select id="imageEditType" aria-describedby="imageLayerNote" disabled></select></label>
+              <label class="settinglabel" id="imageLayerLabel" hidden><span data-i18n="上传透明 PNG">上传透明 PNG</span><input type="file" id="imageLayerFile" accept="image/png" aria-describedby="imageLayerNote" disabled></label>
+              <p class="note" id="imageLayerNote"></p>
+            </div>
             <div class="image-presets">
               <label class="settinglabel">预设<select id="imagePreset" disabled></select></label>
               <label class="settinglabel">预设名称<input id="imagePresetName" maxlength="80" autocomplete="off"></label>

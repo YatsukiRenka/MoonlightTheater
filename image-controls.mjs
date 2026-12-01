@@ -61,6 +61,8 @@ export function initializeImageControls(initialPreferences, mutate) {
   const referenceCharacterLabel = referenceCharacterPrompt?.closest('label');
   const list = byId('imageReferenceList');
   const notice = byId('imageReferenceStatus');
+  const referenceMessage = byId('imageReferenceMessage');
+  const layerShortcut = byId('imageEditLayerShortcut');
   const layer = byId('imageEditLayer');
   const layerType = byId('imageEditType');
   const layerFile = byId('imageLayerFile');
@@ -222,14 +224,14 @@ export function initializeImageControls(initialPreferences, mutate) {
   function renderSettings() {
     advanced.hidden = !caps;
     if (referenceCharacterLabel) referenceCharacterLabel.hidden = !items.length;
-    layer.hidden = !canAttach || caps?.format !== 'openai' || !items.length;
+    layer.hidden = !canAttach || caps?.format !== 'openai';
     refreshValues();
     const none = (label, value = '—') => ({key: '', label: t(label), values: [['', value]]});
     if (!caps) {
       size.replaceChildren(control(none('尺寸与方向'), true));
       count.replaceChildren(control(none('数量'), true));
       advancedFields.replaceChildren();
-      renderLayerUpload();
+      renderEditLayer();
       return;
     }
     const [sizeField, ...fields] = imageOptionFields(caps, current, items.length > 0);
@@ -238,20 +240,25 @@ export function initializeImageControls(initialPreferences, mutate) {
     count.replaceChildren(countField ? control({...countField, label: t('数量')}) : control(none('数量', '1'), true));
     advancedFields.replaceChildren(...fields.filter(field => field !== countField).map(field => control(field)));
     const modes = ['', 'mask', ...(caps.modern ? ['markup'] : [])];
-    const selectedType = layer.hidden ? '' : layerType.value;
+    const selectedType = layer.hidden || !items.length ? '' : layerType.value;
     const selected = modes.includes(selectedType) ? selectedType : '';
     if (!selected) layerFile.value = '';
-    layerType.replaceChildren(...modes.map(value => new Option(t({mask: '遮罩', markup: '标注图', '': '关闭'}[value]), value)));
+    layerType.replaceChildren(...modes.map(value => new Option(t({mask: '遮罩', markup: '标注', '': '关闭'}[value]), value)));
     layerType.value = selected;
-    renderLayerUpload();
+    renderEditLayer();
     renderNotes();
   }
 
-  function renderLayerUpload() {
-    const hidden = layer.hidden || !layerType.value;
-    layerLabel.hidden = hidden;
-    layerNote.hidden = hidden;
-    layerFile.disabled = hidden;
+  function renderEditLayer() {
+    layerType.disabled = layer.hidden || !items.length;
+    const showUpload = !layerType.disabled && Boolean(layerType.value);
+    layerLabel.hidden = !showUpload;
+    layerFile.disabled = !showUpload;
+    if (layer.hidden) layerNote.textContent = '';
+    else if (!items.length) layerNote.textContent = t('先添加参考图，才能限定修改区域。');
+    else if (showUpload) layerNote.textContent = t('遮罩或标注图须与第一张参考图尺寸一致。');
+    else layerNote.textContent = t('不需要遮罩也能使用参考图。只在想限定修改区域时才用。');
+    renderReferenceStatus();
   }
 
   function renderNotes() {
@@ -392,9 +399,18 @@ export function initializeImageControls(initialPreferences, mutate) {
 
   function showNotice(message = '') {
     noticeMessage = message;
-    const text = typeof message === 'function' ? message() : message;
-    notice.textContent = text || (referenceAvailabilityMessage && t(referenceAvailabilityMessage));
-    notice.hidden = !notice.textContent;
+    return renderReferenceStatus();
+  }
+
+  function renderReferenceStatus() {
+    const noticeText = typeof noticeMessage === 'function' ? noticeMessage() : noticeMessage;
+    const message = noticeText || (referenceAvailabilityMessage && t(referenceAvailabilityMessage));
+    const showActiveLayer = !advanced.open && !layerType.disabled && Boolean(layerType.value && layerFile.files[0]);
+    const text = [message, showActiveLayer ? t('已启用局部编辑。') : ''].filter(Boolean).join(' ');
+    if (referenceMessage.textContent !== text) referenceMessage.textContent = text;
+    layerShortcut.hidden = !showActiveLayer;
+    notice.hidden = !text;
+    return message;
   }
 
   function updateReferenceLabels() {
@@ -435,21 +451,21 @@ export function initializeImageControls(initialPreferences, mutate) {
   }
 
   function addReferenceFiles(selected) {
-    if (!selected.length) return {added: false, error: false, message: notice.textContent};
+    if (!selected.length) return {added: false, error: false, message: renderReferenceStatus()};
     if (!caps || !canAttach) {
-      showNotice(() => t(referenceAvailabilityMessage || '请选择模型'));
-      return {added: false, error: true, message: notice.textContent};
+      const message = showNotice(() => t(referenceAvailabilityMessage || '请选择模型'));
+      return {added: false, error: true, message};
     }
     try {
       validateReferenceImages([...items.map(item => item.file), ...selected], caps);
       items.push(...selected.map(file => ({file, url: URL.createObjectURL(file)})));
-      showNotice(() => t('已添加 {n} 张参考图。', {n: items.length}));
+      const message = showNotice(() => t('已添加 {n} 张参考图。', {n: items.length}));
       renderSettings();
       renderReferences();
-      return {added: true, error: false, message: notice.textContent};
+      return {added: true, error: false, message};
     } catch (error) {
-      showNotice(() => localizeAppError(error));
-      return {added: false, error: true, message: notice.textContent};
+      const message = showNotice(() => localizeAppError(error));
+      return {added: false, error: true, message};
     }
   }
 
@@ -469,7 +485,15 @@ export function initializeImageControls(initialPreferences, mutate) {
     .catch(showPresetError);
   layerType.onchange = () => {
     layerFile.value = '';
-    renderLayerUpload();
+    renderEditLayer();
+  };
+  layerFile.onchange = renderReferenceStatus;
+  advanced.addEventListener('toggle', renderReferenceStatus);
+  layerShortcut.onclick = () => {
+    advanced.open = true;
+    const trigger = layerType.nextElementSibling;
+    (trigger?.matches('.fs-trigger') ? trigger : layerType).focus();
+    renderReferenceStatus();
   };
 
   return {
@@ -508,7 +532,6 @@ export function initializeImageControls(initialPreferences, mutate) {
       updatePresetActions();
       updateReferenceLabels();
       showPresetStatus(presetStatusMessage, presetStatusError);
-      showNotice(noticeMessage);
 
       if (activeName) queueMicrotask(() => {
         const field = [size, count, advancedFields].flatMap(container =>

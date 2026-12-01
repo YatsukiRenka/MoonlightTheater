@@ -153,19 +153,24 @@
 
   .image-reference-row,
   .image-reference-picker,
-  .image-reference-character,
-  .image-edit-layer,
-  .image-edit-layer > .settinglabel {
+  .image-reference-character {
     display: flex;
     align-items: center;
     gap: var(--image-reference-gap) .625rem;
   }
 
+  .image-edit-layer,
+  .image-edit-layer > .settinglabel {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem .625rem;
+  }
+
   .image-reference-row,
   .image-reference-picker { align-items: baseline; }
 
-  .image-reference-row,
-  .image-edit-layer { flex-wrap: wrap; }
+  .image-reference-row { flex-wrap: wrap; }
 
   .image-reference-picker,
   .image-reference-character {
@@ -179,6 +184,15 @@
 
   .image-reference-controls .note { margin: 0; }
 
+  #imageEditLayerShortcut {
+    max-inline-size: 100%;
+    font-size: inherit;
+    text-align: start;
+  }
+
+  .image-edit-layer { margin-block-start: .25rem; }
+  .image-edit-layer > .settinglabel { min-inline-size: 0; max-inline-size: 100%; }
+  .image-edit-layer > .note { flex-basis: 100%; }
   .image-edit-layer :is(.fs-trigger, select:not(.fs-native)) { inline-size: auto; }
 
   #imageLayerFile {
@@ -378,6 +392,7 @@
 
     #imageAddReference,
     #imageReferenceCharacter,
+    #imageEditLayerShortcut,
     .image-edit-layer :is(.fs-trigger, select:not(.fs-native), input) {
       min-inline-size: 2.75rem;
       min-block-size: 2.75rem;

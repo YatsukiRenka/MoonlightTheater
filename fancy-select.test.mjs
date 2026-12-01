@@ -192,6 +192,8 @@ test('drawn image setting select dispatches bubbling input and change to its rea
     ['imageAddReference', new TestElement()],
     ['imageReferenceList', new TestElement()],
     ['imageReferenceStatus', new TestElement()],
+    ['imageReferenceMessage', new TestElement('span')],
+    ['imageEditLayerShortcut', new TestElement('button')],
     ['imageEditLayer', new TestElement()],
     ['imageEditType', new TestSelect()],
     ['imageLayerFile', Object.assign(new TestElement(), {files: []})],

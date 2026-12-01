@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {imagePresentationAspectNoteModel, initializeImageControls} from './image-controls.mjs';
 import {createImagePreferences, setReferenceCharacterPrompt} from './image-preferences.mjs';
-import {lang, setLanguage, t} from './i18n.mjs';
+import {lang, setLanguage, t as translate} from './i18n.mjs';
 
 class MockElement {
   constructor(tagName = 'div') {
@@ -101,7 +101,8 @@ function createHarness(t, initial) {
     'imageAdvanced', 'imageShapeField', 'imageCountField', 'imageAdjustments', 'imageAdvancedFields',
     'imagePresentationAspectNote', 'imagePresentationAspectMessage', 'imageUsePresentationAspect',
     'imageAdvancedNote', 'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
-    'imageReferenceList', 'imageReferenceStatus', 'imageEditLayer', 'imageEditType', 'imageLayerFile',
+    'imageReferenceList', 'imageReferenceStatus', 'imageReferenceMessage', 'imageEditLayerShortcut',
+    'imageEditLayer', 'imageEditType', 'imageLayerFile',
     'imageLayerLabel', 'imageLayerNote', 'imagePreset', 'imagePresetName', 'imagePresetStatus', 'applyImagePreset',
     'saveImagePreset', 'renameImagePreset', 'deleteImagePreset',
   ];
@@ -109,7 +110,11 @@ function createHarness(t, initial) {
   const selectIds = new Set(['imageEditType', 'imagePreset']);
   const listIds = new Set(['imageReferenceList']);
   const elements = new Map(ids.map(id => [id, new MockElement(inputIds.has(id) ? 'input'
-    : selectIds.has(id) ? 'select' : listIds.has(id) ? 'ul' : 'div')]));
+    : selectIds.has(id) ? 'select' : listIds.has(id) ? 'ul'
+      : id === 'imageAdvanced' ? 'details'
+        : id === 'imageReferenceStatus' ? 'p'
+          : id === 'imageReferenceMessage' ? 'span'
+            : id === 'imageEditLayerShortcut' ? 'button' : 'div')]));
   const doc = {
     activeElement: null,
     getElementById: id => elements.get(id),
@@ -120,6 +125,12 @@ function createHarness(t, initial) {
     },
   };
   for (const element of elements.values()) element.ownerDocument = doc;
+  elements.get('imageAdvanced').open = false;
+  elements.get('imageReferenceStatus').hidden = true;
+  elements.get('imageEditLayerShortcut').hidden = true;
+  elements.get('imageEditLayerShortcut').onclick = null;
+  elements.get('imageReferenceStatus').append(
+    elements.get('imageReferenceMessage'), elements.get('imageEditLayerShortcut'));
   const referenceCharacterLabel = new MockElement('label');
   referenceCharacterLabel.ownerDocument = doc;
   referenceCharacterLabel.append(elements.get('imageReferenceCharacter'));
@@ -200,11 +211,11 @@ test('presentation mismatch note covers each shape pair and translates in all th
 });
 
 test('the presentation-size toast is translated in zh, en, and ja', () => {
-  assert.equal(t('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'zh'),
+  assert.equal(translate('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'zh'),
     '图像尺寸已随展示形式调整为 1536×1024。');
-  assert.equal(t('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'en'),
+  assert.equal(translate('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'en'),
     'Image size changed to 1536×1024 to match the presentation.');
-  assert.equal(t('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'ja'),
+  assert.equal(translate('图像尺寸已随展示形式调整为 {size}。', {size: '1536×1024'}, 'ja'),
     '表示形式に合わせて画像サイズを1536×1024に変更しました。');
 });
 
@@ -332,14 +343,15 @@ test('deferred preference refresh adopts an external write committed after local
   assert.equal(checkbox.checked, false, 'replay reads external write committed after local snapshot');
 });
 
-test('reference block follows generation row and stays before advanced settings', () => {
+test('reference block stays separate and edit layer follows advanced option fields', () => {
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
   const position = id => html.indexOf(`id="${id}"`);
   const orderedIds = [
     'imageGenerate', 'imageJobMessages', 'imageReferenceControls',
     'imageReferenceLabel', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
-    'imageReferenceList', 'imageReferenceStatus', 'imageEditLayer', 'imageEditType',
-    'imageLayerLabel', 'imageLayerFile', 'imageLayerNote', 'imageAdvanced',
+    'imageReferenceList', 'imageReferenceStatus', 'imageReferenceMessage', 'imageEditLayerShortcut',
+    'imageAdvanced', 'imageAdvancedFields', 'imageEditLayer',
+    'imageEditType', 'imageLayerLabel', 'imageLayerFile', 'imageLayerNote', 'imagePreset',
   ];
   const positions = orderedIds.map(position);
   orderedIds.forEach((id, index) => {
@@ -348,78 +360,141 @@ test('reference block follows generation row and stays before advanced settings'
   const groupStart = position('imageReferenceControls');
   assert.match(html.slice(groupStart, html.indexOf('>', groupStart)),
     /role="group"[^>]*aria-labelledby="imageReferenceLabel"/, 'reference controls have a labelled group');
-  const noteStart = position('imageLayerNote');
-  assert.match(html.slice(noteStart, html.indexOf('>', noteStart)), /\bhidden\b/, 'size note starts hidden');
+  const advancedStart = position('imageAdvanced');
+  const referenceMarkup = html.slice(groupStart, advancedStart);
+  assert.doesNotMatch(referenceMarkup, /id="imageEditLayer"/, 'reference block contains no edit-layer controls');
+  const advancedFieldsStart = position('imageAdvancedFields');
+  const editLayerStart = position('imageEditLayer');
+  const advancedClose = html.indexOf('</details>', advancedStart);
+  const presetsStart = html.indexOf('class="image-presets"', advancedStart);
+  assert.ok(editLayerStart > advancedFieldsStart && editLayerStart < presetsStart && editLayerStart < advancedClose,
+  'edit layer follows option fields inside advanced settings and before presets');
+  const layerMarkup = html.slice(editLayerStart, presetsStart);
+  assert.ok(layerMarkup.includes('data-i18n="局部编辑（可选）"'), 'edit-layer label is localized');
+  assert.match(html.slice(position('imageEditType'), html.indexOf('>', position('imageEditType'))),
+    /aria-describedby="imageLayerNote"/, 'edit-type select describes its current hint');
+  assert.match(html.slice(position('imageLayerFile'), html.indexOf('>', position('imageLayerFile'))),
+    /aria-describedby="imageLayerNote"/, 'upload control describes its current hint');
+  const statusStart = position('imageReferenceStatus');
+  const statusMarkup = html.slice(statusStart, html.indexOf('</p>', statusStart));
+  assert.match(statusMarkup, /id="imageReferenceMessage" role="status"/, 'reference note has a live status span');
+  assert.match(statusMarkup, /class="link" type="button" id="imageEditLayerShortcut"[^>]*hidden/,
+    'edit shortcut is a localized button hidden by default');
+  assert.match(statusMarkup, /id="imageEditLayerShortcut"[^>]*data-i18n="打开局部编辑"/,
+    'edit shortcut uses its translation key');
 });
 
-test('reference controls appear with a picture, hide after final removal, and return focus to add', t => {
+test('supported edit layer stays available without a picture and disables its type selector', t => {
   const harness = createHarness(t, createImagePreferences());
   const {controls, elements, referenceCharacterLabel, document} = harness;
   const add = elements.get('imageAddReference');
   const list = elements.get('imageReferenceList');
   const layer = elements.get('imageEditLayer');
+  const layerType = elements.get('imageEditType');
+  const layerNote = elements.get('imageLayerNote');
 
-  controls.update('custom', 'openai', 'gpt-image-1.5', true);
+  controls.update('custom', 'openai', 'gpt-image-2.6-sunburst', true);
   assert.equal(referenceCharacterLabel.hidden, true, 'switch label is hidden without pictures');
-  assert.equal(layer.hidden, true, 'edit layer is hidden without pictures');
+  assert.equal(layer.hidden, false, 'supported edit layer stays in advanced settings without pictures');
+  assert.equal(layerType.disabled, true, 'edit type is disabled until a picture is attached');
+  assert.equal(layerNote.textContent, translate('先添加参考图，才能限定修改区域。'), 'empty state explains why a picture is needed');
   assert.equal(add.disabled, false, 'add control is enabled for a supporting model');
 
   controls.addReference(new File(['reference'], 'reference.png', {type: 'image/png'}));
   assert.equal(list.hidden, false, 'reference list appears after adding a picture');
   assert.equal(referenceCharacterLabel.hidden, false, 'switch label appears with a picture');
-  assert.equal(layer.hidden, false, 'supported edit layer appears with a picture');
+  assert.equal(layer.hidden, false, 'edit layer remains in the advanced panel');
+  assert.equal(layerType.disabled, false, 'edit type enables after attaching a picture');
+  assert.equal(layerNote.textContent, translate('不需要遮罩也能使用参考图。只在想限定修改区域时才用。'),
+    'off state explains that references work without local editing');
 
   list.querySelector('button').onclick();
   assert.equal(list.hidden, true, 'reference list hides after removing final picture');
   assert.equal(referenceCharacterLabel.hidden, true, 'switch label hides after final removal');
-  assert.equal(layer.hidden, true, 'edit layer hides after final removal');
+  assert.equal(layer.hidden, false, 'supported edit layer stays available after final removal');
+  assert.equal(layerType.disabled, true, 'edit type disables after final removal');
+  assert.equal(layerNote.textContent, translate('先添加参考图，才能限定修改区域。'), 'empty state returns after removal');
   assert.ok(document.activeElement === add, 'focus moves to add control after final removal');
 });
 
-test('edit-layer size note and upload control follow selected edit type', t => {
+test('edit-layer hint and upload control follow selected type in zh, en, and ja', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
   const {controls, elements} = createHarness(t, createImagePreferences());
   const layerType = elements.get('imageEditType');
   const layerFile = elements.get('imageLayerFile');
   const layerLabel = elements.get('imageLayerLabel');
   const layerNote = elements.get('imageLayerNote');
+  const expected = {
+    zh: {
+      label: '局部编辑（可选）',
+      noReference: '先添加参考图，才能限定修改区域。',
+      off: '不需要遮罩也能使用参考图。只在想限定修改区域时才用。',
+      size: '遮罩或标注图须与第一张参考图尺寸一致。',
+    },
+    en: {
+      label: 'Local editing (optional)',
+      noReference: 'Add a reference image first to limit the edit area.',
+      off: 'You can use a reference image without a mask. Use a mask or markup only to limit the edit area.',
+      size: 'The mask or markup must match the size of the first reference image.',
+    },
+    ja: {
+      label: '部分編集（任意）',
+      noReference: '編集する範囲を指定するには、先に参照画像を追加してください。',
+      off: 'マスクがなくても参照画像は使えます。編集する範囲を指定するときだけ、マスクや注釈を使ってください。',
+      size: 'マスクや注釈画像は、1 枚目の参照画像と同じサイズにしてください。',
+    },
+  };
 
   controls.update('custom', 'openai', 'gpt-image-2.6-sunburst', true);
+
+  for (const language of ['zh', 'en', 'ja']) {
+    setLanguage(language);
+    controls.refreshLanguage();
+    assert.equal(layerType.disabled, true, `edit type disabled without a reference for ${language}`);
+    assert.equal(layerNote.textContent, expected[language].noReference,
+      `no-reference hint translated for ${language}`);
+    assert.equal(translate('局部编辑（可选）', {}, language), expected[language].label,
+      `edit-layer label translated for ${language}`);
+  }
+
   controls.addReference(new File(['reference'], 'reference.png', {type: 'image/png'}));
+  for (const language of ['zh', 'en', 'ja']) {
+    setLanguage(language);
+    controls.refreshLanguage();
+    assert.equal(layerType.disabled, false, `edit type enabled with a reference for ${language}`);
+    assert.equal(layerNote.textContent, expected[language].off, `off hint translated for ${language}`);
+    assert.equal(layerType.value, '', `edit type starts off for ${language}`);
+    assert.equal(layerLabel.hidden, true, `upload control starts hidden for ${language}`);
+    assert.equal(layerFile.disabled, true, `upload input starts disabled for ${language}`);
 
-  assert.equal(layerType.value, '', 'edit type starts off');
-  assert.equal(layerNote.hidden, true, 'size note stays hidden while edit type is off');
-  assert.equal(layerLabel.hidden, true, 'upload control stays hidden while edit type is off');
-  assert.equal(layerFile.disabled, true, 'upload input stays disabled while edit type is off');
+    for (const mode of ['mask', 'markup']) {
+      layerType.value = mode;
+      layerType.onchange();
+      assert.equal(layerNote.textContent, expected[language].size, `${mode} size hint translated for ${language}`);
+      assert.equal(layerLabel.hidden, false, `${mode} upload control appears for ${language}`);
+      assert.equal(layerFile.disabled, false, `${mode} upload input enables for ${language}`);
+    }
 
-  layerType.value = 'mask';
-  layerType.onchange();
-  assert.equal(layerNote.hidden, false, 'size note appears for mask editing');
-  assert.equal(layerLabel.hidden, false, 'upload control appears for mask editing');
-  assert.equal(layerFile.disabled, false, 'upload input is enabled for mask editing');
-
-  layerType.value = 'markup';
-  layerType.onchange();
-  assert.equal(layerNote.hidden, false, 'size note appears for markup editing');
-  assert.equal(layerLabel.hidden, false, 'upload control appears for markup editing');
-  assert.equal(layerFile.disabled, false, 'upload input is enabled for markup editing');
-
-  layerType.value = '';
-  layerType.onchange();
-  assert.equal(layerNote.hidden, true, 'size note hides when editing is turned off');
-  assert.equal(layerLabel.hidden, true, 'upload control hides when editing is turned off');
-  assert.equal(layerFile.disabled, true, 'upload input is disabled when editing is turned off');
+    layerType.value = '';
+    layerType.onchange();
+    assert.equal(layerNote.textContent, expected[language].off, `off hint returns for ${language}`);
+    assert.equal(layerLabel.hidden, true, `upload control hides when editing is off for ${language}`);
+    assert.equal(layerFile.disabled, true, `upload input disables when editing is off for ${language}`);
+  }
 });
 
 test('a model without reference support disables adding and explains why', t => {
   const {controls, elements} = createHarness(t, createImagePreferences());
   const add = elements.get('imageAddReference');
   const status = elements.get('imageReferenceStatus');
+  const message = elements.get('imageReferenceMessage');
 
   controls.update('gemini', 'gemini', 'generation-only', false);
 
   assert.equal(add.disabled, true, 'unsupported model disables adding');
   assert.equal(status.hidden, false, 'unsupported model explanation is visible');
-  assert.equal(status.textContent, '当前模型不支持参考图。');
+  assert.equal(message.textContent, '当前模型不支持参考图。');
 });
 
 test('references stay attached across models, and final removal works when adding is disabled', t => {
@@ -427,6 +502,7 @@ test('references stay attached across models, and final removal works when addin
   const list = elements.get('imageReferenceList');
   const layer = elements.get('imageEditLayer');
   const status = elements.get('imageReferenceStatus');
+  const message = elements.get('imageReferenceMessage');
   const reference = new File(['reference'], 'reference.png', {type: 'image/png'});
 
   controls.update('gemini', 'gemini', 'gemini-3.1-flash-image', true);
@@ -437,7 +513,7 @@ test('references stay attached across models, and final removal works when addin
   controls.update('custom', 'openai', 'gpt-image-1.5', false);
   assert.equal(list.hidden, false, 'picture stays visible after switching to an unsupported resource');
   assert.equal(layer.hidden, true, 'resource without an edits endpoint keeps the edit layer hidden');
-  assert.equal(status.textContent, '请在设置中配置参考图接口');
+  assert.equal(message.textContent, '请在设置中配置参考图接口');
   assert.equal(elements.get('imageAddReference').disabled, true);
 
   list.querySelector('button').onclick();
@@ -468,6 +544,8 @@ test('captured generation inputs retain options, references, character prompt, a
   elements.get('imageEditType').value = 'mask';
   elements.get('imageLayerFile').files = [mask];
 
+  const layerFile = elements.get('imageLayerFile');
+  layerFile.onchange();
   const captured = controls.capture();
   assert.deepEqual(captured.options, {size: '1024x1536', quality: 'high', n: 3});
   assert.equal(captured.references.length, 1);
@@ -476,4 +554,92 @@ test('captured generation inputs retain options, references, character prompt, a
   assert.equal(captured.referenceCharacterPrompt, true);
   assert.equal(captured.editLayer.type, 'mask');
   assert.ok(captured.editLayer.file === mask, 'capture retains selected edit-layer file');
+
+  const inputs = capture => ({
+    options: capture.options,
+    references: capture.references.map(file => file.name),
+    ratio: capture.ratio,
+    referenceCharacterPrompt: capture.referenceCharacterPrompt,
+    editLayer: capture.editLayer && {type: capture.editLayer.type, file: capture.editLayer.file.name},
+  });
+  const beforeShortcut = inputs(captured);
+  const advanced = elements.get('imageAdvanced');
+  const shortcut = elements.get('imageEditLayerShortcut');
+  assert.equal(advanced.open, false, 'advanced settings start closed');
+  assert.equal(shortcut.hidden, false, 'active edit layer exposes shortcut while panel is closed');
+  shortcut.onclick();
+  assert.equal(advanced.open, true, 'shortcut opens advanced settings');
+  assert.equal(shortcut.hidden, true, 'shortcut hides after opening advanced settings');
+  assert.deepEqual(inputs(controls.capture()), beforeShortcut, 'opening edit settings leaves captured job inputs unchanged');
+});
+
+test('active local editing appears in reference status and shortcut opens and focuses advanced select', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
+  const {controls, elements, document} = createHarness(t, createImagePreferences());
+  const advanced = elements.get('imageAdvanced');
+  const layerType = elements.get('imageEditType');
+  const layerFile = elements.get('imageLayerFile');
+  const message = elements.get('imageReferenceMessage');
+  const shortcut = elements.get('imageEditLayerShortcut');
+  const shortcutLabels = {
+    zh: '打开局部编辑',
+    en: 'Open local editing',
+    ja: '部分編集を開く',
+  };
+
+  controls.update('custom', 'openai', 'gpt-image-2.6-sunburst', true);
+  controls.addReference(new File(['reference'], 'reference.png', {type: 'image/png'}));
+  assert.equal(shortcut.hidden, true, 'shortcut is absent when edit layer is off');
+  assert.equal(message.textContent.includes(translate('已启用局部编辑。')), false, 'active sentence is absent when edit layer is off');
+
+  layerType.value = 'mask';
+  layerType.onchange();
+  assert.equal(shortcut.hidden, true, 'shortcut is absent before an edit-layer file is loaded');
+  assert.equal(message.textContent.includes(translate('已启用局部编辑。')), false, 'active sentence waits for the file');
+  layerFile.files = [new File(['mask'], 'mask.png', {type: 'image/png'})];
+  layerFile.onchange();
+  assert.equal(advanced.open, false, 'advanced panel starts closed');
+
+  for (const language of ['zh', 'en', 'ja']) {
+    setLanguage(language);
+    controls.refreshLanguage();
+    const expectedStatus = [translate('已添加 {n} 张参考图。', {n: 1}, language),
+      translate('已启用局部编辑。', {}, language)].join(' ');
+    assert.equal(message.textContent, expectedStatus, `active sentence follows reference status for ${language}`);
+    assert.equal(shortcut.hidden, false, `shortcut appears while active and closed for ${language}`);
+    assert.equal(translate('打开局部编辑', {}, language), shortcutLabels[language], `shortcut translation for ${language}`);
+  }
+
+  setLanguage('zh');
+  controls.refreshLanguage();
+  shortcut.onclick();
+  assert.equal(advanced.open, true, 'shortcut opens advanced settings');
+  assert.ok(document.activeElement === layerType, 'shortcut focuses the edit-type select');
+  assert.equal(message.textContent, translate('已添加 {n} 张参考图。', {n: 1}),
+    'active sentence hides while advanced settings are open');
+  advanced.events.get('toggle')?.();
+  assert.equal(shortcut.hidden, true, 'shortcut hides while advanced settings are open');
+
+  advanced.open = false;
+  advanced.events.get('toggle')?.();
+  assert.equal(shortcut.hidden, false, 'shortcut returns after advanced settings close');
+  const trigger = new MockElement('button');
+  trigger.ownerDocument = document;
+  trigger.matches = selector => selector === '.fs-trigger';
+  layerType.nextElementSibling = trigger;
+  shortcut.onclick();
+  assert.equal(advanced.open, true, 'shortcut opens advanced settings around a drawn select');
+  assert.ok(document.activeElement === trigger, 'shortcut focuses the drawn select trigger when present');
+  advanced.open = false;
+  advanced.events.get('toggle')?.();
+
+  layerFile.files = [];
+  layerFile.onchange();
+  assert.equal(shortcut.hidden, true, 'shortcut hides when no edit-layer file is loaded');
+  assert.equal(message.textContent.includes(translate('已启用局部编辑。')), false, 'active sentence clears when file is removed');
+
+  layerType.value = '';
+  layerType.onchange();
+  assert.equal(shortcut.hidden, true, 'shortcut remains absent when edit layer is off');
 });
