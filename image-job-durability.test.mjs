@@ -137,6 +137,86 @@ test('partial retry requests only missing frames and keeps one History batch ID'
   ]);
 });
 
+test('painted masks stay available to same-session retries but are omitted from durable snapshots', async () => {
+  const storage = memoryStorage();
+  const mask = new File(['painted mask'], 'painted-mask.png', {type: 'image/png'});
+  const sentMasks = [];
+  let attempts = 0;
+  const queue = new ImageJobQueue({
+    storage,
+    ownerId: 'tab-a',
+    id: () => 'painted-mask-retry',
+    run: async job => {
+      sentMasks.push(await job.snapshot.editLayer?.file.text());
+      attempts++;
+      if (attempts === 1) throw new Error('Provider unavailable.');
+      return {images: [image('retried')]};
+    },
+  });
+
+  const {id} = queue.enqueue({...snapshot(), editLayer: {type: 'mask', file: mask}, sessionOnlyEditLayer: true});
+  await waitFor(() => queue.get(id)?.status === 'failed');
+
+  const saved = storage.saved.get(id);
+  assert.equal(saved.sessionOnlyEditLayer, true);
+  assert.equal(saved.snapshot.editLayer, null, 'durable job snapshot omits painted mask file');
+  assert.equal(hasBlob(saved.snapshot), false, 'painted mask bytes do not enter durable snapshot');
+  assert.equal(await queue.get(id).snapshot.editLayer.file.text(), 'painted mask', 'live job keeps mask for retry');
+  assert.equal(queue.retry(id), true, 'same-session retry remains available');
+  await waitFor(() => queue.get(id)?.status === 'completed');
+  assert.deepEqual(sentMasks, ['painted mask', 'painted mask'], 'every same-session request sends painted mask');
+  assert.equal(storage.saved.get(id).snapshot.editLayer, null, 'completed job still omits painted mask file');
+});
+
+test('restored painted-mask jobs preserve partial results and block retry after mask expires', async () => {
+  const unavailableRun = async () => assert.fail('Restored jobs must never dispatch automatically.');
+  const records = [
+    {
+      id: 'painted-partial', ownerId: 'tab-a', status: 'partial',
+      snapshot: {...snapshot(2), editLayer: null}, sessionOnlyEditLayer: true,
+      createdAt: 1, updatedAt: 2, elapsedMs: 0,
+      frames: [
+        {index: 0, status: 'completed', image: image('kept output'), confirmed: false},
+        {index: 1, status: 'failed', error: 'Provider unavailable.'},
+      ],
+    },
+    {
+      id: 'painted-interrupted', ownerId: 'tab-a', status: 'running',
+      snapshot: {...snapshot(), editLayer: null}, sessionOnlyEditLayer: true,
+      createdAt: 1, updatedAt: 2, elapsedMs: 0,
+      frames: [{index: 0, status: 'running'}],
+    },
+    {
+      id: 'painted-completed', ownerId: 'tab-a', status: 'completed',
+      snapshot: {...snapshot(), editLayer: null}, sessionOnlyEditLayer: true,
+      createdAt: 1, updatedAt: 2, elapsedMs: 0,
+      frames: [{index: 0, status: 'completed', image: image('finished output'), confirmed: false}],
+    },
+  ];
+  const queue = new ImageJobQueue({storage: memoryStorage(records), ownerId: 'tab-a', now: () => 3, run: unavailableRun});
+  const restored = await queue.restore();
+  const byId = new Map(restored.map(job => [job.id, job]));
+  const partial = byId.get('painted-partial');
+  const interrupted = byId.get('painted-interrupted');
+  const completed = byId.get('painted-completed');
+
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.frames[0].image.name, 'kept output', 'completed partial output survives reload');
+  assert.equal(partial.snapshot.editLayer, null);
+  assert.equal(partial.sessionOnlyEditLayerUnavailable, true);
+  assert.equal(queue.retry(partial.id, {resource: records[0].snapshot.resource}), false,
+    'replacement endpoint cannot retry without the session-only mask');
+
+  assert.equal(interrupted.status, 'interrupted');
+  assert.equal(interrupted.sessionOnlyEditLayerUnavailable, true);
+  assert.equal(queue.retry(interrupted.id, {resource: records[1].snapshot.resource}), false);
+
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.sessionOnlyEditLayerUnavailable, false,
+    'completed jobs need no unavailable mask for retry');
+  assert.equal(completed.snapshot.editLayer, null);
+});
+
 test('a failed retry leaves earlier completed frame visible and downloadable', async () => {
   const queue = new ImageJobQueue({
     storage: memoryStorage(),

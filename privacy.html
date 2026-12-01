@@ -59,6 +59,7 @@
 
       <h2>生图请求</h2>
       <p>浏览器将提示词、生图参数、你提供的参考图和编辑素材，以及适用的 API 密钥或 Google OAuth 访问令牌，直接发送给你选择的生图接口（OpenAI、Google Gemini API、Google Vertex AI 或自定义网关）。如需了解相关服务如何处理请求，请查看该服务的条款和隐私政策。</p>
+      <p>在参考图上涂抹的遮罩仅保存在当前会话的内存中，不会保存到下次会话，并且只会随任务发送给你选择的生图接口。</p>
       <p>如果服务返回图片网址而非图片数据，浏览器会直接从该地址下载图片，不携带 Cookie，也不发送来源页信息（Referrer）。</p>
 
       <h2>AI 填写请求</h2>
@@ -97,6 +98,7 @@
 
       <h2>Image generation requests</h2>
       <p>Your browser sends the prompt, generation settings, any reference images and editing materials you supply, and the applicable API key or Google OAuth access token directly to the image API resource you select (OpenAI, Google Gemini API, Google Vertex AI, or a custom gateway). See that service's terms and privacy policy for how it handles these requests.</p>
+      <p>A mask painted on a reference image stays in memory for the current session, is not saved between sessions, and is sent only with a job to the image API resource you selected.</p>
       <p>If the service returns an image URL instead of image data, your browser downloads the image directly from that address without cookies or a referrer.</p>
 
       <h2>AI Autofill requests</h2>
@@ -135,6 +137,7 @@
 
       <h2>画像生成時に送信するデータ</h2>
       <p>ブラウザーは、プロンプト、生成設定、利用者が指定した参照画像や編集用の素材、必要に応じて API キーまたは Google OAuth アクセストークンを、選択した画像生成 API（OpenAI、Google Gemini API、Google Vertex AI、またはカスタムゲートウェイ）に直接送信します。リクエストの取り扱いについては、そのサービスの利用規約とプライバシーポリシーをご確認ください。</p>
+      <p>参照画像に描いたマスクは現在のセッション中のみメモリに保持され、次のセッションには保存されず、画像生成タスクとともに選択した画像生成 API のみに送信されます。</p>
       <p>サービスが画像データではなく画像 URL を返す場合、ブラウザーは Cookie やリファラーを送信せず、そのアドレスから画像を直接ダウンロードします。</p>
 
       <h2>AI 自動入力時に送信するデータ</h2>

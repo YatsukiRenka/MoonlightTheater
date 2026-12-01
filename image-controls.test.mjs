@@ -21,7 +21,14 @@ class MockElement {
     this.classList = {toggle() {}};
     this.events = new Map();
     this.options = [];
-    this.value = '';
+    this._value = '';
+  }
+
+  get value() { return this._value; }
+
+  set value(value) {
+    this._value = value;
+    if (this.tagName === 'INPUT' && this.type === 'file' && value === '') this.files = [];
   }
 
   [Symbol.for('nodejs.util.inspect.custom')]() {
@@ -94,27 +101,39 @@ class MockOption {
   }
 }
 
-function createHarness(t, initial) {
+class MockDataTransfer {
+  constructor() {
+    this.files = [];
+    this.items = {add: file => this.files.push(file)};
+  }
+}
+
+function createHarness(t, initial, options = {}) {
   const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const originalOption = Object.getOwnPropertyDescriptor(globalThis, 'Option');
+  const originalDataTransfer = Object.getOwnPropertyDescriptor(globalThis, 'DataTransfer');
   const ids = [
     'imageAdvanced', 'imageShapeField', 'imageCountField', 'imageAdjustments', 'imageAdvancedFields',
     'imagePresentationAspectNote', 'imagePresentationAspectMessage', 'imageUsePresentationAspect',
     'imageAdvancedNote', 'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
     'imageReferenceList', 'imageReferenceStatus', 'imageReferenceMessage', 'imageEditLayerShortcut',
     'imageEditLayer', 'imageEditType', 'imageLayerFile',
+    'imagePaintMask', 'imagePaintMaskAdvanced', 'imageMaskPainter', 'imageRepaintMask',
+    'imageCancelPaintedMask', 'imagePaintedMaskLabel',
     'imageLayerLabel', 'imageLayerNote', 'imagePreset', 'imagePresetName', 'imagePresetStatus', 'applyImagePreset',
     'saveImagePreset', 'renameImagePreset', 'deleteImagePreset',
   ];
   const inputIds = new Set(['imageReferences', 'imageReferenceCharacter', 'imageLayerFile', 'imagePresetName']);
   const selectIds = new Set(['imageEditType', 'imagePreset']);
   const listIds = new Set(['imageReferenceList']);
+  const buttonIds = new Set(['imagePaintMask', 'imagePaintMaskAdvanced', 'imageRepaintMask', 'imageCancelPaintedMask']);
   const elements = new Map(ids.map(id => [id, new MockElement(inputIds.has(id) ? 'input'
     : selectIds.has(id) ? 'select' : listIds.has(id) ? 'ul'
       : id === 'imageAdvanced' ? 'details'
+        : id === 'imageMaskPainter' ? 'dialog'
         : id === 'imageReferenceStatus' ? 'p'
           : id === 'imageReferenceMessage' ? 'span'
-            : id === 'imageEditLayerShortcut' ? 'button' : 'div')]));
+            : buttonIds.has(id) || id === 'imageEditLayerShortcut' ? 'button' : 'div')]));
   const doc = {
     activeElement: null,
     getElementById: id => elements.get(id),
@@ -125,6 +144,8 @@ function createHarness(t, initial) {
     },
   };
   for (const element of elements.values()) element.ownerDocument = doc;
+  elements.get('imageReferences').type = 'file';
+  elements.get('imageLayerFile').type = 'file';
   elements.get('imageAdvanced').open = false;
   elements.get('imageReferenceStatus').hidden = true;
   elements.get('imageEditLayerShortcut').hidden = true;
@@ -139,17 +160,30 @@ function createHarness(t, initial) {
     value: doc,
   });
   Object.defineProperty(globalThis, 'Option', {configurable: true, value: MockOption});
+  Object.defineProperty(globalThis, 'DataTransfer', {configurable: true, value: MockDataTransfer});
   t.after(() => {
     if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
     else delete globalThis.document;
     if (originalOption) Object.defineProperty(globalThis, 'Option', originalOption);
     else delete globalThis.Option;
+    if (originalDataTransfer) Object.defineProperty(globalThis, 'DataTransfer', originalDataTransfer);
+    else delete globalThis.DataTransfer;
   });
 
   const writes = [];
   const controls = initializeImageControls(initial,
-    change => new Promise(resolve => writes.push({change, resolve})));
+    change => new Promise(resolve => writes.push({change, resolve})), options);
   return {controls, elements, writes, referenceCharacterLabel, document: doc};
+}
+
+function createPainterHarness(t, initial) {
+  const sessions = [];
+  const openMaskPainterImpl = options => {
+    const session = {...options, closeCount: 0};
+    sessions.push(session);
+    return () => { session.closeCount++; };
+  };
+  return {...createHarness(t, initial, {openMaskPainterImpl}), sessions};
 }
 
 function beginPresetWrite(harness) {
@@ -642,4 +676,173 @@ test('active local editing appears in reference status and shortcut opens and fo
   layerType.value = '';
   layerType.onchange();
   assert.equal(shortcut.hidden, true, 'shortcut remains absent when edit layer is off');
+});
+
+test('paint actions require an attached reference and an OpenAI edit model', t => {
+  const {controls, elements, sessions} = createPainterHarness(t, createImagePreferences());
+  const paint = elements.get('imagePaintMask');
+  const advancedPaint = elements.get('imagePaintMaskAdvanced');
+
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  assert.equal(paint.hidden, true, 'reference action stays hidden before a picture is attached');
+  assert.equal(advancedPaint.hidden, true, 'advanced action stays hidden before a picture is attached');
+
+  controls.addReference(new File(['reference'], 'reference.png', {type: 'image/png'}));
+  assert.equal(paint.hidden, false, 'reference action appears with a picture and mask-capable model');
+  assert.equal(advancedPaint.hidden, false, 'advanced action appears beside the edit selector');
+
+  controls.update('gemini', 'gemini', 'gemini-3.1-flash-image', true);
+  assert.equal(paint.hidden, true, 'reference action hides for models without mask support');
+  assert.equal(advancedPaint.hidden, true, 'advanced action hides for models without mask support');
+
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  controls.update('openai', 'openai', 'gpt-image-1.5', false);
+  assert.equal(paint.hidden, true, 'reference action hides when model cannot accept references');
+  assert.equal(advancedPaint.hidden, true, 'advanced action hides when model cannot accept references');
+  assert.equal(sessions.length, 0, 'availability changes do not open the painter');
+});
+
+test('painting stores a PNG mask, reopens with session strokes, and cancellation preserves the active mask', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
+  const {controls, elements, sessions} = createPainterHarness(t, createImagePreferences());
+  const reference = new File(['reference'], 'reference.png', {type: 'image/png'});
+  const paintedMask = new File(['mask'], 'painted-mask.png', {type: 'image/png'});
+  const strokes = [{tool: 'paint', radius: 12, points: [{x: 10, y: 12}, {x: 30, y: 28}]}];
+  const paint = elements.get('imagePaintMask');
+  const repaint = elements.get('imageRepaintMask');
+  const cancel = elements.get('imageCancelPaintedMask');
+  const layerType = elements.get('imageEditType');
+  const layerFile = elements.get('imageLayerFile');
+  const paintedLabel = elements.get('imagePaintedMaskLabel');
+
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  controls.addReference(reference);
+  paint.onclick();
+  assert.equal(sessions.length, 1, 'reference action opens one painter session');
+  assert.ok(sessions[0].file === reference, 'painter uses first reference picture');
+  assert.ok(sessions[0].dialog === elements.get('imageMaskPainter'), 'painter receives app dialog');
+  assert.deepEqual(sessions[0].strokes, [], 'new painting starts without strokes');
+
+  sessions[0].onComplete({file: paintedMask, strokes});
+  assert.equal(controls.hasPaintedMask(), true, 'completed painting is marked for job persistence');
+  assert.equal(layerType.value, 'mask', 'painting selects mask edit type');
+  assert.ok(layerFile.files[0] === paintedMask, 'painting installs generated PNG in existing file input');
+  assert.equal(paintedMask.type, 'image/png', 'captured layer is a PNG');
+  assert.equal(controls.capture().editLayer.type, 'mask', 'capture uses the mask endpoint field');
+  assert.ok(controls.capture().editLayer.file === paintedMask, 'capture returns the generated PNG file');
+  assert.equal(repaint.hidden, false, 'painted mask can be reopened');
+  assert.equal(cancel.hidden, false, 'painted mask can be cancelled from reference block');
+  assert.equal(paintedLabel.hidden, false, 'advanced upload label identifies a painted mask');
+
+  for (const language of ['zh', 'en', 'ja']) {
+    setLanguage(language);
+    controls.refreshLanguage();
+    assert.equal(paintedLabel.textContent, translate('已使用涂抹的遮罩', {}, language),
+      `painted-mask label follows page language for ${language}`);
+  }
+
+  setLanguage('zh');
+  repaint.onclick();
+  assert.equal(sessions.length, 2, 'repaint action opens another painter session');
+  assert.ok(sessions[1].file === reference, 'repaint remains tied to first reference');
+  assert.deepEqual(sessions[1].strokes, strokes, 'repaint restores strokes from this session');
+  sessions[1].onClose();
+  assert.ok(controls.capture().editLayer.file === paintedMask, 'closing painter leaves the current layer intact');
+
+  cancel.onclick();
+  assert.equal(controls.hasPaintedMask(), false, 'cancel-local-edit clears painted persistence state');
+  assert.equal(layerType.value, '', 'cancel-local-edit action returns type to off');
+  assert.equal(layerFile.files.length, 0, 'cancel-local-edit action removes the mask file');
+  assert.equal(controls.capture().editLayer, undefined, 'capture omits a cancelled layer');
+  assert.equal(repaint.hidden, true, 'repaint action hides after local editing is cancelled');
+  assert.equal(paintedLabel.hidden, true, 'painted-mask label hides after local editing is cancelled');
+
+  elements.get('imagePaintMaskAdvanced').onclick();
+  assert.equal(sessions.length, 3, 'advanced-panel action opens the same painter');
+  assert.ok(sessions[2].file === reference, 'advanced-panel action paints over first reference');
+  sessions[2].onClose();
+});
+
+test('empty painter result removes the active layer and upload can replace painted or uploaded masks', t => {
+  const {controls, elements, sessions} = createPainterHarness(t, createImagePreferences());
+  const reference = new File(['reference'], 'reference.png', {type: 'image/png'});
+  const uploadedMask = new File(['uploaded'], 'uploaded.png', {type: 'image/png'});
+  const paintedMask = new File(['painted'], 'painted.png', {type: 'image/png'});
+  const layerType = elements.get('imageEditType');
+  const layerFile = elements.get('imageLayerFile');
+  const paint = elements.get('imagePaintMask');
+
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  controls.addReference(reference);
+  layerType.value = 'mask';
+  layerType.onchange();
+  layerFile.files = [uploadedMask];
+  layerFile.onchange();
+
+  paint.onclick();
+  assert.ok(sessions[0].file === reference, 'painting over an uploaded mask still uses the first reference');
+  sessions[0].onComplete({file: paintedMask, strokes: [
+    {tool: 'paint', radius: 8, points: [{x: 20, y: 20}]},
+  ]});
+  assert.equal(controls.hasPaintedMask(), true, 'painted mask is marked for job persistence');
+  assert.ok(controls.capture().editLayer.file === paintedMask, 'painting replaces the uploaded mask');
+
+  layerFile.files = [uploadedMask];
+  layerFile.onchange();
+  assert.equal(controls.hasPaintedMask(), false, 'upload replacement clears painted persistence state');
+  assert.ok(controls.capture().editLayer.file === uploadedMask, 'choosing an upload replaces the painted mask');
+  assert.equal(elements.get('imageRepaintMask').hidden, true, 'upload replacement clears painted-only actions');
+  assert.equal(elements.get('imagePaintedMaskLabel').hidden, true, 'upload replacement restores ordinary upload label');
+
+  paint.onclick();
+  sessions[1].onComplete(null);
+  assert.equal(controls.hasPaintedMask(), false, 'empty completion leaves no painted persistence state');
+  assert.equal(layerType.value, '', 'empty completion turns local editing off');
+  assert.equal(layerFile.files.length, 0, 'empty completion removes previously uploaded mask');
+  assert.equal(controls.capture().editLayer, undefined, 'empty completion produces no edit layer');
+});
+
+test('painted mask and strokes are dropped when first reference picture changes', t => {
+  const {controls, elements, sessions} = createPainterHarness(t, createImagePreferences());
+  const first = new File(['first'], 'first.png', {type: 'image/png'});
+  const second = new File(['second'], 'second.png', {type: 'image/png'});
+  const paintedMask = new File(['mask'], 'painted-mask.png', {type: 'image/png'});
+  const layerType = elements.get('imageEditType');
+  const layerFile = elements.get('imageLayerFile');
+  const message = elements.get('imageReferenceMessage');
+  const notice = translate('第一张参考图已更换，已取消局部编辑。');
+
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  controls.addReference(first);
+  controls.addReference(second);
+  elements.get('imagePaintMask').onclick();
+  const staleSession = sessions[0];
+  staleSession.onComplete({file: paintedMask, strokes: [
+    {tool: 'paint', radius: 10, points: [{x: 32, y: 45}]},
+  ]});
+  assert.equal(layerType.value, 'mask', 'painted mask starts active');
+
+  elements.get('imageRepaintMask').onclick();
+  const pendingSession = sessions[1];
+  assert.ok(pendingSession.file === first, 'repaint opens against current first reference');
+  assert.equal(pendingSession.strokes.length, 1, 'pending repaint starts with saved strokes');
+
+  elements.get('imageReferenceList').querySelectorAll('button')[0].onclick();
+  assert.ok(elements.get('imageReferenceList').children.length === 1, 'second picture becomes the remaining reference');
+  assert.equal(layerType.value, '', 'painted mask type resets after first picture changes');
+  assert.equal(layerFile.files.length, 0, 'painted mask file is discarded after first picture changes');
+  assert.ok(message.textContent.includes(notice), 'reference status reports cancelled local editing');
+  assert.equal(message.textContent.split(notice).length - 1, 1, 'reference-change notice appears once');
+  assert.equal(controls.capture().editLayer, undefined, 'capture cannot send a mask for the former first picture');
+  assert.equal(pendingSession.closeCount, 1, 'removing first picture closes an open painter');
+
+  const lateMask = new File(['late'], 'late.png', {type: 'image/png'});
+  pendingSession.onComplete({file: lateMask, strokes: [{tool: 'paint', radius: 5, points: [{x: 4, y: 4}]}]});
+  assert.equal(layerType.value, '', 'late painter completion cannot restore obsolete edit state');
+  assert.equal(controls.capture().editLayer, undefined, 'late painter completion remains excluded from capture');
+
+  elements.get('imagePaintMask').onclick();
+  assert.ok(sessions[2].file === second, 'new painting uses new first reference');
+  assert.deepEqual(sessions[2].strokes, [], 'new reference begins with no old strokes');
 });

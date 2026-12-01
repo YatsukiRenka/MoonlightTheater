@@ -1088,6 +1088,7 @@ export function initializeImages(getPrompt, cloud, {
       jobQueue.enqueue({
         resourceId: selected.id, resource: selected,
         model: model.value, context: imageContext, ...inputs,
+        sessionOnlyEditLayer: controls.hasPaintedMask(),
       });
     } catch (error) {
       showStatus(() => localizeAppError(error), true);
@@ -1112,7 +1113,8 @@ export function initializeImages(getPrompt, cloud, {
     getJobs: () => jobQueue.jobs,
     addReference: file => controls.addReference(file),
     subscribeJobEvents,
-    openFeed, closeViewer() {
+    openFeed, closeOverlays() {
+      controls.closePainter();
       viewer.close();
       historyFeed.viewer.close();
     }, announceFeedHistoryChange};

@@ -69,3 +69,19 @@ test('privacy notice describes storage-pressure snapshot cleanup in all language
     }
   }
 });
+
+test('painted masks stay in session memory and travel only with image jobs in all languages', () => {
+  const notices = [
+    {language: 'zh', phrase: '在参考图上涂抹的遮罩仅保存在当前会话的内存中，不会保存到下次会话，并且只会随任务发送给你选择的生图接口。'},
+    {language: 'en', phrase: 'A mask painted on a reference image stays in memory for the current session, is not saved between sessions, and is sent only with a job to the image API resource you selected.'},
+    {language: 'ja', phrase: '参照画像に描いたマスクは現在のセッション中のみメモリに保持され、次のセッションには保存されず、画像生成タスクとともに選択した画像生成 API のみに送信されます。'},
+  ];
+
+  for (const {language, phrase} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    assert.ok(privacyPolicy.slice(sectionStart, sectionEnd).includes(phrase),
+      `${language} privacy section explains painted-mask handling`);
+  }
+});

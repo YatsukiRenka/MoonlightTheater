@@ -173,6 +173,38 @@ test('job cards expose status-specific actions and a concrete reason for termina
   assert.equal(byClass(view.getNode(base.id), 'image-job-detail').textContent, translate('请求发送前已取消。'));
 });
 
+test('recovered jobs without their painted mask keep results and hide retry with repaint guidance', t => {
+  installDom(t);
+  t.after(() => setLanguage('zh'));
+  const container = new TestElement();
+  const view = mountImageJobView({
+    plate: new TestElement(), container,
+    cancel() {}, retry() {}, remove() {}, elapsed: () => 0,
+  });
+  const job = {
+    id: 'painted-mask-expired', resultId: 'painted-mask-expired-batch',
+    snapshot: {context: {seed: 'S-1'}, model: 'image-model'},
+    status: 'partial', sessionOnlyEditLayerUnavailable: true, hasUnsavedFrames: true,
+    frames: [
+      {index: 0, status: 'completed', image: new Blob(['kept output'])},
+      {index: 1, status: 'failed', errorCode: 'missing-image'},
+    ],
+    progress: null, settled: true,
+  };
+  view.update(job);
+  const card = view.getNode(job.id);
+  const detail = byClass(card, 'image-job-detail');
+  assert.deepEqual(visibleJobActions(card), ['移除']);
+  assert.ok(detail.textContent.includes('1/2 张完成。'), 'partial completion count stays visible');
+  assert.ok(detail.textContent.includes(translate('涂抹遮罩未保存，无法重试此任务。请重新涂抹并新建任务。')));
+  assert.equal(byClass(card, 'image-job-status').textContent, translate('部分完成'));
+
+  setLanguage('en');
+  view.refreshLanguage();
+  assert.ok(detail.textContent.includes('Painted mask was not saved, so this job cannot be retried. Repaint it and start a new job.'));
+  assert.deepEqual(visibleJobActions(card), ['Remove']);
+});
+
 test('partial and completed image stacks use shared source keys and open at the first finished frame', t => {
   const {created, revoked} = installDom(t);
   const container = new TestElement();

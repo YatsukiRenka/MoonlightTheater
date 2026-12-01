@@ -178,6 +178,13 @@
     white-space: nowrap;
   }
 
+  .image-reference-picker:has(#imagePaintMask:not([hidden])) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
   #imageAddReference { text-align: start; }
 
   .image-reference-character { margin-inline-start: auto; }
@@ -200,6 +207,224 @@
     min-inline-size: 0;
     max-inline-size: 100%;
   }
+
+  #imageLayerLabel:has(+ #imagePaintedMaskLabel:not([hidden])) #imageLayerFile { color: transparent; }
+
+  #imageLayerLabel:has(+ #imagePaintedMaskLabel:not([hidden])) #imageLayerFile::file-selector-button {
+    color: var(--ink-2);
+  }
+
+  .image-painted-mask-label { flex-basis: 100%; margin: 0; }
+
+  dialog.mask-painter-dialog {
+    position: fixed;
+    inset: 0;
+    inline-size: 100vw;
+    block-size: 100vh;
+    block-size: 100dvh;
+    max-inline-size: none;
+    max-block-size: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    background: var(--paper);
+    color: var(--ink);
+    overscroll-behavior: contain;
+  }
+
+  dialog.mask-painter-dialog::backdrop {
+    background: color-mix(in srgb, var(--paper) 88%, transparent);
+    backdrop-filter: blur(1rem);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.mask-painter-dialog { transition: opacity var(--t1) var(--ease); }
+
+    @starting-style {
+      dialog.mask-painter-dialog[open] { opacity: 0; }
+    }
+  }
+
+  .mask-painter-shell {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    inline-size: 100%;
+    block-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .mask-painter-header {
+    padding: max(1rem, env(safe-area-inset-top)) clamp(1rem, 3vw, 2.5rem) .75rem;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .mask-painter-header h2 {
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--fs-3);
+    line-height: var(--lh-label);
+  }
+
+  .mask-painter-hint {
+    margin: .375rem 0 0;
+    color: var(--ink-2);
+    font-size: var(--fs-1);
+  }
+
+  .mask-painter-stage {
+    display: grid;
+    min-inline-size: 0;
+    min-block-size: 0;
+    place-items: center;
+    overflow: hidden;
+    padding: .75rem;
+  }
+
+  .mask-painter-surface {
+    position: relative;
+    display: grid;
+    place-items: center;
+    inline-size: 100%;
+    block-size: 100%;
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .mask-painter-surface > img {
+    position: relative;
+    display: block;
+    inline-size: auto;
+    block-size: auto;
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    margin: 0;
+    object-fit: contain;
+    pointer-events: none;
+  }
+
+  .mask-painter-surface > canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    margin: auto;
+    padding: 0;
+    border: 0;
+    opacity: .46;
+    touch-action: none;
+    pointer-events: auto;
+  }
+
+  .mask-painter-status {
+    margin: 0;
+    padding-inline: clamp(1rem, 3vw, 2.5rem);
+  }
+
+  .mask-painter-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .75rem 1.25rem;
+    padding: .75rem clamp(1rem, 3vw, 2.5rem) max(.75rem, env(safe-area-inset-bottom));
+    border-block-start: 1px solid var(--line);
+    background: var(--paper);
+  }
+
+  .mask-painter-tools,
+  .mask-painter-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
+  }
+
+  .mask-painter-tools > :is(button, label),
+  .mask-painter-actions > button {
+    min-block-size: 44px;
+  }
+
+  .mask-painter-tools > button,
+  .mask-painter-actions > button { min-inline-size: 44px; }
+
+  .mask-painter-size {
+    display: inline-flex;
+    align-items: center;
+    gap: .625rem;
+    max-inline-size: 100%;
+    margin: 0;
+    color: var(--ink-2);
+    font-size: var(--fs-1);
+  }
+
+  .mask-painter-size > span:first-child { min-inline-size: 0; overflow-wrap: anywhere; }
+
+  .mask-painter-size input[type="range"] {
+    appearance: none;
+    inline-size: clamp(6rem, 12vw, 9rem);
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .mask-painter-size input[type="range"]:disabled { cursor: default; opacity: .5; }
+
+  .mask-painter-size input::-webkit-slider-runnable-track {
+    border-block-start: 1px solid var(--line-2);
+  }
+
+  .mask-painter-size input::-moz-range-track {
+    border-block-start: 1px solid var(--line-2);
+  }
+
+  .mask-painter-size input::-webkit-slider-thumb {
+    appearance: none;
+    inline-size: .875rem;
+    block-size: .875rem;
+    margin-block-start: -.4375rem;
+    border: 1px solid var(--accent);
+    border-radius: 50%;
+    background: var(--paper);
+  }
+
+  .mask-painter-size input::-moz-range-thumb {
+    inline-size: .875rem;
+    block-size: .875rem;
+    border: 1px solid var(--accent);
+    border-radius: 50%;
+    background: var(--paper);
+  }
+
+  .mask-painter-size-preview {
+    display: inline-block;
+    flex: none;
+    inline-size: var(--mask-painter-preview-size, .875rem);
+    block-size: var(--mask-painter-preview-size, .875rem);
+    border: 1px solid var(--accent);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent) 34%, transparent);
+  }
+
+  .mask-painter-size-preview[data-size="1"] { --mask-painter-preview-size: .5rem; }
+  .mask-painter-size-preview[data-size="2"] { --mask-painter-preview-size: .6875rem; }
+  .mask-painter-size-preview[data-size="3"] { --mask-painter-preview-size: .875rem; }
+  .mask-painter-size-preview[data-size="4"] { --mask-painter-preview-size: 1.0625rem; }
+  .mask-painter-size-preview[data-size="5"] { --mask-painter-preview-size: 1.25rem; }
+
+  .mask-painter-actions { margin-inline-start: auto; }
+
+  .mask-painter-actions > button { min-inline-size: 5.5rem; }
 
   .image-feed-scroll {
     --ink-2: var(--image-drawer-feed-quiet-ink);
@@ -391,14 +616,26 @@
     }
 
     #imageAddReference,
+    #imagePaintMask,
     #imageReferenceCharacter,
     #imageEditLayerShortcut,
+    #imagePaintMaskAdvanced,
+    #imageRepaintMask,
+    #imageCancelPaintedMask,
     .image-edit-layer :is(.fs-trigger, select:not(.fs-native), input) {
       min-inline-size: 2.75rem;
       min-block-size: 2.75rem;
     }
 
     #imageLayerFile::file-selector-button { min-block-size: 2.75rem; }
+
+    .mask-painter-footer { justify-content: center; }
+
+    .mask-painter-tools { justify-content: center; }
+
+    .mask-painter-actions { justify-content: center; inline-size: 100%; margin-inline-start: 0; }
+
+    .mask-painter-actions > button { flex: 1 1 8rem; }
 
     /* The tab sits beside the moon band, clear of the list's row tools. */
     #imageDrawerHandle {

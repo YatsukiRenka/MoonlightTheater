@@ -544,7 +544,7 @@ export function mountImageJobView({
         && view.node.contains(document.activeElement);
       if (completingWithFocus) view.focusedOnPromotion = true;
       view.buttons[0].hidden = !active(job.status);
-      view.buttons[1].hidden = !retryable(job.status);
+      view.buttons[1].hidden = !retryable(job.status) || Boolean(job.sessionOnlyEditLayerUnavailable);
       view.buttons[2].hidden = !retryable(job.status) || view.removeConfirmation;
       view.buttons[3].hidden = !view.removeConfirmation;
       view.buttons[4].hidden = !view.removeConfirmation;
@@ -572,6 +572,8 @@ export function mountImageJobView({
         ? t('{done}/{total} 张完成', {done: completed, total: job.frames.length}) : '';
       const endpointMessage = view.endpointConfirmation
         ? t('目标接口已更改。确认使用当前接口重试？') : '';
+      const sessionOnlyEditLayerMessage = job.sessionOnlyEditLayerUnavailable
+        ? t('涂抹遮罩未保存，无法重试此任务。请重新涂抹并新建任务。') : '';
       const reasons = partialReasons(job);
       const interruptedReasons = job.status === 'interrupted'
         ? job.frames.flatMap((frame, position) => {
@@ -589,12 +591,14 @@ export function mountImageJobView({
           + (error && messageText(message) ? ' ' + messageText(message) : '')
           + (endpointMessage ? ' ' + endpointMessage : '')
         : '';
-      const detailMessage = partialMessage
+      const statusMessage = partialMessage
         || (interruptedReasons.length
           ? [endpointMessage, interruptedReasons.join(' ')].filter(Boolean).join(' ')
           : mainMessage);
+      const detailMessage = [statusMessage, sessionOnlyEditLayerMessage].filter(Boolean).join(' ');
       setMessage(view.detail, detailMessage);
-      const isError = error || job.status === 'failed' || job.status === 'interrupted';
+      const isError = error || job.status === 'failed' || job.status === 'interrupted'
+        || Boolean(job.sessionOnlyEditLayerUnavailable);
       view.detail.classList.toggle('image-error', isError);
       view.detail.setAttribute('role', isError ? 'alert' : 'status');
       view.detail.setAttribute('aria-live', isError ? 'assertive' : 'polite');

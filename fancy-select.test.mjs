@@ -190,6 +190,9 @@ test('drawn image setting select dispatches bubbling input and change to its rea
     ['imageUsePresentationAspect', new TestElement('button')],
     ['imageReferences', Object.assign(new TestElement(), {files: []})],
     ['imageAddReference', new TestElement()],
+    ...['imagePaintMask', 'imagePaintMaskAdvanced', 'imageRepaintMask', 'imageCancelPaintedMask']
+      .map(id => [id, new TestElement('button')]),
+    ['imageMaskPainter', new TestElement('dialog')],
     ['imageReferenceList', new TestElement()],
     ['imageReferenceStatus', new TestElement()],
     ['imageReferenceMessage', new TestElement('span')],
@@ -198,6 +201,7 @@ test('drawn image setting select dispatches bubbling input and change to its rea
     ['imageEditType', new TestSelect()],
     ['imageLayerFile', Object.assign(new TestElement(), {files: []})],
     ['imageLayerLabel', new TestElement()],
+    ['imagePaintedMaskLabel', new TestElement('span')],
     ['imageLayerNote', new TestElement()],
     ['imagePreset', new TestSelect()],
     ...['imagePresetName', 'imagePresetStatus', 'applyImagePreset', 'saveImagePreset', 'renameImagePreset', 'deleteImagePreset']

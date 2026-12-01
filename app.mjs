@@ -1833,7 +1833,7 @@ const imageDrawer=initializeImageDrawer({
   imageViews.openFeed();
  },
  onClose(){
-  imageViews.closeViewer();
+  imageViews.closeOverlays();
   syncDrawerPresentation();
   if(location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
  },

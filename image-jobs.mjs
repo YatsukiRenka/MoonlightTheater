@@ -220,7 +220,7 @@ function safeObject(value) {
     .map(([key, entry]) => [key, safeObject(entry)]));
 }
 
-function persistedSnapshot(snapshot) {
+function persistedSnapshot(snapshot, {sessionOnlyEditLayer = false} = {}) {
   const context = snapshot.context || {};
   return {
     resourceId: snapshot.resourceId,
@@ -230,7 +230,8 @@ function persistedSnapshot(snapshot) {
     endpointIdentity: copyEndpointIdentity(snapshot.endpointIdentity),
     options: safeObject(snapshot.options || {}),
     references: [...(snapshot.references || [])],
-    editLayer: snapshot.editLayer ? {type: snapshot.editLayer.type, file: snapshot.editLayer.file} : null,
+    editLayer: !sessionOnlyEditLayer && snapshot.editLayer
+      ? {type: snapshot.editLayer.type, file: snapshot.editLayer.file} : null,
     context: safeObject({
       prompt: context.prompt,
       seed: context.seed,
@@ -249,7 +250,8 @@ function persistedJob(job, now) {
     resultId: job.resultId,
     ownerId: job.ownerId,
     status: job.status,
-    snapshot: persistedSnapshot(job.snapshot),
+    snapshot: persistedSnapshot(job.snapshot, {sessionOnlyEditLayer: job.sessionOnlyEditLayer}),
+    ...(job.sessionOnlyEditLayer ? {sessionOnlyEditLayer: true} : {}),
     createdAt: job.createdAt,
     startedAt: job.startedAt,
     endedAt: job.endedAt,
@@ -394,6 +396,7 @@ const imageJobStorage = Object.freeze({
 
 function restoredJob(record, now) {
   const snapshot = copySnapshot({...record.snapshot, resource: null});
+  const sessionOnlyEditLayer = record.sessionOnlyEditLayer === true;
   const startedAt = record.startedAt == null ? null : Number(record.startedAt);
   const createdAt = Number.isFinite(Number(record.createdAt)) ? Number(record.createdAt) : now;
   const unfinished = ['queued', 'running'].includes(record.status);
@@ -429,6 +432,9 @@ function restoredJob(record, now) {
     ownerId: String(record.ownerId),
     status,
     snapshot,
+    sessionOnlyEditLayer,
+    sessionOnlyEditLayerUnavailable: sessionOnlyEditLayer && status !== 'completed'
+      && restoredFrames.some(frame => frame.status !== 'completed'),
     createdAt,
     updatedAt: hasUpdate ? updatedAt : createdAt,
     startedAt,
@@ -594,6 +600,7 @@ export class ImageJobQueue {
       resultId: imageJobResultId({id}),
       status: 'queued',
       snapshot: copied,
+      sessionOnlyEditLayer: snapshot.sessionOnlyEditLayer === true,
       createdAt: now,
       updatedAt: now,
       startedAt: null,
@@ -637,7 +644,8 @@ export class ImageJobQueue {
 
   retry(id, replacement = null) {
     const job = this.#jobs.get(String(id));
-    if (!job || job.removing || !['partial', 'failed', 'cancelled', 'interrupted'].includes(job.status)
+    if (!job || job.removing || job.sessionOnlyEditLayerUnavailable
+      || !['partial', 'failed', 'cancelled', 'interrupted'].includes(job.status)
       || job.frames.every(frame => frame.status === 'completed')) return false;
     if (!job.snapshot.resource && !replacement?.resource) return false;
     if (!job.settled) {

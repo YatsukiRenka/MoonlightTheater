@@ -6,6 +6,7 @@ import {
   applyImagePreset, deleteImagePreset, renameImagePreset, resolveImagePreference, saveImagePreset,
   setReferenceCharacterPrompt, updateImagePreference,
 } from './image-preferences.mjs';
+import {openMaskPainter} from './mask-painter.mjs';
 
 const presentationAspectLabels = {landscape: '横图', portrait: '竖图', square: '方图'};
 const presentationAspectActions = {landscape: '改用横图尺寸', portrait: '改用竖图尺寸', square: '改用方图尺寸'};
@@ -43,7 +44,7 @@ const presetErrors = {
   'preset-not-found': '找不到此预设。',
 };
 
-export function initializeImageControls(initialPreferences, mutate) {
+export function initializeImageControls(initialPreferences, mutate, {openMaskPainterImpl = openMaskPainter} = {}) {
   const byId = id => document.getElementById(id);
   const advanced = byId('imageAdvanced');
   const size = byId('imageShapeField');
@@ -56,6 +57,11 @@ export function initializeImageControls(initialPreferences, mutate) {
   const usePresentationAspect = byId('imageUsePresentationAspect');
   const picker = byId('imageReferences');
   const add = byId('imageAddReference');
+  const paint = byId('imagePaintMask');
+  const paintAdvanced = byId('imagePaintMaskAdvanced');
+  const repaint = byId('imageRepaintMask');
+  const cancelPainted = byId('imageCancelPaintedMask');
+  const painterDialog = byId('imageMaskPainter');
   const referenceControls = byId('imageReferenceControls');
   const referenceCharacterPrompt = byId('imageReferenceCharacter');
   const referenceCharacterLabel = referenceCharacterPrompt?.closest('label');
@@ -67,6 +73,7 @@ export function initializeImageControls(initialPreferences, mutate) {
   const layerType = byId('imageEditType');
   const layerFile = byId('imageLayerFile');
   const layerLabel = byId('imageLayerLabel');
+  const paintedMaskLabel = byId('imagePaintedMaskLabel');
   const layerNote = byId('imageLayerNote');
   const preset = byId('imagePreset');
   const presetName = byId('imagePresetName');
@@ -81,6 +88,8 @@ export function initializeImageControls(initialPreferences, mutate) {
   let canAttach = false;
   let referenceAvailabilityMessage = '';
   const items = [];
+  let paintedStrokes = null;
+  let painterSession = null;
   let current = {};
   let presetStatusMessage = '';
   let presetStatusError = false;
@@ -254,6 +263,10 @@ export function initializeImageControls(initialPreferences, mutate) {
     const showUpload = !layerType.disabled && Boolean(layerType.value);
     layerLabel.hidden = !showUpload;
     layerFile.disabled = !showUpload;
+    paint.hidden = layerType.disabled;
+    paintAdvanced.hidden = layerType.disabled;
+    paintedMaskLabel.hidden = !paintedStrokes;
+    if (paintedStrokes) paintedMaskLabel.textContent = t('已使用涂抹的遮罩');
     if (layer.hidden) layerNote.textContent = '';
     else if (!items.length) layerNote.textContent = t('先添加参考图，才能限定修改区域。');
     else if (showUpload) layerNote.textContent = t('遮罩或标注图须与第一张参考图尺寸一致。');
@@ -405,12 +418,59 @@ export function initializeImageControls(initialPreferences, mutate) {
   function renderReferenceStatus() {
     const noticeText = typeof noticeMessage === 'function' ? noticeMessage() : noticeMessage;
     const message = noticeText || (referenceAvailabilityMessage && t(referenceAvailabilityMessage));
-    const showActiveLayer = !advanced.open && !layerType.disabled && Boolean(layerType.value && layerFile.files[0]);
-    const text = [message, showActiveLayer ? t('已启用局部编辑。') : ''].filter(Boolean).join(' ');
+    const showUploadedLayer = !paintedStrokes && !advanced.open && !layerType.disabled
+      && Boolean(layerType.value && layerFile.files[0]);
+    const text = [message, paintedStrokes || showUploadedLayer ? t('已启用局部编辑。') : ''].filter(Boolean).join(' ');
     if (referenceMessage.textContent !== text) referenceMessage.textContent = text;
-    layerShortcut.hidden = !showActiveLayer;
+    layerShortcut.hidden = !showUploadedLayer;
+    repaint.hidden = !paintedStrokes;
+    cancelPainted.hidden = !paintedStrokes;
     notice.hidden = !text;
     return message;
+  }
+
+  function clearEditLayer() {
+    layerType.value = '';
+    layerFile.value = '';
+    paintedStrokes = null;
+  }
+
+  function closePainter() {
+    const session = painterSession;
+    painterSession = null;
+    session?.close?.();
+    return session?.opener;
+  }
+
+  function startPainting(opener) {
+    const first = items[0];
+    if (!first || layerType.disabled || painterSession) return;
+    const session = {opener};
+    painterSession = session;
+    opener.focus({preventScroll: true});
+    session.close = openMaskPainterImpl({
+      dialog: painterDialog,
+      file: first.file,
+      strokes: paintedStrokes ?? [],
+      t,
+      onComplete(result) {
+        if (painterSession !== session || items[0] !== first) return;
+        painterSession = null;
+        if (result) {
+          const transfer = new DataTransfer();
+          transfer.items.add(result.file);
+          layerFile.files = transfer.files;
+          layerType.value = 'mask';
+          paintedStrokes = result.strokes;
+        } else clearEditLayer();
+        noticeMessage = '';
+        renderEditLayer();
+        if (opener.hidden) paint.focus({preventScroll: true});
+      },
+      onClose() {
+        if (painterSession === session) painterSession = null;
+      },
+    });
   }
 
   function updateReferenceLabels() {
@@ -435,10 +495,13 @@ export function initializeImageControls(initialPreferences, mutate) {
       remove.onclick = () => {
         URL.revokeObjectURL(url);
         items.splice(index, 1);
-        if (index === 0) layerFile.value = '';
-        showNotice();
+        const droppedMask = index === 0 && Boolean(paintedStrokes);
+        if (droppedMask) clearEditLayer();
+        else if (index === 0) layerFile.value = '';
+        noticeMessage = droppedMask ? () => t('第一张参考图已更换，已取消局部编辑。') : '';
         renderSettings();
         renderReferences();
+        if (index === 0) closePainter();
         const nextRemove = list.querySelectorAll('button')[index] || list.querySelector('button');
         const fallback = add.disabled ? (notice.hidden ? referenceControls : notice) : add;
         const focusTarget = nextRemove || fallback;
@@ -484,10 +547,23 @@ export function initializeImageControls(initialPreferences, mutate) {
   usePresentationAspect.onclick = () => applyPresentationAspect(presentationAspect, {focusAfter: true})
     .catch(showPresetError);
   layerType.onchange = () => {
+    paintedStrokes = null;
     layerFile.value = '';
     renderEditLayer();
   };
-  layerFile.onchange = renderReferenceStatus;
+  layerFile.onchange = () => {
+    paintedStrokes = null;
+    renderEditLayer();
+  };
+  paint.onclick = () => startPainting(paint);
+  paintAdvanced.onclick = () => startPainting(paintAdvanced);
+  repaint.onclick = () => startPainting(repaint);
+  cancelPainted.onclick = () => {
+    if (!paintedStrokes) return;
+    clearEditLayer();
+    renderEditLayer();
+    paint.focus({preventScroll: true});
+  };
   advanced.addEventListener('toggle', renderReferenceStatus);
   layerShortcut.onclick = () => {
     advanced.open = true;
@@ -549,9 +625,8 @@ export function initializeImageControls(initialPreferences, mutate) {
       if (selectionChanged) {
         key = next;
         caps = key ? imageCapabilities(provider, format, model) : null;
-        layerType.value = '';
-        layerFile.value = '';
       }
+      if (selectionChanged || !nextCanAttach) clearEditLayer();
       canAttach = nextCanAttach;
       referenceAvailabilityMessage = next && !canAttach
         ? provider === 'custom' && format === 'openai'
@@ -562,7 +637,13 @@ export function initializeImageControls(initialPreferences, mutate) {
       renderSettings();
       if (current.size === 'custom') advanced.open = true;
       renderReferences();
+      if (selectionChanged || availabilityChanged) {
+        const opener = closePainter();
+        if (opener?.hidden) (paint.hidden ? referenceControls : paint).focus({preventScroll: true});
+      }
     },
+    hasPaintedMask() { return Boolean(paintedStrokes); },
+    closePainter,
     capture() {
       const references = items.map(item => item.file);
       if (references.length && !canAttach) throw new Error(t('当前接口未配置参考图编辑地址。请配置地址或移除参考图。'));

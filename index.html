@@ -136,6 +136,7 @@
               <span class="settinglabel" id="imageReferenceLabel" data-i18n="参考图">参考图</span>
               <input id="imageReferences" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
               <button class="link" type="button" id="imageAddReference" data-i18n="添加参考图片" disabled>添加参考图片</button>
+              <button class="link" type="button" id="imagePaintMask" aria-haspopup="dialog" aria-controls="imageMaskPainter" data-i18n="涂抹修改区域" hidden>涂抹修改区域</button>
             </div>
             <label class="image-reference-character settinglabel" hidden><span data-i18n="按参考图画这个角色">按参考图画这个角色</span><input id="imageReferenceCharacter" type="checkbox" checked></label>
           </div>
@@ -143,6 +144,8 @@
           <p class="note" id="imageReferenceStatus" tabindex="-1" hidden>
             <span id="imageReferenceMessage" role="status"></span>
             <button class="link" type="button" id="imageEditLayerShortcut" aria-controls="imageAdvanced" data-i18n="打开局部编辑" hidden>打开局部编辑</button>
+            <button class="link" type="button" id="imageRepaintMask" aria-haspopup="dialog" aria-controls="imageMaskPainter" data-i18n="重新涂抹" hidden>重新涂抹</button>
+            <button class="link" type="button" id="imageCancelPaintedMask" data-i18n="取消局部编辑" hidden>取消局部编辑</button>
           </p>
         </div>
         <details id="imageAdvanced" class="image-advanced" hidden>
@@ -152,7 +155,9 @@
             <p class="note" id="imageAdvancedNote" hidden></p>
             <div id="imageEditLayer" class="image-edit-layer" hidden>
               <label class="settinglabel"><span class="fs-name" data-i18n="局部编辑（可选）">局部编辑（可选）</span><select id="imageEditType" aria-describedby="imageLayerNote" disabled></select></label>
+              <button class="link" type="button" id="imagePaintMaskAdvanced" aria-haspopup="dialog" aria-controls="imageMaskPainter" data-i18n="在图上涂抹" hidden>在图上涂抹</button>
               <label class="settinglabel" id="imageLayerLabel" hidden><span data-i18n="上传透明 PNG">上传透明 PNG</span><input type="file" id="imageLayerFile" accept="image/png" aria-describedby="imageLayerNote" disabled></label>
+              <span class="note image-painted-mask-label" id="imagePaintedMaskLabel" data-i18n="已使用涂抹的遮罩" hidden>已使用涂抹的遮罩</span>
               <p class="note" id="imageLayerNote"></p>
             </div>
             <div class="image-presets">
@@ -490,6 +495,36 @@
     <button class="copy" type="submit">解密并导入</button>
     <p class="resource-message" id="historyImportStatus" role="status"></p>
   </form>
+</dialog>
+<dialog id="imageMaskPainter" class="mask-painter-dialog" aria-labelledby="imageMaskPainterTitle" aria-describedby="imageMaskPainterHint imageMaskPainterA11yHint">
+  <div class="mask-painter-shell">
+    <header class="mask-painter-header">
+      <h2 id="imageMaskPainterTitle" data-i18n="涂抹修改区域">涂抹修改区域</h2>
+      <p class="mask-painter-hint" id="imageMaskPainterHint" data-i18n="涂抹想要重画的地方，其余部分保持不变。">涂抹想要重画的地方，其余部分保持不变。</p>
+      <span class="vh" id="imageMaskPainterA11yHint" data-i18n="涂抹仅支持指针操作。键盘用户可在高级图像设置中上传准备好的遮罩。">涂抹仅支持指针操作。键盘用户可在高级图像设置中上传准备好的遮罩。</span>
+    </header>
+    <div class="mask-painter-stage">
+      <div class="mask-painter-surface" data-mask-painter>
+        <img data-mask-image alt="" draggable="false" decoding="async">
+        <canvas data-mask-overlay aria-hidden="true"></canvas>
+      </div>
+    </div>
+    <p class="note mask-painter-status" data-mask-status role="status" hidden></p>
+    <footer class="mask-painter-footer">
+      <div class="mask-painter-tools" role="group" aria-labelledby="imageMaskPainterToolsLabel">
+        <span class="vh" id="imageMaskPainterToolsLabel" data-i18n="涂抹工具">涂抹工具</span>
+        <button class="pill sm" type="button" data-mask-tool="paint" aria-pressed="true" data-i18n="画笔">画笔</button>
+        <button class="pill sm" type="button" data-mask-tool="erase" aria-pressed="false" data-i18n="橡皮">橡皮</button>
+        <label class="mask-painter-size"><span data-i18n="画笔大小">画笔大小</span><input type="range" data-mask-size min="1" max="5" step="1" value="3"><span class="mask-painter-size-preview" data-mask-size-preview data-size="3" aria-hidden="true"></span></label>
+        <button class="link" type="button" data-mask-undo data-i18n="撤销">撤销</button>
+        <button class="link" type="button" data-mask-clear data-i18n="清空">清空</button>
+      </div>
+      <div class="mask-painter-actions">
+        <button class="secondary" type="button" data-mask-cancel autofocus data-i18n="取消">取消</button>
+        <button class="pill primary" type="button" data-mask-done data-i18n="完成">完成</button>
+      </div>
+    </footer>
+  </div>
 </dialog>
 <div class="toast-stack" id="toastStack" tabindex="-1" aria-label="通知"></div>
 <div class="vh" id="toastPolite" aria-live="polite" aria-relevant="additions"></div>
