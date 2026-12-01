@@ -243,22 +243,26 @@ test('same-release update preserves valid user library content and reports chang
  assert.ok(report.kept.length > 0);
 });
 
-test('release merge removes unused pools from unchanged and same-release profiles', () => {
- const releaseWithUnusedPool = copy(newRelease);
- releaseWithUnusedPool.pools.unusedPool = [
+test('release merge drops orphan pools, orphan weights, and undeclared schema 2 rules', () => {
+ const releaseWithResidue = copy(newRelease);
+ releaseWithResidue.pools.unusedPool = [
   {id: 'obsolete', zh: 'Obsolete', en: 'Obsolete', weight: 1, tags: []},
  ];
- const untouched = mergeOfficialRelease(copy(oldRelease), oldRelease, releaseWithUnusedPool).profile;
+ releaseWithResidue.rules.headAccessoryExcludeWhenNonhuman = oldRelease.rules.headAccessoryExcludeWhenNonhuman;
+ const untouched = mergeOfficialRelease(copy(oldRelease), oldRelease, releaseWithResidue).profile;
  assert.equal(Object.hasOwn(untouched.pools, 'unusedPool'), false);
+ assert.deepEqual(Object.keys(untouched.rules).sort(), ['compatibility', 'similarityWeights']);
  validate(untouched);
 
  const userLibrary = copy(newRelease);
- userLibrary.pools.unusedPool = releaseWithUnusedPool.pools.unusedPool;
+ userLibrary.pools.unusedPool = releaseWithResidue.pools.unusedPool;
  userLibrary.rules.similarityWeights.removedRow = 0.25;
+ userLibrary.rules.undeclaredRule = true;
  userLibrary.pools.outfit[0].en += ' edited';
  const merged = mergeOfficialRelease(userLibrary, newRelease, newRelease).profile;
  assert.equal(Object.hasOwn(merged.pools, 'unusedPool'), false);
  assert.equal(Object.hasOwn(merged.rules.similarityWeights, 'removedRow'), false);
+ assert.deepEqual(Object.keys(merged.rules).sort(), ['compatibility', 'similarityWeights']);
  assert.ok(merged.pools.outfit[0].en.endsWith(' edited'));
  validate(merged);
 });

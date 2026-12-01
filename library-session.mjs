@@ -1,6 +1,6 @@
 import {nativeEntries, rowFor, rowsFor, validate} from './engine.mjs';
 import {applyCarriedLocks, captureCast, castRowsDiffer, migrateCurrentCast} from './cast-session.mjs';
-import {pruneUnmatchedModelData} from './design-library.mjs';
+import {pruneUndeclaredRules, pruneUnmatchedModelData} from './design-library.mjs';
 import {mergeOfficialRelease} from './library-upgrade.mjs';
 import {sameStoredModel} from './model-persistence.mjs';
 import {appendGeneratedCast, hasGeneratedPrompt} from './prompt-history.mjs';
@@ -59,6 +59,8 @@ function repairHarmlessProfile(profile) {
 function validateOrRepairProfile(profile) {
  try {
   validate(profile);
+  // Valid schema 2 snapshots can still contain rules the engine ignores.
+  pruneUndeclaredRules(profile);
   return {profile, valid: true};
  } catch {
   const repaired = repairHarmlessProfile(profile);

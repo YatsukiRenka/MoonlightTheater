@@ -78,7 +78,16 @@ const byColor = entry => entry.zh;
 const union = (a, b) => [...new Set([...a, ...b])];
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+export function pruneUndeclaredRules(profile) {
+  if (profile?.schemaVersion !== 2 || !isRecord(profile.rules)) return;
+  const declared = new Set(profileRuleFields(profile).map(({key}) => key));
+  for (const key of Object.keys(profile.rules)) {
+    if (!declared.has(key)) delete profile.rules[key];
+  }
+}
+
 export function pruneUnmatchedModelData(profile, {prunePools = true} = {}) {
+  pruneUndeclaredRules(profile);
   const rows = rowsFor(profile);
   const rowIds = new Set(rows.map(row => row.id));
   const poolCollections = new Set(rows.filter(row => row.kind === 'pool').map(row => row.collection));

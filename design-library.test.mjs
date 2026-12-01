@@ -78,10 +78,12 @@ test('merge of a library with different rows imports common collections and repo
   assert.deepEqual(new Set(result.skippedRows), new Set(skippedRowsForMerge(sourceProfile, incoming)));
 });
 
-test('merge drops pools and similarity weights for rows absent from the result', () => {
+test('schema 2 import merge drops orphan pools, orphan weights, and undeclared rules', () => {
   const current = cloneProfile(officialProfile);
   current.pools.unusedPool = [{id: 'old-entry', zh: 'Old entry', en: 'Old entry', weight: 1, tags: []}];
   current.rules.similarityWeights.removedRow = 0.25;
+  current.rules.forceLegwearNoneForOutfits = sourceProfile.rules.forceLegwearNoneForOutfits;
+  current.rules.undeclaredRule = true;
   const incoming = cloneProfile(officialProfile);
   incoming.pools.unusedPool = [{id: 'imported-entry', zh: 'Imported entry', en: 'Imported entry', weight: 1, tags: []}];
 
@@ -93,6 +95,7 @@ test('merge drops pools and similarity weights for rows absent from the result',
   assert.deepEqual(Object.keys(profile.pools).sort(), [...poolCollections].sort());
   assert.equal(Object.hasOwn(profile.rules.similarityWeights, 'removedRow'), false);
   assert.ok(Object.keys(profile.rules.similarityWeights).every(id => rowIds.has(id)));
+  assert.deepEqual(Object.keys(profile.rules).sort(), ['compatibility', 'similarityWeights']);
   assert.doesNotThrow(() => validate(profile));
 });
 

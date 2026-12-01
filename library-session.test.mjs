@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {applyCarriedLocks, castChange, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback} from './cast-session.mjs';
 import {importDesignLibrary} from './design-library.mjs';
 import {drawWithSimilarity, formatSeed, seededPresentation} from './ephemeris.mjs';
-import {mutateModelRevision, readStoredModel} from './model-persistence.mjs';
+import {mutateModelRevision, readStoredModel, writeModelRevision} from './model-persistence.mjs';
 import {
  applyLibraryRelease,
  applyLibrarySave,
@@ -263,6 +263,12 @@ test('startup fixture repairs harmless 0.1 leftovers, keeps six prompts, and rem
  assert.equal(Object.hasOwn(model.profiles, model.history[0].profileId), false);
 });
 
+test('schema one startup keeps every legacy rule key', () => {
+ const model = storedModel();
+
+ assert.deepEqual(model.profiles.initial.rules, oldRelease.rules);
+});
+
 test('unrepairable history-only profile is removed while its prompts remain available', () => {
  const model = storedModel(official);
  const unreadable = copy(oldRelease);
@@ -443,45 +449,55 @@ test('live 0.1.0 model applies untouched release and keeps history and old snaps
  assert.ok(model.profiles.initial, 'history still references old library snapshot');
 });
 
-test('untouched 0.2.0 automatically installs the official update and keeps the live cast intact', async () => {
- const model = storedModel(previewRelease);
+test('stored 0.2.0 with stale rule keys automatically updates and preserves user data', async () => {
+ const stored = storedModel(previewRelease);
+ const rules = stored.profiles.initial.rules;
+ for (const key of ['headAccessoryExcludeWhenNonhuman', 'forceLegwearNoneForOutfits', 'outfitHeadAccessoryExclusion']) {
+  rules[key] = copy(oldRelease.rules[key]);
+ }
  const outfit = {id: 'manual-preview-outfit', zh: '自定外套', en: 'Custom coat', ja: '手作りのコート'};
- model.manualMaterials = {outfit: [outfit]};
+ stored.manualMaterials = {outfit: [outfit]};
  const seed = 'A13DF29B';
  const {selection} = generate(previewRelease, seed, {
-  fixed: {outfit: outfit.id, skinTone: 'deep', hairLength: 'long'}, manual: model.manualMaterials,
+  fixed: {outfit: outfit.id, skinTone: 'deep', hairLength: 'long'}, manual: stored.manualMaterials,
  });
- const drawn = editCastRecord(previewRelease, model.library, selection, model.manualMaterials,
+ const drawn = editCastRecord(previewRelease, stored.library, selection, stored.manualMaterials,
   {id: 'preview-cast', seed, language: 'en', time: 1796030834000});
  const current = withFeedbackForImageResult(withFeedbackForTarget({
   ...drawn, generated: true, variant: 2, variantCount: 3,
  }, 'design', {rating: '喜欢', note: 'Keep this design', time: 1796030834500}),
  'preview-image-result', 0, {rating: '喜欢', note: 'Keep this image', time: 1796030834600});
- model.current = current;
- model.history = [copy(current)];
- model.imageRatingOwners = {archived: {...copy(current), id: 'archived'}};
- model.locks = ['outfit', 'hairLength'];
- model.prefs.branch = selection.branch;
+ stored.current = current;
+ stored.history = [copy(current)];
+ stored.imageRatingOwners = {archived: {...copy(current), id: 'archived'}};
+ stored.locks = ['outfit', 'hairLength'];
+ stored.prefs.branch = selection.branch;
+ const model = initializeLibraryModel(stored, official);
+ assert.deepEqual(model.profiles.initial.rules, previewRelease.rules);
+
+ const storage = modelStorage(stored);
+ const writeOptions = {storage, key: 'model', writerId: 'preview-tab', validateProfile: validate};
+ const repaired = await writeModelRevision({...writeOptions, base: stored, local: model});
  const offer = await offerFor(model, previewRelease);
  assert.equal(offer.report.changed, false);
- const storage = modelStorage(model);
 
- const saved = await mutateModelRevision({storage, key: 'model', knownModel: model, writerId: 'preview-tab',
+ const saved = await mutateModelRevision({...writeOptions, knownModel: repaired,
   mutate: latest => applyWithCarriedCast(latest, offer),
  });
- const updated = initializeLibraryModel(readStoredModel(storage, 'model'), official);
+ const updated = readStoredModel(storage, 'model');
 
  assert.equal(saved.committed, true);
  assert.equal(saved.result.version, official.profileVersion);
  assert.deepEqual(saved.result.report.notCarriedOver, []);
  assert.deepEqual(updated.profiles[updated.library], official);
+ assert.deepEqual(updated.profiles.initial.rules, previewRelease.rules);
  assert.deepEqual(updated.current, current);
  assert.equal(formatSeed(updated.current.seed, updated.current.variant), formatSeed(seed, current.variant));
- assert.deepEqual(updated.locks, model.locks);
- assert.deepEqual(updated.prefs, model.prefs);
- assert.deepEqual(updated.history, model.history);
- assert.deepEqual(updated.manualMaterials, model.manualMaterials);
- assert.deepEqual(updated.imageRatingOwners, model.imageRatingOwners);
+ assert.deepEqual(updated.locks, stored.locks);
+ assert.deepEqual(updated.prefs, stored.prefs);
+ assert.deepEqual(updated.history, stored.history);
+ assert.deepEqual(updated.manualMaterials, stored.manualMaterials);
+ assert.deepEqual(updated.imageRatingOwners, stored.imageRatingOwners);
  assert.equal(feedbackForTarget(updated.current, 'design').note, 'Keep this design');
  assert.equal(feedbackForImageResult(updated.current, 'preview-image-result', 0).note, 'Keep this image');
 });
@@ -523,6 +539,7 @@ test('edited 0.2.0 offers an update, remembers decline across reload, and merges
  edited.pools.outfit = edited.pools.outfit.filter(entry => entry.id !== 'qipao');
  edited.settings.similarityThreshold = 0.64;
  edited.rules.similarityWeights.hairLength = 0.03;
+ edited.rules.forceLegwearNoneForOutfits = copy(oldRelease.rules.forceLegwearNoneForOutfits);
  validate(edited);
  const model = storedModel(edited);
  const offer = await offerFor(model, previewRelease);
