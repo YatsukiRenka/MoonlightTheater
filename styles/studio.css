@@ -264,7 +264,7 @@
     padding: 0 .25rem;
     border: 1px solid currentColor;
     border-bottom-width: 2px;
-    border-radius: 3px;
+    border-radius: var(--r-tick);
     font-family: var(--f-latin);
     font-size: var(--fs-1);
     font-weight: 600;
@@ -282,7 +282,7 @@
     width: .4375rem;
     height: .4375rem;
     border: 1px solid var(--ink-2);
-    border-radius: 50%;
+    border-radius: var(--r-disc);
     transition: background-color var(--t2) var(--ease), border-color var(--t2) var(--ease), scale var(--t2) var(--ease);
   }
 
@@ -324,17 +324,17 @@
     inline-size: .9em;
     block-size: .9em;
     border: 1px solid currentColor;
-    border-radius: 50%;
+    border-radius: var(--r-disc);
     box-shadow: inset -.22em 0 currentColor;
     opacity: 0;
   }
 
   :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"] { cursor: progress; }
-  :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"] > span { opacity: 0; transition: opacity 0s 300ms; }
-  :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"]::after { opacity: 1; transition: opacity 0s 300ms; }
+  :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"] > span { opacity: 0; transition: opacity 0s var(--t-busy); }
+  :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"]::after { opacity: 1; transition: opacity 0s var(--t-busy); }
 
   @media (prefers-reduced-motion: no-preference) {
-    :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"]::after { animation: prompt-progress var(--t4) steps(3, end) 300ms infinite alternate; }
+    :is(#generatePrompt, #aiFillSubmit)[aria-busy="true"]::after { animation: prompt-progress var(--t4) steps(3, end) var(--t-busy) infinite alternate; }
   }
 
   @keyframes prompt-progress { to { box-shadow: inset -.7em 0 currentColor; } }
@@ -363,10 +363,16 @@
     font-variant-numeric: lining-nums tabular-nums;
     white-space: normal;
     text-decoration: none;
-    transition: color var(--t1) var(--ease), var(--press-transition);
+    transition: color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .seed-btn[aria-expanded="true"] { color: var(--accent); }
+
+  .seed-btn:active:not(:disabled, [aria-disabled="true"]) {
+    color: var(--accent);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
 
   .seed-btn[aria-expanded="true"] .seed-digits {
     background-image: repeating-linear-gradient(90deg, var(--accent) 0 1px, transparent 1px 3px);
@@ -418,7 +424,7 @@
   .seed-form > button { min-block-size: var(--h-m); }
 
   .seed-field input {
-    font-family: var(--f-latin);
+    font-family: var(--f-sans);
     font-size: var(--fs-3);
     letter-spacing: 0;
     font-variant-numeric: lining-nums tabular-nums;
@@ -578,7 +584,7 @@
     display: inline-block;
     max-width: 100%;
     max-inline-size: 36em;
-    min-height: 0;
+    min-block-size: var(--h-s);
     padding: 0;
     border-radius: 0;
     background: linear-gradient(var(--line-2), var(--line-2)) no-repeat 0 100% / 0 1px;
@@ -589,10 +595,17 @@
     text-align: start;
     white-space: normal;
     overflow-wrap: anywhere;
-    transition: background-size var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .val:focus-visible { background-size: 100% 1px; }
+
+  @media (min-width: 60em) {
+    .cast-table .val {
+      padding-block: .0625rem;
+      margin-block: -.0625rem;
+    }
+  }
 
   .val-text { display: inline-block; }
 
@@ -635,7 +648,13 @@
     min-height: var(--row-tool-size);
     color: var(--ink-3);
     vertical-align: middle;
-    transition: color var(--t1) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
+    transition: background-color var(--t1) var(--ease), color var(--t1) var(--ease),
+      border-color var(--t1) var(--ease), var(--press-transition), var(--focus-transition);
+  }
+
+  .tool:active:not(:disabled, [aria-disabled="true"]) {
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
   }
 
   .tool + .tool { margin-inline-start: 0; }
@@ -643,7 +662,7 @@
   tr:is(:hover, :focus-within) .tool,
   .tool[aria-pressed="true"],
   .tool:focus-visible,
-  .tool:active { color: var(--ink); }
+  .tool:active:not(:disabled, [aria-disabled="true"]) { color: var(--ink); }
 
   .tool[aria-pressed="true"] { color: var(--ink); }
 
@@ -720,6 +739,10 @@
     letter-spacing: var(--track-cjk);
   }
 
+  #scriptTitle { transition: color var(--t1) var(--ease); }
+
+  .script:focus-within:has(#output:focus) #scriptTitle { color: var(--accent); }
+
   .script-head .count {
     margin-inline-end: auto;
     color: var(--ink-3);
@@ -777,7 +800,7 @@
     padding-block: .75rem;
     padding-inline: 0;
     border: 0;
-    font-family: var(--f-serif);
+    font-family: var(--f-sans);
     font-size: var(--fs-2);
     font-weight: 400;
     line-height: var(--lh-prompt);
@@ -797,13 +820,19 @@
     min-height: 0;
     min-block-size: 0;
     border-radius: 0;
-    background: transparent;
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
     box-shadow: none;
     color: var(--ink);
     resize: none;
     field-sizing: fixed;
     max-block-size: none;
     overflow: auto;
+    transition: background-size var(--t1) var(--ease), var(--focus-transition);
+  }
+
+  #output:focus {
+    background-size: 100% 2px;
+    outline-color: transparent;
   }
 
   /* The phrase of the row being read is marked behind the text. */
@@ -820,7 +849,7 @@
   }
 
   .mirror mark {
-    border-radius: 2px;
+    border-radius: var(--r-tick);
     background: color-mix(in srgb, var(--accent) 26%, transparent);
     color: transparent;
     box-decoration-break: clone;
@@ -878,6 +907,8 @@
 
   .rate { border-color: var(--line); }
 
+  .rate[aria-pressed="true"]:active:not(:disabled, [aria-disabled="true"]) { border-color: var(--ink-press); }
+
   .rate svg { stroke-width: 1.3; }
 
   .rate[aria-pressed="true"] svg { fill: currentColor; }
@@ -911,6 +942,7 @@
   }
 
   .note-form .field { flex: 1 1 12rem; min-inline-size: 0; }
+  #studio .note-form > .pill { min-block-size: var(--h-m); }
 
   .copy-icon svg,
   :is(.rate, .tool, .copy-pill) svg {
@@ -1161,6 +1193,14 @@
     .val:hover { color: var(--ink-hover); }
   }
 
+  .val:active:not(:disabled, [aria-disabled="true"]) {
+    background-image: linear-gradient(var(--accent), var(--accent));
+    background-size: 100% 2px;
+    color: var(--accent);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
+
   /* English labels are tracked small capitals. */
   :root:lang(en) :is(.cast-table thead th, .cast-table tbody th, .cast-table tr.group th, .label, .auto-tag, .editable-caption) {
     font-size: var(--fs-2);
@@ -1289,7 +1329,7 @@
 
     #studio .cast-foot { min-height: 0; }
 
-    #studio :is(.moon-zone, .settings-zone) { transition: opacity 160ms var(--ease); }
+    #studio :is(.moon-zone, .settings-zone) { transition: opacity var(--t1) var(--ease); }
 
     #studio[data-prompt="open"] :is(.moon-zone, .settings-zone) {
       visibility: hidden;
@@ -1308,21 +1348,21 @@
       box-sizing: border-box;
       overflow: hidden;
       transform: translateX(100%);
-      transition: transform 360ms var(--ease-mech), visibility 0s linear 360ms;
+      transition: transform var(--t-sheet) var(--ease-mech), visibility 0s linear var(--t-sheet);
     }
 
     #studio[data-prompt="open"] #promptZone {
       visibility: visible;
       opacity: 1;
       transform: translateX(0);
-      transition: transform 360ms var(--ease-mech), visibility 0s;
+      transition: transform var(--t-sheet) var(--ease-mech), visibility 0s;
     }
 
     #studio[data-prompt="closed"] #promptZone {
       visibility: hidden;
       opacity: 1;
       pointer-events: none;
-      transition: transform 360ms var(--ease-mech), visibility 0s linear 360ms;
+      transition: transform var(--t-sheet) var(--ease-mech), visibility 0s linear var(--t-sheet);
     }
 
     #studio .script-head { gap: .5rem; }
@@ -1458,6 +1498,8 @@
 
   @media (pointer: coarse) {
     #studio { --row-tool-size: 2.5rem; }
+
+    #studio .cast-table .val { padding-block: 0; margin-block: 0; }
 
     #studio :is(.pill, .link, .val, .icon-btn, .secondary, .copy, .subtle, .seed-btn, select, input:not([type="checkbox"])):not(.tool, .roll, #generatePrompt) {
       min-block-size: var(--h-l);

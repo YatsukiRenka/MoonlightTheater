@@ -141,8 +141,16 @@
 
   :is(button, a, input, select, textarea, summary) { -webkit-tap-highlight-color: transparent; }
 
-  :where(button, a[href], input, select, textarea, summary, [role="option"]) {
-    transition: var(--press-transition);
+  /* Start wide and transparent so the ring can tighten in on keyboard focus. */
+  :where(button, a[href], input, select, textarea, summary, [role="option"], [role="tab"], [tabindex]:not([tabindex="-1"])) {
+    outline: var(--focus-w) solid transparent;
+    outline-offset: calc(var(--focus-gap) + var(--focus-travel));
+    transition: var(--focus-transition);
+  }
+
+  :where(button, a[href], input, select, textarea, summary, [role="option"], [role="tab"], [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline-color: var(--accent);
+    outline-offset: var(--focus-gap);
   }
 
   :is(button, input, select):disabled { cursor: not-allowed; }
@@ -180,14 +188,8 @@
     :root { text-autospace: normal; }
   }
 
-  /* One focus ring on every control. */
-  :focus-visible {
-    outline: var(--focus-w) solid var(--accent);
-    outline-offset: var(--focus-gap);
-  }
-
   /* Headings, landmarks and regions focused by script (tabindex=-1) are focus targets, not controls: no ring. */
-  [tabindex="-1"]:not(button, a, input, select, textarea, [role="tab"], [role="option"]):focus-visible { outline: none; }
+  [tabindex="-1"]:not(button, a[href], input, select, textarea, summary, [role="tab"], [role="option"]):focus-visible { outline: none; }
 
   /* Until prefs.mjs has translated the page, keep the Chinese source out of sight (with a fallback). */
   :root.i18n-pending body {
@@ -201,6 +203,14 @@
     body::before { display: none; }
     :root[data-theme="light"] { background-image: none; }
 
-    :focus-visible { outline-color: Highlight; }
+    :where(button, a[href], input, select, textarea, summary, [role="option"], [role="tab"], [tabindex]:not([tabindex="-1"])) {
+      outline-style: none;
+    }
+
+    /* System focus colour also replaces the underline-only treatment on fields. */
+    :where(button, a[href], input, select, textarea, summary, [role="option"], [role="tab"], [tabindex]:not([tabindex="-1"])):focus-visible {
+      outline: var(--focus-w) solid Highlight !important;
+      outline-offset: var(--focus-gap) !important;
+    }
   }
 }

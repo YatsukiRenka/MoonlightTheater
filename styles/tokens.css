@@ -109,20 +109,29 @@
     --r-pill: 999px;
     --r-disc: 50%;
     --r-rule: 0;
+    --r-tick: .125rem; /* small square marks: checkboxes, key caps and swatches */
 
     /* Focus: one ring on every control. */
     --focus-w: 2px;
     --focus-gap: 3px;
+    --focus-travel: 3px; /* initial ring travel */
+    --focus-transition: outline-color var(--t1) var(--ease), outline-offset var(--t1) var(--ease); /* focus ring */
 
     /* Motion: press and colour, hover and popovers, indicators and pages, the instrument. */
+    --t0: 90ms; /* press-in */
     --t1: 160ms;
     --t2: 280ms;
     --t3: 600ms;
     --t4: 1400ms;
+    --t-sheet: 360ms; /* drawer and mobile sheet travel */
+    --t-busy: 300ms; /* wait before showing inline busy feedback */
     --ease: cubic-bezier(.2, .7, .1, 1);
     --ease-mech: cubic-bezier(.62, 0, .22, 1);
-    --press: .97;
-    --press-transition: scale var(--t1) var(--ease);
+    --ease-spring: linear(0, .09 3.2%, .33 7.8%, .69 14.5%, .94 21%, 1.05 27%, 1.08 32%, 1.07 38%, 1.03 47%, 1.006 60%, .998 73%, 1); /* press release */
+    --press: .96; /* pill and control press */
+    --press-card: .98; /* card press */
+    --press-glyph: .9; /* icon press */
+    --press-transition: scale var(--t2) var(--ease-spring); /* spring release */
     --disabled-opacity: .4;
 
     --swatch-outline: color-mix(in srgb, var(--ink) 22%, transparent);
@@ -182,7 +191,15 @@
     --grain-blend: multiply;
   }
 
-  :root { --ink-hover: color-mix(in srgb, var(--ink) 88%, var(--accent)); }
+  :root {
+    --ink-hover: color-mix(in srgb, var(--ink) 88%, var(--accent));
+    --press-fill: color-mix(in srgb, var(--ink) 10%, transparent); /* press fill */
+    --ink-press: color-mix(in srgb, var(--ink) 84%, var(--accent)); /* primary press ink */
+  }
+
+  @supports not (transition-timing-function: linear(0, 1)) {
+    :root { --ease-spring: var(--ease); }
+  }
 
   @media (max-width: 59.999em) {
     :root {
@@ -198,12 +215,15 @@
   /* Instant swaps: every state is still shown, nothing travels. */
   @media (prefers-reduced-motion: reduce) {
     :root {
+      --t0: 0ms;
       --t1: 0ms;
       --t2: 0ms;
       --t3: 0ms;
       --t4: 0ms;
+      --t-sheet: 0ms;
       --press: 1;
-      --press-transition: scale var(--t1) var(--ease);
+      --press-card: 1;
+      --press-glyph: 1;
     }
   }
 

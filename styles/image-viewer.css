@@ -88,13 +88,33 @@ dialog.image-viewer::backdrop {
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--r-disc);
   background: transparent;
   color: var(--viewer-ink);
   font-size: 1.75rem;
   line-height: 1;
   cursor: pointer;
   pointer-events: auto;
+  scale: 1;
+  transition: var(--press-transition), background-color var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
+}
+
+.image-viewer-close:active:not(:disabled, [aria-disabled="true"]) {
+  scale: var(--press);
+  background: var(--press-fill);
+  transition-duration: var(--t0);
+  transition-timing-function: var(--ease);
+}
+
+.image-viewer-close:active:not(:disabled, [aria-disabled="true"]) svg {
+  scale: var(--press-glyph);
+  transition-duration: var(--t0);
+  transition-timing-function: var(--ease);
+}
+
+.image-viewer-close svg {
+  scale: 1;
+  transition: var(--press-transition);
 }
 
 .image-viewer-stage {
@@ -256,7 +276,7 @@ dialog.image-viewer .image-viewer-visual > .image-viewer-exit {
 
 .image-viewer-sync[data-sync-state="uploading"] svg {
   transform-origin: center;
-  animation: image-viewer-cloud 1.4s cubic-bezier(.2,.7,.1,1) infinite;
+  animation: image-viewer-cloud var(--t4) var(--ease) infinite;
   will-change: transform;
 }
 
@@ -285,12 +305,21 @@ dialog.image-viewer .image-viewer-visual > .image-viewer-exit {
   align-items: center;
 }
 
-.image-viewer-top a,
-.image-viewer-top button {
+.image-viewer-top a {
   color: var(--viewer-ink);
-  text-decoration: underline;
-  text-decoration-color: var(--viewer-muted);
-  text-underline-offset: .2em;
+  background: linear-gradient(var(--viewer-muted), var(--viewer-muted)) no-repeat 0 100% / 0 2px;
+  text-decoration: none;
+  font-weight: 600;
+  transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
+}
+
+.image-viewer-top a:is(:hover, :focus-visible) { background-size: 100% 1px; }
+
+.image-viewer-top a:active:not([aria-disabled="true"]) {
+  background-size: 100% 2px;
+  color: var(--accent);
+  transition-duration: var(--t0);
+  transition-timing-function: var(--ease);
 }
 
 dialog.image-viewer .image-viewer-top .image-viewer-original-action {
@@ -299,7 +328,18 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   align-items: center;
   padding: 0;
   border: 0;
-  background: transparent;
+  background: linear-gradient(var(--viewer-muted), var(--viewer-muted)) no-repeat 0 100% / 0 2px;
+  scale: none;
+  transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
+}
+
+dialog.image-viewer .image-viewer-top .image-viewer-original-action:is(:hover, :focus-visible) { background-size: 100% 1px; }
+
+dialog.image-viewer .image-viewer-top .image-viewer-original-action:active:not(:disabled, [aria-disabled="true"]) {
+  background-size: 100% 2px;
+  color: var(--accent);
+  transition-duration: var(--t0);
+  transition-timing-function: var(--ease);
 }
 
 .image-viewer-bottom {
@@ -348,12 +388,14 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   pointer-events: auto;
 }
 
-.image-viewer-feedback a,
-.image-viewer-feedback button {
+.image-viewer-feedback a {
   color: var(--viewer-ink);
+  font-weight: 400;
   text-decoration: underline;
   text-underline-offset: .15em;
 }
+
+.image-viewer-feedback :is(a, button):active:not(:disabled, [aria-disabled="true"]) { color: var(--accent); }
 
 .image-viewer-download {
   position: absolute;
@@ -395,7 +437,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 
 .image-viewer-delete-action[hidden] { display: none !important; }
 
-.image-viewer-download-action:hover {
+.image-viewer-download-action:hover:not(:active) {
   border-color: var(--viewer-muted);
   background-color: rgb(255 255 255 / 10%);
 }
@@ -572,9 +614,10 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   border: 0;
   border-block-end: 1px solid var(--viewer-rule);
   border-radius: 0;
-  background: transparent;
+  background: linear-gradient(var(--viewer-accent), var(--viewer-accent)) no-repeat 0 100% / 0 2px;
   color: var(--viewer-ink);
-  font: inherit;
+  font-family: var(--f-sans);
+  transition: background-size var(--t1) var(--ease), border-color var(--t1) var(--ease), var(--focus-transition);
 }
 
 .image-viewer-note input::placeholder {
@@ -582,15 +625,17 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   opacity: 1;
 }
 
-.image-viewer-note input:focus-visible {
+.image-viewer-note input:focus {
+  background-size: 100% 2px;
   border-block-end-color: var(--viewer-accent);
-  outline: 2px solid var(--viewer-accent);
-  outline-offset: 3px;
 }
 
-.image-viewer-note label {
+.image-viewer-note .field-label {
   color: var(--viewer-muted);
+  transition: color var(--t1) var(--ease);
 }
+
+.image-viewer-note .field:focus-within .field-label { color: var(--viewer-accent); }
 
 .image-viewer-step {
   position: absolute;
@@ -609,11 +654,15 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   opacity: .78;
   cursor: pointer;
   pointer-events: auto;
-  transition: opacity 280ms cubic-bezier(.2,.7,.1,1), color 280ms cubic-bezier(.2,.7,.1,1);
+  transition: opacity var(--t2) var(--ease), color var(--t1) var(--ease), background-color var(--t1) var(--ease), var(--focus-transition);
 }
 
 /* A full-height strip that shrinks when pressed looks broken, and any `scale` re-anchors its fixed arrow. */
-.image-viewer .image-viewer-step:active { scale: none; }
+.image-viewer .image-viewer-step:active:not(:disabled, [aria-disabled="true"]) {
+  scale: none;
+  transition-duration: var(--t0);
+  transition-timing-function: var(--ease);
+}
 
 .image-viewer-step.is-previous {
   inset-inline-start: 0;
@@ -636,11 +685,18 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   inline-size: var(--viewer-step-icon-size);
   block-size: var(--viewer-step-icon-size);
   transform: translateY(-50%);
-  transition: translate 160ms cubic-bezier(.2,.7,.1,1);
+  transition: translate var(--t1) var(--ease);
 }
 
-.image-viewer-step.is-previous:active svg { translate: -.5rem 0; }
-.image-viewer-step.is-next:active svg { translate: .5rem 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .image-viewer-step:active:not(:disabled, [aria-disabled="true"]) svg {
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
+
+  .image-viewer-step.is-previous:active:not(:disabled, [aria-disabled="true"]) svg { translate: -.5rem 0; }
+  .image-viewer-step.is-next:active:not(:disabled, [aria-disabled="true"]) svg { translate: .5rem 0; }
+}
 
 .image-viewer-step.is-previous svg {
   inset-inline-start: 1.75rem;
@@ -662,21 +718,6 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action {
 
 .image-viewer-step.is-next:is(:hover, :focus-visible) {
   background: linear-gradient(270deg, var(--viewer-edge-scrim-active), var(--viewer-edge-scrim-active-mid) 58%, transparent);
-}
-
-.image-viewer button:focus-visible,
-.image-viewer a:focus-visible,
-.image-viewer [tabindex]:focus-visible {
-  outline: 2px solid var(--viewer-accent);
-  outline-offset: 3px;
-}
-
-.image-viewer button.image-viewer-step:focus-visible {
-  outline-offset: -4px;
-}
-
-.image-viewer :where(button, a) {
-  transition: color 280ms cubic-bezier(.2,.7,.1,1), background-color 280ms cubic-bezier(.2,.7,.1,1);
 }
 
 .image-viewer ::selection {

@@ -64,8 +64,14 @@
   }
 
   #historyBackup .history-limit-fields .settinglabel {
+    display: grid;
+    grid-template-rows: 1fr var(--h-m);
     margin: .5rem 0 0;
+    transition: color var(--t1) var(--ease);
   }
+
+  #historyBackup .settinglabel:focus-within,
+  #historyBackup .settinglabel:focus-within > .fs-name { color: var(--accent); }
 
   #historyBackup :is(.settinglabel, .drive-client-mode, .cloud-gallery-mode, .note, .resource-message, details, summary) {
     min-width: 0;
@@ -84,7 +90,18 @@
     border: 0;
     border-block-end: 1px solid var(--line-2);
     border-radius: 0;
-    background: transparent;
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
+  }
+
+  #historyBackup .history-limit-fields .settinglabel > :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select) {
+    margin-block-start: 0;
+  }
+
+  #historyBackup .history-limit-fields .settinglabel > .fs-trigger { margin-block-start: 0; }
+
+  #historyBackup .settinglabel > :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select):focus {
+    background-size: 100% 2px;
+    outline-color: transparent;
   }
 
   #historyBackup .settinglabel > :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select):focus-visible {
@@ -98,18 +115,24 @@
     border: 0;
     border-block-end: 1px solid var(--line-2);
     border-radius: 0;
-    background: transparent;
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
     box-shadow: none;
   }
 
   #historyBackup .fs-trigger.is-open {
     border-block-end-color: var(--accent);
+    background-size: 100% 2px;
     box-shadow: none;
   }
 
+  #historyBackup .fs-trigger:focus {
+    background-size: 100% 2px;
+    outline-color: transparent;
+  }
+
   #historyBackup .fs-trigger:focus-visible {
-    outline: var(--focus-w) solid var(--accent);
-    outline-offset: var(--focus-gap);
+    outline-color: transparent;
+    background-size: 100% 2px;
     border-block-end-color: var(--accent);
     box-shadow: none;
   }
@@ -117,6 +140,14 @@
   @media (hover: hover) {
     #historyBackup .settinglabel > :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select):hover,
     #historyBackup .fs-trigger:hover { border-block-end-color: var(--ink-2); }
+  }
+
+  #historyBackup .fs-trigger:active:not(:disabled, [aria-disabled="true"]) {
+    background-size: 100% 2px;
+    border-block-end-color: var(--accent);
+    color: var(--accent);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
   }
 
   #historyBackup .resource-actions {
@@ -165,6 +196,14 @@
     font-size: var(--fs-2);
     font-weight: 600;
     list-style: none;
+    transition: background-color var(--t1) var(--ease), color var(--t1) var(--ease),
+      var(--focus-transition);
+  }
+
+  #historyBackup details > summary:active:not(:disabled, [aria-disabled="true"]) {
+    color: var(--accent);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
   }
 
   #historyBackup .cloud-gallery-options > details.note > summary {
@@ -246,7 +285,7 @@
     inline-size: 1rem;
     block-size: 1rem;
     border: 1px solid currentColor;
-    border-radius: 50%;
+    border-radius: var(--r-disc);
     overflow: hidden;
   }
 
