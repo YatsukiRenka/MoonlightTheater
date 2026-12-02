@@ -4,15 +4,18 @@ const blockedEvents = ['pointerdown', 'mousedown', 'click', 'keydown', 'keyup', 
 
 if (curtain && root.dataset.bootState !== 'done' && ['first', 'repeat'].includes(root.dataset.bootMode)) {
   const maximumVisible = 6000;
+  const waxFallbackDelay = 1000;
   const startedAt = Number(root.dataset.bootStartedAt ?? performance.now());
   const image = curtain.querySelector('img');
   const waxMotion = matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)');
   curtain.dataset.bootWax = image && waxMotion.matches ? 'pending' : 'done';
 
   let controllerStarted = false;
+  let bootReady = false;
   let imageReady = false;
   let delayedShow;
   let watchdog;
+  let waxFallbackTimer;
   const block = event => {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -20,6 +23,7 @@ if (curtain && root.dataset.bootState !== 'done' && ['first', 'repeat'].includes
   let blocking = false;
 
   function finishWax() {
+    clearTimeout(waxFallbackTimer);
     if (curtain.dataset.bootWax === 'done') return;
     curtain.dataset.bootWax = 'done';
     waxMotion.removeEventListener('change', finishWax);
@@ -32,9 +36,18 @@ if (curtain && root.dataset.bootState !== 'done' && ['first', 'repeat'].includes
   }
 
   function startWax() {
-    if (!imageReady || curtain.dataset.bootWax !== 'pending' || root.dataset.bootState !== 'visible') return;
+    if (curtain.dataset.bootWax !== 'pending' || root.dataset.bootState !== 'visible' || !root.dataset.bootVisibleAt) return;
+    const visibleAt = Number(root.dataset.bootVisibleAt);
+    const untilFallback = visibleAt + waxFallbackDelay - performance.now();
+    clearTimeout(waxFallbackTimer);
+    if (!bootReady && untilFallback > 0) {
+      waxFallbackTimer = setTimeout(startWax, Math.ceil(untilFallback));
+      return;
+    }
+    if (!imageReady) return;
+
     const duration = parseFloat(getComputedStyle(curtain).getPropertyValue('--boot-wax-duration')) || 0;
-    const remaining = Number(root.dataset.bootVisibleAt) + maximumVisible - performance.now();
+    const remaining = visibleAt + maximumVisible - performance.now();
     // Leave time for the browser to start the animation on the next paint.
     if (duration > 0 && duration + 50 <= remaining) curtain.dataset.bootWax = 'active';
     else finishWax();
@@ -76,6 +89,7 @@ if (curtain && root.dataset.bootState !== 'done' && ['first', 'repeat'].includes
         if (root.dataset.bootState !== 'visible') return;
         root.dataset.bootVisibleAt = String(performance.now());
         startWatchdog();
+        startWax();
       }));
     }
     try { curtain.showPopover?.(); } catch {}
@@ -105,6 +119,10 @@ if (curtain && root.dataset.bootState !== 'done' && ['first', 'repeat'].includes
       controllerStarted = true;
       clearTimeout(delayedShow);
       clearTimeout(watchdog);
+    },
+    ready() {
+      bootReady = true;
+      startWax();
     },
     raise() {
       // Initial deep links can open a dialog above the curtain in the top layer.
