@@ -192,23 +192,30 @@
 
   .cast-editor__back {
     justify-self: start;
+    display: inline-flex;
+    align-items: center;
     min-height: var(--h-l);
     padding-inline: .25rem;
     border: 0;
-    background: transparent;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 calc(100% - .375rem) / 0 1px;
     color: var(--ink-2);
-    text-decoration: underline;
-    text-decoration-color: var(--line-2);
-    text-underline-offset: .2em;
-    font-weight: 400;
-    transition: color var(--t1) var(--ease), text-decoration-color var(--t1) var(--ease),
-      var(--focus-transition);
+    font-size: var(--fs-2);
+    font-weight: 600;
+    line-height: 1.2;
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
+  .cast-editor__back:focus-visible { background-size: 100% 1px; color: var(--ink); }
+
   .cast-editor__back:active:not(:disabled, [aria-disabled="true"]) {
+    background-size: 100% 2px;
     color: var(--accent);
     transition-duration: var(--t0);
     transition-timing-function: var(--ease);
+  }
+
+  @media (hover: hover) {
+    .cast-editor__back:hover:not(:disabled) { background-size: 100% 1px; color: var(--ink); }
   }
 
   .cast-editor__manual .settinglabel { margin: 0; }

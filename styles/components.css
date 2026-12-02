@@ -1372,10 +1372,12 @@
   }
 
   /* Objects give under pressure. Text feedback uses ink, rules and row fills. */
-  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, input[type="checkbox"], input[type="radio"]):where(:not(#imageDrawerHandle, .image-viewer-step)),
+  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, button.recent-cast-trigger, .image-remove-reference, input[type="checkbox"], input[type="radio"]):where(:not(#imageDrawerHandle, .image-viewer-step)),
   .icon-btn:not(:where(#imageDrawerHandle, .image-viewer-step)) svg {
     scale: 1;
   }
+
+  :is(button.recent-cast-trigger, .image-remove-reference) { transition: var(--press-transition), var(--focus-transition); }
 
   .icon-btn:not(:where(#imageDrawerHandle, .image-viewer-step)) svg { transition: var(--press-transition); }
 
@@ -1387,7 +1389,7 @@
     transition: color var(--t1) var(--ease), background-color var(--t1) var(--ease), var(--focus-transition);
   }
 
-  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, input[type="checkbox"], input[type="radio"]):active:not(:disabled, [aria-disabled="true"]):where(:not(#imageDrawerHandle, .image-viewer-step)) {
+  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, button.recent-cast-trigger, .image-remove-reference, input[type="checkbox"], input[type="radio"]):active:not(:disabled, [aria-disabled="true"]):where(:not(#imageDrawerHandle, .image-viewer-step)) {
     scale: var(--press);
   }
 
@@ -1429,9 +1431,17 @@
 
   :is(summary, [role="option"]):active:not(:disabled, [aria-disabled="true"]) { background-color: var(--press-fill); }
 
-  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, input[type="checkbox"], input[type="radio"], a[href], .link, .subtle, .fs-trigger, .val, .nav a, .sheet-nav a, .langs button, .seg button, [role="tab"], summary, [role="option"], .sheet-links button, .site-footer-links button):active:not(:disabled, [aria-disabled="true"]) {
+  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, button.recent-cast-trigger, .image-remove-reference, input[type="checkbox"], input[type="radio"], a[href], .link, .subtle, .fs-trigger, .val, .nav a, .sheet-nav a, .langs button, .seg button, [role="tab"], summary, [role="option"], .sheet-links button, .site-footer-links button):active:not(:disabled, [aria-disabled="true"]) {
     transition-duration: var(--t0);
     transition-timing-function: var(--ease);
+  }
+
+  @media (forced-colors: active) {
+    :is(.pill.primary, .pill[aria-pressed="true"]):active:not(:disabled, [aria-disabled="true"]) {
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
   }
 
   :root[data-boot-page] :is(.site-footer-links, .sheet-links) :is(a, button):active:not(:disabled, [aria-disabled="true"]) { color: var(--accent); }

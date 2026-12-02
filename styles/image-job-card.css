@@ -236,6 +236,8 @@
     background: color-mix(in srgb, currentColor 14%, transparent);
   }
 
+  .image-job-actions .pill:focus-visible { outline-color: currentColor; }
+
   @media (prefers-reduced-motion: reduce) {
     .image-job-plate[data-state="running"] .image-job-mark:not([hidden]) {
       animation: none;
@@ -257,5 +259,13 @@
     }
     .image-job-plate:has(> :is(.image-job-stack, .image-job-preview):not([hidden]))::before { background: Canvas; }
     .image-job-mark { border-color: currentColor; }
+
+    .image-job-actions .pill:focus-visible {
+      border-color: CanvasText;
+      background: Canvas;
+      color: CanvasText;
+      forced-color-adjust: none;
+      box-shadow: 0 0 0 calc(var(--focus-gap) + var(--focus-w) + 1px) Canvas;
+    }
   }
 }

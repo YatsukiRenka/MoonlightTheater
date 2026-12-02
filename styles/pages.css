@@ -382,7 +382,13 @@
   }
 
   @media (pointer: coarse) {
-    #imageGenerate { min-block-size: var(--h-l); }
+    .image-control-row { --image-field-height: var(--h-l); }
+
+    .image-control-row :is(.fs-trigger, select:not(.fs-native), #imageGenerate) {
+      min-block-size: var(--image-field-height);
+    }
+
+    #imageGenerate { line-height: var(--lh-body); }
   }
 
   /* ---------- Legal pages ---------- */

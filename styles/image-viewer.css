@@ -17,6 +17,8 @@ dialog.image-viewer {
   --paper-2: #1b1823;
   --paper-3: #282433;
   --accent: var(--viewer-accent);
+  --press-fill: color-mix(in srgb, var(--ink) 10%, transparent);
+  --ink-press: color-mix(in srgb, var(--ink) 84%, var(--accent));
   --line: rgb(217 210 228 / 24%);
   --line-2: var(--viewer-rule);
   --line-3: rgb(217 210 228 / 58%);
@@ -305,23 +307,6 @@ dialog.image-viewer .image-viewer-visual > .image-viewer-exit {
   align-items: center;
 }
 
-.image-viewer-top a {
-  color: var(--viewer-ink);
-  background: linear-gradient(var(--viewer-muted), var(--viewer-muted)) no-repeat 0 100% / 0 2px;
-  text-decoration: none;
-  font-weight: 600;
-  transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
-}
-
-.image-viewer-top a:is(:hover, :focus-visible) { background-size: 100% 1px; }
-
-.image-viewer-top a:active:not([aria-disabled="true"]) {
-  background-size: 100% 2px;
-  color: var(--accent);
-  transition-duration: var(--t0);
-  transition-timing-function: var(--ease);
-}
-
 dialog.image-viewer .image-viewer-top .image-viewer-original-action {
   display: inline-flex;
   min-block-size: 2rem;
@@ -388,14 +373,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action:active:not(:
   pointer-events: auto;
 }
 
-.image-viewer-feedback a {
-  color: var(--viewer-ink);
-  font-weight: 400;
-  text-decoration: underline;
-  text-underline-offset: .15em;
-}
-
-.image-viewer-feedback :is(a, button):active:not(:disabled, [aria-disabled="true"]) { color: var(--accent); }
+.image-viewer-feedback button:active:not(:disabled, [aria-disabled="true"]) { color: var(--accent); }
 
 .image-viewer-download {
   position: absolute;
@@ -638,6 +616,7 @@ dialog.image-viewer .image-viewer-top .image-viewer-original-action:active:not(:
 .image-viewer-note .field:focus-within .field-label { color: var(--viewer-accent); }
 
 .image-viewer-step {
+  --focus-gap: -4px;
   position: absolute;
   z-index: 8;
   inset-block: 0;
