@@ -58,7 +58,8 @@
   .settings-head {
     flex: 0 1 auto;
     min-inline-size: 0;
-    max-block-size: min(16rem, max(15.84375rem, calc(44dvh - 3.96rem)));
+    /* Room for the open seed editor; the cast table below takes the rest. */
+    max-block-size: max(16rem, 45%);
     padding: .875rem .375rem .5rem max(var(--studio-settings-inset, 1.5rem), clamp(.5rem, 1.25vw, 1.25rem));
     box-sizing: border-box;
     overflow-x: hidden;

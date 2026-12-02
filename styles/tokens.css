@@ -125,13 +125,16 @@
     --t4: 1400ms;
     --t-sheet: 360ms; /* drawer and mobile sheet travel */
     --t-busy: 300ms; /* wait before showing inline busy feedback */
+    --t-spring: 500ms; /* press release */
     --ease: cubic-bezier(.2, .7, .1, 1);
     --ease-mech: cubic-bezier(.62, 0, .22, 1);
-    --ease-spring: linear(0, .09 3.2%, .33 7.8%, .69 14.5%, .94 21%, 1.05 27%, 1.08 32%, 1.07 38%, 1.03 47%, 1.006 60%, .998 73%, 1); /* press release */
-    --press: .96; /* pill and control press */
+    /* Damped spring, damping ratio .4: overshoots by a quarter of the press, dips once, settles. */
+    --ease-spring: linear(0, .108 5%, .36 10%, .658 15%, .927 20%, 1.122 25%, 1.228 30%, 1.253 35%, 1.219 40%, 1.152 45%,
+      1.076 50%, 1.01 55%, .964 60%, .94 65%, .936 70%, .947 75%, .964 80%, .983 85%, .999 90%, 1.01 95%, 1);
+    --press: .95; /* pill and control press */
     --press-card: .98; /* card press */
     --press-glyph: .9; /* icon press */
-    --press-transition: scale var(--t2) var(--ease-spring); /* spring release */
+    --press-transition: scale var(--t-spring) var(--ease-spring); /* spring release */
     --disabled-opacity: .4;
 
     --swatch-outline: color-mix(in srgb, var(--ink) 22%, transparent);
@@ -221,6 +224,7 @@
       --t3: 0ms;
       --t4: 0ms;
       --t-sheet: 0ms;
+      --t-spring: 0ms;
       --press: 1;
       --press-card: 1;
       --press-glyph: 1;
