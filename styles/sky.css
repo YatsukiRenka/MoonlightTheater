@@ -377,6 +377,11 @@
   }
 
   #sky .gear-spin { animation: none; }
+
+  /* Promote the gears only while script moves them, so a push does not repaint them every frame. */
+  #sky.is-train-moving :is(#skyPlate > .sky-gear, #skyPlate > .sky-gear > .gear-spin, #dial > .moon-bezel-spin) {
+    will-change: transform;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

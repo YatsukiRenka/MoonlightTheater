@@ -74,7 +74,10 @@
   :root[data-boot-page] { scrollbar-gutter: auto; }
 
   @media (max-width: 59.999em) {
-    html { font-size: 100%; }
+    html {
+      font-size: 100%;
+      overscroll-behavior-x: none;
+    }
 
     :root[data-boot-page] { overflow: hidden; }
 

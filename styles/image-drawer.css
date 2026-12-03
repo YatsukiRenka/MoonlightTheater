@@ -41,6 +41,7 @@
     block-size: 100%;
     margin: 0;
     overflow: hidden;
+    overscroll-behavior-x: contain;
     border: 0;
     border-inline-start: 1px solid var(--edge);
     background: var(--image-drawer-glass);
@@ -73,6 +74,7 @@
   .image-form:has(.image-reference-list:not([hidden])) {
     max-block-size: calc(100cqh - 5rem);
     overflow: auto;
+    overscroll-behavior-x: contain;
   }
 
   .image-control-row {

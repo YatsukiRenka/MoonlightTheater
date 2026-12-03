@@ -332,6 +332,17 @@ function fakeElement() {
   };
 }
 
+function sheetProgress(studio) {
+  // The prompt moves from 100% to 0; the design halves move from 0 to -100vw.
+  const prompt = studio.nodes.get('#promptZone').style.values.get('transform');
+  const design = studio.nodes.get('.settings-zone').style.values.get('transform');
+  if (prompt === undefined) return NaN;
+  const fromPrompt = 1 - Number.parseFloat(prompt.slice('translateX('.length)) / 100;
+  const fromDesign = -Number.parseFloat(design.slice('translateX('.length)) / 100;
+  assert.ok(Math.abs(fromPrompt - fromDesign) < 1e-9, 'both halves of the strip share one progress');
+  return fromPrompt;
+}
+
 function fakeEnvironment(width = 1440, height = 900) {
   let time = 0;
   let nextFrame = 1;
@@ -357,6 +368,7 @@ function fakeEnvironment(width = 1440, height = 900) {
   sky.classList.remove = name => sky.classList.delete(name);
   const moon = fakeElement();
   const studio = fakeElement();
+  for (const selector of ['.moon-zone', '.settings-zone', '#promptZone']) studio.nodes.set(selector, fakeElement());
   studio.classList.remove = name => studio.classList.delete(name);
   sky.nodes.set('#dial', moon);
   for (const selector of ['.aperture', '.moon-orbit', '.moon-bezel-spin']) moon.nodes.set(selector, fakeElement());
@@ -534,7 +546,7 @@ test('compact prompt uses the sheet timing for the moon through the final frame 
   const tokens = {'--t-sheet': '360ms', '--ease-mech': 'cubic-bezier(.62, 0, .22, 1)'};
   windowRef.getComputedStyle = () => ({fontSize: '16px', getPropertyValue: name => tokens[name] ?? ''});
   const x = () => Number.parseFloat(moon.style.transform.split('(')[1]);
-  const progress = () => Number(studio.style.values.get('--studio-sheet-progress'));
+  const progress = () => sheetProgress(studio);
   const closed = x();
   try {
     for (const open of [true, false]) {
@@ -549,7 +561,9 @@ test('compact prompt uses the sheet timing for the moon through the final frame 
       close(x(), closed - width * progress(), 'moon tracks moving views near the end');
       step(36);
       assert.equal(studio.classList.has('is-prompt-pushing'), false);
-      assert.equal(studio.style.values.has('--studio-sheet-progress'), false);
+      for (const selector of ['.moon-zone', '.settings-zone', '#promptZone']) {
+        assert.equal(studio.nodes.get(selector).style.values.has('transform'), false, `${selector} inline transform cleared`);
+      }
       close(x(), open ? closed - width : closed, 'moon arrives with the sheet');
     }
   } finally {
@@ -561,7 +575,7 @@ test('compact prompt reverses from the rendered position and settles instantly w
   const width = 390;
   const {moon, studio, controller, step, frames, reduced} = fakeEnvironment(width, 844);
   const x = () => Number.parseFloat(moon.style.transform.split('(')[1]);
-  const progress = () => Number(studio.style.values.get('--studio-sheet-progress'));
+  const progress = () => sheetProgress(studio);
   const closed = x();
   try {
     controller.moveTo('studio', true, 'prompt');
@@ -594,7 +608,7 @@ test('a compact push requested during navigation starts when the moon reaches th
   const width = 390;
   const {moon, studio, controller, step} = fakeEnvironment(width, 844);
   const x = () => Number.parseFloat(moon.style.transform.split('(')[1]);
-  const progress = () => Number(studio.style.values.get('--studio-sheet-progress'));
+  const progress = () => sheetProgress(studio);
   const closed = x();
   try {
     controller.moveTo('library', false, 'instant');

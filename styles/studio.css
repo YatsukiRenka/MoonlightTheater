@@ -1358,15 +1358,10 @@
       transform: translateX(0);
     }
 
-    /* Sky drives the same progress for both halves of the strip and its moon. */
-    #studio.is-prompt-pushing :is(.moon-zone, .settings-zone) {
+    /* Sky sets the transform of both halves of the strip from the moon's own progress (sky.mjs). */
+    #studio.is-prompt-pushing :is(.moon-zone, .settings-zone, #promptZone) {
       visibility: visible;
-      transform: translateX(calc(-100vw * var(--studio-sheet-progress)));
-    }
-
-    #studio.is-prompt-pushing #promptZone {
-      visibility: visible;
-      transform: translateX(calc(100% * (1 - var(--studio-sheet-progress))));
+      will-change: transform;
     }
 
     #studio .script-head { gap: .5rem; }

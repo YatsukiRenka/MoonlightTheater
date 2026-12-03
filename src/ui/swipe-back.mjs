@@ -66,18 +66,20 @@ function startTargetDetails(event, root, document) {
   for (const element of path) {
     if (element?.nodeType !== 1) continue;
 
+    // A text field blocks the swipe only while it is being edited; the prompt view is one textarea.
+    const editing = element === document.activeElement;
     if (element.localName === 'input') {
-      details.textField ||= textInputTypes.has(String(element.type).toLowerCase());
+      details.textField ||= editing && textInputTypes.has(String(element.type).toLowerCase());
       details.slider ||= element.type === 'range';
     }
-    details.textarea ||= element.localName === 'textarea';
-    details.textField ||= element.isContentEditable;
+    details.textarea ||= editing && element.localName === 'textarea';
+    details.textField ||= editing && element.isContentEditable;
     details.slider ||= element.matches?.('[role="slider"], [role="separator"][aria-valuenow], [aria-valuenow][aria-valuemin][aria-valuemax]') ?? false;
     details.maskPainter ||= element.hasAttribute?.('data-mask-painter') ?? false;
     details.openMenuOrPopover ||= element.matches?.('[role="menu"], [role="listbox"], [role="tree"], [aria-haspopup][aria-expanded="true"]')
       || isOpenPopover(element);
 
-    if (!details.horizontallyScrollable && element.scrollWidth > element.clientWidth) {
+    if (!details.horizontallyScrollable && element.scrollWidth - element.clientWidth > 2) {
       const overflowX = view?.getComputedStyle?.(element)?.overflowX;
       details.horizontallyScrollable = overflowX === 'auto' || overflowX === 'scroll';
     }
@@ -97,46 +99,39 @@ export function mountSwipeBack({element, isEnabled = () => true, onSwipeBack}) {
     throw new TypeError('Swipe back requires an element and a callback.');
   }
 
-  let activePointer;
-  let suppressedClick;
-  let clickExpiry;
+  let activeTouch;
 
-  const clearClickSuppression = () => {
-    suppressedClick = null;
-    if (clickExpiry !== undefined) {
-      clearTimeout(clickExpiry);
-      clickExpiry = undefined;
-    }
-  };
+  const onTouchStart = event => {
+    activeTouch = null;
+    if (event.touches.length !== 1 || !isEnabled()) return;
 
-  const onPointerDown = event => {
-    activePointer = null;
-    if (event.pointerType !== 'touch' || event.isPrimary === false || !isEnabled()) {
-      return;
-    }
-    activePointer = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
+    const touch = event.touches[0];
+    activeTouch = {
+      identifier: touch.identifier,
+      startX: touch.clientX,
+      startY: touch.clientY,
       startTime: event.timeStamp,
       startTarget: startTargetDetails(event, element, document),
     };
   };
 
-  const onPointerUp = event => {
-    if (!activePointer || event.pointerId !== activePointer.pointerId) return;
-    const pointer = activePointer;
-    activePointer = null;
-    const deltaX = event.clientX - pointer.startX;
-    const deltaY = event.clientY - pointer.startY;
+  const onTouchEnd = event => {
+    if (!activeTouch) return;
+    const touch = Array.from(event.changedTouches).find(touch => touch.identifier === activeTouch.identifier);
+    if (!touch) return;
+
+    const start = activeTouch;
+    activeTouch = null;
+    const deltaX = touch.clientX - start.startX;
+    const deltaY = touch.clientY - start.startY;
     const viewWidth = element.clientWidth;
-    const duration = event.timeStamp - pointer.startTime;
+    const duration = event.timeStamp - start.startTime;
     const startTarget = {
-      ...pointer.startTarget,
-      textSelected: pointer.startTarget.textSelected || hasSelectedText(document),
+      ...start.startTarget,
+      textSelected: start.startTarget.textSelected || hasSelectedText(document),
     };
     if (!isEnabled() || !shouldSwipeBack({
-      pointerType: event.pointerType,
+      pointerType: 'touch',
       direction: deltaX > 0 ? 'right' : 'left',
       distance: Math.abs(deltaX),
       horizontalRatio: Math.abs(deltaY) === 0 ? Infinity : Math.abs(deltaX) / Math.abs(deltaY),
@@ -145,54 +140,21 @@ export function mountSwipeBack({element, isEnabled = () => true, onSwipeBack}) {
       startTarget,
     })) return;
 
-    clearClickSuppression();
-    suppressedClick = {
-      pointerId: event.pointerId,
-      pointerType: event.pointerType,
-      x: event.clientX,
-      y: event.clientY,
-    };
-    clickExpiry = setTimeout(clearClickSuppression, 500);
     onSwipeBack(event);
   };
 
-  const onPointerCancel = event => {
-    if (!activePointer || event.pointerId === activePointer.pointerId) activePointer = null;
+  const onTouchCancel = () => {
+    activeTouch = null;
   };
 
-  const resetOnPointerDown = () => {
-    activePointer = null;
-    clearClickSuppression();
-  };
-
-  const onClick = event => {
-    if (!suppressedClick || event.detail === 0) return;
-    if (typeof event.pointerId === 'number' && event.pointerType) {
-      if (event.pointerId !== suppressedClick.pointerId || event.pointerType !== suppressedClick.pointerType) return;
-    } else if (event.sourceCapabilities?.firesTouchEvents === false) {
-      return;
-    }
-    const atReleasePoint = Math.abs(event.clientX - suppressedClick.x) <= 2
-      && Math.abs(event.clientY - suppressedClick.y) <= 2;
-    if (!atReleasePoint) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    clearClickSuppression();
-  };
-
-  element.addEventListener('pointerdown', onPointerDown, {passive: true});
-  document.addEventListener('pointerdown', resetOnPointerDown, {capture: true, passive: true});
-  document.addEventListener('pointerup', onPointerUp, {passive: true});
-  document.addEventListener('pointercancel', onPointerCancel, {passive: true});
-  document.addEventListener('click', onClick, true);
+  element.addEventListener('touchstart', onTouchStart, {passive: true});
+  document.addEventListener('touchend', onTouchEnd, {passive: true});
+  document.addEventListener('touchcancel', onTouchCancel, {passive: true});
 
   return () => {
-    activePointer = null;
-    clearClickSuppression();
-    element.removeEventListener('pointerdown', onPointerDown);
-    document.removeEventListener('pointerdown', resetOnPointerDown, true);
-    document.removeEventListener('pointerup', onPointerUp);
-    document.removeEventListener('pointercancel', onPointerCancel);
-    document.removeEventListener('click', onClick, true);
+    activeTouch = null;
+    element.removeEventListener('touchstart', onTouchStart);
+    document.removeEventListener('touchend', onTouchEnd);
+    document.removeEventListener('touchcancel', onTouchCancel);
   };
 }

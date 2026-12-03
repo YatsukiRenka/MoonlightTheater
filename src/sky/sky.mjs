@@ -90,17 +90,30 @@ export function mountSky(sky, {
     return {duration, ease};
   }
 
+  // Only the three moving boxes get the progress: a custom property on #studio would restyle the whole table every frame.
+  const strip = ['.moon-zone', '.settings-zone', '#promptZone']
+    .map(selector => [selector, studio?.querySelector(selector)])
+    .filter(([, element]) => element);
+
+  function setSheetProgress(progress) {
+    for (const [selector, element] of strip) {
+      element.style.setProperty('transform', selector === '#promptZone'
+        ? `translateX(${(1 - progress) * 100}%)`
+        : `translateX(${-progress * 100}vw)`);
+    }
+  }
+
   function clearSheet() {
     if (!sheetProgressApplied) return;
     studio.classList.remove('is-prompt-pushing');
-    studio.style.removeProperty('--studio-sheet-progress');
+    for (const [, element] of strip) element.style.removeProperty('transform');
     sheetProgressApplied = false;
   }
 
   function render() {
     if (studio && (motion?.sheet || sheetWaiting)) {
       const sheetProgress = sheetWaiting ? motion.to.studioMix : state.studioMix;
-      studio.style.setProperty('--studio-sheet-progress', String(sheetProgress));
+      setSheetProgress(sheetProgress);
       if (!sheetProgressApplied) studio.classList.add('is-prompt-pushing');
       sheetProgressApplied = true;
     } else clearSheet();
