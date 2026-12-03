@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createHistoryArchive} from './history-archive.mjs';
 import {defaultHistoryLimits, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
+import {DRIVE_SESSION_KEY, saveDriveSession} from '../cloud/drive-session.mjs';
 
 class ElementStub {
   tagName = 'ELEMENT';
@@ -38,15 +39,26 @@ class ElementStub {
   }
 }
 
-function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: false, lock() {}, configure() {}},
+function initializeFixture(t, cloud,
   {storedClientId = '', loadOAuth, readDeletionMarkers, clearDeletionMarkers, mergeImages, readImages, mergePrompts,
-    withDeletionLock, refreshHistory} = {}) {
+    withDeletionLock, refreshHistory, authorizeDriveClient, readDriveBackups, driveSession, rememberedClientId} = {}) {
+  let cleanup;
+  t.after(async () => { await cleanup?.(); });
   const stored = new Map();
   if (storedClientId) stored.set('moonlight-history-drive-client', storedClientId);
+  if (rememberedClientId) stored.set('moonlight-history-drive-connected', rememberedClientId);
   const storage = {
     getItem: key => stored.get(key) ?? null,
     setItem: (key, value) => stored.set(key, String(value)),
+    removeItem: key => stored.delete(key),
   };
+  const sessionStored = new Map();
+  const sessionStorage = {
+    getItem: key => sessionStored.get(key) ?? null,
+    setItem: (key, value) => sessionStored.set(key, String(value)),
+    removeItem: key => sessionStored.delete(key),
+  };
+  if (driveSession) saveDriveSession(sessionStorage, driveSession);
   const fields = new Map(['promptCount', 'imageCount', 'imageCapacity', 'imageUnit']
     .map(name => [name, new ElementStub()]));
   const drawnSelectButton = new ElementStub();
@@ -79,10 +91,11 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
     },
     querySelector: () => null,
   };
-  const window = Object.assign(new EventTarget(), {confirm: () => true});
+  const window = Object.assign(new EventTarget(), {confirm: () => true, sessionStorage});
 
   overrideGlobal(t, 'document', document);
   overrideGlobal(t, 'localStorage', storage);
+  overrideGlobal(t, 'sessionStorage', sessionStorage);
   overrideGlobal(t, 'location', {origin: 'https://example.test'});
   overrideGlobal(t, 'Option', class OptionStub {
     constructor(text, value) { this.text = text; this.value = value; }
@@ -94,22 +107,36 @@ function initializeFixture(t, cloud = {enabled: false, interval: 15, ready: fals
   }});
   overrideGlobal(t, 'window', window);
 
+  const cloudOptions = cloud ?? {};
+  const cloudDefaults = {
+    enabled: false, interval: 15, ready: false,
+    lock() {}, detach() {}, configure() {}, onSettingsChange() {},
+    restoreRememberedKey: async () => false, relink: async () => undefined, remember: async () => true,
+  };
+  for (const [name, value] of Object.entries(cloudDefaults)) {
+    if (!(name in cloudOptions)) cloudOptions[name] = value;
+  }
   const options = {
     readPrompts: () => [],
     mergePrompts: mergePrompts ?? (() => ({added: 0, skipped: 0, duplicates: 0, removed: 0})),
     applyPromptLimit: () => 0,
     refreshHistory: refreshHistory ?? (() => {}),
-    cloud: {onSettingsChange() {}, ...cloud},
-    readDeletionMarkers,
+    readDeletionMarkers: readDeletionMarkers ?? (async () => []),
+    readDriveBackups: readDriveBackups ?? (async () => []),
+    cloud: cloudOptions,
     clearDeletionMarkers,
     mergeImages,
     readImages,
     withDeletionLock,
   };
   if (loadOAuth) options.loadOAuth = loadOAuth;
+  if (authorizeDriveClient) options.authorizeDriveClient = authorizeDriveClient;
   const controller = initializeHistoryBackup(options);
+  cleanup = async () => {
+    if (sessionStorage.getItem(DRIVE_SESSION_KEY) !== null) await elements.get('disconnectDrive').onclick();
+  };
 
-  return {elements, fields, form, storage, window, document, drawnSelectButton, submitButton, loginLabel, loginSpinner,
+  return {elements, fields, form, storage, sessionStorage, window, document, drawnSelectButton, submitButton, loginLabel, loginSpinner,
     historyHeading, backupHeading, controller};
 }
 
@@ -120,6 +147,48 @@ function overrideGlobal(t, name, value) {
     if (previous) Object.defineProperty(globalThis, name, previous);
     else Reflect.deleteProperty(globalThis, name);
   });
+}
+
+function driveSession(clientId, expires = Date.now() + 600_000) {
+  return {token: 'test-drive-token', expires, clientId};
+}
+
+function createRememberedGallery(t, {ready = true, enabled = false} = {}) {
+  const savedKey = {id: 'remembered-gallery-key'};
+  let storedKey = savedKey;
+  const keyStorage = {
+    delete: t.mock.fn(async () => { storedKey = undefined; return true; }),
+    current: () => storedKey,
+  };
+  const cloud = {
+    enabled,
+    interval: 15,
+    ready,
+    resumable: true,
+    detach: t.mock.fn(() => { cloud.ready = false; }),
+    lock: t.mock.fn(async () => {
+      cloud.ready = false;
+      cloud.resumable = false;
+      return keyStorage.delete();
+    }),
+    restoreRememberedKey: async () => true,
+    relink: async () => undefined,
+  };
+  return {cloud, keyStorage, savedKey};
+}
+
+function assertDriveExpired(fixture, gallery) {
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, true);
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  assert.equal(gallery.cloud.ready, false);
+  assert.equal(gallery.cloud.resumable, true);
+  assert.ok(gallery.keyStorage.current() === gallery.savedKey, 'remembered gallery key remains stored');
+  assert.equal(gallery.keyStorage.delete.mock.callCount(), 0);
+  assert.match(fixture.elements.get('driveHistoryStatus').textContent, /Drive 授权已过期/);
+}
+
+function nextTurn() {
+  return new Promise(resolve => setImmediate(resolve));
 }
 
 test('stale retention form asks before saving its displayed capacity', async t => {
@@ -434,4 +503,490 @@ test('backup import keeps cleared image marker when prompt merge fails', async t
 
   assert.deepEqual(order, ['merge images', 'clear markers', 'merge prompts']);
   assert.deepEqual(clearDeletionMarkers.mock.calls[0].arguments[0], ['marked-record']);
+});
+
+test('a valid Drive session restores without GIS and lists backups outside busy state', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  let finishListing;
+  const pendingListing = new Promise(resolve => { finishListing = resolve; });
+  const loadOAuth = t.mock.fn(async () => {});
+  const readDriveBackups = t.mock.fn(() => pendingListing);
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    loadOAuth,
+    readDriveBackups,
+  });
+
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+  assert.equal(fixture.elements.get('connectDrive').disabled, false);
+  assert.equal(loadOAuth.mock.callCount(), 0);
+  assert.notEqual(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+
+  await nextTurn();
+
+  assert.equal(readDriveBackups.mock.callCount(), 1);
+  assert.equal(fixture.elements.get('driveHistoryActions').attributes.has('aria-busy'), false);
+  assert.equal(fixture.elements.get('connectDrive').attributes.get('aria-busy'), undefined);
+  assert.equal(loadOAuth.mock.callCount(), 0);
+
+  finishListing([]);
+  await nextTurn();
+});
+
+test('an expired Drive session is removed at startup', t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId, Date.now() - 1_000),
+  });
+
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, true);
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+});
+
+test('a Drive session for another client is removed at startup', t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession('another-client.apps.googleusercontent.com'),
+  });
+
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, true);
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+});
+
+test('a restored connection stays connected after a backup-list network error', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const readDriveBackups = t.mock.fn(async () => { throw new Error('offline'); });
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups,
+  });
+
+  await nextTurn();
+
+  assert.equal(readDriveBackups.mock.callCount(), 1);
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+  assert.notEqual(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+});
+
+test('a 401 from restored backup listing expires Drive but keeps remembered gallery key for chooser-free relink', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const gallery = createRememberedGallery(t);
+  const authorization = {...driveSession(clientId), token: 'reconnected-token'};
+  const prompts = [];
+  let listingCount = 0;
+  const readDriveBackups = t.mock.fn(async () => {
+    if (listingCount++ === 0) throw Object.assign(new Error('unauthorized'), {status: 401});
+    return [];
+  });
+  gallery.cloud.relink = t.mock.fn(async function (nextAuthorization) {
+    gallery.cloud.ready = true;
+    gallery.relinkedToken = nextAuthorization.token;
+    return {status: 'verified'};
+  });
+  const authorizeDriveClient = t.mock.fn(async (_id, options) => {
+    prompts.push(options.prompt);
+    return authorization;
+  });
+  const fixture = initializeFixture(t, gallery.cloud, {
+    storedClientId: clientId,
+    rememberedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups,
+    authorizeDriveClient,
+  });
+
+  await nextTurn();
+
+  assert.equal(readDriveBackups.mock.callCount(), 1);
+  assertDriveExpired(fixture, gallery);
+
+  overrideGlobal(t, 'google', {accounts: {oauth2: {}}});
+  fixture.elements.get('connectDrive').onclick();
+  await nextTurn();
+  await nextTurn();
+
+  assert.deepEqual(prompts, ['']);
+  assert.equal(gallery.cloud.relink.mock.callCount(), 1);
+  assert.equal(gallery.relinkedToken, 'reconnected-token');
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+  assert.equal(fixture.elements.get('cloudGalleryPassword').disabled, true);
+  assert.ok(gallery.keyStorage.current() === gallery.savedKey);
+  assert.equal(gallery.keyStorage.delete.mock.callCount(), 0);
+});
+
+test('a 401 during periodic gallery sync expires Drive and preserves remembered key', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const gallery = createRememberedGallery(t, {ready: false, enabled: true});
+  const periodicCallbacks = [];
+  t.mock.method(globalThis, 'clearInterval', () => {});
+  t.mock.method(globalThis, 'setInterval', callback => {
+    periodicCallbacks.push(callback);
+    return 1;
+  });
+  let syncCount = 0;
+  gallery.cloud.unlock = t.mock.fn(async () => {
+    gallery.cloud.ready = true;
+    gallery.cloud.resumable = true;
+    return {};
+  });
+  gallery.cloud.restore = t.mock.fn(async () => {
+    if (syncCount++ === 0) return {added: 0, removed: 0, limited: false, unavailable: 0};
+    throw Object.assign(new Error('unauthorized'), {status: 401});
+  });
+  const fixture = initializeFixture(t, gallery.cloud, {
+    storedClientId: clientId,
+    rememberedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => [],
+  });
+
+  await nextTurn();
+  fixture.elements.get('cloudGalleryPassword').value = 'remembered passphrase';
+  fixture.elements.get('cloudGalleryConfirm').value = 'remembered passphrase';
+  await fixture.elements.get('unlockCloudGallery').onclick();
+
+  assert.equal(periodicCallbacks.length, 1);
+  assert.equal(gallery.cloud.restore.mock.callCount(), 1);
+  periodicCallbacks[0]();
+  await nextTurn();
+  await nextTurn();
+
+  assertDriveExpired(fixture, gallery);
+});
+
+test('a 401 from a Drive user action expires connection and preserves remembered key', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const gallery = createRememberedGallery(t);
+  let listingCount = 0;
+  const readDriveBackups = t.mock.fn(async () => {
+    if (listingCount++ > 0) throw Object.assign(new Error('unauthorized'), {status: 401});
+    return [];
+  });
+  const fixture = initializeFixture(t, gallery.cloud, {
+    storedClientId: clientId,
+    rememberedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups,
+  });
+
+  await nextTurn();
+  await fixture.elements.get('refreshDriveBackups').onclick();
+
+  assertDriveExpired(fixture, gallery);
+});
+
+test('token expiry detaches the gallery and clears only the Drive connection', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const nativeSetTimeout = globalThis.setTimeout;
+  const expiryCallbacks = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+    if (delay > 30_000) {
+      expiryCallbacks.push(callback);
+      return nativeSetTimeout(() => {}, 60_000);
+    }
+    return nativeSetTimeout(callback, delay, ...args);
+  });
+  const detach = t.mock.fn();
+  const lock = t.mock.fn();
+  const fixture = initializeFixture(t, {detach, lock}, {
+    storedClientId: clientId,
+    rememberedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => [],
+  });
+
+  assert.equal(expiryCallbacks.length, 1);
+  expiryCallbacks[0]();
+
+  assert.equal(detach.mock.callCount(), 1);
+  assert.equal(lock.mock.callCount(), 0);
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, true);
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  assert.equal(fixture.storage.getItem('moonlight-history-drive-connected'), clientId);
+});
+
+test('changing Drive client mode or custom client ID clears the active session', t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const lock = t.mock.fn();
+  const fixture = initializeFixture(t, {lock}, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+  });
+
+  fixture.elements.get('driveClientId').oninput();
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  assert.equal(lock.mock.callCount(), 1);
+
+  saveDriveSession(fixture.sessionStorage, driveSession(clientId));
+  fixture.elements.get('driveUseCustomClient').checked = false;
+  fixture.elements.get('driveUseCustomClient').onchange();
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  assert.equal(lock.mock.callCount(), 2);
+});
+
+test('remembered Drive reconnect skips chooser and connected account switch keeps it', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  let fixture;
+  const sessionBeforeAuthorization = [];
+  const lock = t.mock.fn();
+  const authorizeDriveClient = t.mock.fn(async () => {
+    sessionBeforeAuthorization.push(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY));
+    return driveSession(clientId);
+  });
+  fixture = initializeFixture(t, {lock}, {
+    storedClientId: clientId,
+    rememberedClientId: clientId,
+    authorizeDriveClient,
+    readDriveBackups: async () => [],
+  });
+  overrideGlobal(t, 'google', {accounts: {oauth2: {}}});
+
+  fixture.elements.get('connectDrive').onclick();
+  await nextTurn();
+
+  assert.equal(authorizeDriveClient.mock.calls[0].arguments[0], clientId);
+  assert.equal(authorizeDriveClient.mock.calls[0].arguments[1].prompt, '');
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+  const oldSession = fixture.sessionStorage.getItem(DRIVE_SESSION_KEY);
+
+  fixture.elements.get('connectDrive').onclick();
+  await nextTurn();
+
+  assert.equal(authorizeDriveClient.mock.callCount(), 2);
+  assert.equal(authorizeDriveClient.mock.calls[1].arguments[1].prompt, 'select_account');
+  assert.equal(sessionBeforeAuthorization[1], oldSession);
+  assert.equal(lock.mock.callCount(), 1);
+});
+
+test('cancelling connected Google account switch keeps old connection and gallery', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const gallery = createRememberedGallery(t);
+  let cancelAuthorization;
+  const authorizeDriveClient = t.mock.fn(() => new Promise((_, reject) => { cancelAuthorization = reject; }));
+  const fixture = initializeFixture(t, gallery.cloud, {
+    storedClientId: clientId,
+    rememberedClientId: clientId,
+    driveSession: driveSession(clientId),
+    authorizeDriveClient,
+    readDriveBackups: async () => [],
+  });
+  overrideGlobal(t, 'google', {accounts: {oauth2: {}}});
+  await nextTurn();
+  const oldSession = fixture.sessionStorage.getItem(DRIVE_SESSION_KEY);
+  const oldDriveStatus = fixture.elements.get('driveHistoryStatus').textContent;
+
+  fixture.elements.get('connectDrive').onclick();
+  await nextTurn();
+
+  assert.equal(authorizeDriveClient.mock.calls[0].arguments[1].prompt, 'select_account');
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), oldSession);
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+  assert.equal(gallery.cloud.ready, true);
+
+  cancelAuthorization(new Error('popup closed'));
+  await nextTurn();
+
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), oldSession);
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+  assert.equal(gallery.cloud.ready, true);
+  assert.equal(gallery.cloud.resumable, true);
+  assert.ok(gallery.keyStorage.current() === gallery.savedKey);
+  assert.equal(gallery.keyStorage.delete.mock.callCount(), 0);
+  assert.equal(fixture.elements.get('cloudGalleryRemember').checked, true);
+  assert.equal(fixture.elements.get('driveHistoryStatus').textContent, oldDriveStatus);
+  assert.equal(fixture.elements.get('driveLoginStatus').attributes.get('aria-live'), 'assertive');
+});
+
+test('successful account switch forgets old gallery key and uses new token', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const gallery = createRememberedGallery(t);
+  let finishAuthorization;
+  let rejectOldListing;
+  const newAuthorization = {...driveSession(clientId), token: 'new-drive-token'};
+  const authorizeDriveClient = t.mock.fn(() => new Promise(resolve => { finishAuthorization = resolve; }));
+  const listedTokens = [];
+  const oldListing = new Promise((_, reject) => { rejectOldListing = reject; });
+  const readDriveBackups = t.mock.fn(async authorization => {
+    listedTokens.push(authorization.token);
+    if (authorization.token === 'test-drive-token') return oldListing;
+    return [];
+  });
+  const fixture = initializeFixture(t, gallery.cloud, {
+    storedClientId: clientId,
+    rememberedClientId: clientId,
+    driveSession: driveSession(clientId),
+    authorizeDriveClient,
+    readDriveBackups,
+  });
+  overrideGlobal(t, 'google', {accounts: {oauth2: {}}});
+  await nextTurn();
+  await nextTurn();
+  const oldSession = fixture.sessionStorage.getItem(DRIVE_SESSION_KEY);
+
+  fixture.elements.get('connectDrive').onclick();
+  await nextTurn();
+
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), oldSession);
+  assert.equal(gallery.cloud.ready, true);
+  assert.equal(gallery.keyStorage.delete.mock.callCount(), 0);
+
+  finishAuthorization(newAuthorization);
+  await nextTurn();
+  await nextTurn();
+
+  assert.deepEqual(listedTokens, ['test-drive-token', 'new-drive-token']);
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'new-drive-token');
+  assert.equal(gallery.cloud.ready, false);
+  assert.equal(gallery.cloud.resumable, false);
+  assert.equal(gallery.keyStorage.current(), undefined);
+  assert.equal(gallery.keyStorage.delete.mock.callCount(), 1);
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+  const statusAfterSwitch = fixture.elements.get('driveHistoryStatus').textContent;
+
+  rejectOldListing(Object.assign(new Error('unauthorized'), {status: 401}));
+  await nextTurn();
+
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'new-drive-token');
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+  assert.equal(fixture.elements.get('driveHistoryStatus').textContent, statusAfterSwitch);
+});
+
+test('cancelling first chooser sign-in keeps remembered key when Drive is disconnected', async t => {
+  const gallery = createRememberedGallery(t, {ready: false});
+  let cancelAuthorization;
+  const authorizeDriveClient = t.mock.fn(() => new Promise((_, reject) => { cancelAuthorization = reject; }));
+  const fixture = initializeFixture(t, gallery.cloud, {
+    storedClientId: 'history-backup-test.apps.googleusercontent.com',
+    authorizeDriveClient,
+    readDriveBackups: async () => [],
+  });
+  overrideGlobal(t, 'google', {accounts: {oauth2: {}}});
+  await nextTurn();
+  assert.equal(fixture.elements.get('cloudGalleryRemember').checked, true);
+
+  fixture.elements.get('connectDrive').onclick();
+  await nextTurn();
+
+  assert.equal(authorizeDriveClient.mock.calls[0].arguments[1].prompt, 'select_account');
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, true);
+  assert.ok(gallery.keyStorage.current() === gallery.savedKey);
+  assert.equal(gallery.keyStorage.delete.mock.callCount(), 0);
+
+  cancelAuthorization(new Error('popup closed'));
+  await nextTurn();
+
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, true);
+  assert.equal(fixture.elements.get('cloudGalleryRemember').checked, true);
+  assert.ok(gallery.keyStorage.current() === gallery.savedKey);
+  assert.equal(gallery.keyStorage.delete.mock.callCount(), 0);
+});
+
+test('disconnect locks gallery and clears Drive session and remembered client', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const lock = t.mock.fn(async () => true);
+  const fixture = initializeFixture(t, {lock}, {
+    storedClientId: clientId,
+    rememberedClientId: clientId,
+    driveSession: driveSession(clientId),
+  });
+
+  await fixture.elements.get('disconnectDrive').onclick();
+
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  assert.equal(fixture.storage.getItem('moonlight-history-drive-connected'), null);
+  assert.equal(lock.mock.callCount(), 1);
+});
+
+test('a restored session relinks a remembered gallery key', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  let cloud;
+  const sync = t.mock.fn(async () => ({added: 0, removed: 0, limited: false, unavailable: 0}));
+  const restoreRememberedKey = t.mock.fn(async function () {
+    this.resumable = true;
+    return true;
+  });
+  const relink = t.mock.fn(async function (authorization) {
+    cloud.relinkedToken = authorization.token;
+    cloud.ready = true;
+    this.ready = true;
+    return {status: 'verified'};
+  });
+  cloud = {
+    enabled: true, interval: 15, ready: false, resumable: false,
+    restoreRememberedKey, relink, restore: sync,
+    lock() { this.ready = false; },
+  };
+  const fixture = initializeFixture(t, cloud, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => [],
+  });
+
+  await nextTurn();
+
+  assert.equal(restoreRememberedKey.mock.callCount(), 1);
+  assert.equal(relink.mock.callCount(), 1);
+  assert.equal(cloud.relinkedToken, 'test-drive-token');
+  assert.equal(cloud.ready, true);
+  assert.equal(sync.mock.callCount(), 1);
+  assert.equal(fixture.elements.get('cloudGalleryRemember').checked, true);
+});
+
+test('an invalid relink unchecks remembered gallery key and leaves passphrase unlock available', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const cloud = {
+    ready: false,
+    resumable: false,
+    async restoreRememberedKey() {
+      this.resumable = true;
+      return true;
+    },
+    async relink() {
+      this.resumable = false;
+      return {status: 'invalid'};
+    },
+  };
+  const fixture = initializeFixture(t, cloud, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => [],
+  });
+
+  await nextTurn();
+
+  assert.equal(fixture.elements.get('cloudGalleryRemember').checked, false);
+  assert.equal(fixture.elements.get('cloudGalleryPassword').disabled, false);
+  assert.equal(fixture.elements.get('cloudGalleryConfirm').disabled, false);
+  assert.equal(fixture.elements.get('unlockCloudGallery').disabled, false);
+});
+
+test('remember failure while gallery is unlocked reverts checkbox and keeps gallery ready', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const remember = t.mock.fn(async () => false);
+  const cloud = {
+    ready: true,
+    resumable: true,
+    remember,
+    async restoreRememberedKey() { return false; },
+  };
+  const fixture = initializeFixture(t, cloud, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => [],
+  });
+  await nextTurn();
+
+  const rememberCheckbox = fixture.elements.get('cloudGalleryRemember');
+  rememberCheckbox.checked = true;
+  await rememberCheckbox.onchange();
+
+  assert.equal(remember.mock.callCount(), 1);
+  assert.equal(remember.mock.calls[0].arguments[0], true);
+  assert.equal(rememberCheckbox.checked, false);
+  assert.equal(cloud.ready, true);
 });

@@ -90,6 +90,28 @@ test('Drive app data and Vertex authorize with separate scopes', async t => {
   ]);
 });
 
+test('Drive authorization forwards its prompt options', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'google');
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'google', descriptor);
+    else delete globalThis.google;
+  });
+  let requestedPrompt;
+  globalThis.google = {accounts: {oauth2: {
+    hasGrantedAllScopes: () => true,
+    initTokenClient(settings) {
+      return {requestAccessToken: ({prompt}) => {
+        requestedPrompt = prompt;
+        settings.callback({access_token: 'mock-token', expires_in: '3600'});
+      }};
+    },
+  }}};
+
+  await authorizeDrive(clientId, {prompt: ''});
+
+  assert.equal(requestedPrompt, '');
+});
+
 test('lists only app-data backups across pages and downloads the selected version', async () => {
   const entries = await listDriveBackups(auth, {send: async (href, request) => {
     const url = checkRequest(href, request);

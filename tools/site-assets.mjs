@@ -18,6 +18,7 @@ export const assets = [
   'src/images/image-preferences.mjs', 'src/images/image-reference-prompt.mjs', 'src/images/image-jobs.mjs', 'src/images/image-job-view.mjs', 'src/images/image-drawer.mjs', 'src/sky/sky.mjs', 'src/sky/sky-poses.mjs',
   'src/images/image-feed.mjs', 'src/images/image-viewer.mjs',
   'src/history/history-limits.mjs', 'src/history/history-archive.mjs', 'src/history/history-backup.mjs', 'src/studio/prompt-drafts.mjs', 'src/history/prompt-history.mjs', 'src/cloud/google-oauth.mjs', 'src/cloud/drive-history.mjs', 'src/images/image-file.mjs',
+  'src/cloud/drive-session.mjs', 'src/cloud/cloud-gallery-key-storage.mjs',
   'src/library/library-page.mjs', 'src/history/history-page.mjs', 'src/history/history-deletion.mjs', 'src/ui/drawer.mjs', 'src/ui/moving-indicator.mjs', 'src/ui/toasts.mjs', 'src/ui/swipe-back.mjs',
   'src/engine/library-session.mjs', 'src/engine/library-upgrade.mjs', 'src/engine/selection-migration.mjs',
   'src/cloud/cloud-history.mjs', 'src/cloud/cloud-image-store.mjs', 'src/images/image-renditions.mjs', 'vendor/noble-sha256.mjs',

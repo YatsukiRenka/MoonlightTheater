@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {createCloudImageStore} from './cloud-image-store.mjs';
+import {createCloudImageStore, importCloudGalleryKey} from './cloud-image-store.mjs';
 import {imageJobResultId} from '../images/image-jobs.mjs';
 
 const auth = {token: 'image-token', expires: 8.64e15};
@@ -13,6 +13,31 @@ const thumbnail = new Blob(['small thumbnail'], {type: 'image/webp'});
 const preview = new Blob(['larger preview image'], {type: 'image/jpeg'});
 const original = new Blob(['original image contents'], {type: 'image/svg+xml'});
 const renditions = [{thumbnail, preview, original}];
+
+test('a non-extractable PBKDF2 base key shares encrypted gallery data with passphrase stores', async t => {
+  const {send} = fakeDrive(t);
+  const baseKey = await importCloudGalleryKey(password);
+  assert.equal(baseKey.extractable, false);
+  assert.equal(baseKey.algorithm.name, 'PBKDF2');
+
+  const passphraseStore = createCloudImageStore(auth, password, {send});
+  const keyStore = createCloudImageStore(auth, baseKey, {send});
+  await passphraseStore.putBatch(record, renditions);
+  assert.equal(await keyStore.probePassword(), 'verified');
+  const keyRecord = {...record, id: 'batch-from-base-key'};
+  await keyStore.putBatch(keyRecord, renditions);
+
+  const {records, skipped} = await passphraseStore.listBatches();
+  assert.equal(skipped, 0);
+  assert.deepEqual(records.map(item => item.id).sort(), [record.id, keyRecord.id].sort());
+});
+
+test('cloud image store keeps existing invalid passphrase rejection', () => {
+  assert.throws(() => createCloudImageStore(auth, ''));
+  assert.throws(() => createCloudImageStore(auth, 'x'.repeat(1025)));
+  assert.throws(() => createCloudImageStore(auth, {type: 'secret', algorithm: {name: 'PBKDF2'},
+    extractable: false, usages: ['deriveKey']}));
+});
 
 function renditionWithPreview(contents, originalContents = 'original image contents') {
   return {thumbnail, preview: new Blob([contents], {type: 'image/jpeg'}),

@@ -27,9 +27,9 @@ const chunkTimeout = 180_000;
 const fileTimeout = 1_800_000;
 const uploadedRenditions = new WeakMap();
 
-export async function authorizeDrive(clientId) {
+export async function authorizeDrive(clientId, options) {
   if (!validGoogleClientId(clientId)) throw new Error(t('请填写 Google Cloud 的 Web 应用 Client ID。'));
-  return requestGoogleToken(clientId, driveScope, t('Google 授权未完成，或未授予 Drive 应用数据权限。'));
+  return requestGoogleToken(clientId, driveScope, t('Google 授权未完成，或未授予 Drive 应用数据权限。'), options);
 }
 
 function driveURL(path, parameters) {

@@ -71,6 +71,24 @@ test('Google token helper requests only supplied scope without extending grants'
   assert.ok(authorization.expires >= startedAt + 60_000);
 });
 
+test('Google token helper forwards a prompt override to the token request', async t => {
+  let requestedPrompt;
+  const oauth = {
+    initTokenClient(options) {
+      return {requestAccessToken: ({prompt}) => {
+        requestedPrompt = prompt;
+        options.callback({access_token: 'page-memory-token', expires_in: 60});
+      }};
+    },
+    hasGrantedAllScopes: () => true,
+  };
+  overrideGlobal(t, 'google', {accounts: {oauth2: oauth}});
+
+  await requestGoogleToken('client.apps.googleusercontent.com', 'scope', 'Permission denied.', {prompt: ''});
+
+  assert.equal(requestedPrompt, '');
+});
+
 test('Google token helper rejects missing token or permission', async t => {
   const oauth = {
     initTokenClient(options) {

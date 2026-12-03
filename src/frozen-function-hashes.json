@@ -1049,7 +1049,7 @@
       },
       {
         "name": "createCloudHistory",
-        "hash": "56d2bfbfec0d6c408401af7967257747fa1febf202f127523efd5cc255bb3a77"
+        "hash": "090c9246ba16ef8dad27eb61518653db9576ceb82463627b50db425753169310"
       },
       {
         "name": "readSettings",
@@ -1109,11 +1109,11 @@
       },
       {
         "name": "unlock",
-        "hash": "d78ddd2a5f0fc39b059307bd65e0372959419ad0e0c0c1338aa25022c9d74177"
+        "hash": "d6c95f58692e26b6b5d103095a4ad4bf88108134645a62cb41101f33a8a21d88"
       },
       {
         "name": "lock",
-        "hash": "e1c03c2fe1e08f7eb902387cb7e2ebc6a0dce02568ecea256513a894ecb156c2"
+        "hash": "360145cd0096d380aa5b85109f6f89da5c2907f54991e3cddedb712a859f27c8"
       },
       {
         "name": "prepareUpload",
@@ -1263,7 +1263,7 @@
       },
       {
         "name": "createCloudImageStore",
-        "hash": "c5ebe529718b55509e372c536b4c65a775da45ff43dbf31869eb6e853e38af73"
+        "hash": "0e1d8bd1d2b8df633e53748167a2f6ece402d3441a167ff7fe7be93a390127a5"
       },
       {
         "name": "keyFor",
@@ -1333,7 +1333,7 @@
     "cloud/drive-history.mjs": [
       {
         "name": "authorizeDrive",
-        "hash": "f3651c01e7c32e62c95a38b148df777c75ce38985f21469bcf4ad6669bc88f17"
+        "hash": "75f98ecbbc9c96487dce41f0998b7d1f131d4f7e8260ea4d8972fd2e22b843ce"
       },
       {
         "name": "driveURL",
