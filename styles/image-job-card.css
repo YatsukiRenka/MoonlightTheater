@@ -1,11 +1,14 @@
 @layer pages {
   /* A job holds the place its pictures will take: a tile in the shape that was asked for. */
   .image-job-card {
+    position: relative;
     display: grid;
     min-inline-size: 0;
     aspect-ratio: var(--job-aspect-ratio, 1);
     color: var(--ink);
   }
+
+  .image-job-card:focus-within { z-index: 6; }
 
   .image-job-plate {
     position: relative;
@@ -102,6 +105,8 @@
     background: transparent;
     color: inherit;
     cursor: zoom-in;
+    scale: 1;
+    transition: var(--press-transition), var(--focus-transition);
   }
 
   .image-job-stack > img {
@@ -118,9 +123,10 @@
   /* Only the strip that shows past the picture in front, so a see-through picture stays see-through. */
   .image-job-stack > img:not(:first-child) { clip-path: inset(0 0 0 calc(100% - .625rem)); }
 
-  .image-job-stack:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -3px;
+  .image-job-stack:active:not(:disabled, [aria-disabled="true"]) {
+    scale: var(--press-card);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
   }
 
   .image-job-preview {
@@ -143,7 +149,7 @@
     inset-block-start: .5rem;
     inset-inline-end: .5rem;
     padding: .15rem .35rem;
-    border-radius: .15rem;
+    border-radius: var(--r-tick);
     background: rgb(13 11 19 / .72);
     color: #fff;
     font-size: var(--fs-1);
@@ -158,7 +164,7 @@
     flex: 0 0 auto;
     border: 1.5px solid currentColor;
     border-inline-end-color: transparent;
-    border-radius: 50%;
+    border-radius: var(--r-disc);
   }
 
   .image-job-plate[data-state="running"] .image-job-mark:not([hidden]) {
@@ -225,15 +231,12 @@
     color: inherit;
   }
 
-  .image-job-actions .pill:hover {
+  .image-job-actions .pill:hover:not(:active) {
     border-color: currentColor;
     background: color-mix(in srgb, currentColor 14%, transparent);
   }
 
-  .image-job-actions .pill:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: 2px;
-  }
+  .image-job-actions .pill:focus-visible { outline-color: currentColor; }
 
   @media (prefers-reduced-motion: reduce) {
     .image-job-plate[data-state="running"] .image-job-mark:not([hidden]) {
@@ -256,5 +259,13 @@
     }
     .image-job-plate:has(> :is(.image-job-stack, .image-job-preview):not([hidden]))::before { background: Canvas; }
     .image-job-mark { border-color: currentColor; }
+
+    .image-job-actions .pill:focus-visible {
+      border-color: CanvasText;
+      background: Canvas;
+      color: CanvasText;
+      forced-color-adjust: none;
+      box-shadow: 0 0 0 calc(var(--focus-gap) + var(--focus-w) + 1px) Canvas;
+    }
   }
 }

@@ -100,9 +100,17 @@
     font-size: var(--fs-2);
     font-weight: 600;
     white-space: nowrap;
+    transition: color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .history-tabs button:is([aria-selected="true"], [aria-pressed="true"]) { color: var(--ink); }
+
+  .history-tabs button:active:not(:disabled, [aria-disabled="true"]) {
+    color: var(--accent);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
+
   .history-tabs .indicator { inset-block-end: -1px; }
 
   .history-controls {
@@ -189,7 +197,7 @@
     margin: 0;
     place-items: center;
     border: 1px solid var(--line-2);
-    border-radius: .125rem;
+    border-radius: var(--r-tick);
     background: var(--paper);
     cursor: pointer;
     flex: 0 0 auto;

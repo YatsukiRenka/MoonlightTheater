@@ -156,11 +156,14 @@ export function startBootCurtain() {
       if (event === 'deadline') render();
       return;
     }
+    const becameReady = state.readyAt === null && next.readyAt !== null;
     state = next;
     if (event === 'milestone' && milestone === 'app' && root.dataset.bootState === 'visible') {
       window.moonlightBootCurtain?.raise();
     }
     render();
+    // Notify after rendering because ready() can dispatch bootwaxend synchronously.
+    if (becameReady) window.moonlightBootCurtain?.ready?.();
   }
 
   curtain.addEventListener('bootwaxend', onWaxEnd);

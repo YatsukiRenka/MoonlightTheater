@@ -109,20 +109,32 @@
     --r-pill: 999px;
     --r-disc: 50%;
     --r-rule: 0;
+    --r-tick: .125rem; /* small square marks: checkboxes, key caps and swatches */
 
     /* Focus: one ring on every control. */
     --focus-w: 2px;
     --focus-gap: 3px;
+    --focus-travel: 3px; /* initial ring travel */
+    --focus-transition: outline-color var(--t1) var(--ease), outline-offset var(--t1) var(--ease); /* focus ring */
 
     /* Motion: press and colour, hover and popovers, indicators and pages, the instrument. */
+    --t0: 90ms; /* press-in */
     --t1: 160ms;
     --t2: 280ms;
     --t3: 600ms;
     --t4: 1400ms;
+    --t-sheet: 360ms; /* drawer and mobile sheet travel */
+    --t-busy: 300ms; /* wait before showing inline busy feedback */
+    --t-spring: 500ms; /* press release */
     --ease: cubic-bezier(.2, .7, .1, 1);
     --ease-mech: cubic-bezier(.62, 0, .22, 1);
-    --press: .97;
-    --press-transition: scale var(--t1) var(--ease);
+    /* Damped spring, damping ratio .4: overshoots by a quarter of the press, dips once, settles. */
+    --ease-spring: linear(0, .108 5%, .36 10%, .658 15%, .927 20%, 1.122 25%, 1.228 30%, 1.253 35%, 1.219 40%, 1.152 45%,
+      1.076 50%, 1.01 55%, .964 60%, .94 65%, .936 70%, .947 75%, .964 80%, .983 85%, .999 90%, 1.01 95%, 1);
+    --press: .95; /* pill and control press */
+    --press-card: .98; /* card press */
+    --press-glyph: .9; /* icon press */
+    --press-transition: scale var(--t-spring) var(--ease-spring); /* spring release */
     --disabled-opacity: .4;
 
     --swatch-outline: color-mix(in srgb, var(--ink) 22%, transparent);
@@ -182,7 +194,15 @@
     --grain-blend: multiply;
   }
 
-  :root { --ink-hover: color-mix(in srgb, var(--ink) 88%, var(--accent)); }
+  :root {
+    --ink-hover: color-mix(in srgb, var(--ink) 88%, var(--accent));
+    --press-fill: color-mix(in srgb, var(--ink) 10%, transparent); /* press fill */
+    --ink-press: color-mix(in srgb, var(--ink) 84%, var(--accent)); /* primary press ink */
+  }
+
+  @supports not (transition-timing-function: linear(0, 1)) {
+    :root { --ease-spring: var(--ease); }
+  }
 
   @media (max-width: 59.999em) {
     :root {
@@ -198,12 +218,16 @@
   /* Instant swaps: every state is still shown, nothing travels. */
   @media (prefers-reduced-motion: reduce) {
     :root {
+      --t0: 0ms;
       --t1: 0ms;
       --t2: 0ms;
       --t3: 0ms;
       --t4: 0ms;
+      --t-sheet: 0ms;
+      --t-spring: 0ms;
       --press: 1;
-      --press-transition: scale var(--t1) var(--ease);
+      --press-card: 1;
+      --press-glyph: 1;
     }
   }
 

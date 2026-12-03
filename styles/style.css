@@ -23,7 +23,7 @@
 .image-advanced summary {
   min-height: var(--h-m);
   align-content: center;
-  color: var(--accent);
+  color: var(--ink);
   cursor: pointer;
   font-size: var(--fs-2);
   font-weight: 600;

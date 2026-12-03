@@ -1,10 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {focusPageHeading, navigationNeedsMenu, setupAboutDialog, setupMenu, setupPageNavigation, setupResponsiveNavigation} from './masthead.mjs';
+import {enableTouchActive, focusPageHeading, navigationNeedsMenu, setupAboutDialog, setupMenu, setupPageNavigation, setupResponsiveNavigation} from './masthead.mjs';
 import {lang, setLanguage} from './i18n.mjs';
 import {placeIndicator} from './moving-indicator.mjs';
 
 const activeStates = {'aria-current': 'page', 'aria-pressed': 'true', 'aria-selected': 'true', 'aria-checked': 'true'};
+
+test('touch activation installs one passive document listener', () => {
+  const listeners = [];
+  const doc = {addEventListener: (...args) => listeners.push(args)};
+
+  enableTouchActive(doc);
+  enableTouchActive(doc);
+
+  assert.equal(listeners.length, 1);
+  assert.equal(listeners[0][0], 'touchstart');
+  assert.equal(typeof listeners[0][1], 'function');
+  assert.equal(listeners[0][2].passive, true);
+});
 
 test('compact masthead uses menu without measuring navigation overflow', () => {
   for (const scrollWidth of [390, 460]) {

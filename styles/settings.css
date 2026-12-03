@@ -105,6 +105,10 @@
 
   #apiResourceForm .resource-field .note { margin: 0; }
 
+  #apiResourceForm .resource-field:focus-within > .settinglabel {
+    color: var(--accent);
+  }
+
   #apiResourceForm [data-provider-fields] {
     display: grid;
     gap: .75rem;
@@ -112,6 +116,10 @@
   }
 
   #apiResourceForm [data-provider-fields][hidden] { display: none; }
+
+  #apiResourceForm [data-provider-fields]:focus-within > .field-label {
+    color: var(--accent);
+  }
 
   #apiResourceForm .resource-callback {
     min-width: 0;
@@ -143,7 +151,7 @@
     block-size: .9em;
     overflow: hidden;
     border: 1px solid currentColor;
-    border-radius: 50%;
+    border-radius: var(--r-disc);
   }
 
   #apiResourceForm [data-busy-indicator]::after {

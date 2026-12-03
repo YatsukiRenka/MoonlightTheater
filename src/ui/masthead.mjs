@@ -5,6 +5,14 @@ import {watchIndicator} from './moving-indicator.mjs';
 
 const plainClick = event => !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 const compactQuery = '(max-width: 59.999em)';
+const touchEnabledDocuments = new WeakSet();
+
+// WebKit needs a touch listener to apply :active to taps.
+export function enableTouchActive(doc = document) {
+  if (touchEnabledDocuments.has(doc)) return;
+  doc.addEventListener('touchstart', () => {}, {passive: true});
+  touchEnabledDocuments.add(doc);
+}
 
 export function focusPageHeading(section) {
   const heading = section.querySelector('h1');
@@ -244,6 +252,7 @@ export function setupMenu(doc = document, win = window) {
 }
 
 if (typeof document !== 'undefined') {
+  enableTouchActive(document);
   for (const container of document.querySelectorAll('.masthead .nav, .langs')) watchIndicator(container);
   const closeMenu = setupMenu();
   setupResponsiveNavigation(document, window, closeMenu);

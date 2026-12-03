@@ -152,6 +152,22 @@
   #aboutDialog .about-fonts { display: grid; gap: .375rem; margin: 0; padding: 0; list-style: none; }
   #aboutDialog .about-fonts li { overflow-wrap: anywhere; }
 
+  #aboutDialog .about-content a {
+    color: var(--accent);
+    font-weight: 400;
+    text-decoration: underline;
+    text-underline-offset: .25em;
+    transition: color var(--t1) var(--ease), var(--focus-transition);
+  }
+
+  #aboutDialog .about-content a:hover { color: var(--ink); }
+
+  #aboutDialog .about-content a:active:not(:disabled, [aria-disabled="true"]) {
+    color: var(--accent);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     #aboutDialog { transition: none; }
   }
@@ -366,7 +382,13 @@
   }
 
   @media (pointer: coarse) {
-    #imageGenerate { min-block-size: var(--h-l); }
+    .image-control-row { --image-field-height: var(--h-l); }
+
+    .image-control-row :is(.fs-trigger, select:not(.fs-native), #imageGenerate) {
+      min-block-size: var(--image-field-height);
+    }
+
+    #imageGenerate { line-height: var(--lh-body); }
   }
 
   /* ---------- Legal pages ---------- */
@@ -394,11 +416,18 @@
     color: var(--ink-2);
     font-size: var(--fs-2);
     font-weight: 600;
-    transition: background-size var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .legal-nav a:hover,
   .legal-nav a:focus-visible { background-size: 100% 1px; color: var(--ink); }
+
+  .legal-nav a:active:not(:disabled, [aria-disabled="true"]) {
+    background-size: 100% 2px;
+    color: var(--accent);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
 
   .legal-nav a[aria-current="location"] { background-size: 100% 1px; color: var(--ink); }
 
@@ -463,14 +492,14 @@
   .is-sky-clearing { visibility: hidden; opacity: 0; }
 
   @media (prefers-reduced-motion: no-preference) {
-    .page-entering { animation: page-enter 280ms var(--ease) both; }
+    .page-entering { animation: page-enter var(--t2) var(--ease) both; }
 
     @keyframes page-enter { from { opacity: 0; translate: 0 .5rem; } }
 
     :root.theme-switching::view-transition { background: none; pointer-events: none; }
     :root.theme-switching::view-transition-old(root) { animation: none; }
 
-    :root.theme-switching::view-transition-new(root) { animation: theme-reveal 600ms var(--ease) both; }
+    :root.theme-switching::view-transition-new(root) { animation: theme-reveal var(--t3) var(--ease) both; }
 
     @keyframes theme-reveal {
       from { clip-path: circle(0 at var(--theme-reveal-x) var(--theme-reveal-y)); }

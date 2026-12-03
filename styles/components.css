@@ -19,7 +19,7 @@
     text-align: center;
     white-space: nowrap;
     transition: translate var(--t2) var(--ease), background-color var(--t1) var(--ease),
-      border-color var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+      border-color var(--t1) var(--ease), color var(--t1) var(--ease), var(--press-transition), var(--focus-transition);
   }
 
   :is(.primary, .copy) {
@@ -54,7 +54,7 @@
     font-weight: 600;
     line-height: 1.2;
     text-align: start;
-    transition: background-size var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .subtle:focus-visible { background-size: 100% 1px; color: var(--ink); }
@@ -69,6 +69,7 @@
   .note a,
   .legal-copy a {
     color: var(--accent);
+    font-weight: 400;
     text-decoration: underline;
     text-underline-offset: .25em;
   }
@@ -110,10 +111,8 @@
     letter-spacing: var(--track-cjk);
   }
 
-  :is(.field, .settinglabel) input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]),
-  :is(.field, .settinglabel) textarea,
-  :is(.field, .settinglabel) select:not(.fs-native),
-  dialog input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]) {
+  :is(.field, .settinglabel, dialog) :is(input, textarea, select):not(:where([type="checkbox"], [type="radio"], [type="file"], [type="range"], .fs-native)),
+  .fs-trigger {
     display: block;
     width: 100%;
     min-width: 0;
@@ -125,21 +124,42 @@
     border-radius: var(--r-rule);
     background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
     color: var(--ink);
-    font-family: var(--f-sans);
     font-size: var(--fs-2);
     letter-spacing: normal;
     line-height: var(--lh-body);
-    transition: background-size var(--t2) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), border-color var(--t1) var(--ease),
+      color var(--t1) var(--ease), var(--focus-transition);
   }
 
-  :is(.field, .settinglabel) :is(input, textarea, select):focus { background-size: 100% 2px; }
+  :is(.field, .settinglabel, dialog) :is(input:not(:where([type="number"], [type="checkbox"], [type="radio"], [type="file"], [type="range"])), textarea) {
+    font-family: var(--f-sans);
+  }
+
+  :is(input[type="number"], select, .fs-trigger) {
+    font-family: var(--f-serif);
+    font-size: var(--fs-2);
+    font-weight: 400;
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+
+  :is(.field, .settinglabel, dialog) :is(input, textarea, select):not(:where([type="checkbox"], [type="radio"], [type="file"], [type="range"], .fs-native)):focus,
+  .fs-trigger:focus {
+    background-size: 100% 2px;
+    outline-color: transparent;
+  }
+
+  :is(.settinglabel, .field-label, .fs-name) { transition: color var(--t1) var(--ease); }
+
+  :is(label, .field, .settinglabel):focus-within > :is(.field-label, .fs-name),
+  .settinglabel:focus-within:has(:is(input, textarea, select, .fs-trigger):not([type="checkbox"], [type="radio"], [type="file"], [type="range"], .fs-native)) {
+    color: var(--accent);
+  }
 
   :is(.field, .settinglabel) :is(input, textarea, select):disabled,
   dialog input:disabled { border-bottom-color: var(--line); color: var(--ink-3); }
 
   :is(.field, .settinglabel) input[type="number"] {
     appearance: textfield;
-    font-variant-numeric: lining-nums tabular-nums;
   }
 
   :is(.field, .settinglabel) input[type="number"]::-webkit-inner-spin-button,
@@ -166,22 +186,18 @@
     min-height: var(--h-m);
     padding-inline: 1.25rem;
     border-radius: var(--r-pill);
-    background: var(--ink);
+    background: var(--ink) linear-gradient(currentColor, currentColor) no-repeat 1.25rem calc(100% - .5rem) / 0 1px;
     color: var(--paper);
     font-size: var(--fs-2);
     font-weight: 600;
     translate: 0 calc(-100% - 1rem);
-    transition: translate var(--t2) var(--ease), var(--press-transition);
+    transition: translate var(--t2) var(--ease), background-size var(--t1) var(--ease),
+      background-color var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
-  .skip:focus-visible { translate: 0 0; }
+  .skip:focus-visible { translate: 0 0; background-size: calc(100% - 2.5rem) 1px; }
 
   /* ---------- Controls ---------- */
-  /* Things you press give a little; things you type in do not. */
-  :where(button, a[href], input:is([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), select, summary, [role="option"]):active:not(:disabled, [aria-disabled="true"]) {
-    scale: var(--press);
-  }
-
   :where(button, a[href], input, select, textarea, summary, [role="option"]):is(:disabled, [aria-disabled="true"]) {
     opacity: var(--disabled-opacity);
   }
@@ -204,7 +220,7 @@
     letter-spacing: 0;
     white-space: nowrap;
     transition: translate var(--t2) var(--ease), var(--press-transition), background-color var(--t1) var(--ease),
-      border-color var(--t2) var(--ease), color var(--t1) var(--ease);
+      border-color var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .pill.primary {
@@ -238,7 +254,8 @@
     border-radius: var(--r-disc);
     background: transparent;
     color: var(--ink-2);
-    transition: color var(--t1) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
+    transition: color var(--t1) var(--ease), border-color var(--t1) var(--ease), background-color var(--t1) var(--ease),
+      var(--press-transition), var(--focus-transition);
   }
 
   .icon-btn:disabled { pointer-events: none; }
@@ -267,7 +284,7 @@
     font-size: var(--fs-2);
     font-weight: 600;
     line-height: 1.2;
-    transition: background-size var(--t2) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .link:focus-visible { background-size: 100% 1px; color: var(--ink); }
@@ -298,25 +315,10 @@
     align-items: center;
     justify-content: space-between;
     gap: .5rem;
-    width: 100%;
-    min-height: var(--h-m);
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-bottom: 1px solid var(--edge);
-    border-radius: var(--r-rule);
-    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
-    color: var(--ink);
-    font-family: inherit;
-    font-size: var(--fs-2);
-    font-weight: 400;
     font-variant-caps: normal;
-    letter-spacing: normal;
     text-align: start;
-    transition: background-size var(--t2) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
   }
 
-  .fs-trigger:focus,
   .fs-trigger.is-open { background-size: 100% 2px; }
 
   .fs-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -336,8 +338,6 @@
   .fs-trigger.is-open svg { rotate: 180deg; stroke: var(--accent); }
 
   @media (prefers-reduced-motion: reduce) {
-    :where(button, a[href], input, select, textarea, summary, [role="option"], .indicator.is-placed) { transition: none; }
-
     .fs-trigger svg,
     .fs-trigger.is-open svg { rotate: 0deg; transition: none; }
 
@@ -371,7 +371,7 @@
     color: var(--ink-2);
     font-size: var(--fs-2);
     cursor: pointer;
-    transition: background-color var(--t1) var(--ease), color var(--t1) var(--ease), var(--press-transition);
+    transition: background-color var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .fs-option svg {
@@ -392,6 +392,8 @@
 
   .fs-option[aria-disabled="true"] { cursor: default; }
 
+  input[type="radio"] { transition: var(--press-transition), var(--focus-transition); }
+
   input[type="checkbox"] {
     position: relative;
     flex: none;
@@ -403,7 +405,7 @@
     background: var(--paper-3);
     cursor: pointer;
     appearance: none;
-    transition: background-color var(--t2) var(--ease), border-color var(--t2) var(--ease), var(--press-transition);
+    transition: background-color var(--t1) var(--ease), border-color var(--t1) var(--ease), var(--press-transition), var(--focus-transition);
   }
 
   input[type="checkbox"]::before {
@@ -643,11 +645,11 @@
     min-height: var(--h-m);
     padding: 0;
     border: 0;
-    background: none;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 100% / 0 1px;
     color: var(--ink-3);
     font-size: var(--fs-2);
     font-weight: 600;
-    transition: color var(--t1) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .seg button:is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]) { color: var(--ink); }
@@ -682,18 +684,23 @@
     min-width: 0;
     min-height: 0;
     color: var(--ink);
+    font-weight: 600;
     flex-wrap: wrap;
     white-space: normal;
   }
 
   .mark-name {
     min-width: 0;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 100% / 0 1px;
     font-size: var(--fs-2);
     font-weight: 700;
     line-height: var(--lh-label);
     letter-spacing: var(--track-cjk);
     overflow-wrap: anywhere;
+    transition: background-size var(--t1) var(--ease);
   }
+
+  .mark:focus-visible .mark-name { background-size: 100% 1px; }
 
   .mark-sub {
     min-width: 0;
@@ -704,6 +711,7 @@
     line-height: var(--lh-label);
     letter-spacing: var(--track-cjk);
     overflow-wrap: anywhere;
+    transition: color var(--t1) var(--ease);
   }
 
   /* Equal cells keep one indicator baseline while long labels wrap at larger text sizes. */
@@ -730,13 +738,14 @@
     min-height: var(--h-m);
     min-width: 0;
     padding: 0;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 100% / 0 1px;
     color: var(--ink-3);
     font-size: var(--fs-2);
     font-weight: 600;
     line-height: var(--lh-label);
     text-align: center;
     white-space: nowrap;
-    transition: color var(--t1) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .nav a[aria-current="page"] { color: var(--ink); }
@@ -772,24 +781,24 @@
     align-items: center;
     justify-content: center;
     min-width: 1.25rem;
-    height: var(--h-s);
-    min-height: var(--h-s);
+    height: var(--h-m);
+    min-height: var(--h-m);
     padding: 0;
     border: 0;
-    background: none;
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 100% / 0 1px;
     color: var(--ink-3);
     font-size: var(--fs-1);
     font-weight: 600;
     line-height: var(--lh-label);
     letter-spacing: var(--track-caps);
-    transition: color var(--t1) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .langs button:is([lang="zh-CN"], [lang="ja"]) { letter-spacing: 0; }
 
   .langs button[aria-pressed="true"] { color: var(--ink); }
 
-  .langs .indicator { inset-block-end: .25rem; }
+  .langs .indicator { inset-block-end: 0; }
 
   .theme-btn svg,
   .menu-btn svg { overflow: visible; }
@@ -869,12 +878,13 @@
     align-items: center;
     min-height: var(--h-l);
     border-bottom: 1px solid var(--line);
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 100% / 0 1px;
     color: var(--ink-2);
     font-size: var(--fs-4);
     font-weight: 600;
     line-height: var(--lh-label);
     letter-spacing: var(--track-cjk);
-    transition: color var(--t1) var(--ease), var(--press-transition);
+    transition: background-size var(--t1) var(--ease), color var(--t1) var(--ease), var(--focus-transition);
   }
 
   .sheet-nav a[aria-current="page"] { color: var(--ink); }
@@ -886,6 +896,7 @@
     min-height: var(--h-m);
     font-size: var(--fs-2);
     letter-spacing: 0;
+    background-position: 0 calc(100% - .5rem);
   }
 
   .sheet-foot .langs .indicator { inset-block-end: .5rem; }
@@ -908,7 +919,7 @@
 
   /* Hover only where a pointer can hover; on touch a tapped control would keep the look. */
   @media (hover: hover) {
-    summary:hover { color: var(--accent); }
+    summary:hover:not(:where(#imageAdvanced > summary)) { color: var(--accent); }
 
     input[type="checkbox"]:hover:not(:disabled) { border-color: var(--ink-hover); }
 
@@ -935,7 +946,15 @@
     .mark:hover .mark-sub { color: var(--ink-2); }
 
     .sheet-nav a:hover { color: var(--ink); }
+
+    :is(.nav a, .sheet-nav a, .langs button, .seg button):hover { background-size: 100% 1px; }
+
+    .mark:hover .mark-name { background-size: 100% 1px; }
+
+    .skip:hover { background-size: calc(100% - 2.5rem) 1px; }
   }
+
+  :is(.nav a, .sheet-nav a, .langs button, .seg button):focus-visible { background-size: 100% 1px; }
 
   /* English labels are tracked small capitals, never tracked lowercase. */
   :root:lang(en) .mark-name {
@@ -1060,6 +1079,7 @@
       min-block-size: var(--h-m);
       color: var(--ink-2);
       font-size: var(--fs-2);
+      font-weight: 400;
       line-height: var(--lh-label);
       text-decoration: underline;
       text-underline-offset: .2em;
@@ -1139,8 +1159,6 @@
     .fs-menu { border-color: CanvasText; background: Canvas; color: CanvasText; }
 
     .fs-option[aria-selected="true"] {
-      outline: 1px solid Highlight;
-      outline-offset: -1px;
       background: Highlight;
       color: HighlightText;
     }
@@ -1199,6 +1217,7 @@
 
   .site-footer-links a {
     color: var(--ink-3);
+    font-weight: 400;
     text-decoration: underline;
     text-underline-offset: .25em;
   }
@@ -1254,6 +1273,7 @@
     min-block-size: var(--h-s);
     color: var(--ink-2);
     font-size: var(--fs-1);
+    font-weight: 400;
     line-height: var(--lh-label);
     white-space: nowrap;
     text-decoration: underline;
@@ -1350,4 +1370,79 @@
   @media (prefers-reduced-motion: reduce) {
     :is(dialog.drawer, #imageAdvanced) summary > svg { transition: none; }
   }
+
+  /* Objects give under pressure. Text feedback uses ink, rules and row fills. */
+  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, button.recent-cast-trigger, .image-remove-reference, input[type="checkbox"], input[type="radio"]):where(:not(#imageDrawerHandle, .image-viewer-step)),
+  .icon-btn:not(:where(#imageDrawerHandle, .image-viewer-step)) svg {
+    scale: 1;
+  }
+
+  :is(button.recent-cast-trigger, .image-remove-reference) { transition: var(--press-transition), var(--focus-transition); }
+
+  .icon-btn:not(:where(#imageDrawerHandle, .image-viewer-step)) svg { transition: var(--press-transition); }
+
+  :where(a[href], [role="tab"], .site-footer-links button, .sheet-links button) {
+    transition: color var(--t1) var(--ease), var(--focus-transition);
+  }
+
+  :where(summary, [role="option"]) {
+    transition: color var(--t1) var(--ease), background-color var(--t1) var(--ease), var(--focus-transition);
+  }
+
+  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, button.recent-cast-trigger, .image-remove-reference, input[type="checkbox"], input[type="radio"]):active:not(:disabled, [aria-disabled="true"]):where(:not(#imageDrawerHandle, .image-viewer-step)) {
+    scale: var(--press);
+  }
+
+  :is(.pill, button.secondary, .icon-btn):active:not(:disabled, [aria-disabled="true"]) { background-color: var(--press-fill); }
+
+  :is(.pill.primary, .pill[aria-pressed="true"], button.primary, button.copy):active:not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--ink-press);
+    border-color: var(--ink-press);
+  }
+
+  .icon-btn:active:not(:disabled, [aria-disabled="true"]):where(:not(#imageDrawerHandle, .image-viewer-step)) svg {
+    scale: var(--press-glyph);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
+
+  :is(a[href], .link, .subtle, .fs-trigger, .val, .nav a, .sheet-nav a, .langs button, .seg button, [role="tab"], summary, [role="option"], .sheet-links button, .site-footer-links button):active:not(:disabled, [aria-disabled="true"], .pill, .icon-btn) {
+    color: var(--accent);
+  }
+
+  :is(.link, .subtle, .fs-trigger, .val, .nav a, .sheet-nav a, .langs button, .seg button):active:not(:disabled, [aria-disabled="true"]) {
+    background-size: 100% 2px;
+  }
+
+  .mark:active:not([aria-disabled="true"]) .mark-name {
+    background-size: 100% 2px;
+    transition-duration: var(--t0);
+  }
+
+  .mark:active:not([aria-disabled="true"]) .mark-sub {
+    color: var(--accent);
+    transition-duration: var(--t0);
+  }
+
+  .skip:active:not([aria-disabled="true"]) {
+    background-color: var(--paper-2);
+    background-size: calc(100% - 2.5rem) 2px;
+  }
+
+  :is(summary, [role="option"]):active:not(:disabled, [aria-disabled="true"]) { background-color: var(--press-fill); }
+
+  :is(.pill, button.primary, button.copy, button.secondary, .icon-btn, button.recent-cast-trigger, .image-remove-reference, input[type="checkbox"], input[type="radio"], a[href], .link, .subtle, .fs-trigger, .val, .nav a, .sheet-nav a, .langs button, .seg button, [role="tab"], summary, [role="option"], .sheet-links button, .site-footer-links button):active:not(:disabled, [aria-disabled="true"]) {
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
+
+  @media (forced-colors: active) {
+    :is(.pill.primary, .pill[aria-pressed="true"]):active:not(:disabled, [aria-disabled="true"]) {
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+  }
+
+  :root[data-boot-page] :is(.site-footer-links, .sheet-links) :is(a, button):active:not(:disabled, [aria-disabled="true"]) { color: var(--accent); }
 }

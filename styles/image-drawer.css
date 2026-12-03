@@ -10,7 +10,7 @@
     block-size: 100dvh;
     pointer-events: none;
     translate: 100% 0;
-    transition: translate 360ms var(--ease-mech);
+    transition: translate var(--t-sheet) var(--ease-mech);
   }
 
   #imageDrawerLayer[data-image-drawer-state="open"] { translate: 0 0; }
@@ -25,7 +25,7 @@
     overflow: visible;
     container: image-drawer / size;
     opacity: 0;
-    transition: opacity 360ms var(--ease);
+    transition: opacity var(--t-sheet) var(--ease);
   }
 
   #imageDrawerLayer[data-image-drawer-state="open"] > #imageDrawer { opacity: 1; }
@@ -71,7 +71,7 @@
     padding-block: .75rem .375rem;
     padding-inline: var(--image-drawer-inline-padding);
     border-block-end: 1px solid var(--line);
-    background: color-mix(in srgb, var(--paper-2) 40%, transparent);
+    background: color-mix(in srgb, var(--paper-2) 94%, transparent);
   }
 
   .image-form:has(.image-reference-list:not([hidden])) {
@@ -87,7 +87,13 @@
     gap: .375rem .625rem;
   }
 
-  .image-resource-field { grid-area: resource; }
+  .image-control-row:has(#openStudioResource:not([hidden])) {
+    grid-template-areas: "resource model shape count generate" "resource-action . . . .";
+    grid-template-rows: auto auto;
+  }
+
+  .image-resource-field { display: contents; }
+  .image-resource-field > .settinglabel { grid-area: resource; }
   #imageModelField { grid-area: model; }
   #imageShapeField { grid-area: shape; }
   #imageCountField { grid-area: count; }
@@ -96,7 +102,15 @@
   .image-resource-field,
   .image-control-row .settinglabel { min-inline-size: 0; }
 
-  .image-control-row .settinglabel { grid-template-columns: minmax(0, 1fr); }
+  :is(#imageShapeField, #imageCountField, #imageResourceChoice) { display: grid; }
+
+  .image-control-row .settinglabel {
+    align-self: stretch;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr minmax(var(--image-field-height, var(--h-m)), auto);
+  }
+
+  :is(#imageShapeField, #imageCountField) { align-self: stretch; }
 
   .image-control-row :is(.fs-value, select:not(.fs-native)) {
     overflow: hidden;
@@ -108,10 +122,10 @@
   .image-control-row .fs-label { overflow-wrap: anywhere; }
 
   #openStudioResource {
+    grid-area: resource-action;
     display: flex;
     justify-content: flex-start;
     min-block-size: var(--h-m);
-    margin-block-start: .5rem;
   }
 
   .image-drawer-messages {
@@ -143,6 +157,8 @@
     padding: .25rem .375rem .375rem;
   }
 
+  :is(#imageAdvancedFields, .image-presets) > .settinglabel { grid-template-rows: 1fr auto; }
+
   .image-reference-controls {
     --image-reference-gap: .5rem;
     display: flex;
@@ -167,8 +183,17 @@
     gap: .5rem .625rem;
   }
 
-  .image-reference-row,
-  .image-reference-picker { align-items: baseline; }
+  .image-edit-layer { align-items: flex-end; }
+
+  .image-reference-row { align-items: flex-end; }
+
+  .image-reference-picker {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--image-reference-gap);
+  }
+
+  .image-reference-picker > .settinglabel { margin: 0; }
 
   .image-reference-row { flex-wrap: wrap; }
 
@@ -205,6 +230,8 @@
     font-size: inherit;
     text-align: start;
   }
+
+  #imagePaintMaskAdvanced { min-block-size: var(--h-m); }
 
   .image-edit-layer { margin-block-start: .25rem; }
   .image-edit-layer > .settinglabel { min-inline-size: 0; max-inline-size: 100%; }
@@ -415,7 +442,7 @@
     margin: 0;
     padding: 0;
     border: 1px solid var(--edge);
-    border-radius: 2px;
+    border-radius: var(--r-tick);
     background: var(--paper);
     appearance: none;
     cursor: pointer;
@@ -444,7 +471,7 @@
 
   .mask-redraw-option input[type="checkbox"]:disabled { cursor: default; opacity: .4; }
 
-  .mask-redraw-option input[type="checkbox"]:active:not(:disabled) { scale: .97; }
+  .mask-redraw-option input[type="checkbox"]:active:not(:disabled, [aria-disabled="true"]) { scale: var(--press); }
 
   @media (hover: hover) {
     .mask-redraw-option:hover input[type="checkbox"]:not(:checked, :disabled) { border-color: var(--accent); }
@@ -569,7 +596,7 @@
     block-size: .875rem;
     margin-block-start: -.4375rem;
     border: 1px solid var(--accent);
-    border-radius: 50%;
+    border-radius: var(--r-disc);
     background: var(--paper);
   }
 
@@ -577,7 +604,7 @@
     inline-size: .875rem;
     block-size: .875rem;
     border: 1px solid var(--accent);
-    border-radius: 50%;
+    border-radius: var(--r-disc);
     background: var(--paper);
   }
 
@@ -587,7 +614,7 @@
     inline-size: var(--mask-painter-preview-size, .875rem);
     block-size: var(--mask-painter-preview-size, .875rem);
     border: 1px solid var(--accent);
-    border-radius: 50%;
+    border-radius: var(--r-disc);
     background: color-mix(in srgb, var(--accent) 34%, transparent);
   }
 
@@ -673,6 +700,12 @@
       grid-template-areas: "resource resource model model" "shape shape count generate";
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
     }
+
+    :is(.image-resource-field, #imageModelField) { --image-field-height: var(--h-m); }
+
+    .image-control-row:has(#openStudioResource:not([hidden])) {
+      grid-template-areas: "resource resource model model" "resource-action resource-action . ." "shape shape count generate";
+    }
   }
 
   #imageDrawerGrip {
@@ -729,7 +762,7 @@
     color: var(--ink-2);
     pointer-events: auto;
     translate: 0 -50%;
-    transition: color var(--t1) var(--ease), inline-size var(--t2) var(--ease);
+    transition: color var(--t1) var(--ease), background-color var(--t1) var(--ease), inline-size var(--t2) var(--ease), var(--focus-transition);
   }
 
   #imageDrawerHandle:is(:hover, :focus-visible) {
@@ -739,7 +772,12 @@
   }
 
   /* Pressing the tab does not shrink a thing that is fixed to the window edge. */
-  #imageDrawerHandle:active { scale: none; }
+  #imageDrawerHandle:active:not(:disabled, [aria-disabled="true"]) {
+    scale: none;
+    background: var(--press-fill);
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
+  }
 
   #imageDrawerHandle svg {
     inline-size: 1rem;
@@ -759,7 +797,7 @@
     block-size: 1rem;
     border: 1.5px solid color-mix(in srgb, var(--accent) 35%, transparent);
     border-block-start-color: var(--accent);
-    border-radius: 50%;
+    border-radius: var(--r-disc);
     animation: image-drawer-handle-turn 900ms linear infinite;
   }
 
@@ -778,7 +816,7 @@
     translate: -50% 0;
     inline-size: .375rem;
     block-size: .375rem;
-    border-radius: 50%;
+    border-radius: var(--r-disc);
     background: var(--accent);
   }
 
@@ -855,6 +893,10 @@
       color: var(--ink-2);
       cursor: pointer;
       overflow-wrap: anywhere;
+    }
+
+    .mask-redraw-disclosure > summary:active:not(:disabled, [aria-disabled="true"]) {
+      color: var(--accent);
     }
 
     .mask-redraw-wide-heading { display: none; }

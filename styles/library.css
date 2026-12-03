@@ -68,6 +68,8 @@
     mask-image: linear-gradient(to bottom, black, black calc(100% - 1.5rem), transparent);
   }
 
+  .library-index[data-scrollable="true"]:has(:focus-visible) { mask-image: none; }
+
   .library-index > [data-library-category="rules"] {
     margin-block-start: .375rem;
     border-block-start: 1px solid var(--line-2);
@@ -76,6 +78,11 @@
   .library-palette { max-inline-size: 24rem; }
 
   .library-index-link[aria-pressed="true"] { color: var(--ink); }
+
+  .library-index-link:active:not(:disabled, [aria-disabled="true"]) {
+    background-size: 100% 2px;
+    color: var(--accent);
+  }
 
   .library-index > .indicator {
     inset-block-start: 0;
@@ -183,14 +190,22 @@
     border: 0;
     border-block-end: 1px solid var(--edge);
     border-radius: var(--r-rule);
-    background: transparent;
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
     color: var(--ink);
     font-family: var(--f-sans);
     font-size: var(--fs-2);
     font-variant-numeric: lining-nums tabular-nums;
+    transition: background-size var(--t1) var(--ease), border-color var(--t1) var(--ease),
+      var(--focus-transition);
   }
 
-  .library-weight-input:focus { border-color: var(--accent); }
+  .library-weight-input:focus {
+    background-size: 100% 2px;
+    border-color: var(--accent);
+    outline-color: transparent;
+  }
+
+  .library-weight-cell:focus-within::before { color: var(--accent); }
   .library-weight-input[aria-invalid="true"] { border-color: var(--error); }
 
   .library-weight-cell label { display: block; }
@@ -206,7 +221,17 @@
 
   .library-row-actions .link {
     min-height: var(--h-s);
+    background-position: 0 100%;
     color: var(--ink-2);
+  }
+
+  .library-table tbody tr:has(.library-weight-input) .library-row-actions .link {
+    min-height: var(--h-m);
+  }
+
+  .library-row-actions .link:active:not(:disabled, [aria-disabled="true"]) {
+    background-size: 100% 2px;
+    color: var(--accent);
   }
 
   .library-row-actions > [data-row-error] { flex: 1 0 100%; }
@@ -214,11 +239,15 @@
   .library-material-form {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
-    align-items: end;
+    align-items: stretch;
     gap: .75rem 1rem;
   }
 
-  .library-edit-field { min-width: 0; }
+  .library-edit-field {
+    display: grid;
+    grid-template-rows: 1fr var(--h-m);
+    min-width: 0;
+  }
 
   .library-edit-field input {
     width: 100%;
@@ -229,12 +258,16 @@
     border: 0;
     border-block-end: 1px solid var(--edge);
     border-radius: var(--r-rule);
-    background: transparent;
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
     font-family: var(--f-sans);
     font-size: var(--fs-2);
   }
 
-  .library-edit-field input:focus { border-color: var(--accent); }
+  .library-edit-field input:focus {
+    background-size: 100% 2px;
+    border-color: var(--accent);
+    outline-color: transparent;
+  }
   .library-branch-tags {
     grid-column: 1 / -1;
     min-inline-size: 0;
@@ -286,7 +319,8 @@
     border-radius: var(--r-rule);
     background: var(--paper-3);
     cursor: pointer;
-    transition: background-color var(--t2) var(--ease), border-color var(--t2) var(--ease);
+    transition: background-color var(--t1) var(--ease), border-color var(--t1) var(--ease),
+      var(--press-transition), var(--focus-transition);
   }
 
   .library-branch-tag-option input[type="checkbox"]::before {
@@ -312,9 +346,9 @@
 
   .library-branch-tag-option input[type="checkbox"]:checked::before { scale: 1; }
 
-  @media (prefers-reduced-motion: reduce) {
-    .library-branch-tag-option input[type="checkbox"],
-    .library-branch-tag-option input[type="checkbox"]::before { transition: none; }
+  .library-branch-tag-option input[type="checkbox"]:active:not(:disabled, [aria-disabled="true"]) {
+    transition-duration: var(--t0);
+    transition-timing-function: var(--ease);
   }
 
   .library-branch-tag-option:has(input:checked) { color: var(--ink); }
@@ -355,14 +389,18 @@
     border: 0;
     border-block-end: 1px solid var(--edge);
     border-radius: var(--r-rule);
-    background: transparent;
+    background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 100% / 0 2px;
     color: var(--ink);
     font-family: var(--f-sans);
     font-size: var(--fs-2);
     font-variant-numeric: lining-nums tabular-nums;
   }
 
-  .library-rule-field input:focus { border-color: var(--accent); }
+  .library-rule-field input:focus {
+    background-size: 100% 2px;
+    border-color: var(--accent);
+    outline-color: transparent;
+  }
   .library-rule-field input[aria-invalid="true"] { border-color: var(--error); }
   .library-rule-explanation { margin: 0; color: var(--ink-2); font-size: var(--fs-2); line-height: 1.55; }
   .library-rule-row > :is(.library-field-feedback, .library-inline-error) { grid-column: 1 / -1; margin-inline-start: 0; }
@@ -438,7 +476,7 @@
       position: static;
       margin: 0;
       border-block-start: 0;
-      background: transparent;
+      background-color: transparent;
     }
 
     .library-index-link:first-of-type { padding-inline-start: 0; }
@@ -522,7 +560,10 @@
       content: attr(data-label);
       font-size: var(--fs-1);
       line-height: 1.3;
+      transition: color var(--t1) var(--ease);
     }
+
+    .library-table tbody td.library-weight-cell[data-label]:focus-within::before { color: var(--accent); }
 
     .library-table tbody td.library-actions-cell {
       grid-column: 2;

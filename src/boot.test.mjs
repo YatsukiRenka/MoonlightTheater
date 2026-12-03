@@ -184,47 +184,195 @@ const completeReadiness = state => {
 function curtainWithPendingPortrait({motion = true} = {}) {
   const source = readFileSync(new URL('./boot-curtain.js', import.meta.url), 'utf8');
   const decoding = Promise.withResolvers();
+  const animationFrames = [];
+  const timers = new Map();
   const curtain = new EventTarget();
   curtain.dataset = {};
-  curtain.querySelector = () => ({decode: () => decoding.promise});
-  const root = {dataset: {bootMode: 'first'}};
+  const image = {decode: () => decoding.promise};
+  const progressArc = {style: {setProperty() {}}};
+  const aperture = {style: {setProperty() {}}};
+  curtain.querySelector = selector => ({
+    img: image,
+    '.boot-progress circle': progressArc,
+    '.boot-aperture': aperture,
+  })[selector] ?? null;
+  const root = {dataset: {bootMode: 'first', bootState: 'visible', bootStartedAt: '0'}};
   let now = 0;
+  let nextTimer = 0;
   const document = new EventTarget();
   document.documentElement = root;
   document.getElementById = () => curtain;
-  const window = {};
-  runInNewContext(source, {
-    document, window, Event, clearTimeout, setTimeout: () => 0,
-    performance: {now: () => now}, requestAnimationFrame: () => 0,
-    getComputedStyle: () => ({getPropertyValue: () => '900ms'}),
-    matchMedia: () => ({matches: motion, addEventListener() {}, removeEventListener() {}}),
+  document.querySelector = () => null;
+  document.readyState = 'complete';
+  const window = new EventTarget();
+  const setTimeout = (callback, delay = 0) => {
+    const timer = ++nextTimer;
+    timers.set(timer, {callback, due: now + delay});
+    return timer;
+  };
+  const clearTimeout = timer => timers.delete(timer);
+  const requestAnimationFrame = callback => {
+    animationFrames.push(callback);
+    return animationFrames.length;
+  };
+  const matchMedia = query => ({
+    matches: query.includes('no-preference') ? motion : false,
+    addEventListener() {},
+    removeEventListener() {},
   });
+  const getComputedStyle = () => ({getPropertyValue: () => '900ms'});
+  const environment = {
+    document, window, matchMedia, location: {hash: ''}, innerWidth: 1440, innerHeight: 900,
+    performance: {now: () => now}, requestAnimationFrame, getComputedStyle, setTimeout, clearTimeout,
+  };
+  runInNewContext(source, {...environment, Event});
   return {
     curtain, controls: window.moonlightBootCurtain,
+    environment,
+    pendingDeadlines: () => [...timers.values()].map(timer => timer.due),
+    advanceTo(time) {
+      now = time;
+      while (true) {
+        const next = [...timers.entries()]
+          .filter(([, timer]) => timer.due <= now)
+          .sort((left, right) => left[1].due - right[1].due)[0];
+        if (!next) break;
+        timers.delete(next[0]);
+        next[1].callback();
+      }
+    },
+    flushAnimationFrame() {
+      const callbacks = animationFrames.splice(0);
+      for (const callback of callbacks) callback(now);
+    },
+    readyAt(time) {
+      now = time;
+      window.moonlightBootCurtain.ready();
+    },
     async decodeAt(time) {
       now = time;
       decoding.resolve();
       await decoding.promise;
     },
+    finishWax() {
+      const event = new Event('animationend');
+      Object.defineProperty(event, 'animationName', {value: 'boot-portrait-settle'});
+      curtain.dispatchEvent(event);
+    },
   };
 }
 
-test('waxing waits for the portrait to decode and then runs to its animation end', async () => {
-  const {curtain, controls, decodeAt} = curtainWithPendingPortrait();
+function withBootGlobals(values, callback) {
+  const original = new Map();
+  for (const [name, value] of Object.entries(values)) {
+    original.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, {configurable: true, writable: true, value});
+  }
+  try { return callback(); }
+  finally {
+    for (const name of Object.keys(values)) {
+      const descriptor = original.get(name);
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+}
+
+test('wax waits for readiness after image decode and then runs to its animation end', async () => {
+  const {curtain, controls, decodeAt, readyAt, pendingDeadlines, finishWax} = curtainWithPendingPortrait();
   assert.equal(curtain.dataset.bootWax, 'pending');
   await decodeAt(865);
+  assert.equal(curtain.dataset.bootWax, 'pending');
+  readyAt(900);
   assert.equal(curtain.dataset.bootWax, 'active');
+  assert.equal(pendingDeadlines().includes(1000), false);
   controls.show();
   assert.equal(curtain.dataset.bootWax, 'active');
 
-  const waxingEnded = new Event('animationend');
-  Object.defineProperty(waxingEnded, 'animationName', {value: 'boot-portrait-settle'});
-  curtain.dispatchEvent(waxingEnded);
+  finishWax();
   assert.equal(curtain.dataset.bootWax, 'done');
+});
+
+test('wax starts when the portrait decodes after readiness', async () => {
+  const {curtain, decodeAt, readyAt} = curtainWithPendingPortrait();
+  readyAt(400);
+  assert.equal(curtain.dataset.bootWax, 'pending');
+  await decodeAt(865);
+  assert.equal(curtain.dataset.bootWax, 'active');
+});
+
+test('wax starts on the one-second fallback when controller readiness never arrives', async () => {
+  const boot = curtainWithPendingPortrait();
+  await boot.decodeAt(300);
+  assert.equal(boot.curtain.dataset.bootWax, 'pending');
+  assert.equal(boot.pendingDeadlines().includes(1000), true);
+
+  boot.advanceTo(999);
+  assert.equal(boot.curtain.dataset.bootWax, 'pending');
+  boot.advanceTo(1000);
+  assert.equal(boot.curtain.dataset.bootWax, 'active');
+  assert.equal(boot.pendingDeadlines().includes(1000), false);
+});
+
+test('wax fallback deadline follows the final bootVisibleAt from the double animation frame', async () => {
+  const boot = curtainWithPendingPortrait();
+  await boot.decodeAt(200);
+
+  boot.advanceTo(300);
+  boot.flushAnimationFrame();
+  boot.advanceTo(350);
+  boot.flushAnimationFrame();
+  assert.equal(boot.environment.document.documentElement.dataset.bootVisibleAt, '350');
+
+  boot.advanceTo(1349);
+  assert.equal(boot.curtain.dataset.bootWax, 'pending');
+  boot.advanceTo(1350);
+  assert.equal(boot.curtain.dataset.bootWax, 'active');
+});
+
+test('hiding curtain clears wax fallback timer', () => {
+  const boot = curtainWithPendingPortrait();
+  assert.equal(boot.pendingDeadlines().includes(1000), true);
+  boot.controls.hide();
+  assert.equal(boot.pendingDeadlines().includes(1000), false);
+});
+
+test('controller signals readiness once after rendering and waits for wax to finish before lifting', async () => {
+  const boot = curtainWithPendingPortrait();
+  await boot.decodeAt(200);
+  const {document} = boot.environment;
+  const events = [];
+  const originalReady = boot.controls.ready;
+  boot.controls.ready = () => {
+    events.push('ready');
+    originalReady();
+  };
+  boot.controls.raise = () => events.push('raise');
+  const progressArc = boot.curtain.querySelector('.boot-progress circle');
+  progressArc.style.setProperty = (_property, value) => events.push(`render:${value}`);
+
+  withBootGlobals(boot.environment, () => {
+    const controller = startBootCurtain();
+    controller.milestone('app');
+    assert.equal(boot.curtain.dataset.bootWax, 'pending');
+    boot.advanceTo(620);
+    controller.milestone('moon');
+    controller.milestone('moon');
+    assert.deepEqual(events.filter(event => event === 'raise' || event === 'ready'), ['raise', 'ready']);
+    assert.deepEqual(events.slice(-2), ['render:0', 'ready']);
+    assert.equal(boot.curtain.dataset.bootWax, 'active');
+
+    boot.advanceTo(1200);
+    assert.equal(document.documentElement.dataset.bootState, 'visible');
+    boot.advanceTo(1520);
+    boot.finishWax();
+    assert.equal(document.documentElement.dataset.bootState, 'lifting');
+  });
 });
 
 test('the portrait uses its static full phase when motion is off or waxing would overrun the cap', async () => {
   const reduced = curtainWithPendingPortrait({motion: false});
+  assert.equal(reduced.curtain.dataset.bootWax, 'done');
   await reduced.decodeAt(100);
   assert.equal(reduced.curtain.dataset.bootWax, 'done');
 
@@ -571,71 +719,29 @@ test('app readiness removes startup error listeners without showing a dialog', (
   assert.equal(boot.curtainHides, 0);
 });
 
-test('a startup failure event cancels curtain timers and consumes fallback hide', () => {
-  const root = {dataset: {bootMode: 'first', bootState: 'visible', bootStartedAt: '0', bootVisibleAt: '0'}};
-  const progressArc = {style: {setProperty() {}}};
-  const aperture = {style: {setProperty() {}}};
-  const curtain = new EventTarget();
-  curtain.dataset = {bootWax: 'done'};
-  curtain.querySelector = selector => selector === '.boot-progress circle' ? progressArc : aperture;
-  curtain.showPopover = () => {};
-  curtain.hidePopover = () => {};
-  const document = new EventTarget();
-  document.documentElement = root;
-  document.readyState = 'complete';
-  document.getElementById = () => curtain;
-  document.querySelector = () => null;
-  const window = new EventTarget();
+test('a startup failure event cancels controller and wax timers and consumes fallback hide', () => {
+  const boot = curtainWithPendingPortrait();
+  const {document, window} = boot.environment;
+  const hideCurtain = boot.controls.hide;
   let curtainHides = 0;
-  window.moonlightBootCurtain = {
-    show() {},
-    hide() { curtainHides++; },
-    activate() {},
-  };
-  const pendingTimers = new Map();
-  let nextTimer = 0;
-  const original = new Map();
-  const injected = {
-    window,
-    document,
-    matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}}),
-    location: {hash: ''},
-    innerHeight: 800,
-    performance: {now: () => 50},
-    getComputedStyle: () => ({getPropertyValue: () => '280ms'}),
-    setTimeout(callback) {
-      const timer = ++nextTimer;
-      pendingTimers.set(timer, callback);
-      return timer;
-    },
-    clearTimeout(timer) {
-      pendingTimers.delete(timer);
-    },
+  boot.controls.hide = () => {
+    curtainHides++;
+    hideCurtain();
   };
 
-  for (const [name, value] of Object.entries(injected)) {
-    original.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, {configurable: true, writable: true, value});
-  }
-
-  try {
+  withBootGlobals(boot.environment, () => {
     startBootCurtain();
-    assert.ok(pendingTimers.size > 0);
+    assert.ok(boot.pendingDeadlines().includes(1000), 'wax fallback timer is scheduled');
+    assert.ok(boot.pendingDeadlines().includes(6000), 'controller deadline is scheduled');
 
     const failure = new Event('moonlightbootfailure', {cancelable: true});
     window.dispatchEvent(failure);
 
     assert.equal(failure.defaultPrevented, true);
-    assert.equal(pendingTimers.size, 0);
-    assert.equal(root.dataset.bootState, 'done');
+    assert.equal(boot.pendingDeadlines().length, 0);
+    assert.equal(document.documentElement.dataset.bootState, 'done');
     assert.equal(curtainHides, 1);
-  } finally {
-    for (const name of Object.keys(injected)) {
-      const descriptor = original.get(name);
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else delete globalThis[name];
-    }
-  }
+  });
 });
 
 test('a late curtain script does not reopen after an earlier startup failure', () => {
