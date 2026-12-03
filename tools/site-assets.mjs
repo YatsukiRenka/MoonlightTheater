@@ -23,7 +23,7 @@ export const assets = [
   'src/engine/library-session.mjs', 'src/engine/library-upgrade.mjs', 'src/engine/selection-migration.mjs',
   'src/cloud/cloud-history.mjs', 'src/cloud/cloud-image-store.mjs', 'src/images/image-renditions.mjs', 'vendor/noble-sha256.mjs',
   'src/ui/prefs.mjs', 'src/ui/theme-transition.mjs', 'src/ui/masthead.mjs', 'src/ui/i18n.mjs', 'src/ui/i18n-dict.mjs', 'src/ui/fancy-select.mjs', 'src/sky/moon-gl.mjs', 'src/sky/moon-surface.mjs', 'src/sky/gl-kit.mjs',
-  'assets/grain.svg', 'assets/banner.webp',
+  'assets/grain.svg', 'assets/banner.webp', 'assets/social-preview.jpg',
   'assets/fonts/noto-serif-sc-labels.woff2', 'assets/fonts/noto-serif-sc-text.woff2',
   'assets/fonts/cormorant.woff2', 'assets/fonts/cormorant-italic.woff2',
   'assets/fonts/OFL-NotoSerifSC.txt', 'assets/fonts/OFL-CormorantGaramond.txt', 'assets/fonts/README.md',
