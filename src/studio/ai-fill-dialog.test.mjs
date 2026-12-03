@@ -25,6 +25,8 @@ class TestElement {
 
 class TestWindow {
   listeners = new Map();
+  compact = false;
+  finePointer = true;
 
   addEventListener(type, listener) {
     const listeners = this.listeners.get(type) ?? [];
@@ -35,12 +37,39 @@ class TestWindow {
   dispatch(type, event = {}) {
     for (const listener of this.listeners.get(type) ?? []) listener({...event, type});
   }
+
+  matchMedia(query) {
+    return {matches: query === '(pointer: fine)' ? this.finePointer : this.compact};
+  }
+}
+
+class TestDocument {
+  listeners = new Map();
+
+  constructor(defaultView) {
+    this.defaultView = defaultView;
+  }
+
+  createElement(tagName) { return new TestElement(tagName); }
+
+  addEventListener(type, listener, {signal} = {}) {
+    const listeners = this.listeners.get(type) ?? [];
+    listeners.push({listener, signal});
+    this.listeners.set(type, listeners);
+  }
+
+  dispatch(type, event) {
+    for (const {listener, signal} of this.listeners.get(type) ?? []) {
+      if (!signal?.aborted) listener(event);
+    }
+  }
 }
 
 function fixture(transport, hooks = {}, designResources = [{
   id: 'my-api', name: 'My API', provider: 'openai', config: {key: 'test-key', model: 'assistant-1'},
 }], imageResources = []) {
-  const doc = {createElement: tagName => new TestElement(tagName)};
+  const page = new TestWindow();
+  const doc = new TestDocument(page);
   const names = ['Unavailable', 'Form', 'Fields', 'Resource', 'Model', 'ManualField', 'ManualModel', 'ModelStatus',
     'Description', 'Picture', 'File', 'ChooseFile', 'RemoveFile', 'FileName', 'UseReference', 'Progress',
     'Submit', 'Cancel', 'Review', 'Empty', 'Rows', 'Apply', 'Dismiss'];
@@ -51,8 +80,7 @@ function fixture(transport, hooks = {}, designResources = [{
     querySelector: selector => controls[selector.slice('#aiFill'.length)],
     querySelectorAll: () => [],
   };
-  const page = new TestWindow();
-  const dialog = {open: false, ownerDocument: {defaultView: page}};
+  const dialog = {open: false, ownerDocument: doc};
   const template = {content: {cloneNode: () => fragment}};
   const title = doc.createElement('h2');
   const body = doc.createElement('div');
@@ -79,7 +107,7 @@ function fixture(transport, hooks = {}, designResources = [{
     dialog, template, title, body, status, showDialog, closeDialog, storage,
     getLibrary: () => library, ...hooks,
   }, transport);
-  return {modal, controls, dialog, title, body, status, settings, storage, data, page, designResources,
+  return {modal, controls, dialog, title, body, status, settings, storage, data, page, doc, designResources,
     renderDialog: () => renderDialog?.()};
 }
 
@@ -157,6 +185,45 @@ test('image resources alone do not make AI Fill available', () => {
   assert.equal(controls.Unavailable.hidden, false);
   assert.equal(controls.Form.hidden, true);
   modal.close();
+});
+
+test('AI Fill paste uses first desktop clipboard image and releases listener on close', async () => {
+  const first = new File(['first'], 'first.png', {type: 'image/png'});
+  const second = new File(['second'], 'second.png', {type: 'image/png'});
+  const {modal, controls, doc, page} = fixture({getResources: configured, getModels: listed});
+  modal.open();
+  await Promise.resolve();
+
+  const event = {
+    clipboardData: {files: [first, second], items: []},
+    prevented: false,
+    preventDefault() { this.prevented = true; },
+  };
+  doc.dispatch('paste', event);
+
+  assert.equal(event.prevented, true);
+  assert.equal(controls.FileName.textContent, 'first.png');
+  assert.equal(controls.RemoveFile.hidden, false);
+
+  page.compact = true;
+  const compactEvent = {
+    clipboardData: {files: [second], items: []},
+    prevented: false,
+    preventDefault() { this.prevented = true; },
+  };
+  doc.dispatch('paste', compactEvent);
+  assert.equal(compactEvent.prevented, false);
+  assert.equal(controls.FileName.textContent, 'first.png');
+
+  modal.close();
+  page.compact = false;
+  const closedEvent = {
+    clipboardData: {files: [second], items: []},
+    prevented: false,
+    preventDefault() { this.prevented = true; },
+  };
+  doc.dispatch('paste', closedEvent);
+  assert.equal(closedEvent.prevented, false);
 });
 
 test('AI Autofill reviews rows before committing and adds the original file only on Apply', async () => {

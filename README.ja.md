@@ -26,6 +26,7 @@
 - **AI 自動入力**では、画像を 1 枚または説明を 1 文渡すと、モデルがキャラクター設定を入力します。
 - **履歴**には、プロンプトと画像が別々に保存されます。検索、評価、一括管理、書き出し、読み込みができます。
 - **クラウドギャラリー**を利用すると、画像を暗号化してご自身の Google Drive に保存できます。利用は任意です。
+- **ツール · ノイズ除去**では、GPT の画像生成がアニメ調の画像に残すうろこ状の模様や断片的な陰影を、描き直さずに取り除けます。ブラウザーで端末の GPU を使って処理し（WebGPU が必要です）、画像はアップロードされません。
 
 ## ローカルでの実行
 
@@ -49,10 +50,18 @@ python -c "import http.server as s; s.SimpleHTTPRequestHandler.extensions_map['.
 | 参照画像、描画マスク、描き直す内容 | [参照画像と部分再描画](https://github.com/YatsukiRenka/MoonlightTheater/wiki/参照画像と部分再描画) |
 | デザイン API、画像やテキストを使った設定の入力 | [AI 自動入力](https://github.com/YatsukiRenka/MoonlightTheater/wiki/AI-自動入力) |
 | 履歴、削除と一括管理、バックアップ、クラウドギャラリー | [履歴とバックアップ](https://github.com/YatsukiRenka/MoonlightTheater/wiki/履歴とバックアップ) |
+| ノイズ除去ツールの使い方、強さの設定、ブラウザーの要件 | [ツール](https://github.com/YatsukiRenka/MoonlightTheater/wiki/ツール) |
 | データの保存先と送信先 | [プライバシーとセキュリティ](https://github.com/YatsukiRenka/MoonlightTheater/wiki/プライバシーとセキュリティ) |
 | ディレクトリ構成、テスト、ビルド、GitHub Pages、ブラウザー対応 | [開発とデプロイ](https://github.com/YatsukiRenka/MoonlightTheater/wiki/開発とデプロイ) |
 
 サイト内には[プライバシーポリシー](https://yatsukirenka.github.io/MoonlightTheater/privacy.html)と[利用規約](https://yatsukirenka.github.io/MoonlightTheater/terms.html)もあります。
+
+## 謝辞
+
+- 「ツール → ノイズ除去」の手法は、CXP-2024（bilibili: [hihihihi202](https://space.bilibili.com/3546568969947566)）による [gpt-anime-denoise](https://github.com/CXP-2024/gpt-anime-denoise) に基づいています。ブラウザー版の実装は、[@hhxki](https://github.com/hhxki) による WebGPU 移植版 [GPT-anime-denoise-web](https://github.com/hhxki/GPT-anime-denoise-web) を改変したものです。どちらも MIT ライセンスです。
+- 超解像モデル [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)（Xintao Wang ほか、BSD-3-Clause）、推論エンジン ONNX Runtime Web（Microsoft、MIT）。
+
+サードパーティのファイルとライセンスは [`vendor/`](vendor/README.md) を参照してください。
 
 ## オープンソースライセンス
 

@@ -140,6 +140,10 @@
     backdrop-filter: blur(.375rem);
   }
 
+  .image-feed-denoise-tag {
+    inset-inline: .5rem auto;
+  }
+
   .image-feed-card:active:not(:disabled, [aria-disabled="true"]) {
     scale: var(--press-card);
     transition-duration: var(--t0);

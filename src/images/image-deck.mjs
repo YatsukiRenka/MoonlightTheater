@@ -34,6 +34,12 @@ export function hasCloudImageFrame(record, frameIndex) {
   return Boolean(record.images?.[slot] && imageHistoryCloudFrame(record, slot));
 }
 
+function imageFrameHasCloudPreview(record, slot, image) {
+  const cloudFrame = imageHistoryCloudFrame(record, slot);
+  const preview = cloudFrame?.cloud.renditions[cloudFrame.slot]?.details?.preview;
+  return preview?.bytes === image.size && preview.mime === image.type;
+}
+
 export function nextImageRating(previous, rating, time = Date.now()) {
   const cleared = previous?.rating === rating;
   return {
@@ -104,6 +110,9 @@ export function mountImageDeck(container, record, {
     return item;
   }
   for (let index = 0; index < urls.length; index++) cards.push(createCard(urls[index], index));
+  for (let index = 0; index < cards.length; index++) {
+    if (imageFrameHasCloudPreview(record, index, images[index])) cards[index].tier = 2;
+  }
   const link = document.createElement('a');
   link.textContent = t('下载原图');
   link.className = 'image-viewer-download-action pill sm';
@@ -502,7 +511,7 @@ export function mountImageDeck(container, record, {
       let selectedFrameIndex = recordImageIndex();
       const incomingIndices = nextRecord.imageIndices?.length === nextRecord.images.length
         ? nextRecord.imageIndices : nextRecord.images.map((_, index) => index);
-      const incomingFrames = nextRecord.images.map((image, index) => ({image, frameIndex: incomingIndices[index]}))
+      const incomingFrames = nextRecord.images.map((image, sourceSlot) => ({image, sourceSlot, frameIndex: incomingIndices[sourceSlot]}))
         .sort((left, right) => left.frameIndex - right.frameIndex);
       const existing = new Map(cards.map((item, index) => [item.frameIndex, {item, url: urls[index]}]));
       const incomingFrameIndices = new Set(incomingFrames.map(frame => frame.frameIndex));
@@ -515,7 +524,7 @@ export function mountImageDeck(container, record, {
       const nextCards = cards.filter(item => incomingFrameIndices.has(item.frameIndex));
       const frameURLs = new Map(cards.map((item, index) => [item, urls[index]]));
       for (let index = 0; index < incomingFrames.length; index++) {
-        const {frameIndex, image} = incomingFrames[index];
+        const {frameIndex, image, sourceSlot} = incomingFrames[index];
         const previous = existing.get(frameIndex);
         let item;
         if (previous) {
@@ -554,6 +563,7 @@ export function mountImageDeck(container, record, {
           nextCards.splice(insertionIndex, 0, item);
           frameURLs.set(item, url);
         }
+        if (item.tier < 2 && imageFrameHasCloudPreview(nextRecord, sourceSlot, image)) item.tier = 2;
       }
       for (const [frameIndex, {item, url}] of existing) {
         item.card.remove();

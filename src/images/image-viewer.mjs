@@ -3,6 +3,7 @@ import {lang, t} from '../ui/i18n.mjs';
 import {money} from './image-usage.mjs';
 import {hasCloudImageFrame, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
 import {imageHistoryCloudFrame} from './image-history.mjs';
+import {imageProcessingRecord} from './image-processing.mjs';
 import {IMAGE_PREVIEW_LONG_EDGE} from './image-renditions.mjs';
 import {COMPACT_QUERY} from '../studio/studio-layout.mjs';
 
@@ -214,6 +215,18 @@ export function imageViewerDetailFields(record, dimensions = {}, language = lang
   const seed = record.castNo ?? record.seed;
   if (seed != null && String(seed) !== '') add('Nº', String(seed));
   if (record.model) add('模型', String(record.model));
+  const processing = imageProcessingRecord(record.processing);
+  const presetLabels = {gentle: '轻柔', recommended: '推荐', strong: '强力', custom: '自定义'};
+  if (processing) {
+    const details = translate('{ratio}% · λ {lambda}', {
+      ratio: Math.round(processing.ratio * 100),
+      lambda: processing.lambda.toFixed(4),
+    });
+    add('处理', translate('去噪 · {preset}（{details}）', {
+      preset: translate(presetLabels[processing.preset]),
+      details,
+    }));
+  }
   if (hasImageSize(dimensions)) {
     add('尺寸', translate('{width} × {height} px', dimensions));
   }

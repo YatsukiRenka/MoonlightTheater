@@ -12,16 +12,23 @@ export const assets = [
   'src/app.mjs', 'src/app-errors.mjs', 'src/library/library-update-dialog.mjs', 'src/browser-compat.mjs', 'src/ui/live-region.mjs', 'src/images/image-url.mjs', 'src/studio/instrument.mjs', 'src/engine/ephemeris.mjs', 'src/engine/engine.mjs', 'src/ui/icons.mjs', 'src/images/images.mjs',
   'src/studio/pointer-reading.mjs', 'src/local-recovery.mjs',
   'src/studio/cast-editor.mjs', 'src/studio/cast-session.mjs', 'src/studio/studio-layout.mjs', 'src/history/model-persistence.mjs', 'src/history/storage-locks.mjs',
-  'src/studio/ai-fill-dialog.mjs', 'src/studio/ai-fill-client.mjs', 'src/studio/ai-fill-cast.mjs',
+  'src/studio/ai-fill-dialog.mjs', 'src/studio/ai-fill-client.mjs', 'src/studio/ai-fill-cast.mjs', 'src/ui/image-paste.mjs',
   'src/images/image-settings.mjs', 'src/images/image-client.mjs', 'src/images/api-resources.mjs', 'src/images/image-history.mjs', 'src/images/image-storage.mjs', 'src/images/image-usage.mjs', 'src/engine/manual-materials.mjs',
   'src/images/image-options.mjs', 'src/images/image-controls.mjs', 'src/images/mask-painter.mjs', 'src/images/mask-redraw-content.mjs', 'src/images/image-stream.mjs', 'src/images/image-deck.mjs', 'src/images/image-rating-sync.mjs', 'src/engine/design-library.mjs',
   'src/images/image-preferences.mjs', 'src/images/image-reference-prompt.mjs', 'src/images/image-jobs.mjs', 'src/images/image-job-view.mjs', 'src/images/image-drawer.mjs', 'src/sky/sky.mjs', 'src/sky/sky-poses.mjs',
   'src/images/image-feed.mjs', 'src/images/image-viewer.mjs',
+  'src/images/image-processing.mjs',
   'src/history/history-limits.mjs', 'src/history/history-archive.mjs', 'src/history/history-backup.mjs', 'src/studio/prompt-drafts.mjs', 'src/history/prompt-history.mjs', 'src/cloud/google-oauth.mjs', 'src/cloud/drive-history.mjs', 'src/images/image-file.mjs',
   'src/cloud/drive-session.mjs', 'src/cloud/cloud-gallery-key-storage.mjs',
   'src/library/library-page.mjs', 'src/history/history-page.mjs', 'src/history/history-deletion.mjs', 'src/ui/drawer.mjs', 'src/ui/moving-indicator.mjs', 'src/ui/toasts.mjs', 'src/ui/swipe-back.mjs',
   'src/engine/library-session.mjs', 'src/engine/library-upgrade.mjs', 'src/engine/selection-migration.mjs',
   'src/cloud/cloud-history.mjs', 'src/cloud/cloud-image-store.mjs', 'src/images/image-renditions.mjs', 'vendor/noble-sha256.mjs',
+  'src/tools/tools-page.mjs', 'src/tools/denoise/panel.mjs', 'src/tools/denoise/history.mjs', 'src/tools/denoise/helpers.mjs',
+  'src/tools/denoise/worker.mjs', 'src/tools/denoise/gpu-l0.mjs',
+  'vendor/gpt-anime-denoise/LICENSE',
+  'vendor/onnxruntime-web/ort.webgpu.bundle.min.mjs', 'vendor/onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm',
+  'vendor/onnxruntime-web/LICENSE', 'vendor/onnxruntime-web/ThirdPartyNotices.txt', 'vendor/onnxruntime-web/README.md',
+  'vendor/real-esrgan/esrgan.onnx', 'vendor/real-esrgan/LICENSE.txt', 'vendor/real-esrgan/README.md',
   'src/ui/prefs.mjs', 'src/ui/theme-transition.mjs', 'src/ui/masthead.mjs', 'src/ui/i18n.mjs', 'src/ui/i18n-dict.mjs', 'src/ui/fancy-select.mjs', 'src/sky/moon-gl.mjs', 'src/sky/moon-surface.mjs', 'src/sky/gl-kit.mjs',
   'assets/grain.svg', 'assets/banner.webp', 'assets/social-preview.jpg',
   'assets/fonts/noto-serif-sc-labels.woff2', 'assets/fonts/noto-serif-sc-text.woff2',
@@ -45,28 +52,41 @@ function pageModuleEntries(page, html) {
     .map(reference => resolveAssetReference(page, reference));
 }
 
-function moduleImports(path, code) {
-  const specifiers = [
+function moduleDependencies(path, code) {
+  const imports = [
     ...code.matchAll(/\bimport\s+(?:[^'"]*?\sfrom\s+)?['"](\.{1,2}\/[^'"]+)['"]/g),
     ...code.matchAll(/\bimport\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g),
-    ...code.matchAll(/\bnew URL\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*,\s*import\.meta\.url/g),
-  ];
-  return specifiers.map(([, reference]) => resolveAssetReference(path, reference)).filter(reference => modulePath.test(reference));
+  ].map(([, reference]) => ({path: resolveAssetReference(path, reference), worker: false}));
+  const urls = [...code.matchAll(/\b(new\s+Worker\s*\(\s*)?new URL\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*,\s*import\.meta\.url/g)]
+    .map(([, worker, reference]) => ({path: resolveAssetReference(path, reference), worker: Boolean(worker)}));
+  return [...imports, ...urls];
 }
 
 export async function addModulePreloads(page, html, readModule) {
   if (!html.includes('</head>')) throw new Error(`${page} has no closing head tag.`);
-  const queue = pageModuleEntries(page, html);
   const reached = new Set();
-  while (queue.length) {
-    const path = queue.shift();
-    if (reached.has(path)) continue;
-    if (!assets.includes(path)) throw new Error(`${page} reaches ${path}, which is missing from the build asset list.`);
-    reached.add(path);
-    for (const dependency of moduleImports(path, await readModule(path))) queue.push(dependency);
+  const workers = [];
+  async function visit(queue, deferWorkers) {
+    while (queue.length) {
+      const path = queue.shift();
+      if (reached.has(path)) continue;
+      if (!assets.includes(path)) throw new Error(`${page} reaches ${path}, which is missing from the build asset list.`);
+      reached.add(path);
+      for (const dependency of moduleDependencies(path, await readModule(path))) {
+        if (!assets.includes(dependency.path)) {
+          throw new Error(`${path} reaches ${dependency.path}, which is missing from the build asset list.`);
+        }
+        if (modulePath.test(dependency.path)) {
+          (deferWorkers && dependency.worker ? workers : queue).push(dependency.path);
+        }
+      }
+    }
   }
 
-  const modules = [...reached];
-  const tags = modules.map(path => `  <link rel="modulepreload" href="${path}">`).join('\n');
-  return {modules, html: html.replace('</head>', `${tags}\n</head>`)};
+  await visit(pageModuleEntries(page, html), true);
+  const preloads = [...reached];
+  // Validate worker dependencies without loading them into the document's module graph.
+  await visit(workers, false);
+  const tags = preloads.map(path => `  <link rel="modulepreload" href="${path}">`).join('\n');
+  return {modules: [...reached], preloads, html: html.replace('</head>', `${tags}\n</head>`)};
 }

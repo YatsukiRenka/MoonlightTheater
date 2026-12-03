@@ -1,5 +1,6 @@
 import {t} from '../ui/i18n.mjs';
 import {safeExternalLink} from '../images/image-url.mjs';
+import {imageProcessingRecord} from '../images/image-processing.mjs';
 import {copyStoredSelection, profilesByCastId} from './prompt-history.mjs';
 const encoder = new TextEncoder();
 const archiveMagic = 'MLHIST01';
@@ -167,6 +168,8 @@ function imageGroup(value, mapImage, profileForCast) {
     || typeof value.seed !== 'string' || typeof value.prompt !== 'string'
     || !['zh', 'en', 'ja'].includes(value.language)) throw invalidArchive();
   const result = fields(value, ['id', 'model', 'provider', 'prompt', 'seed', 'language', 'time', 'text']);
+  const processing = imageProcessingRecord(value.processing);
+  if (processing) result.processing = processing;
   const ownership = imageOwnership(value, profileForCast(value.castId));
   if (value.cloud !== undefined) result.cloud = cloudRecord(value.cloud, value.images.length, ownership.imageIndices);
   if (result.text !== undefined && typeof result.text !== 'string') throw invalidArchive();

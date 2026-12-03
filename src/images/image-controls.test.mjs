@@ -18,7 +18,15 @@ class MockElement {
     this.files = [];
     this.title = '';
     this.childElementCount = 0;
-    this.classList = {toggle() {}};
+    this.classes = new Set();
+    this.classList = {
+      toggle: (name, force = !this.classes.has(name)) => {
+        if (force) this.classes.add(name);
+        else this.classes.delete(name);
+      },
+      remove: name => this.classes.delete(name),
+      contains: name => this.classes.has(name),
+    };
     this.events = new Map();
     this.options = [];
     this._value = '';
@@ -62,6 +70,19 @@ class MockElement {
 
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] ?? null;
+  }
+
+  contains(element) {
+    let current = element;
+    while (current) {
+      if (current === this) return true;
+      current = current.parentElement;
+    }
+    return false;
+  }
+
+  matches(selector) {
+    return selector === ':modal' && Boolean(this.open);
   }
 
   closest(selector) {
@@ -129,6 +150,7 @@ function createHarness(t, initial, options = {}) {
     'imageCancelPaintedMask', 'imagePaintedMaskLabel',
     'imageLayerLabel', 'imageLayerNote', 'imagePreset', 'imagePresetName', 'imagePresetStatus', 'applyImagePreset',
     'saveImagePreset', 'renameImagePreset', 'deleteImagePreset', 'imageDrawer', 'openImageDrawer', 'generatePrompt',
+    'dialog',
   ];
   const inputIds = new Set(['imageReferences', 'imageReferenceCharacter', 'imageLayerFile', 'imagePresetName']);
   const selectIds = new Set(['imageEditType', 'imagePreset']);
@@ -138,7 +160,7 @@ function createHarness(t, initial, options = {}) {
   const elements = new Map(ids.map(id => [id, new MockElement(inputIds.has(id) ? 'input'
     : selectIds.has(id) ? 'select' : listIds.has(id) ? 'ul'
       : id === 'imageAdvanced' ? 'details'
-        : ['imageMaskPainter', 'imageMaskContentDialog'].includes(id) ? 'dialog'
+        : ['dialog', 'imageMaskPainter', 'imageMaskContentDialog'].includes(id) ? 'dialog'
           : id === 'imageMaskContentDetails' ? 'details'
             : id === 'imageMaskContentSummary' ? 'summary'
               : id === 'imageMaskContentValidation' ? 'p'
@@ -147,7 +169,17 @@ function createHarness(t, initial, options = {}) {
             : buttonIds.has(id) || id === 'imageEditLayerShortcut' ? 'button' : 'div')]));
   const doc = {
     activeElement: null,
+    events: new Map(),
     getElementById: id => elements.get(id),
+    querySelectorAll: selector => selector === 'dialog[open]'
+      ? Array.from(elements.values()).filter(element => element.tagName === 'DIALOG' && element.open)
+      : [],
+    addEventListener(name, listener) { this.events.set(name, listener); },
+    defaultView: {
+      matchMedia: query => ({matches: query === '(pointer: fine)'
+        ? options.finePointer ?? true
+        : query === '(max-width: 59.999em)' ? options.compact ?? false : false}),
+    },
     createElement: name => {
       const element = new MockElement(name);
       element.ownerDocument = doc;
@@ -156,8 +188,11 @@ function createHarness(t, initial, options = {}) {
   };
   for (const element of elements.values()) element.ownerDocument = doc;
   elements.get('imageReferences').type = 'file';
+  elements.get('imageReferenceCharacter').type = 'checkbox';
   elements.get('imageLayerFile').type = 'file';
+  elements.get('imagePresetName').type = 'text';
   elements.get('imageAdvanced').open = false;
+  elements.get('imageDrawer').hidden = true;
   elements.get('imageReferenceStatus').hidden = true;
   elements.get('imageEditLayerShortcut').hidden = true;
   elements.get('imageEditLayerShortcut').onclick = null;
@@ -214,6 +249,156 @@ function redrawInputs(root) {
 function fire(element, eventName) {
   element.events.get(eventName)?.({currentTarget: element, target: element});
 }
+
+function pasteEvent({files = [], items = [], target = null, text = '', textType = 'text/plain', types = []} = {}) {
+  return {
+    clipboardData: {
+      files,
+      items,
+      types,
+      getData: type => type === textType ? text : '',
+    },
+    target,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+}
+
+function dispatchPaste(document, event) {
+  document.events.get('paste')(event);
+}
+
+test('desktop drawer takes image paste only while active, including its close transition', t => {
+  const {controls, document, elements} = createHarness(t, createImagePreferences());
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  const drawer = elements.get('imageDrawer');
+  const first = new File(['first'], 'first.png', {type: 'image/png'});
+  const closedPaste = pasteEvent({files: [first]});
+
+  dispatchPaste(document, closedPaste);
+  assert.equal(closedPaste.defaultPrevented, false, 'closed drawer leaves paste default untouched');
+  assert.equal(controls.capture().references.length, 0, 'closed drawer receives no picture');
+
+  drawer.hidden = false;
+  const openPaste = pasteEvent({files: [first]});
+  dispatchPaste(document, openPaste);
+  assert.equal(openPaste.defaultPrevented, true, 'open drawer takes image paste');
+  assert.ok(controls.capture().references[0] === first, 'image enters normal reference list');
+
+  drawer.inert = true;
+  const closingPaste = pasteEvent({files: [new File(['next'], 'next.png', {type: 'image/png'})]});
+  dispatchPaste(document, closingPaste);
+  assert.equal(closingPaste.defaultPrevented, false, 'closing drawer stops receiving images before it hides');
+  assert.equal(controls.capture().references.length, 1, 'closing drawer does not add another picture');
+});
+
+test('desktop drawer leaves text-only paste to browser defaults', t => {
+  const {controls, document, elements} = createHarness(t, createImagePreferences());
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  elements.get('imageDrawer').hidden = false;
+  const textPaste = pasteEvent({text: 'prompt text', types: ['text/plain']});
+
+  dispatchPaste(document, textPaste);
+
+  assert.equal(textPaste.defaultPrevented, false, 'text-only paste keeps normal text behavior');
+  assert.equal(controls.capture().references.length, 0, 'text-only paste adds no reference');
+});
+
+test('the drawer skips an image paste already claimed by another page', t => {
+  const {controls, document, elements} = createHarness(t, createImagePreferences());
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  elements.get('imageDrawer').hidden = false;
+  const event = pasteEvent({files: [new File(['image'], 'denoise.png', {type: 'image/png'})]});
+  event.preventDefault();
+  dispatchPaste(document, event);
+  assert.equal(controls.capture().references.length, 0);
+});
+
+test('desktop drawer takes images in text fields only when clipboard has no text', t => {
+  const {controls, document, elements} = createHarness(t, createImagePreferences());
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  elements.get('imageDrawer').hidden = false;
+  const prompt = elements.get('imagePresetName');
+  const image = new File(['image'], 'image.png', {type: 'image/png'});
+  const mixedPaste = pasteEvent({files: [image], target: prompt, text: 'keep prompt', types: ['Files', 'text/plain']});
+
+  dispatchPaste(document, mixedPaste);
+  assert.equal(mixedPaste.defaultPrevented, false, 'mixed text and image paste keeps text field behavior');
+  assert.equal(controls.capture().references.length, 0, 'mixed clipboard does not add a reference');
+
+  const linkPaste = pasteEvent({
+    files: [image], target: prompt, text: 'https://example.test/image.png',
+    textType: 'text/uri-list', types: ['Files', 'text/uri-list'],
+  });
+  dispatchPaste(document, linkPaste);
+  assert.equal(linkPaste.defaultPrevented, false, 'URI text also keeps text field behavior');
+  assert.equal(controls.capture().references.length, 0, 'clipboard with URI text adds no reference');
+
+  const imageOnlyPaste = pasteEvent({files: [image], target: prompt, types: ['Files', 'text/plain']});
+  dispatchPaste(document, imageOnlyPaste);
+  assert.equal(imageOnlyPaste.defaultPrevented, true, 'image-only paste is routed to references');
+  assert.ok(controls.capture().references[0] === image, 'image-only paste adds reference while text field is focused');
+});
+
+test('compact layout leaves image paste untouched', t => {
+  const {controls, document, elements} = createHarness(t, createImagePreferences(), {compact: true});
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  elements.get('imageDrawer').hidden = false;
+  const paste = pasteEvent({files: [new File(['image'], 'image.png', {type: 'image/png'})]});
+
+  dispatchPaste(document, paste);
+
+  assert.equal(paste.defaultPrevented, false, 'compact layout keeps default paste behavior');
+  assert.equal(controls.capture().references.length, 0, 'compact layout adds no reference');
+});
+
+test('AI fill modal keeps image paste while open, then drawer handles it after close', t => {
+  const {controls, document, elements} = createHarness(t, createImagePreferences());
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  elements.get('imageDrawer').hidden = false;
+  const aiFillDialog = elements.get('dialog');
+  aiFillDialog.open = true;
+  const file = new File(['image'], 'image.png', {type: 'image/png'});
+  const modalPaste = pasteEvent({files: [file]});
+
+  dispatchPaste(document, modalPaste);
+  assert.equal(modalPaste.defaultPrevented, false, 'AI fill modal keeps ownership of its image paste');
+  assert.equal(controls.capture().references.length, 0, 'drawer does not also add AI fill picture');
+
+  aiFillDialog.open = false;
+  const drawerPaste = pasteEvent({files: [file]});
+  dispatchPaste(document, drawerPaste);
+  assert.equal(drawerPaste.defaultPrevented, true, 'drawer takes same paste once AI fill closes');
+  assert.ok(controls.capture().references[0] === file, 'drawer receives image after modal closes');
+});
+
+test('desktop reference area accepts dropped files through reference validation', t => {
+  const {controls, elements} = createHarness(t, createImagePreferences());
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  elements.get('imageDrawer').hidden = false;
+  const referenceControls = elements.get('imageReferenceControls');
+  const file = new File(['image'], 'reference.png', {type: 'image/png'});
+  const dragover = {
+    dataTransfer: {types: ['Files'], dropEffect: ''},
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+  const drop = {
+    dataTransfer: {types: ['Files'], files: [file]},
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+
+  referenceControls.events.get('dragover')(dragover);
+  assert.equal(dragover.defaultPrevented, true, 'file dragover is accepted');
+  assert.equal(dragover.dataTransfer.dropEffect, 'copy', 'dragover requests copy effect');
+  assert.equal(referenceControls.classList.contains('is-dragging'), true, 'dragover marks target state');
+
+  referenceControls.events.get('drop')(drop);
+  assert.equal(drop.defaultPrevented, true, 'drop prevents browser navigation');
+  assert.ok(controls.capture().references[0] === file, 'dropped file uses reference validation and list');
+  assert.equal(referenceControls.classList.contains('is-dragging'), false, 'drop clears target state');
+});
 
 function beginPresetWrite(harness) {
   harness.elements.get('imagePresetName').value = 'Saved preset';
@@ -558,6 +743,9 @@ test('a model without reference support disables adding and explains why', t => 
   assert.equal(add.disabled, true, 'unsupported model disables adding');
   assert.equal(status.hidden, false, 'unsupported model explanation is visible');
   assert.equal(message.textContent, '当前模型不支持参考图。');
+  assert.deepEqual(controls.referenceAvailability(), {allowed: false, reason: '当前模型不支持参考图。'});
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  assert.deepEqual(controls.referenceAvailability(), {allowed: true, reason: ''});
 });
 
 test('references stay attached across models, and final removal works when adding is disabled', t => {

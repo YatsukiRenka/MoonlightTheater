@@ -11,7 +11,7 @@ import {
 } from './image-feed.mjs';
 import {imageFrameSourceKey} from './image-deck.mjs';
 import {createImageViewer} from './image-viewer.mjs';
-import {t as translateText} from '../ui/i18n.mjs';
+import {lang as currentLanguage, setLanguage, t as translateText} from '../ui/i18n.mjs';
 import {mountImageHistoryFeed, readImageHistoryForDisplay} from './images.mjs';
 
 class TestElement {
@@ -585,6 +585,43 @@ test('batch tiles keep image identity accessible without rendering captions or r
     || child.className.includes('rating')), false);
 });
 
+test('processed image batches show denoise chip in the lower leading corner', t => {
+  const document = installFeedDom(t);
+  const container = new TestElement('div', document);
+  const source = batch('source', 2);
+  const processed = {...source, id: 'processed', processing: {
+    kind: 'denoise', preset: 'recommended', ratio: 0.6, lambda: 0.001,
+    source: {id: source.id, frameIndex: 0},
+  }};
+  const feed = mountImageFeed({
+    container,
+    onDeleteRecord() {},
+    createObjectURL: () => 'blob:processed',
+    revokeObjectURL() {},
+  });
+  t.after(() => feed.dispose());
+
+  feed.update({history: [source]});
+  const card = container.children[0];
+  const denoiseTag = findClass(card, 'image-feed-denoise-tag');
+  const deleteButton = findClass(card, 'image-feed-delete');
+  assert.equal(denoiseTag.hidden, true);
+  assert.equal(deleteButton.hidden, false);
+
+  feed.update({history: [processed]});
+  const processedCard = container.children[0];
+  assert.equal(processedCard.dataset.batchId, processed.id);
+  const processedTag = findClass(processedCard, 'image-feed-denoise-tag');
+  const processedDeleteButton = findClass(processedCard, 'image-feed-delete');
+  assert.equal(processedTag.hidden, false);
+  assert.equal(processedTag.textContent, translateText('去噪', undefined, currentLanguage));
+  assert.equal(processedTag.classList.contains('image-feed-count'), true);
+  assert.equal(processedDeleteButton.hidden, false, 'the chip stays separate from the delete control');
+  assert.match(findClass(processedCard, 'image-feed-card').getAttribute('aria-label'), / · 去噪$/);
+  assert.match(imageFeedTileAccessibleName(processed, 'en'), / · Denoise$/);
+  assert.match(imageFeedTileAccessibleName(processed, 'ja'), / · ノイズ除去$/);
+});
+
 test('image tiles delete records and toggle real selection checkboxes without reopening images', t => {
   const document = installFeedDom(t);
   const container = new TestElement('div', document);
@@ -876,6 +913,56 @@ test('History stays readable when job status storage fails and hides image delet
   } finally {
     history.hide();
   }
+});
+
+test('loaded image history re-filters localized denoise search on language changes', t => {
+  const document = installFeedDom(t);
+  const container = new TestElement('div', document);
+  const previousLanguage = currentLanguage;
+  setLanguage('zh');
+  t.after(() => setLanguage(previousLanguage));
+  const viewer = {
+    get isOpen() { return false; },
+    open() { return true; },
+    update() {},
+    close() { return true; },
+    refreshLanguage() {},
+  };
+  const history = mountImageHistoryFeed({
+    container,
+    ratingForRecord: () => [],
+    onCountChange() {},
+    createObjectURL: () => 'blob:localized-history',
+    revokeObjectURL() {},
+    createViewer: () => viewer,
+  });
+  const processed = {...batch('localized-result', 1), prompt: 'silver braid', processing: {
+    kind: 'denoise', preset: 'recommended', ratio: 0.6, lambda: 0.001,
+    source: {id: 'source', frameIndex: 0},
+  }};
+
+  history.update([processed], {rating: '', query: 'Denoise'});
+  assert.deepEqual(history.visible, []);
+  setLanguage('en');
+  history.refreshLanguage();
+  assert.deepEqual(history.visible.map(record => record.id), [processed.id]);
+
+  history.update([processed], {rating: '', query: 'ノイズ除去'});
+  assert.deepEqual(history.visible, []);
+  setLanguage('ja');
+  history.refreshLanguage();
+  assert.deepEqual(history.visible.map(record => record.id), [processed.id]);
+
+  history.update([processed], {rating: '', query: 'silver braid'});
+  const retainedTile = container.children[0];
+  const retainedTag = findClass(retainedTile, 'image-feed-denoise-tag');
+  assert.equal(retainedTag.textContent, 'ノイズ除去');
+  setLanguage('en');
+  history.refreshLanguage();
+  assert.ok(container.children[0] === retainedTile, 'localized refresh keeps matching tile');
+  assert.equal(retainedTag.textContent, 'Denoise');
+  assert.match(findClass(retainedTile, 'image-feed-card').getAttribute('aria-label'), / · Denoise$/);
+  history.hide();
 });
 
 test('the feed anchors its scroll on the nearest ancestor that really scrolls', async () => {

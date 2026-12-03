@@ -148,9 +148,10 @@ function compactPlateTurn(center, preferredCorner, width, height, unit) {
 
 export function poseFor(page, promptOpen, width, height, rem = 1, layout) {
   if (!(width > 0) || !(height > 0)) throw new RangeError('Viewport dimensions must be positive');
-  const name = ['library', 'history', 'settings'].includes(page) ? page : 'studio';
+  const name = ['library', 'history', 'tools', 'settings'].includes(page) ? page : 'studio';
   const open = name === 'studio' && Boolean(promptOpen);
-  const preset = SKY_TUNING.poses[name === 'studio' ? (open ? 'studioOpen' : 'studioClosed') : name];
+  const preset = name === 'tools' ? SKY_TUNING.poses.settings
+    : SKY_TUNING.poses[name === 'studio' ? (open ? 'studioOpen' : 'studioClosed') : name];
   const compact = layout === 'compact' || layout === 'compact-short';
   const compactLayout = compact ? layout : undefined;
   const unit = compact
@@ -174,9 +175,7 @@ export function poseFor(page, promptOpen, width, height, rem = 1, layout) {
       };
     } else {
       const offLeft = name === 'history';
-      const y = name === 'history' || name === 'settings'
-        ? height * .6
-        : mirror.seat.y + mirror.seat.size / 2;
+      const y = name === 'library' ? mirror.seat.y + mirror.seat.size / 2 : height * .6;
       center = {x: offLeft ? -edge : width + edge, y};
     }
     const zenith = {x: Math.max(center.x, -edge), y: center.y};

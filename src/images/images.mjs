@@ -231,6 +231,29 @@ export async function saveImageJobBatch(record, {cloud, queueUpload, upload, ter
   return {local, writeError, uploadError, locked};
 }
 
+export async function saveProcessedImage(sourceRecord, frameIndex, blob, {preset, ratio, lambda}, {
+  cloud, queueUpload, refreshHistory, showCloudSaveError = () => {}, limits, history,
+}) {
+  const {id, prompt, model, provider, seed, language, castNo, castId, castSnapshot, text, sources} = sourceRecord;
+  const record = {
+    id: `denoise-${crypto.randomUUID()}`,
+    time: Date.now(),
+    images: [blob],
+    imageIndices: [0],
+    prompt, model, provider, seed, language, castNo, castId, castSnapshot, text, sources,
+    processing: {kind: 'denoise', preset, ratio, lambda, source: {id, frameIndex}},
+  };
+  const outcome = await saveImageJobBatch(record, {cloud, queueUpload, upload: true, terminal: true, limits, history});
+  const {local, writeError} = outcome;
+  if (local?.saved || local?.removed) refreshHistory();
+  showCloudSaveError(outcome);
+  if (local?.saved) return record;
+  const message = writeError ? '保存到历史失败，请重试。'
+    : local?.disabled ? '本机生图历史已停用。可在保存与备份中启用。'
+      : '本机历史容量已满。可在保存与备份中调高上限。';
+  throw Object.assign(new Error(t(message), {cause: writeError}), {denoiseHistorySaveMessage: message});
+}
+
 export async function syncRemovedImageJobBatch({batchId, finalPartial}, {cloud, queueUpload, history = imageJobHistory}) {
   if (!finalPartial || !cloud.enabled || !cloud.ready) return {};
   try {
@@ -408,6 +431,7 @@ export function mountImageHistoryFeed({
       feed.update({jobs: [], history: []});
     },
     refreshLanguage() {
+      if (criteria.query && records.some(record => record.processing?.kind === 'denoise')) render();
       feed.refreshLanguage();
       viewer.refreshLanguage();
     },
@@ -418,7 +442,7 @@ export function initializeImages(getPrompt, cloud, {
   notify = () => {}, getPresentationAspect = () => undefined, getMaskContentRows = () => [],
   imageRatings = () => null, ratingForImage, onRateImage, canRate,
   onDeleteRecord, onHistoryVisible, onHistorySelect,
-  onRemoteHistoryChange = () => {},
+  onRemoteHistoryChange = () => {}, onReferenceAvailabilityChange = () => {},
 } = {}) {
   const byId = id => document.getElementById(id);
   const plate = byId('imageStudio');
@@ -835,7 +859,7 @@ export function initializeImages(getPrompt, cloud, {
           }
         } else if (uploaded) {
           messages.push(() => t(limits.imageCount
-            ? '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步缩略图。' : '本机生图历史已停用。'));
+            ? '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步预览图。' : '本机生图历史已停用。'));
           warning = Boolean(limits.imageCount) || warning;
         } else {
           const available = jobRecords.has(record.id);
@@ -1069,6 +1093,7 @@ export function initializeImages(getPrompt, cloud, {
     const provider = resource?.provider;
     controls.update(provider, provider === 'openai' ? 'openai' : provider === 'custom' ? resource.format : 'gemini',
       model.value, provider !== 'custom' || resource.supportsReferences);
+    onReferenceAvailabilityChange();
   }
 
   function jobResultRecord(job, historyRecord = null, frameBlobs = jobFrameBlobs.get(job.resultId) ?? new Map()) {
@@ -1354,6 +1379,15 @@ export function initializeImages(getPrompt, cloud, {
     setHistorySelection: selection => historyFeed.setSelection(selection),
     getJobs: () => jobQueue.jobs,
     addReference: file => controls.addReference(file),
+    referenceAvailability: () => controls.referenceAvailability(),
+    saveProcessedImage: (sourceRecord, frameIndex, blob, processing) => saveProcessedImage(
+      sourceRecord, frameIndex, blob, processing, {
+        cloud, queueUpload: queueCloudUpload, showCloudSaveError,
+        refreshHistory() {
+          if (historyOpen) void refreshHistorySnapshot();
+          announceFeedHistoryChange();
+        },
+      }),
     subscribeJobEvents,
     openFeed, closeOverlays() {
       controls.closePainter();

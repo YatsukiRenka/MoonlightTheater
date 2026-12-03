@@ -232,6 +232,23 @@ test('writes separately encrypted image tiers and publishes the manifest without
   await assert.rejects(nextDevice.getImage(cloud, 0, 'thumbnail'), /完整性校验/);
 });
 
+test('cloud manifests preserve valid processing metadata and ignore invalid or absent values', async t => {
+  const {send} = fakeDrive(t);
+  const client = createCloudImageStore(auth, password, {send});
+  const processing = {kind: 'denoise', preset: 'strong', ratio: 0.8, lambda: 0.002,
+    source: {id: 'source-record', frameIndex: 1}};
+  await client.putBatch({...record, id: 'denoise-valid', processing}, renditions);
+  await client.putBatch({...record, id: 'denoise-invalid', processing: {...processing, ratio: 1.1}}, renditions);
+  await client.putBatch({...record, id: 'denoise-old'}, renditions);
+
+  const {records, skipped} = await client.listBatches();
+  assert.equal(skipped, 0);
+  const byId = new Map(records.map(item => [item.id, item]));
+  assert.deepEqual(byId.get('denoise-valid').processing, processing);
+  assert.equal(Object.hasOwn(byId.get('denoise-invalid'), 'processing'), false);
+  assert.equal(Object.hasOwn(byId.get('denoise-old'), 'processing'), false);
+});
+
 test('persists original pixel dimensions on uploaded rendition items', async t => {
   const {send} = fakeDrive(t);
   const images = [{...renditions[0], width: 1024, height: 1536}];

@@ -3,6 +3,8 @@ import test from 'node:test';
 import {createCloudHistory, mergeUnmarkedImageHistory} from './cloud-history.mjs';
 import {importCloudGalleryKey} from './cloud-image-store.mjs';
 import {imageJobResultId} from '../images/image-jobs.mjs';
+import {mergeImageHistory, readImageHistory, readImageHistoryRecord} from '../images/image-history.mjs';
+import {createFakeIndexedDB} from '../images/image-history.test-support.mjs';
 
 function installNoMarkerDatabase(t) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
@@ -363,4 +365,142 @@ test('mixed History batches download cloud-backed frames by their mapped renditi
   assert.equal(await first.text(), 'cloud frame 0');
   assert.equal(await middle.text(), 'local original 1');
   assert.equal(await last.text(), 'cloud frame 1');
+});
+
+const cachedThumbnail = new Blob(['thumb'], {type: 'image/webp'});
+const cachedPreview = new Blob(['full preview'], {type: 'image/webp'});
+
+function galleryBatch(id, time, imageIndices, preview = cachedPreview) {
+  const renditions = imageIndices.map(index => ({
+    thumbnail: `${id}-thumbnail-${index}`,
+    preview: `${id}-preview-${index}`,
+    original: `${id}-original-${index}`,
+    details: {
+      thumbnail: {bytes: cachedThumbnail.size, mime: cachedThumbnail.type, digest: 'a'.repeat(64)},
+      preview: {bytes: preview.size, mime: preview.type, digest: 'b'.repeat(64)},
+    },
+  }));
+  return {id, time, imageIndices, cloud: {version: 1, batchId: id, manifestId: id, imageIndices, renditions}};
+}
+
+async function galleryForRestore(t, {imageCount, imageBytes, local, remote, getImage}) {
+  createFakeIndexedDB(t);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: {
+    getItem: () => JSON.stringify({imageCount, imageUnit: 'MB', imageCapacity: imageBytes / 1_000_000}),
+  }});
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  await mergeImageHistory(local, {imageCount, imageBytes});
+  const history = createTestCloudHistory({makeStore: () => ({
+    probePassword: async () => 'empty',
+    listBatches: async ({limit}) => ({records: remote.slice(0, limit), skipped: 0}),
+    getImage,
+  })});
+  await history.unlock({}, 'example passphrase', 'example passphrase');
+  return history;
+}
+
+test('cloud transfer keeps the preview and uploads all three renditions', async t => {
+  installNoMarkerDatabase(t);
+  const settings = new Map();
+  const original = new Blob(['full size original'], {type: 'image/png'});
+  const record = {id: 'new-upload', images: [original], imageIndices: [0], time: 1};
+  const cloud = galleryBatch(record.id, record.time, record.imageIndices).cloud;
+  const tiers = {thumbnail: cachedThumbnail, preview: cachedPreview, original};
+  const uploads = [];
+  const history = createCloudHistory({
+    storage: {getItem: key => settings.get(key), setItem: (key, value) => settings.set(key, value)},
+    events: new EventTarget(),
+    makeRenditions: async () => tiers,
+    makeStore: () => ({
+      probePassword: async () => 'empty',
+      async putBatch(batch, renditions) {
+        uploads.push(batch.id);
+        const [image] = renditions;
+        for (const tier of Object.keys(tiers)) assert.ok(image[tier] === tiers[tier], `upload preserves the ${tier} blob`);
+        return cloud;
+      },
+    }),
+  });
+  await history.configure({enabled: true});
+  await history.unlock({}, 'example passphrase', 'example passphrase');
+
+  const cached = await history.prepareUpload()(record);
+
+  assert.deepEqual(uploads, [record.id]);
+  assert.ok(cached.images[0] === cachedPreview, 'transfer keeps the preview blob');
+});
+
+test('cloud sync upgrades thumbnail frames, skips local previews, and keeps a thumbnail after a failed download', async t => {
+  const batch = galleryBatch('cached-batch', 1, [0, 1, 2, 3]);
+  const local = {...batch, imageIndices: [0, 1, 2], images: [cachedThumbnail, cachedPreview, cachedThumbnail]};
+  const requests = [];
+  const history = await galleryForRestore(t, {
+    imageCount: 1, imageBytes: cachedPreview.size * 4, local: [local], remote: [batch],
+    async getImage(_cloud, slot, tier) {
+      requests.push([slot, tier]);
+      if (slot === 2) throw new Error('preview unavailable');
+      return cachedPreview;
+    },
+  });
+
+  const result = await history.restore(() => {});
+
+  assert.equal(result.added, 1);
+  assert.equal(result.upgraded, 1);
+  assert.equal(result.unavailable, 1);
+  assert.equal(result.limited, false);
+  assert.deepEqual(requests.sort(), [[0, 'preview'], [2, 'preview'], [3, 'preview']]);
+  const saved = await readImageHistoryRecord(batch.id);
+  assert.deepEqual(saved.imageIndices, [0, 1, 2, 3]);
+  const contents = await Promise.all(saved.images.map(image => image.text()));
+  assert.deepEqual(contents, ['full preview', 'full preview', 'thumb', 'full preview']);
+});
+
+test('cloud sync keeps a thumbnail when its preview would exceed the byte limit', async t => {
+  const batch = galleryBatch('cached-batch', 1, [3]);
+  const original = new Blob(['local original'], {type: 'image/png'});
+  const local = {...batch, imageIndices: [0, 3], images: [original, cachedThumbnail]};
+  const getImage = t.mock.fn(async () => cachedPreview);
+  const history = await galleryForRestore(t, {
+    imageCount: 1, imageBytes: original.size + cachedPreview.size - 1,
+    local: [local], remote: [], getImage,
+  });
+
+  const result = await history.restore(() => {});
+
+  assert.equal(result.upgraded, 0);
+  assert.equal(result.limited, true);
+  assert.equal(result.unavailable, 0);
+  assert.equal(getImage.mock.callCount(), 0);
+  const saved = await readImageHistoryRecord(batch.id);
+  assert.equal(await saved.images[0].text(), 'local original');
+  assert.equal(await saved.images[1].text(), 'thumb');
+});
+
+test('cloud sync uses the free batch slot for a fitting preview after an oversized batch', async t => {
+  const largePreview = new Blob(['this preview is too large'], {type: 'image/webp'});
+  const newest = galleryBatch('newest', 3, [0], largePreview);
+  const older = galleryBatch('older', 2, [0]);
+  const original = new Blob(['local original'], {type: 'image/png'});
+  const requests = [];
+  const history = await galleryForRestore(t, {
+    imageCount: 2, imageBytes: original.size + cachedPreview.size,
+    local: [{id: 'original', time: 1, images: [original]}],
+    remote: [newest, older],
+    async getImage(cloud, slot, tier) {
+      requests.push([cloud.batchId, slot, tier]);
+      return cachedPreview;
+    },
+  });
+
+  const result = await history.restore(() => {});
+
+  assert.equal(result.added, 1);
+  assert.equal(result.limited, true);
+  assert.deepEqual(requests, [['older', 0, 'preview']]);
+  assert.deepEqual((await readImageHistory()).map(record => record.id), ['older', 'original']);
 });

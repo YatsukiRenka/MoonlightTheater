@@ -420,9 +420,9 @@ function navigationFixture(hash, {onFragment, reducedMotion = false, readyForPag
       focus(options) { focused.push({id, ...options}); },
     };
   };
-  const elementIds = ['studio', 'library', 'libraryRules', 'history', 'settings', 'historyBackup'];
+  const elementIds = ['studio', 'library', 'libraryRules', 'history', 'tools', 'settings', 'historyBackup'];
   const elements = Object.fromEntries(elementIds.map(id => [id, target(id)]));
-  for (const id of ['studio', 'library', 'history', 'settings']) {
+  for (const id of ['studio', 'library', 'history', 'tools', 'settings']) {
     elements[id].querySelector = () => target(`${id} heading`);
   }
   const reducedPreference = {
@@ -467,6 +467,15 @@ function navigationFixture(hash, {onFragment, reducedMotion = false, readyForPag
 
 const atTop = {top: 0, left: 0, behavior: 'instant'};
 const atAnchor = id => ({id, block: 'start', behavior: 'instant'});
+
+test('Tools opens from its direct hash and focuses its heading on later navigation', () => {
+  const nav = navigationFixture('#tools');
+  assert.deepEqual(nav.rendered, ['tools']);
+  nav.visit('#settings');
+  nav.visit('#tools');
+  assert.deepEqual(nav.rendered, ['tools', 'settings', 'tools']);
+  assert.deepEqual(nav.focused.at(-1), {id: 'tools heading', preventScroll: true});
+});
 
 test('loading a route resets scroll before and after the browser applies its initial fragment', () => {
   for (const key of ['studio', 'library', 'history', 'settings']) {

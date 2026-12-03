@@ -619,13 +619,14 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const authorization = auth;
     const result = await cloud.restore((completed, total) => {
       if (auth === authorization && cloud.ready) {
-        status(driveStatus, () => t(t('正在同步缩略图 · {done} / {total}'), {done: completed, total}));
+        status(driveStatus, () => t('正在同步预览图 · {done} / {total}', {done: completed, total}));
       }
     });
-    if (result.added || result.removed) refreshHistory();
+    if (result.added || result.upgraded || result.removed) refreshHistory();
     return () => [
-      t('已同步 {n} 批缩略图。', {n: result.added}).trim(),
-      result.limited && t('已按本机上限保留原图，剩余缩略图可待有空间时同步。').trim(),
+      t('已同步 {n} 批预览图。', {n: result.added}),
+      result.upgraded && t('已将 {n} 张本地缩略图更新为预览图。', {n: result.upgraded}),
+      result.limited && t('已按本机上限保留原图，剩余预览图可待有空间时同步。'),
       result.removed && t('移除了 {n} 批已有云端备份的本地缓存。', {n: result.removed}),
       result.unavailable && t('有 {n} 批暂不可恢复。', {n: result.unavailable}).trim(),
     ].filter(Boolean).join(' ');
@@ -734,7 +735,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   });
   cloudRestore.onclick = () => run(driveStatus, syncCloud);
   cloudOptimize.onclick = () => {
-    if (!window.confirm(t('原图上传并校验成功后，本地历史将只保留缩略图。要继续吗？'))) return;
+    if (!window.confirm(t('原图上传并校验成功后，本地历史将只保留预览图。要继续吗？'))) return;
     void run(driveStatus, async () => {
       const authorization = auth;
       const result = await cloud.optimize((completed, total) => {
@@ -744,11 +745,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       }).finally(refreshHistory);
       return () => {
         const messages = [
-          result.replaced > 0 && t('已将 {n} 批本地原图替换为缩略图。', {n: result.replaced}),
+          result.replaced > 0 && t('已将 {n} 批本地原图替换为预览图。', {n: result.replaced}),
           result.skippedGrowing > 0 && t('{n} 批仍可重试补全，已跳过。', {n: result.skippedGrowing}),
         ].filter(Boolean);
         return messages.length ? messages.join(' ')
-          : t('已将 {n} 批本地原图替换为缩略图。', {n: result.replaced});
+          : t('已将 {n} 批本地原图替换为预览图。', {n: result.replaced});
       };
     });
   };

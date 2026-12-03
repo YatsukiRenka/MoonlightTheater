@@ -4,6 +4,7 @@ import {
 } from './drive-history.mjs';
 import {defaultHistoryLimits, historyLimitRanges} from '../history/history-limits.mjs';
 import {sha256} from '../../vendor/noble-sha256.mjs';
+import {imageProcessingRecord} from '../images/image-processing.mjs';
 import {readImageHistoryMarker} from '../images/image-storage.mjs';
 import {t} from '../ui/i18n.mjs';
 
@@ -156,8 +157,9 @@ function projectRecord(record, imageCount) {
   const imageIndices = Array.isArray(record.imageIndices) && record.imageIndices.length === imageCount
     && record.imageIndices.every(index => Number.isSafeInteger(index) && index >= 0)
     ? {imageIndices: [...record.imageIndices]} : {};
+  const processing = imageProcessingRecord(record.processing);
   return {id, model, provider, prompt, seed, language, time, metrics: projectMetrics(record.metrics), text, sources,
-    ...castNo, ...castId, ...castSnapshot, ...imageIndices};
+    ...castNo, ...castId, ...castSnapshot, ...imageIndices, ...(processing && {processing})};
 }
 
 function manifestRecord(data, manifestId) {

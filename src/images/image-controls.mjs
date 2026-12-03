@@ -11,6 +11,11 @@ import {
 } from './image-preferences.mjs';
 import {openMaskPainter} from './mask-painter.mjs';
 import {COMPACT_QUERY} from '../studio/studio-layout.mjs';
+import {getPastedImages, isDesktopImagePaste} from '../ui/image-paste.mjs';
+
+const nonTextInputTypes = new Set([
+  'button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit',
+]);
 
 const presentationAspectLabels = {landscape: '横图', portrait: '竖图', square: '方图'};
 const presentationAspectActions = {landscape: '改用横图尺寸', portrait: '改用竖图尺寸', square: '改用方图尺寸'};
@@ -79,6 +84,7 @@ export function initializeImageControls(initialPreferences, mutate, {
   const cancelPainted = byId('imageCancelPaintedMask');
   const painterDialog = byId('imageMaskPainter');
   const referenceControls = byId('imageReferenceControls');
+  const imageDrawer = byId('imageDrawer');
   const referenceCharacterPrompt = byId('imageReferenceCharacter');
   const referenceCharacterMaskNote = byId('imageReferenceCharacterMaskNote');
   const referenceCharacterLabel = referenceCharacterPrompt?.closest('label');
@@ -634,10 +640,14 @@ export function initializeImageControls(initialPreferences, mutate, {
     updateReferenceLabels();
   }
 
+  function referenceUnavailableReason() {
+    return caps && canAttach ? '' : referenceAvailabilityMessage || '请选择模型';
+  }
+
   function addReferenceFiles(selected) {
     if (!selected.length) return {added: false, error: false, message: renderReferenceStatus()};
-    if (!caps || !canAttach) {
-      const message = showNotice(() => t(referenceAvailabilityMessage || '请选择模型'));
+    if (referenceUnavailableReason()) {
+      const message = showNotice(() => t(referenceUnavailableReason()));
       return {added: false, error: true, message};
     }
     try {
@@ -652,6 +662,65 @@ export function initializeImageControls(initialPreferences, mutate, {
       return {added: false, error: true, message};
     }
   }
+
+  function isTextEntry(target) {
+    let currentTarget = target;
+    while (currentTarget) {
+      const tagName = currentTarget.tagName?.toUpperCase();
+      if (tagName === 'TEXTAREA' || currentTarget.isContentEditable) return true;
+      if (tagName === 'INPUT' && !nonTextInputTypes.has((currentTarget.type || 'text').toLowerCase())) return true;
+      currentTarget = currentTarget.parentElement;
+    }
+    return false;
+  }
+
+  function clipboardHasText(event) {
+    const clipboard = event.clipboardData;
+    const textTypes = Array.from(clipboard?.types ?? []).filter(type => type.startsWith('text/'));
+    if (typeof clipboard?.getData !== 'function') return textTypes.length > 0;
+    return ['text/plain', 'text/html', ...textTypes].some(type => clipboard.getData(type));
+  }
+
+  function hasOpenModalDialog() {
+    const ownerDocument = referenceControls?.ownerDocument;
+    return Array.from(ownerDocument?.querySelectorAll?.('dialog[open]') ?? []).some(dialog => {
+      try {
+        return dialog.matches(':modal');
+      } catch {
+        return true;
+      }
+    });
+  }
+
+  function canReceiveDesktopImages() {
+    return isDesktopImagePaste(referenceControls?.ownerDocument?.defaultView)
+      && imageDrawer && !imageDrawer.hidden && !imageDrawer.inert && !hasOpenModalDialog();
+  }
+
+  referenceControls?.ownerDocument?.addEventListener?.('paste', event => {
+    if (event.defaultPrevented || !canReceiveDesktopImages()) return;
+    const images = getPastedImages(event);
+    if (!images.length || (isTextEntry(event.target) && clipboardHasText(event))) return;
+    event.preventDefault();
+    addReferenceFiles(images);
+  });
+
+  referenceControls?.addEventListener?.('dragover', event => {
+    if (!canReceiveDesktopImages() || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    referenceControls.classList.toggle('is-dragging', true);
+  });
+  referenceControls?.addEventListener?.('dragleave', event => {
+    if (!referenceControls.contains?.(event.relatedTarget)) referenceControls.classList.remove('is-dragging');
+  });
+  referenceControls?.addEventListener?.('drop', event => {
+    referenceControls.classList.remove('is-dragging');
+    if (!canReceiveDesktopImages() || !event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length) addReferenceFiles(files);
+  });
 
   add.onclick = () => picker.click();
   picker.onchange = () => {
@@ -797,5 +866,9 @@ export function initializeImageControls(initialPreferences, mutate, {
         ...(type === 'mask' && file ? {maskContent: normalizeMaskRedrawSelection(maskContentSelection, maskContentRows)} : {})};
     },
     addReference(file) { return addReferenceFiles([file]); },
+    referenceAvailability() {
+      const reason = referenceUnavailableReason();
+      return {allowed: !reason, reason: t(reason)};
+    },
   };
 }

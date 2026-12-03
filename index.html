@@ -25,7 +25,7 @@
 <a class="skip" href="#main">跳到主要内容</a>
 <header class="masthead">
   <a class="mark" href="#studio"><span class="mark-name">月光剧场</span><span class="mark-sub">角色提示词生成器</span></a>
-  <nav class="nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">设计库</a><a href="#history" data-page="history">历史记录</a><a href="#settings" data-page="settings">设置</a><span class="indicator" aria-hidden="true"></span></nav>
+  <nav class="nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">设计库</a><a href="#history" data-page="history">历史记录</a><a href="#tools" data-page="tools">工具</a><a href="#settings" data-page="settings">设置</a><span class="indicator" aria-hidden="true"></span></nav>
   <div class="utils">
     <div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-label="中文" aria-pressed="true">中</button><button type="button" data-ui-lang="en" lang="en" aria-label="English" aria-pressed="false">EN</button><button type="button" data-ui-lang="ja" lang="ja" aria-label="日本語" aria-pressed="false">日</button><span class="indicator" aria-hidden="true"></span></div>
     <button type="button" class="icon-btn theme-btn" id="themeToggle" aria-pressed="false" aria-label="浅色主题" title="浅色主题"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g class="sun"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></g><path class="moon" d="M13 9.7A5.5 5.5 0 1 1 6.3 3a4.4 4.4 0 0 0 6.7 6.7z"/></svg></button>
@@ -34,7 +34,7 @@
   <div class="ruler" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 </header>
 <div class="sheet" id="siteMenu" hidden>
-  <nav class="sheet-nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">设计库</a><a href="#history" data-page="history">历史记录</a><a href="#settings" data-page="settings">设置</a></nav>
+  <nav class="sheet-nav" aria-label="主导航"><a href="#studio" data-page="studio">创作台</a><a href="#library" data-page="library">设计库</a><a href="#history" data-page="history">历史记录</a><a href="#tools" data-page="tools">工具</a><a href="#settings" data-page="settings">设置</a></nav>
   <div class="sheet-foot"><div class="langs pref-lang" role="group" aria-label="页面语言"><button type="button" data-ui-lang="zh" lang="zh-CN" aria-pressed="true">中文</button><button type="button" data-ui-lang="en" lang="en" aria-pressed="false">English</button><button type="button" data-ui-lang="ja" lang="ja" aria-pressed="false">日本語</button><span class="indicator" aria-hidden="true"></span></div><div class="sheet-links"><a href="privacy.html" data-i18n="隐私政策">隐私政策</a><a href="terms.html" data-i18n="服务条款">服务条款</a><button type="button" data-open-about data-i18n="关于">关于</button></div></div>
 </div>
 <div class="sky" id="sky" aria-hidden="true">
@@ -140,6 +140,7 @@
             </div>
             <label class="image-reference-character settinglabel" hidden><span data-i18n="按参考图画这个角色">按参考图画这个角色</span><input id="imageReferenceCharacter" type="checkbox" checked></label>
           </div>
+          <p class="note image-reference-paste-hint" data-i18n="也可粘贴或拖入图片">也可粘贴或拖入图片</p>
           <p class="note image-reference-character-note" id="imageReferenceCharacterMaskNote" data-i18n="局部编辑时不使用" hidden>局部编辑时不使用</p>
           <ul id="imageReferenceList" class="image-reference-list" aria-label="参考图片" hidden></ul>
           <p class="note" id="imageReferenceStatus" tabindex="-1" hidden>
@@ -251,6 +252,13 @@
     <div class="image-feed" id="imageRecords"></div>
   </div>
 </section>
+<section class="tools-page" id="tools" aria-labelledby="toolsHeading" hidden>
+  <header class="pagehead"><h1 id="toolsHeading">工具</h1></header>
+  <div class="tools-layout">
+    <div class="tools-list" role="listbox"></div>
+    <div class="tools-panel"></div>
+  </div>
+</section>
 <section id="settings" aria-labelledby="settingsHeading" hidden>
   <div class="settings-content">
     <div class="pagehead resources-heading"><div><h1 id="settingsHeading">设置</h1><p class="note" data-i18n="API 密钥仅保存在此浏览器。">API 密钥仅保存在此浏览器。</p></div></div>
@@ -304,7 +312,7 @@
             <p class="note">开启云图库自动上传时，新图会先保存原图。排队或上传时可能超过设置的上限，上传失败后按本机规则保留和轮换。</p>
             <div class="resource-actions"><button type="submit" class="copy">保存保留设置</button></div>
             <p class="resource-message" id="historyLimitStatus" role="status"></p>
-            <p class="note">浏览器管理历史数据库的位置。导出历史时可用浏览器的保存对话框选择备份文件位置。</p>
+            <p class="note">浏览器管理历史数据库的位置。导出时可选择备份位置。图像文件取自本机，包括已缓存的云图库预览图。</p>
           </form>
           <section class="resource-card" id="driveHistoryCard" aria-labelledby="driveHistoryHeading">
             <div class="section-heading"><h3 id="driveHistoryHeading" data-i18n="Google Drive 备份" data-i18n-latin>Google Drive 备份</h3><span class="resource-state right" id="driveHistoryState">未连接</span></div>
@@ -336,18 +344,18 @@
             </fieldset>
             <div class="cloud-gallery-options">
               <h4>云端图库</h4>
-              <label class="cloud-gallery-mode"><input type="checkbox" id="cloudGalleryEnabled">自动同步云图库，新图上传后本机只存缩略图</label>
+              <label class="cloud-gallery-mode"><input type="checkbox" id="cloudGalleryEnabled">自动同步云图库，新图上传后本机只存预览图</label>
               <label class="settinglabel">同步间隔（分钟）<input id="cloudGalleryInterval" type="number" min="1" max="1440" step="1" required></label>
               <p class="note" id="cloudGallerySchedule">定时同步在 Drive 授权有效时运行。授权约 1 小时到期，到期后重新登录即可继续。</p>
               <label class="settinglabel">云图库口令<input id="cloudGalleryPassword" type="password" maxlength="256" autocomplete="off"></label>
               <label class="settinglabel">重复云图库口令（首次使用）<input id="cloudGalleryConfirm" type="password" maxlength="256" autocomplete="off"></label>
               <label class="cloud-gallery-mode"><input type="checkbox" id="cloudGalleryRemember">在此设备上记住云图库口令</label>
               <p class="note" data-i18n="记住后，本机保存由口令生成、不可导出的密钥，不保存口令本身。锁定云图库或断开连接时删除。">记住后，本机保存由口令生成、不可导出的密钥，不保存口令本身。锁定云图库或断开连接时删除。</p>
-              <p class="note">各设备使用同一个云图库口令。同步只下载缩略图，点开后再按需加载预览图或原图。</p>
+              <p class="note">各设备使用同一个云图库口令。同步下载预览图，点开原图时再下载原文件。</p>
               <div class="resource-actions">
                 <button class="secondary" type="button" id="unlockCloudGallery" disabled>解锁云图库</button>
                 <button class="secondary" type="button" id="restoreCloudGallery" disabled>合并云端生图</button>
-                <button class="secondary" type="button" id="optimizeCloudGallery" disabled>用缩略图替换本地原图</button>
+                <button class="secondary" type="button" id="optimizeCloudGallery" disabled>用预览图替换本地原图</button>
                 <button class="secondary" type="button" id="restoreRemovedCloudImages" hidden>从云端恢复已在本地删除的图像记录（0 组）</button>
               </div>
               <details class="note"><summary>管理 Drive 储存空间<i data-icon="down" aria-hidden="true"></i></summary><p>本地清理保留 Drive 副本。如需清空云端，请打开 Google Drive 设置中的「管理应用」，找到用于授权的应用并删除隐藏应用数据。这会同时清空云图库和整库备份。</p></details>

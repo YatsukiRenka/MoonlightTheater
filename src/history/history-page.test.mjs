@@ -323,6 +323,21 @@ test('image history search matches seed and generated prompt', () => {
   assert.match(imageHistorySearchText(images[0]), /image-model/);
 });
 
+test('image history search matches denoise tag in each interface language', () => {
+  const processed = {id: 'processed', model: 'image-model', prompt: 'silver braid',
+    processing: {kind: 'denoise', preset: 'recommended', ratio: 0.6, lambda: 0.001}};
+  const original = {id: 'original', model: 'image-model', prompt: 'silver braid'};
+
+  assert.deepEqual(filterImageHistory([processed, original], {query: '去噪'}), [processed]);
+  assert.deepEqual(filterImageHistory([processed, original], {
+    query: 'Denoise', searchText: record => imageHistorySearchText(record, 'en'),
+  }), [processed]);
+  assert.deepEqual(filterImageHistory([processed, original], {
+    query: 'ノイズ除去', searchText: record => imageHistorySearchText(record, 'ja'),
+  }), [processed]);
+  assert.deepEqual(filterImageHistory([processed, original], {query: 'silver braid'}), [processed, original]);
+});
+
 test('image history keeps catalogue variants searchable and falls back to seed for older records', () => {
   const variant = {id: 'image-variant', seed: 'A42', castNo: formatSeed('A42', 2), prompt: 'Draw a silver braid'};
   const legacy = {id: 'image-legacy', seed: 'B14', prompt: 'Draw a moonlit cape'};

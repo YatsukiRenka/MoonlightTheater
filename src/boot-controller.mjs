@@ -1,7 +1,7 @@
 import {advanceBootState, bootMilestones, bootProgress, bootTimings, createBootState, nextBootDeadline} from './boot-state.mjs';
 import {COMPACT_QUERY} from './studio/studio-layout.mjs';
 
-const otherPages = new Set(['library', 'history', 'settings', 'libraryRules', 'historyBackup']);
+const otherPages = new Set(['library', 'history', 'tools', 'settings', 'libraryRules', 'historyBackup']);
 
 export function bootArcOffset(progress) {
   return 1 - progress;
