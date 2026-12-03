@@ -117,6 +117,16 @@ function rateButton(container, rating) {
   return descendants(container).find(element => element.classList.contains('rate') && element.dataset.rate === rating);
 }
 
+function deferredPromise() {
+  let resolve;
+  let reject;
+  const promise = new Promise((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
+  return {promise, resolve, reject};
+}
+
 function mountViewerDeck(t, record, options = {}, container = new Element('div'), disposeAfterTest = true) {
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const installedDocument = !previousDocument;
@@ -167,6 +177,43 @@ test('viewer offers View original only for a frame displaying a cloud rendition 
   assert.equal(deck.selectFrame(4), true);
   assert.equal(viewOriginal.hidden, true);
   assert.deepEqual(requests, [[0, 'preview'], [0, 'original']]);
+});
+
+test('viewer deck reports original only for local frames or a loaded cloud original', async t => {
+  const record = {id: 'viewer-original-state', seed: 'seed', images: [new Blob(['thumbnail']), new Blob(['local-original'])],
+    imageIndices: [4, 7], cloud: {version: 1, manifestId: 'manifest', imageIndices: [4], renditions: [{}]}};
+  const original = deferredPromise();
+  const requests = [];
+  const {deck, viewerControls} = mountViewerDeck(t, record, {
+    cloud: {image(_record, _slot, tier) {
+      requests.push(tier);
+      return tier === 'original' ? original.promise : Promise.resolve(new Blob([tier]));
+    }},
+  });
+  const image = descendants(deck.stage).find(element => element.tag === 'img');
+  await new Promise(resolve => setImmediate(resolve));
+  image.currentSrc = image.src;
+  image.complete = true;
+  image.naturalWidth = 853;
+  image.naturalHeight = 1280;
+  assert.equal(deck.isShowingOriginal(), false);
+
+  assert.equal(deck.selectFrame(7), true);
+  assert.equal(deck.isShowingOriginal(), true);
+  assert.equal(deck.selectFrame(4), true);
+
+  viewerControls.original.children[0].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(deck.isShowingOriginal(), false);
+  original.resolve(new Blob(['original']));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(deck.isShowingOriginal(), false);
+  image.currentSrc = image.src;
+  image.complete = true;
+  image.naturalWidth = 1920;
+  image.naturalHeight = 2880;
+  assert.equal(deck.isShowingOriginal(), true);
+  assert.deepEqual(requests, ['preview', 'original']);
 });
 
 test('viewer shows the note column only for a rated frame and keeps undo beside the pills', t => {
@@ -397,6 +444,149 @@ test('Download follows local and cloud source changes by frame index', async t =
   assert.equal(body.downloadLog.length, 1);
   assert.equal(link.download, 'moonlight-seed-2.png');
   assert.ok(link.href.startsWith('blob:'));
+});
+
+test('a pending preview preserves original download progress until the download finishes', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const previousSetTimeout = globalThis.setTimeout;
+  const body = new Element('body');
+  body.downloadLog = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, body, createElement: tag => new Element(tag)},
+  });
+  globalThis.setTimeout = callback => { callback(); return 0; };
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+    globalThis.setTimeout = previousSetTimeout;
+  });
+
+  const previewRead = deferredPromise();
+  const originalRead = deferredPromise();
+  const record = {
+    id: 'pending-preview', seed: 'seed', images: [new Blob(['thumbnail'])], imageIndices: [0],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [0], renditions: [{}]},
+  };
+  const cloud = {image: (_record, _slot, tier) => tier === 'preview' ? previewRead.promise : originalRead.promise};
+  const {deck, viewerControls} = mountViewerDeck(t, record, {cloud});
+  const [localLink, cloudLink] = viewerControls.download.children;
+  const progress = viewerControls.progress.children[0];
+  const image = descendants(deck.stage).find(element => element.tag === 'img');
+  const initialImageURL = image.src;
+
+  assert.equal(progress.textContent, '正在加载预览图…');
+  const download = cloudLink.onclick();
+  assert.equal(progress.textContent, '正在读取原图…');
+
+  previewRead.resolve(new Blob(['preview'], {type: 'image/png'}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.notEqual(image.src, initialImageURL, 'resolved preview replaces local thumbnail');
+  assert.equal(progress.textContent, '正在读取原图…');
+
+  originalRead.resolve(new Blob(['original'], {type: 'image/png'}));
+  await download;
+  assert.equal(body.downloadLog.length, 1);
+  assert.equal(progress.textContent, '已准备原图下载。');
+  assert.equal(localLink.hidden, true);
+});
+
+test('returning to a card with an original read in flight restores its progress', async t => {
+  const previewRead = deferredPromise();
+  const originalRead = deferredPromise();
+  const record = {
+    id: 'return-to-card', seed: 'seed', images: [new Blob(['thumbnail']), new Blob(['local'])], imageIndices: [0, 1],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [0], renditions: [{}]},
+  };
+  const cloud = {image: (_record, _slot, tier) => tier === 'preview' ? previewRead.promise : originalRead.promise};
+  const {deck, viewerControls} = mountViewerDeck(t, record, {cloud});
+  const originalButton = viewerControls.original.children[0];
+  const progress = viewerControls.progress.children[0];
+
+  originalButton.onclick();
+  assert.equal(progress.textContent, '正在读取原图…');
+  previewRead.reject(new Error('preview read failed'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(progress.textContent, '正在读取原图…');
+
+  assert.equal(deck.selectFrame(1), true);
+  assert.equal(deck.selectFrame(0), true);
+  assert.equal(progress.textContent, '正在读取原图…');
+
+  originalRead.resolve(new Blob(['original'], {type: 'image/png'}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(progress.textContent, '');
+});
+
+test('a preview finishing after a failed original read clears the old error', async t => {
+  const previewRead = deferredPromise();
+  const originalRead = deferredPromise();
+  const record = {
+    id: 'failed-original', seed: 'seed', images: [new Blob(['thumbnail'])], imageIndices: [0],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [0], renditions: [{}]},
+  };
+  const cloud = {image: (_record, _slot, tier) => tier === 'preview' ? previewRead.promise : originalRead.promise};
+  const {deck, viewerControls} = mountViewerDeck(t, record, {cloud});
+  const cloudLink = viewerControls.download.children[1];
+  const progress = viewerControls.progress.children[0];
+
+  const download = cloudLink.onclick();
+  originalRead.reject(new Error('original read failed'));
+  await download;
+  assert.notEqual(progress.textContent, '');
+  assert.notEqual(progress.textContent, '正在读取原图…');
+
+  previewRead.resolve(new Blob(['preview'], {type: 'image/png'}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(progress.textContent, '');
+});
+
+test('changing a frame source releases its original read progress for the new preview', async t => {
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const previousSetTimeout = globalThis.setTimeout;
+  const body = new Element('body');
+  body.downloadLog = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {activeElement: null, body, createElement: tag => new Element(tag)},
+  });
+  globalThis.setTimeout = callback => { callback(); return 0; };
+  t.after(() => {
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+    globalThis.setTimeout = previousSetTimeout;
+  });
+
+  const previousPreview = deferredPromise();
+  const nextPreview = deferredPromise();
+  const originalRead = deferredPromise();
+  const record = {
+    id: 'changed-source', seed: 'seed', images: [new Blob(['thumbnail'])], imageIndices: [0],
+    cloud: {version: 1, manifestId: 'old-manifest', imageIndices: [0], renditions: [{}]},
+  };
+  const cloud = {
+    image(sourceRecord, _slot, tier) {
+      if (tier === 'original') return originalRead.promise;
+      return sourceRecord.cloud.manifestId === 'new-manifest' ? nextPreview.promise : previousPreview.promise;
+    },
+  };
+  const {deck, viewerControls} = mountViewerDeck(t, record, {cloud});
+  const cloudLink = viewerControls.download.children[1];
+  const progress = viewerControls.progress.children[0];
+  const download = cloudLink.onclick();
+
+  deck.updateRecord({...record, cloud: {...record.cloud, manifestId: 'new-manifest'}});
+  assert.equal(progress.textContent, '正在加载预览图…');
+  nextPreview.resolve(new Blob(['new preview'], {type: 'image/png'}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(progress.textContent, '');
+
+  previousPreview.resolve(new Blob(['old preview'], {type: 'image/png'}));
+  originalRead.resolve(new Blob(['old original'], {type: 'image/png'}));
+  await download;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(body.downloadLog.length, 0);
+  assert.equal(progress.textContent, '');
 });
 
 test('a note draft stays bound to its frame while that frame leaves and returns', async t => {

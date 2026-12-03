@@ -321,6 +321,7 @@ export function initializeImageDrawer({
   };
 
   const handleOutsideInteraction = event => {
+    if (event.isTrusted === false) return;
     if (!visible) return;
     refreshOwnedOverlays();
     const region = imageDrawerClickRegion(event, {drawer, handle, overlays: ownedOverlays});

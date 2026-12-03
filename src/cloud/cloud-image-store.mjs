@@ -51,6 +51,47 @@ function imageContext(batchId, index, tier) {
   return JSON.stringify([batchId, index, tier]);
 }
 
+function createRenditionCache(imageCacheBytes = {}) {
+  const caches = new Map();
+  for (const [tier, defaultBudget] of [['preview', 48 * mib], ['original', 96 * mib]]) {
+    const configuredBudget = imageCacheBytes?.[tier];
+    const budget = Number.isSafeInteger(configuredBudget) && configuredBudget >= 0
+      ? configuredBudget : defaultBudget;
+    caches.set(tier, {budget, entries: new Map(), pending: new Map(), bytes: 0});
+  }
+
+  return function cacheRendition(tier, id, digest, load) {
+    const cache = caches.get(tier);
+    const key = JSON.stringify([tier, id, digest]);
+    const existing = cache.entries.get(key);
+    if (existing) {
+      cache.entries.delete(key);
+      cache.entries.set(key, existing);
+      return Promise.resolve(existing);
+    }
+    if (cache.pending.has(key)) return cache.pending.get(key);
+
+    const request = Promise.resolve().then(load).then(blob => {
+      cache.pending.delete(key);
+      if (blob.size <= cache.budget) {
+        cache.entries.set(key, blob);
+        cache.bytes += blob.size;
+        while (cache.bytes > cache.budget) {
+          const [oldestKey, oldestBlob] = cache.entries.entries().next().value;
+          cache.entries.delete(oldestKey);
+          cache.bytes -= oldestBlob.size;
+        }
+      }
+      return blob;
+    }, error => {
+      cache.pending.delete(key);
+      throw error;
+    });
+    cache.pending.set(key, request);
+    return request;
+  };
+}
+
 function projectMetrics(metrics) {
   if (!Number.isFinite(metrics?.elapsed) || metrics.elapsed < 0) return undefined;
   const numeric = value => Number.isFinite(value) && value >= 0;
@@ -107,6 +148,7 @@ function manifestRecord(data, manifestId) {
     throw invalidManifest();
   }
   const record = projectRecord(data.record, data.renditions.length);
+  const renditions = [];
   for (const item of data.renditions) {
     for (const tier of tiers) {
       const detail = item?.details?.[tier];
@@ -114,9 +156,13 @@ function manifestRecord(data, manifestId) {
         || typeof detail.digest !== 'string' || !digestPattern.test(detail.digest)) throw invalidManifest();
     }
     if (item.mime !== item.details.original.mime || item.bytes !== item.details.original.bytes) throw invalidManifest();
+    const {width, height, ...rendition} = item;
+    const hasOriginalSize = Number.isSafeInteger(width) && width >= 1 && width <= 65_535
+      && Number.isSafeInteger(height) && height >= 1 && height <= 65_535;
+    renditions.push({...rendition, ...(hasOriginalSize && {width, height})});
   }
-  const size = data.renditions.reduce((total, item) => total + item.bytes, 0);
-  return {...record, size, cloud: {version, manifestId, batchId: record.id, renditions: data.renditions,
+  const size = renditions.reduce((total, item) => total + item.bytes, 0);
+  return {...record, size, cloud: {version, manifestId, batchId: record.id, renditions,
     ...(record.imageIndices && {imageIndices: record.imageIndices})}};
 }
 
@@ -164,10 +210,11 @@ async function transform(blob, header, key, context, decrypting, mime) {
   return {blob: new Blob(parts, {type: decrypting && mime ? mime : 'application/octet-stream'}), digest};
 }
 
-export function createCloudImageStore(auth, password, {send = globalThis.fetch, now = Date.now} = {}) {
+export function createCloudImageStore(auth, password, {send = globalThis.fetch, now = Date.now, imageCacheBytes} = {}) {
   if (typeof password !== 'string' || !password.length || password.length > 1024) throw new Error(t('请输入有效的云端备份密码。'));
   if (!globalThis.crypto?.subtle) throw new Error(t('此浏览器未提供云端图片加密功能，请通过安全连接打开应用。'));
   const options = {send};
+  const cacheRendition = createRenditionCache(imageCacheBytes);
   const keys = new Map();
   const manifests = new Map();
   const generatedAtByBatch = new Map();
@@ -205,10 +252,16 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch, 
     if (cloud?.version !== version || !validId(cloud.batchId) || !Number.isSafeInteger(index) || index < 0
       || !Object.hasOwn(tierLimits, tier) || !validId(item?.[tier]) || !details || !validMedia(tier, details.mime, details.bytes)
       || typeof details.digest !== 'string' || !digestPattern.test(details.digest)) throw invalidManifest();
-    const ciphertext = await downloadDriveImageObject(auth, item[tier], {...options, maxBytes: encodedSize(details.bytes)});
-    const {blob, digest} = await open(ciphertext, imageContext(cloud.batchId, index, tier), details.bytes, details.mime, details.bytes);
-    if (digest !== details.digest) throw invalidImage();
-    return blob;
+    const id = item[tier];
+    const batchId = cloud.batchId;
+    const {digest: expectedDigest, mime, bytes} = details;
+    const load = async () => {
+      const ciphertext = await downloadDriveImageObject(auth, id, {...options, maxBytes: encodedSize(bytes)});
+      const {blob, digest} = await open(ciphertext, imageContext(batchId, index, tier), bytes, mime, bytes);
+      if (digest !== expectedDigest) throw invalidImage();
+      return blob;
+    };
+    return tier === 'thumbnail' ? load() : cacheRendition(tier, id, expectedDigest, load);
   }
 
   async function putBatch(record, images, {generatedAt: requestedGeneratedAt} = {}) {
@@ -230,7 +283,10 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch, 
     let submitted = false;
     try {
       for (const [index, image] of images.entries()) {
-        const item = {mime: image.original.type, bytes: image.original.size, details: {}};
+        const hasOriginalSize = Number.isSafeInteger(image.width) && image.width > 0
+          && Number.isSafeInteger(image.height) && image.height > 0;
+        const item = {mime: image.original.type, bytes: image.original.size, details: {},
+          ...(hasOriginalSize && {width: image.width, height: image.height})};
         cloud.renditions.push(item);
         for (const tier of tiers) {
           const original = image[tier];

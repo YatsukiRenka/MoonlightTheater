@@ -2,6 +2,8 @@ import {glyph, icon} from '../ui/icons.mjs';
 import {lang, t} from '../ui/i18n.mjs';
 import {money} from './image-usage.mjs';
 import {hasCloudImageFrame, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
+import {imageHistoryCloudFrame} from './image-history.mjs';
+import {IMAGE_PREVIEW_LONG_EDGE} from './image-renditions.mjs';
 import {COMPACT_QUERY} from '../studio/studio-layout.mjs';
 
 const reducedMotionQuery = '(prefers-reduced-motion: reduce)';
@@ -84,6 +86,30 @@ export function stepImageViewerIndex(index, direction, total) {
 export function clampImageViewerPan(offset, scaledSize, viewportSize) {
   const bound = Math.max(0, (scaledSize - viewportSize) / 2);
   return Math.max(-bound, Math.min(bound, offset));
+}
+
+function hasImageSize(size) {
+  return Number.isSafeInteger(size?.width) && size.width > 0
+    && Number.isSafeInteger(size.height) && size.height > 0;
+}
+
+export function imageViewerOriginalSize({record, slot}, image, showingOriginal) {
+  const reference = imageHistoryCloudFrame(record, slot);
+  const rendition = reference?.cloud.renditions[reference.slot];
+  if (hasImageSize(rendition)) return {width: rendition.width, height: rendition.height};
+  if (reference && !showingOriginal) return;
+  const natural = {width: image?.naturalWidth, height: image?.naturalHeight};
+  if (hasImageSize(natural)) return natural;
+}
+
+function imageViewerPreviewSize(image) {
+  const size = {width: image?.naturalWidth, height: image?.naturalHeight};
+  if (!hasImageSize(size)) return;
+  const longEdge = Math.max(size.width, size.height);
+  return {
+    width: size.width / longEdge * IMAGE_PREVIEW_LONG_EDGE,
+    height: size.height / longEdge * IMAGE_PREVIEW_LONG_EDGE,
+  };
 }
 
 export function imageViewerFitSize(naturalWidth, naturalHeight, viewportWidth, viewportHeight) {
@@ -188,8 +214,7 @@ export function imageViewerDetailFields(record, dimensions = {}, language = lang
   const seed = record.castNo ?? record.seed;
   if (seed != null && String(seed) !== '') add('Nº', String(seed));
   if (record.model) add('模型', String(record.model));
-  if (Number.isSafeInteger(dimensions.width) && dimensions.width > 0
-      && Number.isSafeInteger(dimensions.height) && dimensions.height > 0) {
+  if (hasImageSize(dimensions)) {
     add('尺寸', translate('{width} × {height} px', dimensions));
   }
   if (Number.isFinite(record.time) && Math.abs(record.time) <= 8640000000000000) {
@@ -336,6 +361,7 @@ export function createImageViewer({
   let clickCandidateTimer;
   let zoom = {scale: 1, x: 0, y: 0};
   let fittedImage = {width: 0, height: 0};
+  let legacyPreviewSize;
   const animations = new Set();
   const retiringDecks = new Set();
 
@@ -347,6 +373,17 @@ export function createImageViewer({
     return deck?.stage.querySelector('.image-deck-card[data-position="front"] img') ?? null;
   }
 
+  function pictureSize(frame, image) {
+    if (!frame) return {};
+    const original = imageViewerOriginalSize(frame, image, deck?.isShowingOriginal?.());
+    if (original) return original;
+    if (legacyPreviewSize) return legacyPreviewSize;
+    const preview = imageViewerPreviewSize(image);
+    // Rounding during rendition creation can give the thumbnail and preview slightly different ratios.
+    if (image?.currentSrc === image?.src) legacyPreviewSize = preview;
+    return preview ?? {};
+  }
+
   function viewportSize() {
     return {
       width: doc.documentElement?.clientWidth || doc.defaultView?.innerWidth || 0,
@@ -356,6 +393,7 @@ export function createImageViewer({
 
   function handleViewportResize() {
     const image = activeImage();
+    const {width: pictureWidth, height: pictureHeight} = pictureSize(currentFrame(), image);
     const {width, height} = viewportSize();
     const rem = Number.parseFloat(doc.defaultView?.getComputedStyle?.(doc.documentElement)?.fontSize) || 16;
     if (doc.defaultView?.matchMedia?.(COMPACT_QUERY).matches) {
@@ -364,9 +402,9 @@ export function createImageViewer({
         for (const property of ['left', 'top', 'width', 'height']) element.style[property] = '';
       }
       const area = stageRegion.getBoundingClientRect();
-      fittedImage = imageViewerCompactPicture(image?.naturalWidth, image?.naturalHeight, area.width, area.height, rem);
+      fittedImage = imageViewerCompactPicture(pictureWidth, pictureHeight, area.width, area.height, rem);
     } else {
-      const layout = imageViewerLayout(image?.naturalWidth, image?.naturalHeight, width, height, rem);
+      const layout = imageViewerLayout(pictureWidth, pictureHeight, width, height, rem);
       fittedImage = layout.picture;
       placeViewerElement(topRow, layout.top);
       placeViewerElement(bottomRow, layout.bottom);
@@ -397,11 +435,8 @@ export function createImageViewer({
   function renderDetails() {
     const frame = currentFrame();
     if (!frame) return;
-    const image = activeImage();
-    const fields = imageViewerDetailFields(frame.record, {
-      width: image?.naturalWidth,
-      height: image?.naturalHeight,
-    });
+    const size = imageViewerOriginalSize(frame, activeImage(), deck?.isShowingOriginal?.());
+    const fields = imageViewerDetailFields(frame.record, size);
     detailsList.replaceChildren(...fields.flatMap(({label, value, description}) => {
       const term = doc.createElement('dt');
       const item = doc.createElement('dd');
@@ -558,6 +593,7 @@ export function createImageViewer({
   function disposeDeck() {
     deck?.dispose();
     deck = undefined;
+    legacyPreviewSize = undefined;
   }
 
   function retireDeckForTransition() {
@@ -955,7 +991,10 @@ export function createImageViewer({
     const previous = previousOverride ?? currentFrame();
     const sameFrame = identityMatches(previous, next);
     const sourceChanged = previous && sourceSignature(previous) !== sourceSignature(next);
-    if (!sameFrame || sourceChanged) clearTransitions();
+    if (!sameFrame || sourceChanged) {
+      clearTransitions();
+      legacyPreviewSize = undefined;
+    }
     const sameBatch = previous?.batchKey === next.batchKey && deck;
     const oldCard = animate && deck
       ? deck.stage.querySelector('.image-deck-card[data-position="front"]') : null;

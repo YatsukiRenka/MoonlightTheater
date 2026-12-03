@@ -3,6 +3,7 @@ import {t} from '../ui/i18n.mjs';
 
 const webp = 'image/webp';
 const png = 'image/png';
+export const IMAGE_PREVIEW_LONG_EDGE = 1280;
 
 function encode(canvas, mime, quality) {
   return new Promise(resolve => canvas.toBlob(resolve, mime, quality));
@@ -46,8 +47,8 @@ export async function makeImageRenditions(original) {
 
     canvas = document.createElement('canvas');
     const thumbnail = await drawRendition(canvas, image, 320, .76);
-    const preview = await drawRendition(canvas, image, 1280, .86);
-    return {thumbnail, preview, original};
+    const preview = await drawRendition(canvas, image, IMAGE_PREVIEW_LONG_EDGE, .86);
+    return {thumbnail, preview, original, width: image.naturalWidth, height: image.naturalHeight};
   } finally {
     if (canvas) {
       canvas.width = 0;

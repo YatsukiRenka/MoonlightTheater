@@ -245,6 +245,14 @@ export function mountImageDeck(container, record, {
     return imageIndices[index] ?? index;
   }
 
+  function isShowingOriginal() {
+    const item = cards[current];
+    if (!item) return false;
+    if (!hasCloudImageFrame(record, recordImageIndex())) return true;
+    return item.tier === 3 && item.image.currentSrc === item.remoteURL
+      && item.image.complete && item.image.naturalWidth > 0 && item.image.naturalHeight > 0;
+  }
+
   function syncNoteDraftVisibility(feedback = currentImageRating()) {
     const noteHadFocus = noteForm.contains(document.activeElement);
     const frameIndex = recordImageIndex();
@@ -376,18 +384,18 @@ export function mountImageDeck(container, record, {
     const frameIndex = item.frameIndex;
     const source = remote;
     const sourceVersion = item.sourceVersion;
-    setProgress(() => t('正在加载预览图…'));
+    if (!item.originalRead) setProgress(() => t('正在加载预览图…'));
     try {
       const blob = await fetchTier(frameIndex, 'preview');
       const liveIndex = cards.findIndex(card => card.frameIndex === frameIndex);
       if (!deck.parentNode || source !== remote || liveIndex < 0 || cards[liveIndex] !== item
           || item.sourceVersion !== sourceVersion) return;
       displayTier(liveIndex, blob, 2);
-      if (current === liveIndex && cards[liveIndex].tier === 2) setProgress('');
+      if (current === liveIndex && cards[liveIndex].tier === 2 && !item.originalRead) setProgress('');
     } catch (error) {
       const liveIndex = cards.findIndex(card => card.frameIndex === frameIndex);
       if (source === remote && current === liveIndex && liveIndex >= 0 && cards[liveIndex] === item
-          && item.sourceVersion === sourceVersion && cards[liveIndex].tier < 2) {
+          && item.sourceVersion === sourceVersion && cards[liveIndex].tier < 2 && !item.originalRead) {
         setProgress(() => t('已显示本地缩略图。') + ' ' + localizeAppError(error), true);
       }
     }
@@ -401,7 +409,11 @@ export function mountImageDeck(container, record, {
     const image = item.blob;
     const source = remote;
     const sourceVersion = item.sourceVersion;
-    if (source) setProgress(() => t('正在读取原图…'));
+    const originalRead = source ? Symbol('original-read') : null;
+    if (source) {
+      item.originalRead = originalRead;
+      setProgress(() => t('正在读取原图…'));
+    }
     cloudLink.disabled = true;
     originalButton.disabled = true;
     try {
@@ -434,6 +446,7 @@ export function mountImageDeck(container, record, {
       if (source === remote && liveIndex === current && liveIndex >= 0 && cards[liveIndex] === item
           && item.sourceVersion === sourceVersion) setProgress(() => localizeAppError(error), true);
     } finally {
+      if (item.originalRead === originalRead) delete item.originalRead;
       cloudLink.disabled = false;
       originalButton.disabled = false;
     }
@@ -459,7 +472,8 @@ export function mountImageDeck(container, record, {
     updateSourceControls();
     if (remote) {
       progress.hidden = false;
-      setProgress('');
+      if (active.originalRead) setProgress(() => t('正在读取原图…'));
+      else setProgress('');
       void loadPreview();
     } else {
       progress.hidden = true;
@@ -477,6 +491,7 @@ export function mountImageDeck(container, record, {
   const deckView = {
     element: deck,
     stage,
+    isShowingOriginal,
     selectFrame(frameIndex) {
       const index = imageIndices.indexOf(frameIndex);
       if (index < 0) return false;
@@ -521,6 +536,7 @@ export function mountImageDeck(container, record, {
             item.frameIndex = frameIndex;
             item.sourceKey = imageFrameSourceKey(nextRecord, frameIndex, image);
             item.sourceVersion++;
+            delete item.originalRead;
             item.tier = 0;
             originals.delete(frameIndex);
             frameURLs.set(item, url);
@@ -541,6 +557,7 @@ export function mountImageDeck(container, record, {
       }
       for (const [frameIndex, {item, url}] of existing) {
         item.card.remove();
+        delete item.originalRead;
         URL.revokeObjectURL(url);
         if (item.remoteURL) {
           URL.revokeObjectURL(item.remoteURL);
