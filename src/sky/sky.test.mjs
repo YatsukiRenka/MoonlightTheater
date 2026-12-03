@@ -10,7 +10,7 @@ import {
 import {COMPACT_QUERY, COMPACT_SHORT_QUERY, compactStudioLayout, studioZones} from '../studio/studio-layout.mjs';
 
 const sizes = [[1280, 720], [1440, 900], [1920, 1080]];
-const poses = [['studio', false], ['studio', true], ['library', false], ['history', false], ['settings', false]];
+const poses = [['studio', false], ['studio', true], ['library', false], ['history', false], ['tools', false], ['settings', false]];
 const {text, parallax} = SKY_TUNING.clearance;
 const angleDifference = degrees => ((degrees + 180) % 360 + 360) % 360 - 180;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -520,7 +520,7 @@ test('compact poses mirror their moon seat, clear page text, and keep the plate 
     assert.equal(pageMoonInset(closed.unit, closed.rem, closed.layout), 0);
     assert.ok(moonClearsText(closed, pageTextRegions(closed)), `${width}×${height} studio clearance`);
 
-    for (const [page, promptOpen] of [['studio', true], ['library', false], ['history', false], ['settings', false]]) {
+    for (const [page, promptOpen] of poses.slice(1)) {
       const state = restingSky(poseFor(page, promptOpen, width, height, 1, layout));
       const context = `${width}×${height} ${page} ${promptOpen}`;
       const moon = assertCompactPlate(state, context);

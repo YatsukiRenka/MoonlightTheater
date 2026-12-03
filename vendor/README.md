@@ -29,3 +29,13 @@ NODE
 ```
 
 Compare the resulting `noble-sha256.mjs` with the checked-in file before replacing it.
+
+# Denoise tool
+
+The 工具 page's 去噪 tool uses three vendored directories. Each has its own `README.md` with the source, version, checksum and licence.
+
+| Directory | Contents | Licence |
+| --- | --- | --- |
+| `onnxruntime-web/` | ONNX Runtime Web 1.24.3 WebGPU bundle and its WebAssembly binary, unmodified from the npm package | MIT (Microsoft), with `ThirdPartyNotices.txt` |
+| `real-esrgan/` | Real-ESRGAN anime 4x model in ONNX (`esrgan.onnx`, sha256 `80b3a3b9…344d`) | BSD 3-Clause |
+| `gpt-anime-denoise/` | Licence and credits for the adapted method and browser code in `src/tools/denoise/` | MIT |

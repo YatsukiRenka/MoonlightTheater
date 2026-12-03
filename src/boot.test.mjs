@@ -381,6 +381,26 @@ test('the portrait uses its static full phase when motion is off or waxing would
   assert.equal(late.curtain.dataset.bootWax, 'done');
 });
 
+test('the startup curtain fades for a direct visit to Tools', () => {
+  const boot = curtainWithPendingPortrait({motion: false});
+  const {document, location} = boot.environment;
+  location.hash = '#tools';
+  let eyepieceLookups = 0;
+  document.querySelector = selector => {
+    if (selector === '#sky .aperture') eyepieceLookups++;
+    return null;
+  };
+
+  withBootGlobals(boot.environment, () => {
+    const controller = startBootCurtain();
+    controller.milestone('app');
+    controller.milestone('moon');
+    boot.advanceTo(1200);
+    assert.equal(document.documentElement.dataset.bootState, 'lifting');
+    assert.equal(eyepieceLookups, 0);
+  });
+});
+
 test('readiness and minimum curtain time cannot interrupt waxing', () => {
   const state = completeReadiness(createBootState({firstLoad: true, startedAt: 0}));
   const waxing = {...state, waxPending: true};

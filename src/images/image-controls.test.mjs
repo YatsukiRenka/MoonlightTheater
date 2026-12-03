@@ -304,6 +304,16 @@ test('desktop drawer leaves text-only paste to browser defaults', t => {
   assert.equal(controls.capture().references.length, 0, 'text-only paste adds no reference');
 });
 
+test('the drawer skips an image paste already claimed by another page', t => {
+  const {controls, document, elements} = createHarness(t, createImagePreferences());
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  elements.get('imageDrawer').hidden = false;
+  const event = pasteEvent({files: [new File(['image'], 'denoise.png', {type: 'image/png'})]});
+  event.preventDefault();
+  dispatchPaste(document, event);
+  assert.equal(controls.capture().references.length, 0);
+});
+
 test('desktop drawer takes images in text fields only when clipboard has no text', t => {
   const {controls, document, elements} = createHarness(t, createImagePreferences());
   controls.update('openai', 'openai', 'gpt-image-1.5', true);
@@ -733,6 +743,9 @@ test('a model without reference support disables adding and explains why', t => 
   assert.equal(add.disabled, true, 'unsupported model disables adding');
   assert.equal(status.hidden, false, 'unsupported model explanation is visible');
   assert.equal(message.textContent, '当前模型不支持参考图。');
+  assert.deepEqual(controls.referenceAvailability(), {allowed: false, reason: '当前模型不支持参考图。'});
+  controls.update('openai', 'openai', 'gpt-image-1.5', true);
+  assert.deepEqual(controls.referenceAvailability(), {allowed: true, reason: ''});
 });
 
 test('references stay attached across models, and final removal works when adding is disabled', t => {

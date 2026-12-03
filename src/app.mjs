@@ -35,7 +35,9 @@ import {localizeAppError} from './app-errors.mjs';
 import {createLibraryUpdateActions} from './library/library-update-dialog.mjs';
 import {setLiveRegionText} from './ui/live-region.mjs';
 import {applyPromptDrafts,createPromptDrafts} from './studio/prompt-drafts.mjs';
-import {onImageHistoryEviction} from './images/image-history.mjs';
+import {onImageHistoryEviction,readImageHistory} from './images/image-history.mjs';
+import {mountToolsPage} from './tools/tools-page.mjs';
+import {listDenoiseHistoryFrames,loadDenoiseHistoryOriginal} from './tools/denoise/history.mjs';
 import {createUnreadableLibraryRecovery, downloadJSON, modelStorageKey, readStartupModel, unreadableLibraryKey} from './local-recovery.mjs';
 import {createModelRevisionWriter, mergeCommittedModels, mergeModelChanges, mutateModelRevision, readStoredModel, sameStoredModel, validateModelProfiles, writeModelRevision} from './history/model-persistence.mjs';
 import {applyLibraryRelease, applyLibrarySave, checkLibraryRelease, createLibraryReleaseLoader, createLibrarySnapshotStorage, declineLibraryRelease, initializeLibraryModel, normalizeLibraryModel, pruneLibrarySnapshots, readLibraryProfile, saveLibrarySnapshot} from './engine/library-session.mjs';
@@ -64,7 +66,7 @@ function trimStoredHistory(state){
 let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
 let modelChannel;
 try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
-let dialogOpener,dialogRender,dialogError,imageViews,restorePending,restoreTimer,currentPage='studio',pageShown=false;
+let dialogOpener,dialogRender,dialogError,imageViews,toolsPage,restorePending,restoreTimer,currentPage='studio',pageShown=false;
 const slotIds=(profile=characterProfile())=>rowsFor(profile,'studio').map(row=>row.id);
 const leadSlotIds=(profile=characterProfile())=>rowsFor(profile,'studio').filter(row=>row.lead).map(row=>row.id);
 const slotIdsForState=state=>rowsFor(state.profiles?.[state.current?.profileId]??state.profiles?.[state.library],'studio').map(row=>row.id);
@@ -1290,10 +1292,11 @@ function records(){
  $('promptHistoryEmpty').textContent=empty?message:'';
 }
 function updateTitle(){
- document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'设计库 · 月光剧场',history:'历史记录 · 月光剧场',settings:'设置 · 月光剧场'}[currentPage]);
+ document.title=t({studio:'月光剧场 · 角色提示词生成器',library:'设计库 · 月光剧场',history:'历史记录 · 月光剧场',tools:'工具 · 月光剧场',settings:'设置 · 月光剧场'}[currentPage]);
 }
 function page(key) {
  promptDrafts.flush();
+ if(currentPage==='tools'&&key!=='tools')toolsPage.close();
  const incoming=$(key);
  let entrance;
  if(pageShown){
@@ -1308,7 +1311,7 @@ function page(key) {
  pageShown=true;
  currentPage=key;
  updateTitle();
- for (const id of ['studio','library','history','settings']) {
+ for (const id of ['studio','library','history','tools','settings']) {
   const section=$(id);
   section.hidden=id!==key;
   if(section.hidden&&section.classList.contains('is-sky-clearing')){
@@ -1339,6 +1342,7 @@ function page(key) {
   syncReading(true);
  }
  if(key==='library')libraryPage.refresh();
+ if(key==='tools')toolsPage.open();
  if(key==='settings')void backupView.refreshRemovedCount();
  if(key==='history'){
   $('historyBanner').loading='eager';
@@ -1698,14 +1702,16 @@ $('records').onclick=event=>{
  });
 };
 const dialog=$('dialog');
+function addImageReference(file){
+ const {added,error,message}=imageViews.addReference(file);
+ if(added||error)notify(message,added?'success':'error');
+ return added;
+}
 const aiFill=mountAiFillDialog({
  dialog,template:$('aiFillTemplate'),title:$('dtitle'),body:$('dbody'),status:$('dstatus'),
  showDialog,closeDialog,getLibrary:aiFillLibrary,preparePreview:prepareStudioAiFill,
  describePreview:describeStudioAiFill,apply:applyStudioAiFill,
- addReference(file){
-  const {added,error,message}=imageViews.addReference(file);
-  if(added||error)notify(message,added?'success':'error');
- },
+ addReference:addImageReference,
 });
 $('openAiFill').onclick=event=>{
  castEditor?.close();
@@ -1817,7 +1823,17 @@ imageViews=initializeImages(()=>{
  },
  onHistorySelect(id,checked,options){historyManagement.toggle(id,checked,options)},
  onRemoteHistoryChange(){if(currentPage==='settings')void backupView.refreshRemovedCount()},
+ onReferenceAvailabilityChange(){toolsPage?.updateReferenceAvailability()},
 });
+toolsPage=mountToolsPage({
+ root:$('tools'),
+ async readHistory(){return listDenoiseHistoryFrames(await readImageHistory())},
+ loadHistoryOriginal:(frame,{onProgress})=>loadDenoiseHistoryOriginal(frame,{cloudHistory,onProgress}),
+ canAddReference:imageViews.referenceAvailability,
+ addReference:addImageReference,
+});
+window.addEventListener('pagehide',()=>{if(currentPage==='tools')toolsPage.close()});
+window.addEventListener('pageshow',event=>{if(event.persisted&&currentPage==='tools')toolsPage.open()});
 const historyTabs=[$('promptHistoryTab'),$('imageHistoryTab')];
 const filterButtons=[...$('ratingFilter').querySelectorAll('[data-history-rating]')];
 let historyIndex=0,promptRows,visibleHistoryContext;
@@ -2015,6 +2031,7 @@ onLanguageChange(()=>{
  syncLibraryUpdateControl();
  imageViews.refreshLanguage();
  imageDrawer.refreshLanguage();
+ toolsPage.refreshLanguage();
  backupView?.refreshLanguage?.();
  historyManagement.refreshLanguage();
  notify.refreshLanguage();

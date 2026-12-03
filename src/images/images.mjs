@@ -418,7 +418,7 @@ export function initializeImages(getPrompt, cloud, {
   notify = () => {}, getPresentationAspect = () => undefined, getMaskContentRows = () => [],
   imageRatings = () => null, ratingForImage, onRateImage, canRate,
   onDeleteRecord, onHistoryVisible, onHistorySelect,
-  onRemoteHistoryChange = () => {},
+  onRemoteHistoryChange = () => {}, onReferenceAvailabilityChange = () => {},
 } = {}) {
   const byId = id => document.getElementById(id);
   const plate = byId('imageStudio');
@@ -1069,6 +1069,7 @@ export function initializeImages(getPrompt, cloud, {
     const provider = resource?.provider;
     controls.update(provider, provider === 'openai' ? 'openai' : provider === 'custom' ? resource.format : 'gemini',
       model.value, provider !== 'custom' || resource.supportsReferences);
+    onReferenceAvailabilityChange();
   }
 
   function jobResultRecord(job, historyRecord = null, frameBlobs = jobFrameBlobs.get(job.resultId) ?? new Map()) {
@@ -1354,6 +1355,7 @@ export function initializeImages(getPrompt, cloud, {
     setHistorySelection: selection => historyFeed.setSelection(selection),
     getJobs: () => jobQueue.jobs,
     addReference: file => controls.addReference(file),
+    referenceAvailability: () => controls.referenceAvailability(),
     subscribeJobEvents,
     openFeed, closeOverlays() {
       controls.closePainter();

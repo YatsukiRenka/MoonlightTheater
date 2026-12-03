@@ -640,10 +640,14 @@ export function initializeImageControls(initialPreferences, mutate, {
     updateReferenceLabels();
   }
 
+  function referenceUnavailableReason() {
+    return caps && canAttach ? '' : referenceAvailabilityMessage || '请选择模型';
+  }
+
   function addReferenceFiles(selected) {
     if (!selected.length) return {added: false, error: false, message: renderReferenceStatus()};
-    if (!caps || !canAttach) {
-      const message = showNotice(() => t(referenceAvailabilityMessage || '请选择模型'));
+    if (referenceUnavailableReason()) {
+      const message = showNotice(() => t(referenceUnavailableReason()));
       return {added: false, error: true, message};
     }
     try {
@@ -694,7 +698,7 @@ export function initializeImageControls(initialPreferences, mutate, {
   }
 
   referenceControls?.ownerDocument?.addEventListener?.('paste', event => {
-    if (!canReceiveDesktopImages()) return;
+    if (event.defaultPrevented || !canReceiveDesktopImages()) return;
     const images = getPastedImages(event);
     if (!images.length || (isTextEntry(event.target) && clipboardHasText(event))) return;
     event.preventDefault();
@@ -862,5 +866,9 @@ export function initializeImageControls(initialPreferences, mutate, {
         ...(type === 'mask' && file ? {maskContent: normalizeMaskRedrawSelection(maskContentSelection, maskContentRows)} : {})};
     },
     addReference(file) { return addReferenceFiles([file]); },
+    referenceAvailability() {
+      const reason = referenceUnavailableReason();
+      return {allowed: !reason, reason: t(reason)};
+    },
   };
 }

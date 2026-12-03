@@ -58,6 +58,9 @@
       <p>队列为每个任务保留一条记录。只有整个批次完成且所有原图均已写入本机生图历史后，应用才会从任务记录中删除原图文件。未完成的任务会保留已收到的原图，直到任务完成、被移除或记录过期。移除任务会删除这条记录及其余文件。任务记录自最后一次更新起满 24 小时后，在应用下次启动或定期检查时清理。应用启动时检查一次，此标签页有任务记录时每 15 分钟再检查一次。检查时也会清理已过刷新宽限期的关闭标签页任务和过期的标签页标记。</p>
       <p>恢复用快照不含 API 密钥或 OAuth 访问令牌。应用不会将备份口令或云图库口令本身写入浏览器存储。仅当你选择记住云图库口令时，<code>IndexedDB</code> 才会保存由口令生成的不可导出密钥，并在锁定云图库或断开连接时删除。同源脚本可读取 <code>localStorage</code> 和 <code>IndexedDB</code> 中的数据。使用同一 GitHub Pages 域名的不同项目路径属于同一来源。</p>
 
+      <h2>工具页图片处理</h2>
+      <p>工具页的去噪功能会从本站加载模型和运行时，并在你的设备上使用浏览器的 GPU 处理图片。去噪功能不会上传图片。从云图库选择历史图片时，应用会像图库查看器一样直接从你的 Google Drive 读取原图。</p>
+
       <h2>生图请求</h2>
       <p>浏览器将提示词、生图参数、你提供的参考图和编辑素材，以及适用的 API 密钥或 Google OAuth 访问令牌，直接发送给你选择的生图接口（OpenAI、Google Gemini API、Google Vertex AI 或自定义网关）。如需了解相关服务如何处理请求，请查看该服务的条款和隐私政策。</p>
       <p>在参考图上涂抹的遮罩仅保存在当前会话的内存中，不会保存到下次会话，并且只会随任务发送给你选择的生图接口。</p>
@@ -99,6 +102,9 @@
       <p>The queue keeps one record per job. The app removes original files from a job record only after the entire batch is complete and all originals have been written to local image history. An unfinished job keeps the originals it has received until it completes, is removed, or its record expires. Removing a job deletes its record and remaining files. Job records become eligible for deletion 24 hours after their last update. Cleanup runs at startup and every 15 minutes while this tab has job records. These checks also clear files owned by closed tabs after a short grace period for reloads and remove expired tab markers.</p>
       <p>Recovery snapshots contain no API keys or OAuth access tokens. The app does not write backup or cloud-gallery passphrases themselves to browser storage. Only if you choose to remember the cloud-gallery passphrase, <code>IndexedDB</code> stores a non-exportable key derived from it. The key is deleted when you lock the gallery or disconnect. Scripts from the same origin can read data in <code>localStorage</code> and <code>IndexedDB</code>. Project paths on the same GitHub Pages domain share an origin.</p>
 
+      <h2>Image processing on the Tools page</h2>
+      <p>The denoise tool on the Tools page loads its model and runtime from this site, then processes images on your device using the browser GPU. The tool does not upload images. If you choose an image from cloud history, the app reads its original directly from your Google Drive, as the gallery viewer does.</p>
+
       <h2>Image generation requests</h2>
       <p>Your browser sends the prompt, generation settings, any reference images and editing materials you supply, and the applicable API key or Google OAuth access token directly to the image API resource you select (OpenAI, Google Gemini API, Google Vertex AI, or a custom gateway). See that service's terms and privacy policy for how it handles these requests.</p>
       <p>A mask painted on a reference image stays in memory for the current session, is not saved between sessions, and is sent only with a job to the image API resource you selected.</p>
@@ -139,6 +145,9 @@
       <p>アプリは各タブで選択した画像生成リソース、モデル、タスク所有者 ID を <code>sessionStorage</code> に保存します。同じタブでの初回起動とそれ以降の起動を区別するための <code>moonlight-boot-seen</code> フラグも保存します。プロンプトの下書き復元用データは <code>localStorage</code> に一時保存されます。同一オリジンのタブ間で共有されるため、ページを再読み込みした後や別のタブでアプリを開いたときに復元できます。下書きの保存に成功すると、対応する記録を削除します。復元時には、形式が無効な記録、対応するキャラクターが存在しない記録、または保存済みプロンプトのタイムスタンプが記録と同じか新しい記録も削除します。復元可能なタスクがある間は、タブの最終活動時刻または終了時刻を <code>localStorage</code> に記録します。待機中または生成中のタスクのスナップショットは <code>IndexedDB</code> に一時保存します。スナップショットにはプロンプト、生成設定、キャラクター情報、リソース ID、認証情報を含まない接続先識別子、参照画像や編集用ファイル、および受信済みの画像とプレビューが含まれます。</p>
       <p>キューはタスクごとに 1 件の記録を保持します。タスク記録から元画像ファイルを削除するのは、バッチ全体が完了し、すべての元画像が端末の画像履歴に保存された後です。未完了のタスクは、完了、削除、または記録の期限切れまで、受信済みの元画像を保持します。タスクを削除すると、記録と残りのファイルも削除されます。タスク記録は最後の更新から 24 時間後に削除対象になります。起動時に確認し、このタブにタスク記録がある間は 15 分ごとに確認します。確認時には、再読み込みのための短い猶予期間を過ぎた閉じたタブのファイルと、期限切れのタブの記録も削除します。</p>
       <p>復元用のスナップショットに API キーや OAuth アクセストークンは含まれません。バックアップやクラウドギャラリーのパスフレーズそのものはブラウザーのストレージに保存されません。クラウドギャラリーのパスフレーズを記憶する設定を選んだ場合に限り、<code>IndexedDB</code> にパスフレーズから生成したエクスポートできない鍵を保存し、ギャラリーをロックするか接続を解除したときに削除します。同一オリジンのスクリプトは <code>localStorage</code> と <code>IndexedDB</code> のデータを読み取れます。GitHub Pages では、同じドメイン上の異なるプロジェクトパスも同じオリジンです。</p>
+
+      <h2>ツールページでの画像処理</h2>
+      <p>ツールページのノイズ除去機能は、このサイトからモデルとランタイムを読み込み、ブラウザーの GPU を使って端末上で画像を処理します。この機能が画像をアップロードすることはありません。クラウド履歴の画像を選ぶと、既存のギャラリービューアーと同様に、Google Drive からオリジナルを直接読み込みます。</p>
 
       <h2>画像生成時に送信するデータ</h2>
       <p>ブラウザーは、プロンプト、生成設定、利用者が指定した参照画像や編集用の素材、必要に応じて API キーまたは Google OAuth アクセストークンを、選択した画像生成 API（OpenAI、Google Gemini API、Google Vertex AI、またはカスタムゲートウェイ）に直接送信します。リクエストの取り扱いについては、そのサービスの利用規約とプライバシーポリシーをご確認ください。</p>

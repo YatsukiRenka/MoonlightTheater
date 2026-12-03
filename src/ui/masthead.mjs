@@ -26,7 +26,7 @@ function pageFragment(hash) {
   if (hash === '#libraryRules') return {key: 'library', anchor: 'libraryRules'};
   if (hash === '#imageStudio') return {key: 'studio', anchor: 'imageStudio'};
   const key = hash.slice(1);
-  return {key: ['library', 'history', 'settings'].includes(key) ? key : 'studio'};
+  return {key: ['library', 'history', 'tools', 'settings'].includes(key) ? key : 'studio'};
 }
 
 export function navigationNeedsMenu(nav) {

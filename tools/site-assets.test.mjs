@@ -107,9 +107,9 @@ test('every shipped module is reachable from a page, and everything it imports i
   for (const path of modules) assert.ok(reached.has(path), `${path} is shipped but no page loads it`);
 });
 
-test('the build preloads each page module graph exactly once', async () => {
+test('the build preloads each page module graph exactly once, with worker dependencies deferred', async () => {
   for (const page of pages) {
-    const {html, modules: graph} = await addModulePreloads(page, read(page), path => read(path));
+    const {html, preloads: graph} = await addModulePreloads(page, read(page), path => read(path));
     const preloads = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map(([, path]) => path);
     assert.deepEqual(preloads, graph, page);
     assert.equal(new Set(preloads).size, preloads.length, page);
@@ -119,5 +119,16 @@ test('the build preloads each page module graph exactly once', async () => {
     const {modules} = await addModulePreloads(page, read(page), path => read(path));
     assert.deepEqual(new Set(modules), new Set(['src/ui/prefs.mjs', 'src/ui/theme-transition.mjs', 'src/ui/masthead.mjs', 'src/ui/moving-indicator.mjs', 'src/ui/i18n.mjs', 'src/ui/i18n-dict.mjs']), page);
     assert.ok(!modules.includes('src/app.mjs'), `${page} must not preload the Studio app`);
+  }
+});
+
+test('the denoise network assets ship and its worker graph loads only on demand', async () => {
+  const {modules, preloads} = await addModulePreloads('index.html', read('index.html'), path => read(path));
+  for (const path of ['src/tools/denoise/worker.mjs', 'vendor/onnxruntime-web/ort.webgpu.bundle.min.mjs']) {
+    assert.ok(modules.includes(path), path);
+    assert.ok(!preloads.includes(path), path);
+  }
+  for (const path of ['vendor/onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm', 'vendor/real-esrgan/esrgan.onnx']) {
+    assert.ok(assets.includes(path), path);
   }
 });
