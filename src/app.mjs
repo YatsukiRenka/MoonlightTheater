@@ -19,6 +19,7 @@ import {onWebLocksUnavailable} from './history/storage-locks.mjs';
 import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './studio/instrument.mjs';
 import {createPointerReadingState} from './studio/pointer-reading.mjs';
+import {mountSwipeBack} from './ui/swipe-back.mjs';
 import {initializeImageDrawer} from './images/image-drawer.mjs';
 import {mountSky} from './sky/sky.mjs';
 import {COMPACT_QUERY, promptFocusDestination, studioPromptState, studioRowSections} from './studio/studio-layout.mjs';
@@ -1013,13 +1014,14 @@ function setPromptZone(requested){
  const studio=$('studio'),zone=$('promptZone'),button=$('generatePrompt');
  const drawerOpen=studio.dataset.imageDrawer==='open';
  const {open,exposed}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerOpen);
- const compact=window.matchMedia(COMPACT_QUERY).matches;
+ const compact=compactStudio.matches;
+ const designZones=studio.querySelectorAll('.moon-zone, .settings-zone');
  const activeElement=document.activeElement;
  const focusInside=zone.contains(activeElement);
  const focusDestination=promptFocusDestination({
   open:compact?open:exposed,
   compact,
-  focusInControls:studio.querySelector('.moon-zone').contains(activeElement)||studio.querySelector('.settings-zone').contains(activeElement),
+  focusInControls:[...designZones].some(section=>section.contains(activeElement)),
   focusInPrompt:focusInside,
  });
  const state=open?'open':'closed';
@@ -1028,6 +1030,7 @@ function setPromptZone(requested){
   if(pageShown&&currentPage==='studio')sky.moveTo('studio',open,'prompt');
  }
  zone.inert=!exposed;
+ for(const section of designZones)section.inert=compact&&open;
  zone.setAttribute('aria-hidden',!exposed);
  button.setAttribute('aria-expanded',exposed);
  if(!studio.hidden&&!drawerOpen&&focusDestination==='close')$('closePrompt').focus({preventScroll:true});
@@ -1320,6 +1323,8 @@ document.querySelectorAll('[data-glyph]').forEach(el=>el.insertAdjacentHTML('aft
 $('undoKey').textContent=t(undoShortcut(navigator.platform));
 instrument=mountInstrument($('dial'),{keys:slotIds(characterProfile()),text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
 const sky=mountSky($('sky'));
+const compactStudio=window.matchMedia(COMPACT_QUERY);
+compactStudio.addEventListener('change',()=>setPromptZone($('studio').dataset.prompt==='open'));
 document.addEventListener('moonlight:themechange',()=>instrument.themeChanged());
 const roll=()=>{
  const {reason}=currentRollState();
@@ -1354,10 +1359,11 @@ const generatePrompt=createPromptGeneration({
  onError:showPromptGenerationError,
 });
 $('generatePrompt').onclick=generatePrompt;
-$('closePrompt').onclick=()=>{
+function closePrompt(){
  promptDrafts.flush();
  setPromptZone(false);
-};
+}
+$('closePrompt').onclick=closePrompt;
 // The Nº title opens the seed editor in place.
 const seedForm=$('seedForm'),seedHint=$('seedHint');
 let seedError,seedRollAttempted=false;
@@ -1934,6 +1940,13 @@ const imageDrawer=initializeImageDrawer({
   syncDrawerPresentation();
   if(location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
  },
+});
+mountSwipeBack({
+ element:$('promptZone'),
+ isEnabled:()=>compactStudio.matches
+  &&studio.dataset.prompt==='open'
+  &&$('imageDrawer').hidden,
+ onSwipeBack:closePrompt,
 });
 setupAboutDialog($('aboutDialog'));
 onLanguageChange(()=>{

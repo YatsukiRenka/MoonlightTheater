@@ -36,6 +36,7 @@ const fullTurn = 360;
 const radians = Math.PI / 180;
 const mix = (start, end, progress) => start + (end - start) * progress;
 const shortestTurn = angle => ((angle + 180) % fullTurn + fullTurn) % fullTurn - 180;
+const compactEdgeClearance = (bezel, rem) => bezel + (clearance.parallax + clearance.text) * rem;
 
 function viewportUnit(width, height) {
   return Math.min(width / viewport.width, height / viewport.height);
@@ -164,21 +165,22 @@ export function poseFor(page, promptOpen, width, height, rem = 1, layout) {
   if (compact) {
     const mirror = compactStudioLayout(width, rem, compactLayout);
     const bezel = mirror.seat.size / 2 - 8 * rem;
-    const edge = bezel + (clearance.parallax + clearance.text) * rem;
+    const edge = compactEdgeClearance(bezel, rem);
     scale = bezel / (radii.m * unit);
-    if (name === 'studio' && !open) {
+    if (name === 'studio') {
       center = {
-        x: mirror.seat.x + mirror.seat.size / 2,
+        x: mirror.seat.x + mirror.seat.size / 2 - (open ? width : 0),
         y: mirror.seat.y + mirror.seat.size / 2,
       };
     } else {
-      const offLeft = name === 'studio' || name === 'history';
+      const offLeft = name === 'history';
       const y = name === 'history' || name === 'settings'
         ? height * .6
         : mirror.seat.y + mirror.seat.size / 2;
       center = {x: offLeft ? -edge : width + edge, y};
     }
-    const plate = compactPlateTurn(center, corner, width, height, unit);
+    const zenith = {x: Math.max(center.x, -edge), y: center.y};
+    const plate = compactPlateTurn(zenith, corner, width, height, unit);
     corner = plate.corner;
     plateAngle = plate.angle;
     clipDepth = plate.depth;
@@ -199,18 +201,21 @@ export function poseFor(page, promptOpen, width, height, rem = 1, layout) {
 }
 
 // Screen geometry of the instrument for a state: the moon wheel and the plate it sits on.
-export function skyParts({center, scale, unit, plateAngle}) {
+export function skyParts({center, scale, unit, plateAngle, layout, rem}) {
   const reach = zenithDistance(unit);
   const angle = plateAngle * radians;
+  const bezel = radii.m * scale * unit;
+  // Once the moon has cleared the edge, hold the plate's zenith there to keep the engraving onscreen.
+  const zenithX = layout ? Math.max(center.x, -compactEdgeClearance(bezel, rem)) : center.x;
   return {
     moon: {
       center,
-      radius: radii.m * scale * unit,
+      radius: bezel,
       faceRadius: radii.face * scale * unit,
       orbitRadius: radii.orbit * scale * unit,
     },
     plate: {
-      center: {x: center.x - reach * Math.sin(angle), y: center.y + reach * Math.cos(angle)},
+      center: {x: zenithX - reach * Math.sin(angle), y: center.y + reach * Math.cos(angle)},
       radius: radii.limb * unit,
     },
   };
@@ -224,9 +229,8 @@ function bezier(a, b, t) {
   return 3 * t * (1 - t) * ((1 - t) * a + t * b) + t ** 3;
 }
 
-function mechanicalEase(time) {
+function mechanicalEase(time, [x1, y1, x2, y2]) {
   if (time <= 0 || time >= 1) return Math.min(1, Math.max(0, time));
-  const [x1, y1, x2, y2] = SKY_TUNING.ease;
   let low = 0;
   let high = 1;
   for (let i = 0; i < 20; i++) {
@@ -237,7 +241,7 @@ function mechanicalEase(time) {
   return bezier(y1, y2, (low + high) / 2);
 }
 
-export function skyMotion(from, to, duration) {
+export function skyMotion(from, to, duration, {sheet = false, ease = SKY_TUNING.ease} = {}) {
   const dx = to.center.x - from.center.x;
   const dy = to.center.y - from.center.y;
   const direction = Math.sign(Math.abs(dx) >= Math.abs(dy) ? dx : dy);
@@ -245,13 +249,13 @@ export function skyMotion(from, to, duration) {
   const roll = direction * Math.hypot(dx, dy) / (radii.m * to.unit * radians);
   const plateTurnBy = shortestTurn(to.plateAngle - from.plateAngle);
   const faceSettle = to.page === 'studio' ? shortestTurn(-from.faceAngle - roll) : 0;
-  return {from, to, duration, roll, plateTurnBy, faceSettle};
+  return {from, to, duration, roll, plateTurnBy, faceSettle, sheet, ease};
 }
 
-export function sampleSky({from, to, duration, roll, plateTurnBy, faceSettle}, elapsed) {
+export function sampleSky({from, to, duration, roll, plateTurnBy, faceSettle, sheet, ease}, elapsed) {
   const progress = duration > 0 ? elapsed / duration : 1;
-  const t = mechanicalEase(progress);
-  const travel = to.layout ? mechanicalEase(Math.min(1, progress / .9)) : t;
+  const t = mechanicalEase(progress, ease);
+  const travel = to.layout && !sheet ? mechanicalEase(progress / .9, ease) : t;
   if (t === 0) return from;
   return {
     ...to,

@@ -1,3 +1,5 @@
+import {mountSwipeBack} from '../ui/swipe-back.mjs';
+
 export const IMAGE_DRAWER_WIDTH_KEY = 'moonlight-image-drawer-width';
 export const IMAGE_DRAWER_MIN_WIDTH = 24;
 export const IMAGE_DRAWER_MAX_WIDTH = 60;
@@ -387,6 +389,11 @@ export function initializeImageDrawer({
   for (const trigger of triggers) trigger.addEventListener('click', () => toggle(trigger));
   handle.addEventListener('click', () => toggle(handle));
   closeButton?.addEventListener('click', () => closeDrawer());
+  const unmountSwipeBack = mountSwipeBack({
+    element: drawer,
+    isEnabled: () => open,
+    onSwipeBack: () => closeDrawer(),
+  });
   doc.addEventListener('click', handleOutsideInteraction, true);
   doc.addEventListener('pointerdown', handleOutsideInteraction, true);
   doc.addEventListener('keydown', trackDrawerKeyboardOverlays, true);
@@ -448,6 +455,7 @@ export function initializeImageDrawer({
       clearCloseTimer();
       clearOpenFrame();
       unsubscribeJobEvents?.();
+      unmountSwipeBack();
       doc.removeEventListener('click', handleOutsideInteraction, true);
       doc.removeEventListener('pointerdown', handleOutsideInteraction, true);
       doc.removeEventListener('keydown', trackDrawerKeyboardOverlays, true);

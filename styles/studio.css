@@ -1330,11 +1330,9 @@
 
     #studio .cast-foot { min-height: 0; }
 
-    #studio :is(.moon-zone, .settings-zone) { transition: opacity var(--t1) var(--ease); }
-
     #studio[data-prompt="open"] :is(.moon-zone, .settings-zone) {
       visibility: hidden;
-      opacity: 0;
+      transform: translateX(-100vw);
     }
 
     #studio .script {
@@ -1349,21 +1347,21 @@
       box-sizing: border-box;
       overflow: hidden;
       transform: translateX(100%);
-      transition: transform var(--t-sheet) var(--ease-mech), visibility 0s linear var(--t-sheet);
+    }
+
+    #studio[data-prompt] #promptZone {
+      opacity: 1;
+      transition: none;
     }
 
     #studio[data-prompt="open"] #promptZone {
-      visibility: visible;
-      opacity: 1;
       transform: translateX(0);
-      transition: transform var(--t-sheet) var(--ease-mech), visibility 0s;
     }
 
-    #studio[data-prompt="closed"] #promptZone {
-      visibility: hidden;
-      opacity: 1;
-      pointer-events: none;
-      transition: transform var(--t-sheet) var(--ease-mech), visibility 0s linear var(--t-sheet);
+    /* Sky sets the transform of both halves of the strip from the moon's own progress (sky.mjs). */
+    #studio.is-prompt-pushing :is(.moon-zone, .settings-zone, #promptZone) {
+      visibility: visible;
+      will-change: transform;
     }
 
     #studio .script-head { gap: .5rem; }
@@ -1488,13 +1486,6 @@
       grid-row: 1;
       padding-inline-end: 1.5rem;
     }
-  }
-
-  @media (max-width: 59.999em) and (prefers-reduced-motion: reduce) {
-    #studio[data-prompt="open"] #promptZone,
-    #studio[data-prompt="closed"] #promptZone { transition: none; }
-
-    #studio :is(.moon-zone, .settings-zone) { transition: none; }
   }
 
   @media (pointer: coarse) {

@@ -369,6 +369,21 @@
   animation-play-state: paused;
 }
 
+@media (max-width: 59.999em) {
+  #skyPlate > .sky-gear,
+  #skyPlate > .sky-gear > .gear-spin,
+  #sky #dial > .moon-bezel-spin {
+    will-change: auto;
+  }
+
+  #sky .gear-spin { animation: none; }
+
+  /* Promote the gears only while script moves them, so a push does not repaint them every frame. */
+  #sky.is-train-moving :is(#skyPlate > .sky-gear, #skyPlate > .sky-gear > .gear-spin, #dial > .moon-bezel-spin) {
+    will-change: transform;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #sky :is(.gear-spin, .sky-star-twinkle) { animation-play-state: paused; }
   #sky .star.ping .star-ping { animation: none; }

@@ -24,11 +24,7 @@
     min-inline-size: 0;
     overflow: visible;
     container: image-drawer / size;
-    opacity: 0;
-    transition: opacity var(--t-sheet) var(--ease);
   }
-
-  #imageDrawerLayer[data-image-drawer-state="open"] > #imageDrawer { opacity: 1; }
 
   #imageDrawer[hidden] { display: none !important; }
 
@@ -45,6 +41,7 @@
     block-size: 100%;
     margin: 0;
     overflow: hidden;
+    overscroll-behavior-x: contain;
     border: 0;
     border-inline-start: 1px solid var(--edge);
     background: var(--image-drawer-glass);
@@ -77,6 +74,7 @@
   .image-form:has(.image-reference-list:not([hidden])) {
     max-block-size: calc(100cqh - 5rem);
     overflow: auto;
+    overscroll-behavior-x: contain;
   }
 
   .image-control-row {
@@ -1017,8 +1015,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    #imageDrawerLayer,
-    #imageDrawer { transition: none; }
+    #imageDrawerLayer { transition: none; }
     #imageStudio { scroll-behavior: auto; }
     #imageDrawerHandle,
     #imageDrawerHandle svg { transition: none; }
