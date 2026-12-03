@@ -14,6 +14,15 @@ const preview = new Blob(['larger preview image'], {type: 'image/jpeg'});
 const original = new Blob(['original image contents'], {type: 'image/svg+xml'});
 const renditions = [{thumbnail, preview, original}];
 
+function renditionWithPreview(contents, originalContents = 'original image contents') {
+  return {thumbnail, preview: new Blob([contents], {type: 'image/jpeg'}),
+    original: new Blob([originalContents], {type: original.type})};
+}
+
+function mediaReadCount(events, id) {
+  return events.filter(([action, fileId]) => action === 'media' && fileId === id).length;
+}
+
 async function readMultipart(request) {
   const delimiter = Buffer.from('\r\n--' + request.headers['Content-Type'].match(/boundary=(.+)$/)[1]);
   const breakBetweenHeadersAndBody = Buffer.from('\r\n\r\n');
@@ -362,4 +371,166 @@ test('unlock probe distinguishes an empty vault from unreadable manifest metadat
     createdTime: new Date(record.time).toISOString(), size: '0'}});
   assert.equal(await client.probePassword(), 'invalid');
   assert.deepEqual(events, [['list', 3, 0], ['list', 3, 0]]);
+});
+
+test('caches verified preview blobs by rendition ID and digest', async t => {
+  const {send, events} = fakeDrive(t);
+  const client = createCloudImageStore(auth, password, {send});
+  const cloud = await client.putBatch(record, renditions);
+  const id = cloud.renditions[0].preview;
+
+  const first = await client.getImage(cloud, 0, 'preview');
+  const second = await client.getImage(cloud, 0, 'preview');
+
+  assert.equal(first.type, preview.type);
+  assert.equal(second.type, preview.type);
+  assert.equal(await first.text(), await preview.text());
+  assert.equal(await second.text(), await preview.text());
+  assert.equal(mediaReadCount(events, id), 1);
+
+  const item = cloud.renditions[0];
+  const invalidManifest = {...cloud, renditions: [{...item, details: {
+    ...item.details, preview: {...item.details.preview, digest: 'invalid'},
+  }}]};
+  await assert.rejects(client.getImage(invalidManifest, 0, 'preview'));
+  assert.equal(mediaReadCount(events, id), 1);
+
+  const changedDigest = {...cloud, renditions: [{...item, details: {
+    ...item.details, preview: {...item.details.preview, digest: '0'.repeat(64)},
+  }}]};
+  await assert.rejects(client.getImage(changedDigest, 0, 'preview'));
+  assert.equal(mediaReadCount(events, id), 2);
+  await client.getImage(cloud, 0, 'preview');
+  assert.equal(mediaReadCount(events, id), 2);
+});
+
+test('caches preview and original independently and downloads thumbnails each time', async t => {
+  const {send, events} = fakeDrive(t);
+  const client = createCloudImageStore(auth, password, {send, imageCacheBytes: {
+    preview: preview.size, original: original.size,
+  }});
+  const cloud = await client.putBatch(record, renditions);
+  const item = cloud.renditions[0];
+
+  const previewImage = await client.getImage(cloud, 0, 'preview');
+  const originalImage = await client.getImage(cloud, 0, 'original');
+  const secondPreviewImage = await client.getImage(cloud, 0, 'preview');
+  const secondOriginalImage = await client.getImage(cloud, 0, 'original');
+  const firstThumbnail = await client.getImage(cloud, 0, 'thumbnail');
+  const secondThumbnail = await client.getImage(cloud, 0, 'thumbnail');
+
+  assert.equal(previewImage.type, preview.type);
+  assert.equal(await previewImage.text(), await preview.text());
+  assert.equal(secondPreviewImage.type, preview.type);
+  assert.equal(await secondPreviewImage.text(), await preview.text());
+  assert.equal(originalImage.type, original.type);
+  assert.equal(await originalImage.text(), await original.text());
+  assert.equal(secondOriginalImage.type, original.type);
+  assert.equal(await secondOriginalImage.text(), await original.text());
+  assert.equal(await firstThumbnail.text(), await thumbnail.text());
+  assert.equal(await secondThumbnail.text(), await thumbnail.text());
+  assert.equal(mediaReadCount(events, item.preview), 1);
+  assert.equal(mediaReadCount(events, item.original), 1);
+  assert.equal(mediaReadCount(events, item.thumbnail), 2);
+});
+
+test('concurrent reads of one rendition share one download', async t => {
+  const {send, events} = fakeDrive(t);
+  const client = createCloudImageStore(auth, password, {send});
+  const cloud = await client.putBatch(record, renditions);
+  const id = cloud.renditions[0].preview;
+
+  const [first, second] = await Promise.all([
+    client.getImage(cloud, 0, 'preview'),
+    client.getImage(cloud, 0, 'preview'),
+  ]);
+
+  assert.equal(first.type, preview.type);
+  assert.equal(second.type, preview.type);
+  assert.equal(await first.text(), await preview.text());
+  assert.equal(await second.text(), await preview.text());
+  assert.equal(mediaReadCount(events, id), 1);
+});
+
+test('failed rendition reads are removed so the next read retries', async t => {
+  const {send: transport, events} = fakeDrive(t);
+  let previewId;
+  let failNext = true;
+  let attempts = 0;
+  const send = async (href, request) => {
+    const url = new URL(href);
+    if (url.searchParams.get('alt') === 'media' && url.pathname.endsWith('/' + previewId)) {
+      attempts++;
+      if (failNext) {
+        failNext = false;
+        throw new TypeError('simulated rendition transport failure');
+      }
+    }
+    return transport(href, request);
+  };
+  const client = createCloudImageStore(auth, password, {send});
+  const cloud = await client.putBatch(record, renditions);
+  previewId = cloud.renditions[0].preview;
+
+  await assert.rejects(client.getImage(cloud, 0, 'preview'));
+  const downloaded = await client.getImage(cloud, 0, 'preview');
+  await client.getImage(cloud, 0, 'preview');
+
+  assert.equal(downloaded.type, preview.type);
+  assert.equal(await downloaded.text(), await preview.text());
+  assert.equal(attempts, 2);
+  assert.equal(mediaReadCount(events, previewId), 1);
+});
+
+test('preview cache evicts least recently used resolved blobs by byte budget', async t => {
+  const {send, events} = fakeDrive(t);
+  const client = createCloudImageStore(auth, password, {send, imageCacheBytes: {preview: 8, original: 8}});
+  const images = ['aaaa', 'bbbb', 'cccc'].map(contents => renditionWithPreview(contents, contents));
+  const cloud = await client.putBatch({...record, id: 'batch-cache-lru'}, images);
+  const previewIds = cloud.renditions.map(item => item.preview);
+  const originalIds = cloud.renditions.map(item => item.original);
+
+  for (const tier of ['preview', 'original']) {
+    await client.getImage(cloud, 0, tier);
+    await client.getImage(cloud, 1, tier);
+    await client.getImage(cloud, 0, tier);
+    await client.getImage(cloud, 2, tier);
+    await client.getImage(cloud, 0, tier);
+    await client.getImage(cloud, 1, tier);
+  }
+
+  for (const ids of [previewIds, originalIds]) {
+    assert.equal(mediaReadCount(events, ids[0]), 1);
+    assert.equal(mediaReadCount(events, ids[1]), 2);
+    assert.equal(mediaReadCount(events, ids[2]), 1);
+  }
+});
+
+test('preview larger than its cache budget is returned but downloaded again', async t => {
+  const {send, events} = fakeDrive(t);
+  const client = createCloudImageStore(auth, password, {send, imageCacheBytes: {preview: 8}});
+  const image = renditionWithPreview('oversized');
+  const cloud = await client.putBatch(record, [image]);
+  const id = cloud.renditions[0].preview;
+
+  const first = await client.getImage(cloud, 0, 'preview');
+  const second = await client.getImage(cloud, 0, 'preview');
+
+  assert.equal(first.type, image.preview.type);
+  assert.equal(second.type, image.preview.type);
+  assert.equal(await first.text(), await image.preview.text());
+  assert.equal(await second.text(), await image.preview.text());
+  assert.equal(mediaReadCount(events, id), 2);
+});
+
+test('a new store instance starts with an empty rendition cache', async t => {
+  const {send, events} = fakeDrive(t);
+  const firstStore = createCloudImageStore(auth, password, {send});
+  const cloud = await firstStore.putBatch(record, renditions);
+  const id = cloud.renditions[0].preview;
+
+  await firstStore.getImage(cloud, 0, 'preview');
+  await createCloudImageStore(auth, password, {send}).getImage(cloud, 0, 'preview');
+
+  assert.equal(mediaReadCount(events, id), 2);
 });

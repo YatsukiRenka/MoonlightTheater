@@ -15,6 +15,10 @@ import {
   writeImageDrawerWidth,
 } from './image-drawer.mjs';
 
+class TrustedEvent extends Event {
+  get isTrusted() { return true; }
+}
+
 test('drawer width stays within configured limits and invalid values use default', () => {
   assert.equal(IMAGE_DRAWER_MIN_WIDTH, 24);
   assert.equal(IMAGE_DRAWER_DEFAULT_WIDTH, 30);
@@ -168,6 +172,39 @@ test('outside-click decision treats drawer menus, dialogs, and handle as owned t
   assert.equal(imageDrawerClickRegion(click('page'), {drawer, handle}), 'outside');
 });
 
+test('synthetic outside clicks leave the open drawer and later page listeners untouched', () => {
+  const doc = Object.assign(new EventTarget(), {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    defaultView: {matchMedia: () => ({matches: true})},
+  });
+  const makeElement = extra => Object.assign(new EventTarget(), {
+    ownerDocument: doc, attributes: new Map(), dataset: {}, style: {setProperty() {}}, isConnected: true,
+    setAttribute(key, value) { this.attributes.set(key, value); },
+    removeAttribute(key) { this.attributes.delete(key); },
+    focus() {},
+    closest() { return null; },
+  }, extra);
+  const layer = makeElement();
+  const drawer = makeElement({hidden: true, parentElement: layer});
+  const grip = makeElement({style: {setProperty() {}}});
+  const handle = makeElement({parentElement: layer});
+  const page = makeElement();
+  const controller = initializeImageDrawer({drawer, grip, handle, storage: null});
+  let pageAction = false;
+  doc.addEventListener('click', () => { pageAction = true; });
+
+  handle.dispatchEvent(new Event('click'));
+  const click = Object.defineProperty(new Event('click', {cancelable: true}), 'target', {value: page});
+  doc.dispatchEvent(click);
+
+  assert.equal(click.isTrusted, false);
+  assert.equal(controller.isOpen, true);
+  assert.equal(click.defaultPrevented, false);
+  assert.equal(pageAction, true);
+  controller.dispose();
+});
+
 test('drawer lets a modal opened asynchronously receive clicks and still swallows page clicks', async () => {
   let active;
   const doc = Object.assign(new EventTarget(), {
@@ -193,8 +230,18 @@ test('drawer lets a modal opened asynchronously receive clicks and still swallow
   doc.addEventListener('click', () => { pageAction = true; });
   handle.dispatchEvent(new Event('click'));
 
-  const eventFrom = (type, target) => Object.defineProperty(new Event(type, {cancelable: true}), 'target', {value: target});
-  doc.dispatchEvent(eventFrom('click', drawer));
+  const eventFrom = (type, target) => Object.defineProperty(new TrustedEvent(type, {cancelable: true}), 'target', {value: target});
+  const drawerClick = eventFrom('click', drawer);
+  doc.dispatchEvent(drawerClick);
+  assert.equal(drawerClick.defaultPrevented, false);
+  assert.equal(controller.isOpen, true);
+  assert.equal(pageAction, true);
+  const handleClick = eventFrom('click', handle);
+  pageAction = false;
+  doc.dispatchEvent(handleClick);
+  assert.equal(handleClick.defaultPrevented, false);
+  assert.equal(controller.isOpen, true);
+  assert.equal(pageAction, true);
   await new Promise(resolve => setTimeout(resolve, 0));
   const modal = {open: true, matches: selector => selector === ':modal'};
   const confirm = {closest: selector => selector === 'dialog[open]' ? modal : null};
@@ -211,12 +258,12 @@ test('drawer lets a modal opened asynchronously receive clicks and still swallow
   assert.equal(pageAction, true);
   pageAction = false;
 
-  const pointerdown = Object.assign(new Event('pointerdown', {cancelable: true}), {button: 0});
+  const pointerdown = Object.assign(new TrustedEvent('pointerdown', {cancelable: true}), {button: 0});
   doc.dispatchEvent(pointerdown);
   assert.equal(pointerdown.defaultPrevented, true);
   assert.equal(pointerdownAction, false);
   assert.equal(controller.isOpen, true);
-  const click = new Event('click', {cancelable: true});
+  const click = new TrustedEvent('click', {cancelable: true});
   doc.dispatchEvent(click);
 
   assert.equal(click.defaultPrevented, true);
