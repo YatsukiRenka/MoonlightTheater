@@ -4,6 +4,7 @@ import {deleteFinishedImageJobResult, imageJobDeletionSnapshot, readImageJobReco
 import {t} from '../ui/i18n.mjs';
 import {heldStorageLocks, tryHoldStorageLock, withWriteLock} from '../history/storage-locks.mjs';
 import {restoreImageHistoryMarkers, withImageHistoryDeletionLock, writeImageHistoryMarker} from './image-storage.mjs';
+import {imageProcessingRecord} from './image-processing.mjs';
 
 const databaseName = 'moonlight-image-history';
 const storeName = 'generations';
@@ -50,7 +51,7 @@ function recordId(record) {
 
 export function historyRecord(record) {
   const {images = [], model, provider, prompt, seed, castNo, language, time, metrics, text, sources, cloud,
-    castId, castSnapshot, imageIndices, expectedFrameCount} = record;
+    castId, castSnapshot, imageIndices, expectedFrameCount, processing} = record;
   if (!Array.isArray(images) || images.some(image => !(image instanceof Blob))) throw new Error(t('生图记录中的图片格式无效。'));
   const size = images.reduce((total, image) => total + image.size, 0);
   const owner = typeof castId === 'string' && castId.length <= 128 && !/[\u0000-\u001f\u007f]/.test(castId)
@@ -63,8 +64,10 @@ export function historyRecord(record) {
     && castSnapshot.selection && typeof castSnapshot.selection === 'object' && !Array.isArray(castSnapshot.selection)
     ? {castSnapshot: {id: castId, seed: castSnapshot.seed,
       ...(Number.isFinite(castSnapshot.time) && {time: castSnapshot.time}), selection: {...castSnapshot.selection}}} : {};
+  const processed = imageProcessingRecord(processing);
   return {id: recordId({...record, images}), images, model, provider, prompt, seed, language, time, size, metrics, text, sources,
     ...owner, ...ownerSnapshot, ...catalogueNumber, ...indices, ...(cloud && {cloud}),
+    ...(processed && {processing: processed}),
     ...(Number.isSafeInteger(expectedFrameCount) && expectedFrameCount > 0 && {expectedFrameCount})};
 }
 

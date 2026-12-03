@@ -1829,6 +1829,7 @@ toolsPage=mountToolsPage({
  root:$('tools'),
  async readHistory(){return listDenoiseHistoryFrames(await readImageHistory())},
  loadHistoryOriginal:(frame,{onProgress})=>loadDenoiseHistoryOriginal(frame,{cloudHistory,onProgress}),
+ saveProcessedImage:imageViews.saveProcessedImage,
  canAddReference:imageViews.referenceAvailability,
  addReference:addImageReference,
 });

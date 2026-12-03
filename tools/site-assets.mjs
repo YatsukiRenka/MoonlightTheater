@@ -17,6 +17,7 @@ export const assets = [
   'src/images/image-options.mjs', 'src/images/image-controls.mjs', 'src/images/mask-painter.mjs', 'src/images/mask-redraw-content.mjs', 'src/images/image-stream.mjs', 'src/images/image-deck.mjs', 'src/images/image-rating-sync.mjs', 'src/engine/design-library.mjs',
   'src/images/image-preferences.mjs', 'src/images/image-reference-prompt.mjs', 'src/images/image-jobs.mjs', 'src/images/image-job-view.mjs', 'src/images/image-drawer.mjs', 'src/sky/sky.mjs', 'src/sky/sky-poses.mjs',
   'src/images/image-feed.mjs', 'src/images/image-viewer.mjs',
+  'src/images/image-processing.mjs',
   'src/history/history-limits.mjs', 'src/history/history-archive.mjs', 'src/history/history-backup.mjs', 'src/studio/prompt-drafts.mjs', 'src/history/prompt-history.mjs', 'src/cloud/google-oauth.mjs', 'src/cloud/drive-history.mjs', 'src/images/image-file.mjs',
   'src/cloud/drive-session.mjs', 'src/cloud/cloud-gallery-key-storage.mjs',
   'src/library/library-page.mjs', 'src/history/history-page.mjs', 'src/history/history-deletion.mjs', 'src/ui/drawer.mjs', 'src/ui/moving-indicator.mjs', 'src/ui/toasts.mjs', 'src/ui/swipe-back.mjs',

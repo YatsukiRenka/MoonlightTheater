@@ -11,8 +11,9 @@ function includesQuery(value, query) {
   return !query || normalized(value).includes(query);
 }
 
-export function imageHistorySearchText(record) {
-  return [record.number, imageHistoryDesignation(record), record.seed, record.model, record.provider, record.prompt, record.text]
+export function imageHistorySearchText(record, language) {
+  return [record.number, imageHistoryDesignation(record), record.seed, record.model, record.provider, record.prompt, record.text,
+    record.processing?.kind === 'denoise' ? t('去噪', undefined, language) : undefined]
     .filter(value => value !== undefined && value !== null).join(' ');
 }
 

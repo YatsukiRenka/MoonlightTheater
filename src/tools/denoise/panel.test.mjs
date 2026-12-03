@@ -124,10 +124,10 @@ class TestDocument extends EventTarget {
   setMedia(query, matches) { this.mediaQueries.get(query).setMatches(matches); }
 }
 
-function mountPanel(media) {
+function mountPanel(media, panelOptions = {}) {
   const document = new TestDocument(media);
   const root = new TestElement('div', document);
-  const controller = createDenoisePanel({root});
+  const controller = createDenoisePanel({...panelOptions, root});
   return {root, document, controller};
 }
 
@@ -301,6 +301,7 @@ test('one stage shows the current source, run progress, or result without auto-r
   const sourceImage = findByClass(panel, 'denoise-source-preview');
   const compareOriginal = findByClass(panel, 'denoise-compare-original');
   const compareResult = findByClass(panel, 'denoise-compare-output');
+  const saveButton = findByClass(panel, 'denoise-save-button');
   t.after(() => {
     controller.close();
     for (const url of [sourceImage.src, compareOriginal.src, compareResult.src]) {
@@ -324,6 +325,7 @@ test('one stage shows the current source, run progress, or result without auto-r
   assert.ok(document.activeElement === cancelButton, 'Cancel receives keyboard focus while running');
   assert.equal(findByClass(panel, 'denoise-compare-stage').hidden, true);
   assert.equal(findByClass(panel, 'denoise-result-actions').hidden, true);
+  assert.equal(saveButton.hidden, true, 'imported image cannot be saved into image history');
 
   worker.emit({type: 'result', blob: new Blob(['result'], {type: 'image/png'}), width: 640, height: 480});
   const stage = findByClass(panel, 'denoise-stage');
@@ -336,6 +338,7 @@ test('one stage shows the current source, run progress, or result without auto-r
   assert.ok(document.activeElement === startButton, 'Start takes focus back after the run');
   assert.equal(compareStage.hidden, false);
   assert.equal(findByClass(panel, 'denoise-result-actions').hidden, false);
+  assert.equal(saveButton.hidden, true, 'imported image result has no save action');
 
   viewButtons.find(button => button.dataset.view === 'original').dispatchEvent(new Event('click'));
   assert.equal(compareOriginal.hidden, false);
@@ -366,4 +369,103 @@ test('one stage shows the current source, run progress, or result without auto-r
   assert.equal(sourceImage.hidden, false);
   assert.equal(compareStage.hidden, true);
   assert.equal(findByClass(panel, 'denoise-result-actions').hidden, true);
+});
+
+test('history denoise result saves with its source frame and run-time processing values', async t => {
+  let worker;
+  class TestWorker {
+    constructor() { worker = this; }
+    postMessage(message) {
+      if (message.type === 'dispose') this.onmessage?.({data: {type: 'disposed'}});
+    }
+    terminate() { this.terminated = true; }
+    emit(data) { this.onmessage?.({data}); }
+  }
+
+  const previousWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+  Object.defineProperty(globalThis, 'Worker', {configurable: true, writable: true, value: TestWorker});
+  t.after(() => {
+    if (previousWorker) Object.defineProperty(globalThis, 'Worker', previousWorker);
+    else Reflect.deleteProperty(globalThis, 'Worker');
+  });
+
+  const sourceBlob = new Blob(['source'], {type: 'image/png'});
+  const record = {id: 'source-record', seed: 42, imageIndices: [7], images: [sourceBlob]};
+  let resolveFirstSave;
+  const firstSave = new Promise(resolve => { resolveFirstSave = resolve; });
+  const saveCalls = [];
+  const {root, document, controller} = mountPanel({}, {
+    readHistory: async () => [{record, slot: 0, frameIndex: 7, seed: 42, n: 1, time: 1, preview: sourceBlob}],
+    loadHistoryOriginal: async () => sourceBlob,
+    async saveProcessedImage(...args) {
+      saveCalls.push(args);
+      if (saveCalls.length === 1) return firstSave;
+      throw Object.assign(new Error('save-failed'), {denoiseHistorySaveMessage: '保存到历史失败，请重试。'});
+    },
+  });
+  document.defaultView.navigator.gpu = {requestAdapter: async () => ({})};
+  const panel = root.children[0];
+  const dialog = findByClass(document.body, 'denoise-history-dialog');
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => {
+    dialog.open = false;
+    dialog.dispatchEvent(new Event('close'));
+  };
+  const historyList = findByClass(document.body, 'denoise-history-list');
+  historyList.querySelectorAll = () => [];
+  const sourceImage = findByClass(panel, 'denoise-source-preview');
+  const resultOriginal = findByClass(panel, 'denoise-compare-original');
+  const resultImage = findByClass(panel, 'denoise-compare-output');
+  t.after(() => {
+    controller.close();
+    for (const url of [sourceImage.src, resultOriginal.src, resultImage.src]) {
+      if (url) URL.revokeObjectURL(url);
+    }
+  });
+
+  controller.open();
+  const historyButton = findByClass(panel, 'denoise-source-actions').children
+    .find(child => child.textContent === translate('从生图历史选择'));
+  historyButton.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  findByClass(document.body, 'denoise-history-choice').dispatchEvent(new Event('click'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  const startButton = findByClass(panel, 'denoise-start');
+  startButton.dispatchEvent(new Event('click'));
+  worker.emit({type: 'result', blob: new Blob(['denoised'], {type: 'image/png'}), width: 640, height: 480});
+
+  const resultActions = findByClass(panel, 'denoise-result-actions');
+  const saveButton = findByClass(resultActions, 'denoise-save-button');
+  const saveStatus = findByClass(resultActions, 'denoise-save-status');
+  assert.equal(saveButton.hidden, false);
+
+  const parameterFields = findAllByClass(panel, 'denoise-parameter');
+  const ratioInput = parameterFields[0].children.find(child => child.tagName === 'INPUT');
+  const lambdaInput = parameterFields[1].children.find(child => child.tagName === 'INPUT');
+  ratioInput.value = '85';
+  ratioInput.dispatchEvent(new Event('input'));
+  lambdaInput.value = '0.0040';
+  lambdaInput.dispatchEvent(new Event('input'));
+
+  saveButton.dispatchEvent(new Event('click'));
+  assert.equal(saveButton.disabled, true);
+  saveButton.dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.equal(saveCalls.length, 1, 'busy save ignores repeated activation');
+  assert.ok(saveCalls[0][0] === record, 'save receives original history record');
+  assert.equal(saveCalls[0][1], 7, 'save uses the source record image index');
+  assert.ok(saveCalls[0][2] instanceof Blob);
+  assert.deepEqual(saveCalls[0][3], {preset: 'recommended', ratio: 0.6, lambda: 0.001});
+
+  resolveFirstSave();
+  await firstSave;
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(saveButton.disabled, false);
+  assert.equal(saveStatus.textContent, translate('已保存到历史。'));
+
+  saveButton.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(saveStatus.textContent, translate('保存到历史失败，请重试。'));
+  assert.equal(saveStatus.getAttribute('role'), 'alert');
 });

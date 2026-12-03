@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {imageEndpointIdentity} from './image-jobs.mjs';
 import {cacheImageFrameBlob, canGenerateImage, deleteImageHistorySelection, dispatchImageJob,
-  downloadSelectedImageHistory, readImageHistoryForDisplay} from './images.mjs';
+  downloadSelectedImageHistory, readImageHistoryForDisplay, saveProcessedImage} from './images.mjs';
 
 test('history records remain available when the job store cannot be read', async () => {
   const records = [{id: 'a'}, {id: 'b'}, {id: 'a'}];
@@ -16,6 +16,77 @@ test('history records remain available when the job store cannot be read', async
   });
   assert.deepEqual(snapshot.records, records);
   assert.equal(snapshot.statuses, null);
+});
+
+test('saving a denoise result creates a separate one-frame batch and queues cloud upload before refreshing history', async () => {
+  const metadata = {
+    prompt: 'Source prompt', model: 'original-model', provider: 'custom', seed: 'C001', language: 'ja',
+    castNo: 'C001·0002', castId: 'cast-1', castSnapshot: {id: 'cast-1', seed: 'C001', selection: {hair: 'short'}},
+    text: 'Source response', sources: [{url: 'https://example.test/source'}],
+  };
+  const source = Object.freeze({
+    ...metadata, id: 'original-image', time: 1, imageIndices: [6], expectedFrameCount: 8,
+    images: [new Blob(['source image'], {type: 'image/png'})], metrics: {totalTokens: 9},
+    cloud: {manifestId: 'source-manifest'},
+    processing: {kind: 'denoise', preset: 'gentle', ratio: 0.8, lambda: 0.0005, source: {id: 'earlier', frameIndex: 0}},
+  });
+  const png = new Blob(['denoised image'], {type: 'image/png'});
+  const events = [];
+  const upload = () => {};
+  const staged = {saved: true};
+  const beforeSave = Date.now();
+  let stored;
+  const saved = await saveProcessedImage(source, 6, png, {preset: 'custom', ratio: 0.73, lambda: 0.003}, {
+    cloud: {enabled: true, ready: true, prepareUpload() {
+      events.push('prepare upload');
+      return upload;
+    }},
+    history: {async stage(record, limits, options) {
+      events.push('stage');
+      stored = record;
+      assert.equal(limits.imageCount, 3);
+      assert.equal(options.updateProviderFields, true);
+      assert.deepEqual(options.completedFrameIndices, [0]);
+      return staged;
+    }},
+    limits: {imageCount: 3},
+    queueUpload(record, local, send) {
+      events.push('queue upload');
+      assert.ok(record === stored && local === staged && send === upload);
+    },
+    refreshHistory() { events.push('refresh history'); },
+  });
+  const {id, time, images, imageIndices, processing, ...copiedMetadata} = saved;
+  assert.ok(saved === stored);
+  assert.match(id, /^denoise-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+  assert.match(id, /^[A-Za-z0-9_-]{1,256}$/);
+  assert.ok(time >= beforeSave && time <= Date.now());
+  assert.deepEqual(copiedMetadata, metadata);
+  assert.equal(images.length, 1);
+  assert.ok(images[0] === png);
+  assert.deepEqual(imageIndices, [0]);
+  assert.deepEqual(processing, {kind: 'denoise', preset: 'custom', ratio: 0.73, lambda: 0.003,
+    source: {id: 'original-image', frameIndex: 6}});
+  assert.deepEqual(events, ['prepare upload', 'stage', 'queue upload', 'refresh history']);
+});
+
+test('saving a denoise result reports rejected local writes instead of treating them as saved', async () => {
+  for (const {local, error, message} of [
+    {local: {saved: false, disabled: true}, message: '本机生图历史已停用。可在保存与备份中启用。'},
+    {local: {saved: false, overLimit: true}, message: '本机历史容量已满。可在保存与备份中调高上限。'},
+    {error: new Error('Storage error'), message: '保存到历史失败，请重试。'},
+  ]) {
+    await assert.rejects(saveProcessedImage({id: 'source'}, 0, new Blob(['png'], {type: 'image/png'}),
+      {preset: 'recommended', ratio: 0.6, lambda: 0.001}, {
+        cloud: {enabled: false},
+        history: {async save() {
+          if (error) throw error;
+          return local;
+        }},
+        limits: {imageCount: 3},
+        refreshHistory() { assert.fail('Failed write must not refresh history'); },
+      }), {denoiseHistorySaveMessage: message});
+  }
 });
 
 test('image batch deletion submits each captured record and keeps skips and storage errors separate', async () => {

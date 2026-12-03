@@ -281,11 +281,14 @@ export function imageFeedTileAccessibleName(record, language) {
   const date = dateForRecord(record);
   const currentLanguage = language || lang;
   const dateLocale = {zh: 'zh-CN', en: 'en', ja: 'ja'}[currentLanguage] || currentLanguage;
-  return t('Nº {seed}，{model}，{time}', {
+  const name = t('Nº {seed}，{model}，{time}', {
     seed: record?.castNo ?? record?.seed ?? '—',
     model: record?.model || '—',
     time: date?.toLocaleString(dateLocale) || '—',
   }, currentLanguage);
+  return record?.processing?.kind === 'denoise'
+    ? `${name} · ${t('去噪', undefined, currentLanguage)}`
+    : name;
 }
 
 function positionImage(image, position, total) {
@@ -484,7 +487,10 @@ export function mountImageFeed({
     const count = document.createElement('span');
     count.className = 'image-feed-count';
     count.hidden = true;
-    stack.append(count);
+    const denoiseTag = document.createElement('span');
+    denoiseTag.className = 'image-feed-count image-feed-denoise-tag';
+    denoiseTag.hidden = true;
+    stack.append(denoiseTag, count);
 
     button.append(stack);
     button.addEventListener('click', event => {
@@ -546,6 +552,7 @@ export function mountImageFeed({
       deleteButton,
       stack,
       count,
+      denoiseTag,
       record,
       jobEntry,
       frames: new Map(),
@@ -575,7 +582,9 @@ export function mountImageFeed({
     });
     card.count.textContent = model.count === null ? '' : t('×{n}', {n: model.count});
     card.count.hidden = model.count === null;
-    setChildrenInOrder(card.stack, [...nodes, card.count]);
+    card.denoiseTag.hidden = record.processing?.kind !== 'denoise';
+    card.denoiseTag.textContent = t('去噪');
+    setChildrenInOrder(card.stack, [...nodes, card.denoiseTag, card.count]);
     card.button.dataset.batchId = asId(record.id);
     card.button.setAttribute('aria-label', imageFeedTileAccessibleName(record));
     const first = recordFrames(record)[0];

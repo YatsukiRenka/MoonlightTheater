@@ -586,6 +586,34 @@ test('details omit missing batch information and label actual and estimated cost
   assert.match(estimated.value, /^Approx\./);
 });
 
+test('denoise details follow model and show translated preset, ratio, and smoothing strength', () => {
+  const record = {
+    model: 'model-a',
+    processing: {kind: 'denoise', preset: 'recommended', ratio: 0.6, lambda: 0.001,
+      source: {id: 'source-1', frameIndex: 0}},
+  };
+  const zh = imageViewerDetailFields(record, {}, 'zh');
+  const en = imageViewerDetailFields(record, {}, 'en');
+  const ja = imageViewerDetailFields(record, {}, 'ja');
+
+  assert.deepEqual(zh.map(({label}) => label), ['模型', '处理']);
+  assert.equal(zh[1].value, '去噪 · 推荐（60% · λ 0.0010）');
+  assert.deepEqual(en.map(({label}) => label), ['Model', 'Processing']);
+  assert.equal(en[1].value, 'Denoise · Recommended (60% · λ 0.0010)');
+  assert.deepEqual(ja.map(({label}) => label), ['モデル', '処理']);
+  assert.equal(ja[1].value, 'ノイズ除去 · おすすめ（60% · λ 0.0010）');
+
+  const custom = imageViewerDetailFields({processing: {
+    kind: 'denoise', preset: 'custom', ratio: 0.75, lambda: 0.0008,
+    source: {id: 'source-1', frameIndex: 0},
+  }}, {}, 'zh');
+  assert.equal(custom[0].value, '去噪 · 自定义（75% · λ 0.0008）');
+  assert.equal(imageViewerDetailFields({processing: {
+    kind: 'denoise', preset: 'invalid', ratio: 0.6, lambda: 0.001,
+    source: {id: 'source-1', frameIndex: 0},
+  }}, {}, 'zh').length, 0);
+});
+
 test('viewer details use original dimensions across local and cloud frames', () => {
   const record = {images: [image('local'), image('legacy'), image('sized')], imageIndices: [4, 7, 9], cloud: {
     version: 1, manifestId: 'legacy', imageIndices: [7], renditions: [{}], additional: [

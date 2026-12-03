@@ -46,6 +46,24 @@ test('the archive round-trips the history order, IDs, Unicode, MIME types and or
   assert.deepEqual(await bytes(restored.images[1].images[1]), pngBytes);
 });
 
+test('image archives retain valid processing metadata and ignore invalid or absent values', async () => {
+  const processing = {kind: 'denoise', preset: 'recommended', ratio: 0.6, lambda: 0.001,
+    source: {id: 'source-record', frameIndex: 2}};
+  const archive = createHistoryArchive({prompts, images: [{...record, processing}]});
+  const {images: [restored]} = await readHistoryArchive(archive);
+  assert.deepEqual(restored.processing, processing);
+
+  const invalidArchive = await rewriteManifest(archive, manifest => {
+    manifest.images[0].processing = {...processing, lambda: 0.006};
+  });
+  const {images: [invalidRestored]} = await readHistoryArchive(invalidArchive);
+  assert.equal(Object.hasOwn(invalidRestored, 'processing'), false);
+
+  const oldArchive = createHistoryArchive({prompts, images: [record]});
+  const {images: [oldRestored]} = await readHistoryArchive(oldArchive);
+  assert.equal(Object.hasOwn(oldRestored, 'processing'), false);
+});
+
 test('scoped archived library materials survive archive write, read and prompt validation', async () => {
   const profile = JSON.parse(readFileSync(new URL('../../profile.json', import.meta.url), 'utf8'));
   const hair = profile.pools.hair.at(-1);

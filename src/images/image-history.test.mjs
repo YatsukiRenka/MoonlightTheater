@@ -35,6 +35,36 @@ test('image history keeps cast owner and sparse original image indices', () => {
   assert.equal(Object.hasOwn(old, 'imageIndices'), false);
 });
 
+test('image history preserves valid processing metadata and drops invalid values', () => {
+  const processing = {kind: 'denoise', preset: 'recommended', ratio: 0.6, lambda: 0.001,
+    source: {id: 'source-record', frameIndex: 2}};
+  const saved = historyRecord({id: 'denoise-result', images: [new Blob(['result'])], processing});
+  assert.deepEqual(saved.processing, processing);
+
+  const invalid = [
+    {...processing, kind: 'upscale'},
+    {...processing, preset: 'unknown'},
+    {...processing, ratio: 0.29},
+    {...processing, ratio: 1.01},
+    {...processing, ratio: Number.NaN},
+    {...processing, lambda: -0.001},
+    {...processing, lambda: 0.0051},
+    {...processing, lambda: Number.POSITIVE_INFINITY},
+    {...processing, source: {id: 1, frameIndex: 0}},
+    {...processing, source: {id: 'x'.repeat(257), frameIndex: 0}},
+    {...processing, source: {id: 'source-record', frameIndex: -1}},
+    {...processing, source: {id: 'source-record', frameIndex: Number.MAX_SAFE_INTEGER + 1}},
+  ];
+
+  for (const value of invalid) {
+    const record = historyRecord({id: 'invalid-processing', images: [new Blob(['result'])], processing: value});
+    assert.equal(Object.hasOwn(record, 'processing'), false);
+  }
+
+  const old = historyRecord({id: 'old-processing-record', images: [new Blob(['legacy'])]});
+  assert.equal(Object.hasOwn(old, 'processing'), false);
+});
+
 test('reads legacy image-job IDs as gallery-safe batch IDs', () => {
   const legacy = {id: 'image-job:job-1:2', images: [new Blob(['original'])], imageIndices: [1]};
   const migrated = historyRecord(legacy);

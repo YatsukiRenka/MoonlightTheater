@@ -70,6 +70,9 @@ export function createDenoisePanel({
   root,
   readHistory = () => [],
   loadHistoryOriginal,
+  saveProcessedImage = async () => {
+    throw new Error('save-failed');
+  },
   addReference = () => false,
   canAddReference = () => ({allowed: false, reason: t('没有可用的生图模型。')}),
 } = {}) {
@@ -86,6 +89,7 @@ export function createDenoisePanel({
     result: null,
     worker: null,
     running: false,
+    saving: false,
     customized: false,
     ratio: 0.6,
     lambda: 0.001,
@@ -273,10 +277,13 @@ export function createDenoisePanel({
   const resultButtons = createElement(doc, 'div', 'denoise-result-buttons');
   refs.downloadButton = createButton(doc, 'pill', '下载 PNG');
   refs.referenceButton = createButton(doc, 'pill', '用作参考图');
+  refs.saveButton = createButton(doc, 'pill denoise-save-button', '保存到历史');
+  refs.saveButton.hidden = true;
   refs.referenceReason = createElement(doc, 'p', 'note denoise-reference-reason');
   refs.referenceReason.hidden = true;
-  resultButtons.append(refs.downloadButton, refs.referenceButton);
-  refs.resultActions.append(resultButtons, refs.referenceReason);
+  refs.saveStatus = makeStatus(doc, 'note denoise-save-status');
+  resultButtons.append(refs.downloadButton, refs.referenceButton, refs.saveButton);
+  refs.resultActions.append(resultButtons, refs.referenceReason, refs.saveStatus);
   controls.append(refs.resultActions);
 
   refs.credits = createElement(doc, 'p', 'note denoise-credits');
@@ -385,8 +392,25 @@ export function createDenoisePanel({
     refs.viewControls.hidden = !showResult;
     refs.compareStage.hidden = !showResult;
     refs.resultActions.hidden = !hasResult;
+    updateSaveAvailability();
     updateResultScale();
     if (!showResult && moveFocus && !refs.importButton.disabled) refs.importButton.focus();
+  }
+
+  function updateSaveAvailability() {
+    const result = state.result;
+    const canSave = Boolean(result && result.source === state.source && result.source.history?.record);
+    refs.saveButton.hidden = !canSave;
+    refs.saveButton.disabled = state.saving || !canSave;
+    refs.saveButton.setAttribute('aria-busy', String(state.saving));
+    if (!canSave) refs.saveStatus.hidden = true;
+  }
+
+  function setSaveStatus(key, error = false) {
+    setStatus(refs.saveStatus, key);
+    refs.saveStatus.setAttribute('role', error ? 'alert' : 'status');
+    refs.saveStatus.setAttribute('aria-live', error ? 'assertive' : 'polite');
+    refs.saveStatus.classList.toggle('is-error', error && Boolean(key));
   }
 
   function currentReferenceAvailability() {
@@ -624,7 +648,9 @@ export function createDenoisePanel({
         width: message.width ?? previousInput.width,
         height: message.height ?? previousInput.height,
         source: previousInput,
+        processing: state.processingForRun,
       };
+      setSaveStatus(null);
       resultOriginalUrl = URL.createObjectURL(previousInput.blob);
       resultOutputUrl = URL.createObjectURL(message.blob);
       state.originalSize = false;
@@ -651,6 +677,12 @@ export function createDenoisePanel({
     state.restoreStartFocus = doc.activeElement === refs.startButton;
     state.running = true;
     state.sourceForRun = state.source;
+    const {ratio, lambda} = state;
+    state.processingForRun = {
+      preset: state.customized ? 'custom' : state.presetId ?? 'custom',
+      ratio,
+      lambda,
+    };
     refs.progressArea.hidden = false;
     refs.progressBar.setAttribute('aria-busy', 'true');
     refs.progressBar.removeAttribute('value');
@@ -678,7 +710,7 @@ export function createDenoisePanel({
         setStatus(refs.runError, '去噪失败，请重试。');
         finishRun();
       };
-      worker.postMessage({type: 'run', file: state.source.blob, ratio: state.ratio, lambda: state.lambda});
+      worker.postMessage({type: 'run', file: state.source.blob, ratio, lambda});
     } catch {
       terminateWorker();
       setStatus(refs.runError, '去噪失败，请重试。');
@@ -743,6 +775,7 @@ export function createDenoisePanel({
     if (sourceObjectUrl) URL.revokeObjectURL(sourceObjectUrl);
     sourceObjectUrl = source.url;
     state.source = source;
+    setSaveStatus(null);
     setStatus(refs.sourceError, null);
     if (errorTarget !== refs.sourceError) setStatus(errorTarget, null);
     updateSourcePreview();
@@ -830,6 +863,8 @@ export function createDenoisePanel({
       });
       if (token !== state.historyReadToken || !refs.historyDialog.open) return;
       const history = {
+        record: frame.record,
+        slot: frame.slot,
         seed: frame.seed ?? frame.record?.seed,
         n: frame.n ?? frame.slot + 1,
         displayNo: frame.record?.castNo ?? frame.record?.seed ?? frame.seed ?? frame.n,
@@ -921,6 +956,30 @@ export function createDenoisePanel({
     await addReference(file);
   }
 
+  async function saveResultToHistory() {
+    const result = state.result;
+    const history = result?.source.history;
+    if (!history?.record || result.source !== state.source || state.saving) return;
+
+    const sourceRecord = history.record;
+    const frameIndex = sourceRecord.imageIndices?.[history.slot];
+    const sourceFrameIndex = Number.isSafeInteger(frameIndex) && frameIndex >= 0 ? frameIndex : history.slot;
+    state.saving = true;
+    updateSaveAvailability();
+    setSaveStatus(null);
+    try {
+      await saveProcessedImage(sourceRecord, sourceFrameIndex, result.blob, result.processing);
+      if (state.result === result && state.source === result.source) setSaveStatus('已保存到历史。');
+    } catch (error) {
+      if (state.result === result && state.source === result.source) {
+        setSaveStatus(error?.denoiseHistorySaveMessage ?? '保存到历史失败，请重试。', true);
+      }
+    } finally {
+      state.saving = false;
+      updateSaveAvailability();
+    }
+  }
+
   function updateLanguage() {
     webGpuNotice.textContent = t('此浏览器不支持 WebGPU，无法使用去噪。请使用新版 Chrome 或 Edge。');
     changeImageHeading.textContent = t('更换图片');
@@ -957,6 +1016,7 @@ export function createDenoisePanel({
     refs.compareResult.alt = t('结果');
     refs.downloadButton.textContent = t('下载 PNG');
     refs.referenceButton.textContent = t('用作参考图');
+    refs.saveButton.textContent = t('保存到历史');
     refs.historyTitle.textContent = t('图片历史');
     refs.historyClose.textContent = t('关闭');
     refs.historyClose.setAttribute('aria-label', t('关闭'));
@@ -972,6 +1032,10 @@ export function createDenoisePanel({
     updateStatusLanguage(refs.sourceError);
     updateStatusLanguage(refs.runError);
     updateStatusLanguage(refs.historyStatus);
+    updateStatusLanguage(refs.saveStatus);
+    const saveStatusIsError = refs.saveStatus.classList.contains('is-error');
+    refs.saveStatus.setAttribute('role', saveStatusIsError ? 'alert' : 'status');
+    refs.saveStatus.setAttribute('aria-live', saveStatusIsError ? 'assertive' : 'polite');
     if (state.running && state.lastProgress) showWorkerProgress(state.lastProgress);
     else updateStatusLanguage(refs.progressStatus);
     updateSourcePreview();
@@ -1061,6 +1125,7 @@ export function createDenoisePanel({
   });
   refs.downloadButton.addEventListener('click', downloadResult);
   refs.referenceButton.addEventListener('click', () => { void useAsReference(); });
+  refs.saveButton.addEventListener('click', () => { void saveResultToHistory(); });
 
   const preset = DENOISE_PRESETS.find(item => item.id === 'recommended') ?? DENOISE_PRESETS[0];
   if (preset) {
