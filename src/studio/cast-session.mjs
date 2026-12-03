@@ -21,6 +21,19 @@ export function castChange(state, cast, editing = false) {
   return {current, history: appendGeneratedCast(history, current, state.promptHistoryDeletions)};
 }
 
+export function markCurrentCastGenerated(state, prompt, time) {
+  const current = {...state.current, time, prompt, generated: true};
+  return {
+    current,
+    history: appendGeneratedCast(state.history, current, state.promptHistoryDeletions),
+  };
+}
+
+export function prepareLockedPrompt(state, locked, generate, time) {
+  if (!locked || !state.current || hasGeneratedPrompt(state.current)) return null;
+  return markCurrentCastGenerated(state, generate(state.current), time);
+}
+
 export function saveCastDesignFeedback(state, record, feedback) {
   const updated = withFeedbackForTarget(record, 'design', feedback);
   const deleted = promptHistoryRecordIsDeleted(state, record.id);
@@ -183,8 +196,7 @@ export function createPromptGeneration({getState, generate, onGenerated, onOpen,
       const state = getState();
       if (state.current?.id !== cast.id) return;
       if (!hasGeneratedPrompt(state.current)) {
-        const current = {...state.current, time: now(), prompt, generated: true};
-        onGenerated({current, history: appendGeneratedCast(state.history, current, state.promptHistoryDeletions)});
+        onGenerated(markCurrentCastGenerated(state, prompt, now()));
       }
       onOpen();
     } catch (error) {

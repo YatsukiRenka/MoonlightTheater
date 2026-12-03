@@ -724,6 +724,19 @@
 
   .prompt-close { font-size: var(--fs-3); }
 
+  .prompt-lock {
+    width: var(--h-m);
+    height: var(--h-m);
+    min-width: var(--h-m);
+    min-height: var(--h-m);
+    font-size: var(--fs-3);
+    color: var(--ink-3);
+  }
+
+  .script-head .prompt-lock svg { width: var(--fs-3); height: var(--fs-3); }
+
+  .prompt-lock:is(:hover, :focus) { color: var(--ink); }
+
   .label {
     margin: 0;
     color: var(--ink-2);
@@ -741,6 +754,28 @@
   }
 
   #scriptTitle { transition: color var(--t1) var(--ease); }
+
+  @media (min-width: 60em) {
+    .script-head {
+      flex-wrap: nowrap;
+      gap: .5rem;
+    }
+
+    #scriptTitle {
+      color: var(--ink);
+      font-size: var(--fs-3);
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: .08em;
+    }
+
+    .designation-row:has(> #generatePrompt[hidden])::after {
+      content: "";
+      flex: none;
+      inline-size: var(--step-button-width);
+      block-size: var(--h-l);
+    }
+  }
 
   .script:focus-within:has(#output:focus) #scriptTitle { color: var(--accent); }
 
@@ -1365,6 +1400,8 @@
     }
 
     #studio .script-head { gap: .5rem; }
+
+    #studio #promptLock { display: none; }
 
     #studio #closePrompt { order: -1; }
 
