@@ -32,6 +32,23 @@ const validId = value => typeof value === 'string' && objectId.test(value);
 const invalidManifest = () => new Error(t('云端生图记录格式无效。'));
 const invalidImage = () => new Error(t('密码不正确，或云端图片未通过完整性校验。'));
 
+export function isCloudGalleryBaseKey(value) {
+  const CryptoKeyConstructor = globalThis.CryptoKey;
+  return typeof CryptoKeyConstructor === 'function' && value instanceof CryptoKeyConstructor
+    && value.type === 'secret' && value.algorithm?.name === 'PBKDF2' && value.extractable === false
+    && value.usages?.includes('deriveKey') === true;
+}
+
+export async function importCloudGalleryKey(passphrase) {
+  if (typeof passphrase !== 'string' || !passphrase.length || passphrase.length > 1024) {
+    throw new Error(t('请输入有效的云端备份密码。'));
+  }
+  if (!globalThis.crypto?.subtle) {
+    throw new Error(t('此浏览器未提供云端图片加密功能，请通过安全连接打开应用。'));
+  }
+  return crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+}
+
 // Web Crypto does not offer incremental digests. The vendored SHA-256 reads large files in bounded chunks.
 async function ciphertextChecksum(blob) {
   const digest = sha256.create();
@@ -211,14 +228,16 @@ async function transform(blob, header, key, context, decrypting, mime) {
 }
 
 export function createCloudImageStore(auth, password, {send = globalThis.fetch, now = Date.now, imageCacheBytes} = {}) {
-  if (typeof password !== 'string' || !password.length || password.length > 1024) throw new Error(t('请输入有效的云端备份密码。'));
+  let passwordKey = isCloudGalleryBaseKey(password) ? Promise.resolve(password) : undefined;
+  if (!passwordKey && (typeof password !== 'string' || !password.length || password.length > 1024)) {
+    throw new Error(t('请输入有效的云端备份密码。'));
+  }
   if (!globalThis.crypto?.subtle) throw new Error(t('此浏览器未提供云端图片加密功能，请通过安全连接打开应用。'));
   const options = {send};
   const cacheRendition = createRenditionCache(imageCacheBytes);
   const keys = new Map();
   const manifests = new Map();
   const generatedAtByBatch = new Map();
-  let passwordKey;
 
   function keyFor(salt) {
     const id = hex(salt);

@@ -1,4 +1,5 @@
-import {createCloudImageStore} from './cloud-image-store.mjs';
+import {createCloudImageStore, importCloudGalleryKey, isCloudGalleryBaseKey} from './cloud-image-store.mjs';
+import {cloudGalleryKeyStorage} from './cloud-gallery-key-storage.mjs';
 import {makeImageRenditions} from '../images/image-renditions.mjs';
 import {imageHistoryCanGrow, imageHistoryCloudFrame, imageHistoryIsCloudCache, mergeCloudImageHistory,
   readImageHistory, replaceImageHistoryWithCloud} from '../images/image-history.mjs';
@@ -28,12 +29,71 @@ export async function mergeUnmarkedImageHistory(records, {
 export function createCloudHistory({storage, events = globalThis.window,
   makeStore = createCloudImageStore, makeRenditions = makeImageRenditions,
   readHistory = readImageHistory, replaceHistoryWithCloud = replaceImageHistoryWithCloud,
-  readJobStatus = readImageJobStatus} = {}) {
+  readJobStatus = readImageJobStatus, keyStorage = cloudGalleryKeyStorage} = {}) {
   if (!storage) {
     try { storage = globalThis.localStorage; } catch {}
   }
   let store;
+  let baseKey;
+  let remembered = false;
+  let operationVersion = 0;
+  let keyRevision = 0;
+  let rememberRevision = 0;
+  let rememberChoice = false;
+  let keyStorageQueue = Promise.resolve();
   const listeners = new Set();
+
+  function queueKeyStorage(action) {
+    const request = keyStorageQueue.then(action, action);
+    keyStorageQueue = request.catch(() => {});
+    return request;
+  }
+
+  function forgetBaseKey() {
+    baseKey = undefined;
+    remembered = false;
+    keyRevision++;
+    return queueKeyStorage(() => keyStorage.delete()).then(() => true, () => false);
+  }
+
+  async function restoreRememberedKey() {
+    const revision = keyRevision;
+    let key;
+    try { key = await queueKeyStorage(() => keyStorage.read()); }
+    catch { return false; }
+    if (revision !== keyRevision) return remembered;
+    if (!isCloudGalleryBaseKey(key)) {
+      if (key !== undefined) queueKeyStorage(() => keyStorage.delete()).catch(() => {});
+      remembered = false;
+      return false;
+    }
+    baseKey = key;
+    remembered = true;
+    return true;
+  }
+
+  async function remember(value) {
+    rememberChoice = Boolean(value);
+    rememberRevision++;
+    const revision = ++keyRevision;
+    if (!value) {
+      remembered = false;
+      try { await queueKeyStorage(() => keyStorage.delete()); return true; }
+      catch { return false; }
+    }
+    const key = baseKey;
+    if (!key) return true;
+    try {
+      await queueKeyStorage(() => keyStorage.write(key));
+      if (revision !== keyRevision || baseKey !== key) return true;
+      remembered = true;
+      return true;
+    } catch {
+      if (revision !== keyRevision || baseKey !== key) return true;
+      if (revision === keyRevision && baseKey === key) remembered = false;
+      return false;
+    }
+  }
 
   function readSettings() {
     try {
@@ -86,6 +146,7 @@ export function createCloudHistory({storage, events = globalThis.window,
 
   return {
     get ready() { return Boolean(store); },
+    get resumable() { return Boolean(baseKey); },
     get enabled() { return readSettings().enabled; },
     get interval() { return readSettings().interval; },
     onSettingsChange(listener) { listeners.add(listener); },
@@ -99,14 +160,70 @@ export function createCloudHistory({storage, events = globalThis.window,
       });
       settingsChanged();
     },
-    async unlock(auth, passphrase, confirmation) {
-      const candidate = makeStore(auth, passphrase);
-      const result = await candidate.probePassword();
+    async unlock(auth, passphrase, confirmation, {remember: shouldRemember = false} = {}) {
+      const operation = ++operationVersion;
+      const preferenceRevision = rememberRevision;
+      let key;
+      try { key = await importCloudGalleryKey(passphrase); }
+      catch (error) { if (operation !== operationVersion) return undefined; throw error; }
+      if (operation !== operationVersion) return undefined;
+      const candidate = makeStore(auth, key);
+      let result;
+      try { result = await candidate.probePassword(); }
+      catch (error) { if (operation !== operationVersion) return undefined; throw error; }
+      if (operation !== operationVersion) return undefined;
       if (result === 'invalid') throw new Error(t('此口令无法解锁现有云图库。'));
       if (result === 'empty' && passphrase !== confirmation) throw new Error(t('首次使用云图库，请再输入一次相同的口令。'));
+      const keepOnDevice = preferenceRevision === rememberRevision ? shouldRemember : rememberChoice;
+      const revision = ++keyRevision;
+      baseKey = key;
       store = candidate;
+      remembered = false;
+      if (keepOnDevice) {
+        try {
+          await queueKeyStorage(() => keyStorage.write(key));
+          if (operation === operationVersion && revision === keyRevision && baseKey === key) remembered = true;
+        } catch {
+          if (operation !== operationVersion || revision !== keyRevision || baseKey !== key) return undefined;
+          if (operation === operationVersion && revision === keyRevision && baseKey === key) remembered = false;
+          return {rememberFailed: true};
+        }
+      }
     },
-    lock() { store = undefined; },
+    async relink(auth) {
+      const key = baseKey;
+      if (!key) return undefined;
+      const operation = ++operationVersion;
+      let candidate;
+      let result;
+      try {
+        candidate = makeStore(auth, key);
+        result = await candidate.probePassword();
+      } catch (error) {
+        if (operation !== operationVersion) return undefined;
+        throw error;
+      }
+      if (operation !== operationVersion || baseKey !== key) return undefined;
+      if (result === 'invalid') {
+        store = undefined;
+        await forgetBaseKey();
+        if (operation !== operationVersion) return undefined;
+        return {status: 'invalid'};
+      }
+      store = candidate;
+      return {status: result};
+    },
+    remember,
+    restoreRememberedKey,
+    detach() {
+      operationVersion++;
+      store = undefined;
+    },
+    lock() {
+      operationVersion++;
+      store = undefined;
+      return forgetBaseKey();
+    },
     prepareUpload() {
       const session = connected();
       const consent = readSettings();

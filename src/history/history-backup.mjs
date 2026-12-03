@@ -1,5 +1,6 @@
 import {archiveIsEncrypted, createHistoryArchive, decryptHistoryArchive, encryptHistoryArchive, readHistoryArchive} from './history-archive.mjs';
 import {authorizeDrive, downloadDriveBackup, listDriveBackups, uploadDriveBackup} from '../cloud/drive-history.mjs';
+import {clearDriveSession, readDriveSession, saveDriveSession} from '../cloud/drive-session.mjs';
 import {formatImageCapacity, historyLimitRanges, minimumImageCapacity, parseImageCapacityInput, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
 import {mergeImageHistory, pruneImageHistory, readImageHistory} from '../images/image-history.mjs';
 import {readImageHistoryMarkers, restoreImageHistoryMarkers, withImageHistoryDeletionLock} from '../images/image-storage.mjs';
@@ -12,6 +13,7 @@ import {t} from '../ui/i18n.mjs';
 
 const driveClientKey = 'moonlight-history-drive-client';
 const driveModeKey = 'moonlight-history-drive-client-mode';
+const driveConnectedKey = 'moonlight-history-drive-connected';
 const extension = '.mlhistory';
 const formatSize = bytes => (Number(bytes) / 1_000_000).toFixed(1) + ' MB';
 
@@ -54,6 +56,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   readDeletionMarkers = readImageHistoryMarkers, clearDeletionMarkers = restoreImageHistoryMarkers,
   mergeImages = mergeImageHistory, readImages = readImageHistory,
   withDeletionLock = withImageHistoryDeletionLock,
+  authorizeDriveClient = authorizeDrive, readDriveBackups = listDriveBackups,
   loadOAuth = loadGoogleOAuth}) {
   const byId = id => document.getElementById(id);
   const exportButton = byId('exportHistory');
@@ -88,6 +91,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const cloudSchedule = byId('cloudGallerySchedule');
   const galleryPassword = byId('cloudGalleryPassword');
   const galleryConfirm = byId('cloudGalleryConfirm');
+  const galleryRemember = byId('cloudGalleryRemember');
   const cloudUnlock = byId('unlockCloudGallery');
   const cloudRestore = byId('restoreCloudGallery');
   const cloudOptimize = byId('optimizeCloudGallery');
@@ -99,7 +103,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const importClose = byId('closeHistoryImport');
   const importSubmit = importForm.querySelector('button[type="submit"]');
   const busyControls = [exportButton, importButton, limitsSubmit, driveActions, cloudEnabled, cloudInterval,
-    cloudUnlock, cloudRestore, cloudOptimize, restoreRemovedImages, importSubmit];
+    galleryRemember, cloudUnlock, cloudRestore, cloudOptimize, restoreRemovedImages, importSubmit];
   let pendingFile;
   let busy = false;
   let auth;
@@ -113,10 +117,14 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let displayedBackups = [];
   let removedHereCount = 0;
   let removedCountRead = 0;
+  let rememberChoice = 0;
+  let manualUnlockAuth;
   const statusEntries = new Map();
 
   const configuredClientId = document.querySelector('meta[name="moonlight-drive-client-id"]')?.content;
   const hostedClientId = validGoogleClientId(configuredClientId) ? configuredClientId : '';
+  let driveSessionStorage;
+  try { driveSessionStorage = globalThis.sessionStorage; } catch {}
   let savedMode;
   byId('driveOAuthOrigin').value = location.origin;
   try {
@@ -214,10 +222,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     setDisabled(cloudEnabled, busy);
     setDisabled(cloudInterval, busy || !cloud.enabled, busy ? undefined : cloudEnabled);
     cloudSchedule.textContent = cloud.enabled && connected && cloud.interval * 60_000 >= auth.expires - Date.now()
-      ? t('间隔超过当前授权剩余时间。可手动同步，或缩短间隔。授权到期后需重新连接并解锁。')
-      : t('定时同步在本次 Drive 授权有效时运行。授权到期后需重新连接并解锁。');
+      ? t('间隔超过当前授权剩余时间。可手动同步，或缩短间隔。授权到期后重新登录即可继续。')
+      : t('定时同步在 Drive 授权有效时运行。授权约 1 小时到期，到期后重新登录即可继续。');
     setDisabled(galleryPassword, busy || !connected || cloud.ready);
     setDisabled(galleryConfirm, busy || !connected || cloud.ready);
+    setDisabled(galleryRemember, busy);
     setDisabled(cloudUnlock, busy || !connected);
     cloudUnlock.textContent = cloud.ready ? t('锁定云图库') : t('解锁云图库');
     setDisabled(cloudRestore, busy || !cloud.ready);
@@ -263,16 +272,17 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   async function run(element, action) {
     if (busy) return;
+    const authorization = element === driveStatus ? auth : undefined;
     busy = true;
     status(element, () => t('正在处理…'));
     render();
     try {
       const message = await action();
+      if (authorization && !driveIsCurrent(authorization)) return;
       status(element, message || '', false, true);
     } catch (error) {
-      if ((element === driveStatus || element === loginStatus)
-        && (error.status === 401 || (auth && auth.expires <= Date.now()))) disconnectDrive();
-      status(element, () => error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
+      if (authorization) reportDriveError(authorization, error);
+      else status(element, () => error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
     } finally {
       busy = false;
       render();
@@ -418,10 +428,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     backupList.value = backups.some(item => item.id === selected) ? selected : '';
   }
 
-  function disconnectDrive() {
+  function clearDriveConnection() {
     auth = undefined;
+    manualUnlockAuth = undefined;
     clearTimeout(expiryTimer);
-    cloud.lock();
+    clearDriveSession(driveSessionStorage);
     restartSync();
     galleryPassword.value = galleryConfirm.value = '';
     drivePassword.value = '';
@@ -429,45 +440,121 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     render();
   }
 
-  function rememberDrive(authorization) {
-    cloud.lock();
-    restartSync();
+  function uncheckGalleryRemember() {
+    rememberChoice++;
+    galleryRemember.checked = false;
+  }
+
+  function showGalleryRememberError() {
+    status(driveStatus, () => t('无法在此设备上记住云图库口令。'), true);
+  }
+
+  function lockGallery() {
+    uncheckGalleryRemember();
+    return cloud.lock();
+  }
+
+  function disconnectDrive() {
+    const forgotten = lockGallery();
+    clearDriveConnection();
+    return forgotten;
+  }
+
+  function expireDrive() {
+    cloud.detach();
+    clearDriveConnection();
+    status(driveStatus, () => t('Drive 授权已过期，请重新登录以继续。'));
+  }
+
+  function driveIsCurrent(authorization) {
+    if (!authorization || auth !== authorization) return false;
+    if (authorization.expires > Date.now()) return true;
+    expireDrive();
+    return false;
+  }
+
+  function reportDriveError(authorization, error) {
+    if (!driveIsCurrent(authorization)) return;
+    if (error.status === 401) {
+      expireDrive();
+      return;
+    }
+    status(driveStatus, () => error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
+  }
+
+  function useDriveAuthorization(authorization) {
     auth = authorization;
     clearTimeout(expiryTimer);
-    expiryTimer = setTimeout(() => {
-      disconnectDrive();
-      if (!busy) status(driveStatus, () => t('Drive 授权已过期，请重新连接。'));
-    }, Math.max(0, auth.expires - Date.now()));
+    expiryTimer = setTimeout(expireDrive, Math.max(0, auth.expires - Date.now()));
+  }
+
+  async function loadDriveBackups(authorization) {
+    try {
+      const backups = await readDriveBackups(authorization);
+      if (!driveIsCurrent(authorization)) return;
+      showBackups(backups);
+      render();
+    } catch (error) {
+      reportDriveError(authorization, error);
+    }
+  }
+
+  function drivePrompt(id, switchAccount) {
+    if (!switchAccount && !auth) {
+      try { if (localStorage.getItem(driveConnectedKey) === id) return ''; } catch {}
+    }
+    return 'select_account';
   }
 
   useCustomClient.onchange = () => {
-    disconnectDrive();
+    void disconnectDrive();
     try { localStorage.setItem(driveModeKey, useCustomClient.checked ? 'custom' : 'hosted'); } catch {}
     if (useCustomClient.checked && !selectedClientId()) clientId.focus();
   };
   clientId.oninput = () => {
-    disconnectDrive();
+    void disconnectDrive();
   };
   backupList.onchange = render;
-  function connectDrive(id) {
+  function connectDrive(id, switchAccount) {
     void run(loginStatus, async () => {
-      const authorization = await authorizeDrive(id);
-      const backups = await listDriveBackups(authorization);
-      rememberDrive(authorization);
-      showBackups(backups);
+      if (auth) driveIsCurrent(auth);
+      const prompt = drivePrompt(id, switchAccount);
+      const authorization = await authorizeDriveClient(id, {prompt});
+      let forgetRememberedKey;
+      if (prompt === 'select_account') {
+        // A first sign-in can finish while the saved gallery key is still loading.
+        if (!switchAccount) await rememberedGallery;
+        if (switchAccount || cloud.resumable) {
+          const hadRememberedKey = cloud.resumable && galleryRemember.checked;
+          const forgotten = disconnectDrive();
+          if (switchAccount || hadRememberedKey) forgetRememberedKey = forgotten;
+        }
+      }
+      useDriveAuthorization(authorization);
+      saveDriveSession(driveSessionStorage, {...authorization, clientId: id});
+      try { localStorage.setItem(driveConnectedKey, id); } catch {}
+      let customClientSaved = true;
       if (useCustomClient.checked) {
         try { localStorage.setItem(driveClientKey, id); }
-        catch { return t('已连接 Google Drive。自定义 Client ID 只在当前页面保留。'); }
+        catch { customClientSaved = false; }
       }
-      return t('已连接 Google Drive。');
+      status(driveStatus, '');
+      render();
+      await loadDriveBackups(authorization);
+      if (prompt === '' && driveIsCurrent(authorization)) await resumeGallery(authorization);
+      const forgetFailed = await forgetRememberedKey === false;
+      if (!driveIsCurrent(authorization)) return '';
+      if (forgetFailed) showGalleryRememberError();
+      return () => customClientSaved ? t('已连接 Google Drive。') : t('已连接 Google Drive。自定义 Client ID 只在当前页面保留。');
     });
   }
   connect.onclick = () => {
     const id = selectedClientId();
     if (!id || busy || googleLogin === 'loading') return;
+    const switchAccount = Boolean(auth && auth.expires > Date.now());
     if (globalThis.google?.accounts?.oauth2) {
       googleLogin = 'ready';
-      connectDrive(id);
+      connectDrive(id, switchAccount);
       return;
     }
     googleLogin = 'loading';
@@ -479,18 +566,23 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
         status(loginStatus, () => t('Google 登录已就绪，请再次点击以继续。'), false, true);
         return;
       }
-      connectDrive(id);
+      connectDrive(id, switchAccount);
     }).catch(error => {
       googleLogin = 'failed';
       status(loginStatus, () => localizeAppError(error), true);
     }).finally(render);
   };
-  disconnect.onclick = () => {
-    disconnectDrive();
-    status(driveStatus, () => t('已断开当前页面的 Drive 连接。'));
+  disconnect.onclick = async () => {
+    try { localStorage.removeItem(driveConnectedKey); } catch {}
+    const forgotten = await disconnectDrive();
+    if (auth) return;
+    if (forgotten === false) showGalleryRememberError();
+    else status(driveStatus, () => t('已断开 Drive 连接，本机不再保留登录状态和云图库密钥。'));
   };
   byId('refreshDriveBackups').onclick = () => run(driveStatus, async () => {
-    showBackups(await listDriveBackups(auth));
+    const authorization = auth;
+    const backups = await readDriveBackups(authorization);
+    if (driveIsCurrent(authorization)) showBackups(backups);
     return () => t('已刷新备份列表。');
   });
   byId('backupToDrive').onclick = () => run(driveStatus, async () => {
@@ -501,12 +593,18 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const encrypted = await encryptHistoryArchive(await makeArchive(), password);
     await uploadDriveBackup(authorization, encrypted, {
       onProgress(done, total) {
+        if (auth !== authorization) return;
         const percent = Math.round(100 * done / total);
         status(driveStatus, () => t(t('正在上传加密备份 · {n}%'), {n: percent}));
       },
     });
-    try { showBackups(await listDriveBackups(authorization)); }
-    catch { return () => t('已备份到 Google Drive。备份列表暂时无法刷新。'); }
+    try {
+      const backups = await readDriveBackups(authorization);
+      if (driveIsCurrent(authorization)) showBackups(backups);
+    } catch (error) {
+      if (error?.status === 401) throw error;
+      return () => t('已备份到 Google Drive。备份列表暂时无法刷新。');
+    }
     return () => t(t('已备份到 Google Drive（{size}）。'), {size: formatSize(encrypted.size)});
   });
   restore.onclick = () => run(driveStatus, async () => {
@@ -518,8 +616,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   });
 
   async function syncCloud() {
+    const authorization = auth;
     const result = await cloud.restore((completed, total) => {
-      status(driveStatus, () => t(t('正在同步缩略图 · {done} / {total}'), {done: completed, total}));
+      if (auth === authorization && cloud.ready) {
+        status(driveStatus, () => t(t('正在同步缩略图 · {done} / {total}'), {done: completed, total}));
+      }
     });
     if (result.added || result.removed) refreshHistory();
     return () => [
@@ -552,6 +653,35 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     }
   }
 
+  async function startGallerySync(rememberFailed = false) {
+    restartSync();
+    const synced = cloud.enabled ? await syncCloud() : null;
+    return () => [
+      rememberFailed ? t('无法在此设备上记住云图库口令。') : t('云图库已解锁。'),
+      synced?.(),
+    ].filter(Boolean).join(' ');
+  }
+
+  async function resumeGallery(authorization) {
+    await rememberedGallery;
+    if (!driveIsCurrent(authorization) || !cloud.resumable || cloud.ready || manualUnlockAuth === authorization) return;
+    try {
+      const result = await cloud.relink(authorization);
+      if (!result || !driveIsCurrent(authorization)) return;
+      if (result.status === 'invalid') {
+        uncheckGalleryRemember();
+        status(driveStatus, () => t('云图库口令与此账号的云图库不符，已锁定。'), true);
+        render();
+        return;
+      }
+      render();
+      const message = await startGallerySync();
+      if (driveIsCurrent(authorization) && cloud.ready) status(driveStatus, message);
+    } catch (error) {
+      if (manualUnlockAuth !== authorization) reportDriveError(authorization, error);
+    }
+  }
+
   cloudEnabled.checked = cloud.enabled;
   cloudInterval.value = cloud.interval;
   cloud.onSettingsChange(() => {
@@ -573,10 +703,19 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   }
   cloudEnabled.onchange = () => void configureCloud({enabled: cloudEnabled.checked});
   cloudInterval.onchange = () => void configureCloud({interval: cloudInterval.valueAsNumber});
+  galleryRemember.onchange = async () => {
+    const checked = galleryRemember.checked;
+    const choice = ++rememberChoice;
+    if (checked && !cloud.resumable) return;
+    if (await cloud.remember(checked) || choice !== rememberChoice) return;
+    galleryRemember.checked = !checked;
+    showGalleryRememberError();
+  };
   cloudUnlock.onclick = () => run(driveStatus, async () => {
     if (cloud.ready) {
-      cloud.lock();
+      const forgotten = lockGallery();
       restartSync();
+      if (await forgotten === false) throw new Error(t('无法在此设备上记住云图库口令。'));
       return t('云图库已锁定。');
     }
     const passphrase = galleryPassword.value;
@@ -584,21 +723,24 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const confirmation = galleryConfirm.value;
     galleryPassword.value = galleryConfirm.value = '';
     const authorization = auth;
-    await cloud.unlock(authorization, passphrase, confirmation);
-    if (auth !== authorization) {
-      cloud.lock();
-      throw new Error(t('Drive 授权已过期，请重新连接。'));
+    manualUnlockAuth = authorization;
+    const result = await cloud.unlock(authorization, passphrase, confirmation, {remember: galleryRemember.checked});
+    if (!driveIsCurrent(authorization)) return;
+    if (result?.rememberFailed) {
+      uncheckGalleryRemember();
+      showGalleryRememberError();
     }
-    restartSync();
-    const synced = cloud.enabled ? await syncCloud() : null;
-    return () => t('云图库已解锁。') + (synced ? synced() : '');
+    return startGallerySync(result?.rememberFailed);
   });
   cloudRestore.onclick = () => run(driveStatus, syncCloud);
   cloudOptimize.onclick = () => {
     if (!window.confirm(t('原图上传并校验成功后，本地历史将只保留缩略图。要继续吗？'))) return;
     void run(driveStatus, async () => {
+      const authorization = auth;
       const result = await cloud.optimize((completed, total) => {
-        status(driveStatus, () => t(t('正在验证云端原图 · {done} / {total}'), {done: completed, total}));
+        if (auth === authorization) {
+          status(driveStatus, () => t(t('正在验证云端原图 · {done} / {total}'), {done: completed, total}));
+        }
       }).finally(refreshHistory);
       return () => {
         const messages = [
@@ -613,7 +755,17 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   renderLimits(true);
   showBackups([]);
+  const restored = readDriveSession(driveSessionStorage, selectedClientId());
+  if (restored) useDriveAuthorization(restored);
   render();
+  const initialRememberChoice = rememberChoice;
+  const rememberedGallery = cloud.restoreRememberedKey().then(remembered => {
+    if (rememberChoice === initialRememberChoice) galleryRemember.checked = remembered;
+  });
+  if (restored) {
+    void loadDriveBackups(restored);
+    void resumeGallery(restored);
+  }
   void refreshRemovedCount();
   window.addEventListener('storage', () => renderLimits());
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createCloudHistory, mergeUnmarkedImageHistory} from './cloud-history.mjs';
+import {importCloudGalleryKey} from './cloud-image-store.mjs';
 import {imageJobResultId} from '../images/image-jobs.mjs';
 
 function installNoMarkerDatabase(t) {
@@ -13,6 +14,25 @@ function installNoMarkerDatabase(t) {
   t.after(() => {
     if (previous) Object.defineProperty(globalThis, 'indexedDB', previous);
     else Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+}
+
+function createKeyStorage(initialKey) {
+  let key = initialKey;
+  return {
+    async read() { return key; },
+    async write(value) { key = value; },
+    async delete() { key = undefined; },
+    current() { return key; },
+  };
+}
+
+function createTestCloudHistory({keyStorage = createKeyStorage(), makeStore} = {}) {
+  return createCloudHistory({
+    storage: {getItem: () => null, setItem() {}},
+    events: new EventTarget(),
+    keyStorage,
+    makeStore: makeStore ?? (() => ({probePassword: async () => 'empty'})),
   });
 }
 
@@ -99,6 +119,130 @@ test('cloud restore matches legacy image-job IDs without rewriting incoming reco
 
   assert.deepEqual(committed, [visible]);
   assert.equal(committed[0].id, 'image-job:visible-job:2');
+});
+
+test('detach preserves the base key and relink restores verified or empty galleries', async () => {
+  const results = ['empty', 'verified', 'empty'];
+  const history = createTestCloudHistory({makeStore: () => ({probePassword: async () => results.shift()})});
+
+  await history.unlock({}, 'example passphrase', 'example passphrase');
+  assert.equal(history.ready, true);
+  assert.equal(history.resumable, true);
+
+  history.detach();
+  assert.equal(history.ready, false);
+  assert.equal(history.resumable, true);
+  assert.deepEqual(await history.relink({token: 'renewed'}), {status: 'verified'});
+  assert.equal(history.ready, true);
+
+  history.detach();
+  assert.deepEqual(await history.relink({token: 'renewed-again'}), {status: 'empty'});
+  assert.equal(history.ready, true);
+});
+
+test('an invalid relink locks gallery and deletes its remembered base key', async () => {
+  const keyStorage = createKeyStorage();
+  const results = ['empty', 'invalid'];
+  const history = createTestCloudHistory({keyStorage, makeStore: () => ({probePassword: async () => results.shift()})});
+
+  await history.unlock({}, 'example passphrase', 'example passphrase', {remember: true});
+  const savedKey = keyStorage.current();
+  assert.ok(savedKey, 'successful remember should save a CryptoKey');
+  history.detach();
+
+  assert.deepEqual(await history.relink({token: 'other-account'}), {status: 'invalid'});
+  assert.equal(history.ready, false);
+  assert.equal(history.resumable, false);
+  assert.equal(keyStorage.current(), undefined);
+});
+
+test('startup restores remembered CryptoKey and lock forgets memory and storage', async () => {
+  const keyStorage = createKeyStorage();
+  const first = createTestCloudHistory({keyStorage});
+  await first.unlock({}, 'example passphrase', 'example passphrase', {remember: true});
+  const savedKey = keyStorage.current();
+  assert.ok(savedKey);
+
+  const second = createTestCloudHistory({keyStorage});
+  assert.equal(await second.restoreRememberedKey(), true);
+  assert.equal(second.resumable, true);
+  assert.deepEqual(await second.relink({token: 'restored'}), {status: 'empty'});
+  assert.equal(second.ready, true);
+
+  assert.equal(await second.lock(), true);
+  assert.equal(second.ready, false);
+  assert.equal(second.resumable, false);
+  assert.equal(keyStorage.current(), undefined);
+});
+
+test('a pending remembered-key read survives token detach but not a later lock', async () => {
+  let resolveRead;
+  const keyStorage = {
+    read: () => new Promise(resolve => { resolveRead = resolve; }),
+    async write() {},
+    async delete() {},
+  };
+  const history = createTestCloudHistory({keyStorage});
+  const pendingRead = history.restoreRememberedKey();
+  history.detach();
+  const key = await importCloudGalleryKey('stored passphrase');
+  resolveRead(key);
+  assert.equal(await pendingRead, true);
+  assert.equal(history.resumable, true);
+
+  let resolveAgain;
+  keyStorage.read = () => new Promise(resolve => { resolveAgain = resolve; });
+  const staleRead = history.restoreRememberedKey();
+  await Promise.resolve();
+  const locking = history.lock();
+  resolveAgain(key);
+  await locking;
+  assert.equal(await staleRead, false);
+  assert.equal(history.resumable, false);
+});
+
+test('remember toggles persist or remove the kept key and failed writes leave gallery unlocked', async () => {
+  const keyStorage = createKeyStorage();
+  const history = createTestCloudHistory({keyStorage});
+  await history.unlock({}, 'example passphrase', 'example passphrase');
+  assert.equal(await history.remember(true), true);
+  const savedKey = keyStorage.current();
+  assert.ok(savedKey);
+  assert.equal(await history.remember(false), true);
+  assert.equal(keyStorage.current(), undefined);
+  assert.equal(history.ready, true);
+  assert.equal(history.resumable, true);
+
+  const failingStorage = {
+    async read() { return undefined; },
+    async write() { throw new Error('simulated IndexedDB write failure'); },
+    async delete() {},
+  };
+  const failingHistory = createTestCloudHistory({keyStorage: failingStorage});
+  const result = await failingHistory.unlock({}, 'example passphrase', 'example passphrase', {remember: true});
+  assert.deepEqual(result, {rememberFailed: true});
+  assert.equal(failingHistory.ready, true);
+  assert.equal(failingHistory.resumable, true);
+});
+
+test('manual unlock supersedes a pending relink probe', async () => {
+  let probeCount = 0;
+  let resolveRelink;
+  const history = createTestCloudHistory({makeStore: () => ({probePassword() {
+    probeCount++;
+    if (probeCount === 2) return new Promise(resolve => { resolveRelink = resolve; });
+    return Promise.resolve(probeCount === 1 ? 'empty' : 'verified');
+  }})});
+
+  await history.unlock({}, 'first passphrase', 'first passphrase');
+  history.detach();
+  const relinking = history.relink({token: 'renewed'});
+  await history.unlock({}, 'manual passphrase', 'manual passphrase');
+  resolveRelink('invalid');
+
+  assert.equal(await relinking, undefined);
+  assert.equal(history.ready, true);
+  assert.equal(history.resumable, true);
 });
 
 test('disabling sync in another tab stops queued uploads before and after making renditions', async t => {

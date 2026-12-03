@@ -29,7 +29,7 @@ export function loadGoogleOAuth() {
   return googleScript;
 }
 
-export function requestGoogleToken(clientId, scope, permissionError) {
+export function requestGoogleToken(clientId, scope, permissionError, {prompt = 'select_account'} = {}) {
   const request = oauth => new Promise((resolve, reject) => {
     const client = oauth.initTokenClient({
       client_id: clientId,
@@ -50,7 +50,7 @@ export function requestGoogleToken(clientId, scope, permissionError) {
           : t('Google 登录窗口已关闭或授权失败。')));
       },
     });
-    client.requestAccessToken({prompt: 'select_account'});
+    client.requestAccessToken({prompt});
   });
   const oauth = globalThis.google?.accounts?.oauth2;
   return oauth ? request(oauth) : loadGoogleOAuth().then(request);
