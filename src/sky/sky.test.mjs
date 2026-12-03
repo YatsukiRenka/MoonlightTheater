@@ -328,6 +328,7 @@ function fakeElement() {
     classList: new Set(),
     querySelector(selector) { return this.nodes.get(selector); },
     setAttribute(name, value) { this.attributes.set(name, value); },
+    [Symbol.for('nodejs.util.inspect.custom')]() { return '<sky fixture>'; },
   };
 }
 
@@ -356,6 +357,7 @@ function fakeEnvironment(width = 1440, height = 900) {
   sky.classList.remove = name => sky.classList.delete(name);
   const moon = fakeElement();
   const studio = fakeElement();
+  studio.classList.remove = name => studio.classList.delete(name);
   sky.nodes.set('#dial', moon);
   for (const selector of ['.aperture', '.moon-orbit', '.moon-bezel-spin']) moon.nodes.set(selector, fakeElement());
   const plate = fakeElement();
@@ -478,7 +480,11 @@ const compactSizes = [
 
 function assertCompactPlate(pose, context) {
   const {moon, plate} = skyParts(pose);
-  close(distance(moon.center, plate.center), zenithDistance(pose.unit), `${context}: zenith`);
+  const clearance = (SKY_TUNING.clearance.parallax + SKY_TUNING.clearance.text) * pose.rem;
+  const zenith = pose.page === 'studio' && pose.promptOpen
+    ? {x: -moon.radius - clearance, y: moon.center.y}
+    : moon.center;
+  close(distance(zenith, plate.center), zenithDistance(pose.unit), `${context}: zenith`);
   const corners = windowCorners(pose);
   const reach = corners.map(corner => distance(plate.center, corner));
   const outside = reach.filter(length => length > plate.radius);
@@ -506,13 +512,108 @@ test('compact poses mirror their moon seat, clear page text, and keep the plate 
       const state = restingSky(poseFor(page, promptOpen, width, height, 1, layout));
       const context = `${width}×${height} ${page} ${promptOpen}`;
       const moon = assertCompactPlate(state, context);
-      const clearance = (SKY_TUNING.clearance.parallax + SKY_TUNING.clearance.text) * state.rem;
-      const expectedX = page === 'studio' || page === 'history' ? -clearance : width + clearance;
-      close(moon.center.x + (expectedX < 0 ? moon.radius : -moon.radius), expectedX,
-        `${context}: bezel beyond window edge`);
+      if (page === 'studio') {
+        close(moon.center.x, studioMoon.center.x - width, `${context}: seat shifted one screen left`);
+        close(moon.center.y, studioMoon.center.y, `${context}: same seat height`);
+        close(moon.radius, studioMoon.radius, `${context}: same size`);
+      } else {
+        const clearance = (SKY_TUNING.clearance.parallax + SKY_TUNING.clearance.text) * state.rem;
+        const expectedX = page === 'history' ? -clearance : width + clearance;
+        close(moon.center.x + (expectedX < 0 ? moon.radius : -moon.radius), expectedX,
+          `${context}: bezel beyond window edge`);
+      }
       assert.ok(moonClearsText(state, pageTextRegions(state)), `${context}: text clearance`);
       assertClear(moon, pageTextRegions(state), context);
     }
+  }
+});
+
+test('compact prompt uses the sheet timing for the moon through the final frame in both directions', () => {
+  const width = 390;
+  const {moon, studio, controller, step, windowRef} = fakeEnvironment(width, 844);
+  const tokens = {'--t-sheet': '360ms', '--ease-mech': 'cubic-bezier(.62, 0, .22, 1)'};
+  windowRef.getComputedStyle = () => ({fontSize: '16px', getPropertyValue: name => tokens[name] ?? ''});
+  const x = () => Number.parseFloat(moon.style.transform.split('(')[1]);
+  const progress = () => Number(studio.style.values.get('--studio-sheet-progress'));
+  const closed = x();
+  try {
+    for (const open of [true, false]) {
+      controller.moveTo('studio', open, 'prompt');
+      assert.equal(progress(), open ? 0 : 1);
+      assert.equal(studio.classList.has('is-prompt-pushing'), true);
+      step(158.4); // The midpoint of this Bézier curve is at 44% of the time.
+      assert.ok(Math.abs(progress() - .5) < 1e-5);
+      close(x(), closed - width * progress(), 'moon tracks moving views');
+      step(165.6);
+      assert.ok(progress() > 0 && progress() < 1, 'still travelling at 90% of the sheet duration');
+      close(x(), closed - width * progress(), 'moon tracks moving views near the end');
+      step(36);
+      assert.equal(studio.classList.has('is-prompt-pushing'), false);
+      assert.equal(studio.style.values.has('--studio-sheet-progress'), false);
+      close(x(), open ? closed - width : closed, 'moon arrives with the sheet');
+    }
+  } finally {
+    controller.destroy();
+  }
+});
+
+test('compact prompt reverses from the rendered position and settles instantly with reduced motion', () => {
+  const width = 390;
+  const {moon, studio, controller, step, frames, reduced} = fakeEnvironment(width, 844);
+  const x = () => Number.parseFloat(moon.style.transform.split('(')[1]);
+  const progress = () => Number(studio.style.values.get('--studio-sheet-progress'));
+  const closed = x();
+  try {
+    controller.moveTo('studio', true, 'prompt');
+    step(180);
+    for (const open of [false, true]) {
+      const previous = progress();
+      const previousX = x();
+      controller.moveTo('studio', open, 'prompt');
+      assert.equal(progress(), previous);
+      assert.equal(x(), previousX);
+      step(30);
+      assert.ok(open ? progress() > previous : progress() < previous);
+      close(x(), closed - width * progress(), 'moon tracks both reversals');
+    }
+    reduced.matches = true;
+    reduced.dispatchEvent(new Event('change'));
+    assert.equal(studio.classList.has('is-prompt-pushing'), false);
+    assert.equal(frames.size, 0);
+    close(x(), closed - width, 'reduced motion settles ongoing push');
+    controller.moveTo('studio', false, 'prompt');
+    assert.equal(studio.classList.has('is-prompt-pushing'), false);
+    assert.equal(frames.size, 0);
+    close(x(), closed, 'reduced motion closes instantly');
+  } finally {
+    controller.destroy();
+  }
+});
+
+test('a compact push requested during navigation starts when the moon reaches the studio seat', () => {
+  const width = 390;
+  const {moon, studio, controller, step} = fakeEnvironment(width, 844);
+  const x = () => Number.parseFloat(moon.style.transform.split('(')[1]);
+  const progress = () => Number(studio.style.values.get('--studio-sheet-progress'));
+  const closed = x();
+  try {
+    controller.moveTo('library', false, 'instant');
+    controller.moveTo('studio', false, 'page');
+    step(80);
+    const entering = x();
+    controller.moveTo('studio', true, 'prompt');
+    assert.equal(x(), entering, 'requesting the prompt does not jump to the seat');
+    step(200);
+    assert.equal(progress(), 0, 'design stays in place while the moon is still arriving');
+    step(260);
+    close(x(), closed, 'moon reaches its original seat before the push');
+    step(180);
+    assert.ok(progress() > 0 && progress() < 1);
+    close(x(), closed - width * progress(), 'moon and views move together after the page glide');
+    step(180);
+    close(x(), closed - width, 'moon arrives on time');
+  } finally {
+    controller.destroy();
   }
 });
 

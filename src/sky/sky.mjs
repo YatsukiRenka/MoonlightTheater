@@ -45,6 +45,8 @@ export function mountSky(sky, {
   let layoutWidth;
   let layoutRem;
   let studioIsCompact;
+  let sheetProgressApplied = false;
+  let sheetWaiting = false;
 
   function currentLayout() {
     if (compactShortQuery.matches) return 'compact-short';
@@ -77,7 +79,31 @@ export function mountSky(sky, {
       sky.clientHeight || windowRef.innerHeight, rootScale(), currentLayout());
   }
 
+  function sheetTiming() {
+    const tokens = windowRef.getComputedStyle?.(studio ?? documentRef.documentElement);
+    const time = tokens?.getPropertyValue('--t-sheet').trim() ?? '';
+    const value = Number.parseFloat(time);
+    const duration = Number.isFinite(value) ? value * (time.endsWith('ms') ? 1 : 1000) : 360;
+    const curve = tokens?.getPropertyValue('--ease-mech').match(/cubic-bezier\(([^)]+)\)/)?.[1];
+    const points = curve?.split(',').map(Number);
+    const ease = points?.length === 4 && points.every(Number.isFinite) ? points : SKY_TUNING.ease;
+    return {duration, ease};
+  }
+
+  function clearSheet() {
+    if (!sheetProgressApplied) return;
+    studio.classList.remove('is-prompt-pushing');
+    studio.style.removeProperty('--studio-sheet-progress');
+    sheetProgressApplied = false;
+  }
+
   function render() {
+    if (studio && (motion?.sheet || sheetWaiting)) {
+      const sheetProgress = sheetWaiting ? motion.to.studioMix : state.studioMix;
+      studio.style.setProperty('--studio-sheet-progress', String(sheetProgress));
+      if (!sheetProgressApplied) studio.classList.add('is-prompt-pushing');
+      sheetProgressApplied = true;
+    } else clearSheet();
     const parts = skyParts(state);
     const {x, y} = state.center;
     if (dialUnit !== state.unit) {
@@ -90,7 +116,10 @@ export function mountSky(sky, {
     aperture.style.setProperty('--moon-face-angle', faceAngle);
     orbit.style.rotate = faceAngle;
     // The plate's box is its unscaled circle, turned and scaled about its own centre.
-    plate.style.transform = `translate3d(${px(parts.plate.center.x - radii.limb)}, ${px(parts.plate.center.y - radii.limb)}, 0) `
+    const plateX = px(parts.plate.center.x - radii.limb);
+    const plateY = px(parts.plate.center.y - radii.limb);
+    const plateTravel = state.layout ? `translate(${plateX}, ${plateY})` : `translate3d(${plateX}, ${plateY}, 0)`;
+    plate.style.transform = `${plateTravel} `
       + `scale(${state.unit}) rotate(${state.plateAngle}deg)`;
     rete.style.rotate = `${state.reteAngle}deg`;
     bezel.style.rotate = `${state.bezelAngle}deg`;
@@ -126,17 +155,23 @@ export function mountSky(sky, {
 
   function tick(now) {
     frame = 0;
+    const pushing = motion?.sheet;
     if (motion) {
       elapsed += Math.max(0, now - (previousTime ?? now));
       previousTime = now;
       state = sampleSky(motion, elapsed);
-      if (elapsed >= motion.duration) {
-        motion = null;
-        sky.classList.remove('is-train-moving');
+      if (sheetWaiting && moonAtTarget(motion.to)) {
+        moveTo(page, promptOpen, 'prompt');
+      } else {
+        if (elapsed >= motion.duration) {
+          motion = null;
+          sky.classList.remove('is-train-moving');
+        }
+        render();
       }
-      render();
     }
-    if (shift !== shiftGoal) {
+    // The moon and the strip share a horizontal path, so hold any pointer offset during a push.
+    if (!pushing && !motion?.sheet && shift !== shiftGoal) {
       const dx = shiftGoal.x - shift.x;
       const dy = shiftGoal.y - shift.y;
       shift = Math.hypot(dx, dy) < SKY_TUNING.parallax.stop
@@ -145,6 +180,10 @@ export function mountSky(sky, {
       renderShift();
     }
     schedule();
+  }
+
+  function moonAtTarget(target) {
+    return Math.hypot(state.center.x - target.center.x, state.center.y - target.center.y) < 1e-6;
   }
 
   function moveTo(nextPage, nextPromptOpen = false, kind = 'page', onClear) {
@@ -156,6 +195,7 @@ export function mountSky(sky, {
     sky.dataset.page = target.page;
     sky.dataset.prompt = target.promptOpen ? 'open' : 'closed';
     syncStudioLayoutStyles(target.layout);
+    sheetWaiting = false;
     const previousTarget = motion?.to ?? state;
     if (previousTarget?.page === target.page && previousTarget.promptOpen === target.promptOpen
       && previousTarget.width === target.width && previousTarget.height === target.height
@@ -164,12 +204,24 @@ export function mountSky(sky, {
       return;
     }
 
-    const duration = reduced.matches ? 0
-      : target.layout && kind === 'page' ? 600
-        : SKY_TUNING.duration[kind];
+    const sheet = Boolean(target.layout && target.page === 'studio' && kind === 'prompt');
+    if (sheet && !reduced.matches && motion && !motion.sheet && motion.to.page === 'studio' && !moonAtTarget(motion.to)) {
+      // Finish reaching the old studio pose before moving it a full screen with the strip.
+      sheetWaiting = true;
+      render();
+      return;
+    }
+    const timing = !reduced.matches && sheet ? sheetTiming() : undefined;
+    let duration = reduced.matches ? 0
+      : timing?.duration ?? (target.layout && kind === 'page' ? 600 : SKY_TUNING.duration[kind]);
+    const from = sheet && state && !motion?.sheet ? {...state, studioMix: 1 - target.studioMix} : state;
+    if (sheet && motion?.sheet) duration *= Math.abs(target.studioMix - from.studioMix);
     if (!state) state = restingSky(target);
     else if (!duration) state = sampleSky(skyMotion(state, target, 0), 0);
-    else motion = skyMotion(state, target, duration);
+    else {
+      state = from;
+      motion = skyMotion(from, target, duration, {sheet, ease: timing?.ease});
+    }
     if (!duration) motion = null;
 
     elapsed = 0;
@@ -204,7 +256,9 @@ export function mountSky(sky, {
     }
     previousTime = null;
     if (reduced.matches) {
-      if (motion) {
+      if (sheetWaiting) {
+        moveTo(page, promptOpen, 'instant');
+      } else if (motion) {
         state = sampleSky(motion, motion.duration);
         motion = null;
         sky.classList.remove('is-train-moving');
@@ -235,6 +289,7 @@ export function mountSky(sky, {
     destroy() {
       observer?.disconnect();
       if (frame) windowRef.cancelAnimationFrame(frame);
+      clearSheet();
       if (typeof compactQuery.removeEventListener === 'function') compactQuery.removeEventListener('change', layoutChange);
       else compactQuery.removeListener?.(layoutChange);
       if (typeof compactShortQuery.removeEventListener === 'function') compactShortQuery.removeEventListener('change', layoutChange);

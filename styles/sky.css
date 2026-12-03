@@ -369,6 +369,16 @@
   animation-play-state: paused;
 }
 
+@media (max-width: 59.999em) {
+  #skyPlate > .sky-gear,
+  #skyPlate > .sky-gear > .gear-spin,
+  #sky #dial > .moon-bezel-spin {
+    will-change: auto;
+  }
+
+  #sky .gear-spin { animation: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #sky :is(.gear-spin, .sky-star-twinkle) { animation-play-state: paused; }
   #sky .star.ping .star-ping { animation: none; }
