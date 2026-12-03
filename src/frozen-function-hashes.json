@@ -1247,7 +1247,7 @@
       },
       {
         "name": "manifestRecord",
-        "hash": "138eaa4e91318fd53c273fa31a3f2a84650c8e23affa4dc235702f4a7b025588"
+        "hash": "0b7175dfe609b9532139bd86b1e95663ca5d56a50c7fd61fe6c2fb20eb316fac"
       },
       {
         "name": "<arrow>",
@@ -1263,7 +1263,7 @@
       },
       {
         "name": "createCloudImageStore",
-        "hash": "230e9e9a4de5d8cb981398b61d9d5ab0ddaecafbac0fe18a82a9783919be3438"
+        "hash": "c5ebe529718b55509e372c536b4c65a775da45ff43dbf31869eb6e853e38af73"
       },
       {
         "name": "keyFor",
@@ -1291,7 +1291,7 @@
       },
       {
         "name": "putBatch",
-        "hash": "54f2bd1d622a7ea69a390783ba42ffcc3e93724c71d5677fad104acb5c5411f5"
+        "hash": "376eadab79cf72b347904382d05a80e2c1b6b922359f36477a8c8b76c09ff418"
       },
       {
         "name": "<arrow>",
@@ -1633,7 +1633,7 @@
       },
       {
         "name": "mountImageDeck",
-        "hash": "45ef25a9de21a8370714b566f74476185cfa5822be1c1c0aedb948f8f0f61198"
+        "hash": "43d590971f1aa7d12d4a65f8a03472a6e6b7658bfbd150f2421d465fd04fa117"
       },
       {
         "name": "canRate",

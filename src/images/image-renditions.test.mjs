@@ -45,10 +45,11 @@ function stubBrowser(t, width, height, {webp = true, decodeError} = {}) {
 
 test('image variants fit their edge limits proportionally and reuse the exact original Blob', async t => {
   const {canvas, drawn, encodings, created, revoked, cleared} = stubBrowser(t, 2560, 960);
-  const {thumbnail, preview, original} = await makeImageRenditions(png);
+  const {thumbnail, preview, original, width, height} = await makeImageRenditions(png);
   assert.equal(thumbnail.type, 'image/webp');
   assert.equal(preview.type, 'image/webp');
   assert.strictEqual(original, png);
+  assert.deepEqual([width, height], [2560, 960]);
   assert.deepEqual(created, [png]);
   assert.deepEqual(encodings, [['image/webp', 320, 120], ['image/webp', 1280, 480]]);
   assert.deepEqual(drawn, [['blob:rendition-fixture', 0, 0, 320, 120], ['blob:rendition-fixture', 0, 0, 1280, 480]]);
@@ -60,10 +61,11 @@ test('image variants fit their edge limits proportionally and reuse the exact or
 test('small GIF renditions stay at original dimensions and fall back to PNG posters', async t => {
   const {encodings} = stubBrowser(t, 25, 40, {webp: false});
   const gif = new Blob(['GIF89a'], {type: 'image/gif'});
-  const {thumbnail, preview, original} = await makeImageRenditions(gif);
+  const {thumbnail, preview, original, width, height} = await makeImageRenditions(gif);
   assert.equal(thumbnail.type, 'image/png');
   assert.equal(preview.type, 'image/png');
   assert.strictEqual(original, gif);
+  assert.deepEqual([width, height], [25, 40]);
   assert.deepEqual(encodings, [['image/webp', 25, 40], ['image/png', 25, 40], ['image/webp', 25, 40], ['image/png', 25, 40]]);
 });
 

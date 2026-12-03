@@ -148,6 +148,7 @@ function manifestRecord(data, manifestId) {
     throw invalidManifest();
   }
   const record = projectRecord(data.record, data.renditions.length);
+  const renditions = [];
   for (const item of data.renditions) {
     for (const tier of tiers) {
       const detail = item?.details?.[tier];
@@ -155,9 +156,13 @@ function manifestRecord(data, manifestId) {
         || typeof detail.digest !== 'string' || !digestPattern.test(detail.digest)) throw invalidManifest();
     }
     if (item.mime !== item.details.original.mime || item.bytes !== item.details.original.bytes) throw invalidManifest();
+    const {width, height, ...rendition} = item;
+    const hasOriginalSize = Number.isSafeInteger(width) && width >= 1 && width <= 65_535
+      && Number.isSafeInteger(height) && height >= 1 && height <= 65_535;
+    renditions.push({...rendition, ...(hasOriginalSize && {width, height})});
   }
-  const size = data.renditions.reduce((total, item) => total + item.bytes, 0);
-  return {...record, size, cloud: {version, manifestId, batchId: record.id, renditions: data.renditions,
+  const size = renditions.reduce((total, item) => total + item.bytes, 0);
+  return {...record, size, cloud: {version, manifestId, batchId: record.id, renditions,
     ...(record.imageIndices && {imageIndices: record.imageIndices})}};
 }
 
@@ -278,7 +283,10 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch, 
     let submitted = false;
     try {
       for (const [index, image] of images.entries()) {
-        const item = {mime: image.original.type, bytes: image.original.size, details: {}};
+        const hasOriginalSize = Number.isSafeInteger(image.width) && image.width > 0
+          && Number.isSafeInteger(image.height) && image.height > 0;
+        const item = {mime: image.original.type, bytes: image.original.size, details: {},
+          ...(hasOriginalSize && {width: image.width, height: image.height})};
         cloud.renditions.push(item);
         for (const tier of tiers) {
           const original = image[tier];

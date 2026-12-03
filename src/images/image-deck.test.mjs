@@ -179,6 +179,43 @@ test('viewer offers View original only for a frame displaying a cloud rendition 
   assert.deepEqual(requests, [[0, 'preview'], [0, 'original']]);
 });
 
+test('viewer deck reports original only for local frames or a loaded cloud original', async t => {
+  const record = {id: 'viewer-original-state', seed: 'seed', images: [new Blob(['thumbnail']), new Blob(['local-original'])],
+    imageIndices: [4, 7], cloud: {version: 1, manifestId: 'manifest', imageIndices: [4], renditions: [{}]}};
+  const original = deferredPromise();
+  const requests = [];
+  const {deck, viewerControls} = mountViewerDeck(t, record, {
+    cloud: {image(_record, _slot, tier) {
+      requests.push(tier);
+      return tier === 'original' ? original.promise : Promise.resolve(new Blob([tier]));
+    }},
+  });
+  const image = descendants(deck.stage).find(element => element.tag === 'img');
+  await new Promise(resolve => setImmediate(resolve));
+  image.currentSrc = image.src;
+  image.complete = true;
+  image.naturalWidth = 853;
+  image.naturalHeight = 1280;
+  assert.equal(deck.isShowingOriginal(), false);
+
+  assert.equal(deck.selectFrame(7), true);
+  assert.equal(deck.isShowingOriginal(), true);
+  assert.equal(deck.selectFrame(4), true);
+
+  viewerControls.original.children[0].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(deck.isShowingOriginal(), false);
+  original.resolve(new Blob(['original']));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(deck.isShowingOriginal(), false);
+  image.currentSrc = image.src;
+  image.complete = true;
+  image.naturalWidth = 1920;
+  image.naturalHeight = 2880;
+  assert.equal(deck.isShowingOriginal(), true);
+  assert.deepEqual(requests, ['preview', 'original']);
+});
+
 test('viewer shows the note column only for a rated frame and keeps undo beside the pills', t => {
   const record = {id: 'viewer-note', seed: 'seed', images: [new Blob(['first']), new Blob(['second'])]};
   const ratings = new Map([[1, {rating: '一般', note: 'Existing note'}]]);

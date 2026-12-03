@@ -9,6 +9,7 @@ import {
   imageViewerDetailFields,
   imageViewerFitSize,
   imageViewerLayout,
+  imageViewerOriginalSize,
   imageViewerPixelScale,
   imageViewerSyncState,
   imageViewerWheelScale,
@@ -27,6 +28,7 @@ function fakeElement(tagName, ownerDocument) {
   const listeners = new Map();
   const element = {
     tagName,
+    [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; },
     children: [],
     attributes: new Map(),
     dataset: {},
@@ -127,14 +129,14 @@ function findClass(root, className) {
   return null;
 }
 
-function mountTestDeck(doc) {
+function mountTestDeck(doc, {naturalWidth = 400, naturalHeight = 900, isShowingOriginal = () => true} = {}) {
   return (container, _record, {viewerControls}) => {
     const element = doc.createElement('figure');
     const stage = doc.createElement('div');
     const card = doc.createElement('div');
     const mountedImage = doc.createElement('img');
-    mountedImage.naturalWidth = 400;
-    mountedImage.naturalHeight = 900;
+    mountedImage.naturalWidth = naturalWidth;
+    mountedImage.naturalHeight = naturalHeight;
     card.dataset.position = 'front';
     card.append(mountedImage);
     stage.append(card);
@@ -146,6 +148,7 @@ function mountTestDeck(doc) {
     return {
       element,
       stage,
+      isShowingOriginal,
       dispose() { element.remove(); },
       selectFrame() { return true; },
       updateRecord() {},
@@ -186,7 +189,8 @@ test('viewer protects the picture, rows, columns and steps, and closes on blurre
     ratingContainer.append(doc.createElement('button'));
     element.append(stage);
     container.append(element);
-    return {element, stage, dispose() { element.remove(); }, selectFrame() { return true; }, updateRecord() {}};
+    return {element, stage, isShowingOriginal() { return true; }, dispose() { element.remove(); },
+      selectFrame() { return true; }, updateRecord() {}};
   };
   let uploading = false;
   const viewer = createImageViewer({document: doc, mountDeck, isUploading: () => uploading});
@@ -581,6 +585,65 @@ test('details omit missing batch information and label actual and estimated cost
   const [estimated] = imageViewerDetailFields({metrics: {cost: {value: 0.02, currency: 'USD', source: 'catalog'}}}, {}, 'en');
   assert.match(estimated.value, /^Approx\./);
 });
+
+test('viewer details use original dimensions across local and cloud frames', () => {
+  const record = {images: [image('local'), image('legacy'), image('sized')], imageIndices: [4, 7, 9], cloud: {
+    version: 1, manifestId: 'legacy', imageIndices: [7], renditions: [{}], additional: [
+      {version: 1, manifestId: 'sized', imageIndices: [9], renditions: [{width: 960, height: 1440}]},
+    ],
+  }};
+  const thumbnail = {naturalWidth: 213, naturalHeight: 320};
+  const original = {naturalWidth: 1200, naturalHeight: 1800};
+  const detailSize = (slot, displayed, showingOriginal) => {
+    const dimensions = imageViewerOriginalSize({record, slot}, displayed, showingOriginal);
+    return imageViewerDetailFields(record, dimensions, 'en').find(field => field.label === 'Size')?.value;
+  };
+
+  assert.equal(detailSize(0, original, true), '1200 × 1800 px');
+  assert.equal(detailSize(1, thumbnail, false), undefined);
+  assert.equal(detailSize(1, original, true), '1200 × 1800 px');
+  assert.equal(detailSize(2, thumbnail, false), '960 × 1440 px');
+});
+
+for (const hasStoredSize of [true, false]) {
+  test(`viewer keeps the thumbnail and preview fitted to one box ${hasStoredSize ? 'with' : 'without'} stored dimensions`, () => {
+    const doc = fakeDocument();
+    doc.documentElement = {clientWidth: 3000, clientHeight: 2500};
+    const dimensions = {width: 960, height: 1440};
+    const record = {id: 'cloud-picture', images: [image('thumbnail')], cloud: {
+      version: 1, manifestId: 'manifest', renditions: [hasStoredSize ? dimensions : {}],
+    }};
+    let showingOriginal = false;
+    const viewer = createImageViewer({document: doc, mountDeck: mountTestDeck(doc, {
+      naturalWidth: 213, naturalHeight: 320, isShowingOriginal: () => showingOriginal,
+    })});
+    assert.equal(viewer.open({frames: [{record}], record}), true);
+    const visual = findClass(doc.body, 'image-viewer-visual');
+    const mountedImage = findClass(visual, 'image-viewer-deck-stage').children[0].children[0];
+    const load = visual.listeners.get('load')[0];
+    const details = findClass(doc.body, 'image-viewer-details-list');
+    const detailSize = () => {
+      const index = details.children.findIndex(term => term.textContent === t('尺寸'));
+      return index < 0 ? undefined : details.children[index + 1].textContent;
+    };
+    const box = () => [mountedImage.style.width, mountedImage.style.height];
+    const firstBox = hasStoredSize ? ['960px', '1440px'] : ['852px', '1280px'];
+    assert.deepEqual(box(), firstBox);
+    assert.equal(detailSize(), hasStoredSize ? '960 × 1440 px' : undefined);
+
+    Object.assign(mountedImage, {naturalWidth: 853, naturalHeight: 1280});
+    load({target: mountedImage});
+    assert.deepEqual(box(), firstBox);
+    assert.equal(detailSize(), hasStoredSize ? '960 × 1440 px' : undefined);
+
+    showingOriginal = true;
+    Object.assign(mountedImage, {naturalWidth: 960, naturalHeight: 1440});
+    load({target: mountedImage});
+    assert.deepEqual(box(), ['960px', '1440px']);
+    assert.equal(detailSize(), '960 × 1440 px');
+    viewer.close();
+  });
+}
 
 test('sync state is frame-specific and a cloud reference takes priority over a pending batch', () => {
   const cloud = frameIndex => ({version: 1, manifestId: 'manifest-' + frameIndex,

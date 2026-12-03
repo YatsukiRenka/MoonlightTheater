@@ -245,6 +245,14 @@ export function mountImageDeck(container, record, {
     return imageIndices[index] ?? index;
   }
 
+  function isShowingOriginal() {
+    const item = cards[current];
+    if (!item) return false;
+    if (!hasCloudImageFrame(record, recordImageIndex())) return true;
+    return item.tier === 3 && item.image.currentSrc === item.remoteURL
+      && item.image.complete && item.image.naturalWidth > 0 && item.image.naturalHeight > 0;
+  }
+
   function syncNoteDraftVisibility(feedback = currentImageRating()) {
     const noteHadFocus = noteForm.contains(document.activeElement);
     const frameIndex = recordImageIndex();
@@ -483,6 +491,7 @@ export function mountImageDeck(container, record, {
   const deckView = {
     element: deck,
     stage,
+    isShowingOriginal,
     selectFrame(frameIndex) {
       const index = imageIndices.indexOf(frameIndex);
       if (index < 0) return false;

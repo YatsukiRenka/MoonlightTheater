@@ -207,6 +207,49 @@ test('writes separately encrypted image tiers and publishes the manifest without
   await assert.rejects(nextDevice.getImage(cloud, 0, 'thumbnail'), /完整性校验/);
 });
 
+test('persists original pixel dimensions on uploaded rendition items', async t => {
+  const {send} = fakeDrive(t);
+  const images = [{...renditions[0], width: 1024, height: 1536}];
+  const client = createCloudImageStore(auth, password, {send});
+
+  const cloud = await client.putBatch(record, images);
+  const {records, skipped} = await createCloudImageStore(auth, password, {send}).listBatches();
+
+  assert.equal(skipped, 0);
+  assert.deepEqual([cloud.renditions[0].width, cloud.renditions[0].height], [1024, 1536]);
+  assert.deepEqual([records[0].cloud.renditions[0].width, records[0].cloud.renditions[0].height], [1024, 1536]);
+});
+
+test('accepts rendition items without original pixel dimensions', async t => {
+  const {send} = fakeDrive(t);
+  const client = createCloudImageStore(auth, password, {send});
+
+  const cloud = await client.putBatch(record, renditions);
+  const {records, skipped} = await createCloudImageStore(auth, password, {send}).listBatches();
+
+  assert.equal(skipped, 0);
+  assert.equal(records.length, 1);
+  assert.equal(Object.hasOwn(cloud.renditions[0], 'width'), false);
+  assert.equal(Object.hasOwn(cloud.renditions[0], 'height'), false);
+  assert.equal(Object.hasOwn(records[0].cloud.renditions[0], 'width'), false);
+  assert.equal(Object.hasOwn(records[0].cloud.renditions[0], 'height'), false);
+});
+
+test('drops out-of-range rendition dimensions while loading the manifest', async t => {
+  const {send} = fakeDrive(t);
+  const images = [{...renditions[0], width: 65_536, height: 1536}];
+  const client = createCloudImageStore(auth, password, {send});
+
+  const cloud = await client.putBatch(record, images);
+  const {records, skipped} = await createCloudImageStore(auth, password, {send}).listBatches();
+
+  assert.deepEqual([cloud.renditions[0].width, cloud.renditions[0].height], [65_536, 1536]);
+  assert.equal(skipped, 0);
+  assert.equal(records.length, 1);
+  assert.equal(Object.hasOwn(records[0].cloud.renditions[0], 'width'), false);
+  assert.equal(Object.hasOwn(records[0].cloud.renditions[0], 'height'), false);
+});
+
 test('accepts a generated image-job result ID as the gallery batch ID', async t => {
   const {send} = fakeDrive(t);
   const client = createCloudImageStore(auth, password, {send});
