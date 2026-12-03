@@ -1,6 +1,13 @@
 {
   "name": "moonlight-theater",
   "private": true,
+  "description": "Original character art prompt generator: roll a character, lock details, get a prompt in Chinese, English or Japanese, or generate images in the browser.",
+  "homepage": "https://yatsukirenka.github.io/MoonlightTheater/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YatsukiRenka/MoonlightTheater.git"
+  },
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "build": "node tools/build-site.mjs",
