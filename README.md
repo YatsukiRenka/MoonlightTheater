@@ -26,6 +26,7 @@
 - **AI 填写**：给一张图或一句描述，让模型替你填好角色设定。
 - **历史记录**：提示词与图片分开保存，可搜索、评价、批量管理、导出导入。
 - **云端图库**：可选，把图片加密后存到自己的 Google Drive。
+- **工具 · 去噪**：去掉 GPT 生图在二次元图里留下的鱼鳞状纹理和碎片化阴影，不重画画面；在浏览器里用本机显卡处理（需要 WebGPU），图片不上传。
 
 ## 本地运行
 
@@ -49,10 +50,18 @@ python -c "import http.server as s; s.SimpleHTTPRequestHandler.extensions_map['.
 | 参考图、涂抹遮罩、重画内容 | [参考图与局部重画](https://github.com/YatsukiRenka/MoonlightTheater/wiki/参考图与局部重画) |
 | 设计接口、用图片或文字填写设定 | [AI 填写](https://github.com/YatsukiRenka/MoonlightTheater/wiki/AI-填写) |
 | 历史、删除与批量管理、备份、云端图库 | [历史与备份](https://github.com/YatsukiRenka/MoonlightTheater/wiki/历史与备份) |
+| 去噪工具的用法、档位与浏览器要求 | [工具](https://github.com/YatsukiRenka/MoonlightTheater/wiki/工具) |
 | 数据存在哪里、发往哪里 | [隐私与安全](https://github.com/YatsukiRenka/MoonlightTheater/wiki/隐私与安全) |
 | 目录结构、测试、构建、GitHub Pages、浏览器支持 | [开发与部署](https://github.com/YatsukiRenka/MoonlightTheater/wiki/开发与部署) |
 
 站点内另有[隐私政策](https://yatsukirenka.github.io/MoonlightTheater/privacy.html)和[服务条款](https://yatsukirenka.github.io/MoonlightTheater/terms.html)。
+
+## 特别鸣谢
+
+- 「工具 → 去噪」的方法来自 [gpt-anime-denoise](https://github.com/CXP-2024/gpt-anime-denoise)，作者 CXP-2024（B 站 UP 主 [hihihihi202](https://space.bilibili.com/3546568969947566)）。浏览器端实现改编自 [@hhxki](https://github.com/hhxki) 的 WebGPU 移植版 [GPT-anime-denoise-web](https://github.com/hhxki/GPT-anime-denoise-web)。两者均为 MIT 许可。
+- 超分模型 [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)（Xintao Wang 等，BSD-3-Clause），推理引擎 ONNX Runtime Web（Microsoft，MIT）。
+
+第三方文件和许可见 [`vendor/`](vendor/README.md)。
 
 ## 开源许可
 

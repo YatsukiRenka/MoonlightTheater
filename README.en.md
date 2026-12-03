@@ -26,6 +26,7 @@ The entire app runs as a static website with no backend. Generating prompts requ
 - **AI Autofill** lets a model fill in your character settings from an image or a one-sentence description.
 - **History** stores prompts and images separately. You can search, rate, manage in bulk, export, and import them.
 - **Cloud gallery** is optional. It encrypts images and stores them in your own Google Drive.
+- **Tools · Denoise** removes the fish-scale texture and fragmented shading GPT image models leave in anime-style pictures, without redrawing them. It runs on your own GPU in the browser (WebGPU required), and images are not uploaded.
 
 ## Run locally
 
@@ -49,10 +50,18 @@ See the [Wiki](https://github.com/YatsukiRenka/MoonlightTheater/wiki) for detail
 | Reference images, painting masks, and what to repaint | [Reference Images and Inpainting](https://github.com/YatsukiRenka/MoonlightTheater/wiki/Reference-Images-and-Inpainting) |
 | Design API and filling in settings from an image or text | [AI Autofill](https://github.com/YatsukiRenka/MoonlightTheater/wiki/AI-Autofill) |
 | History, deletion and bulk management, backups, and the Cloud gallery | [History and Backup](https://github.com/YatsukiRenka/MoonlightTheater/wiki/History-and-Backup) |
+| How to use the denoise tool, presets and browser requirements | [Tools](https://github.com/YatsukiRenka/MoonlightTheater/wiki/Tools) |
 | Where data is stored and where it is sent | [Privacy and Security](https://github.com/YatsukiRenka/MoonlightTheater/wiki/Privacy-and-Security) |
 | Directory structure, tests, builds, GitHub Pages, and browser support | [Development and Deployment](https://github.com/YatsukiRenka/MoonlightTheater/wiki/Development-and-Deployment) |
 
 The site also has a [Privacy Policy](https://yatsukirenka.github.io/MoonlightTheater/privacy.html) and [Terms of Service](https://yatsukirenka.github.io/MoonlightTheater/terms.html).
+
+## Special thanks
+
+- The method behind Tools → Denoise comes from [gpt-anime-denoise](https://github.com/CXP-2024/gpt-anime-denoise) by CXP-2024 (Bilibili: [hihihihi202](https://space.bilibili.com/3546568969947566)). The browser implementation is adapted from [GPT-anime-denoise-web](https://github.com/hhxki/GPT-anime-denoise-web), the WebGPU port by [@hhxki](https://github.com/hhxki). Both are MIT licensed.
+- Super-resolution model [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang et al., BSD-3-Clause); inference engine ONNX Runtime Web (Microsoft, MIT).
+
+Third-party files and licences are listed in [`vendor/`](vendor/README.md).
 
 ## Open-source license
 
