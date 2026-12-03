@@ -69,7 +69,11 @@ export function studioZonesAt(width, progress, rem = 1) {
   return {margin: closed.margin, moon: track('moon'), settings: track('settings'), prompt: track('prompt')};
 }
 
-export function studioPromptState(promptExists, requested, drawerOpen) {
-  const open = promptExists && requested;
+export function isPromptLockEffective(preference, compact) {
+  return preference === true && !compact;
+}
+
+export function studioPromptState(promptExists, requested, drawerOpen, locked = false) {
+  const open = promptExists && (requested || locked);
   return {open, exposed: open && !drawerOpen};
 }

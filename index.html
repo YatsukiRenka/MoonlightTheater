@@ -81,7 +81,7 @@
       </div>
     </div>
     <section class="script" id="promptZone" aria-labelledby="scriptTitle" inert aria-hidden="true">
-      <div class="script-head"><h2 class="label" id="scriptTitle">完整提示词</h2><span class="editable-caption" id="promptEditableLabel" data-i18n="可编辑">可编辑</span><span class="count" id="counter"></span><button type="button" class="pill copy-pill" id="copy" aria-keyshortcuts="C"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text">复制提示词</span><span class="copy-done">已复制</span></span></button><button type="button" class="icon-btn prompt-close" id="closePrompt" aria-label="收起提示词" title="收起提示词"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 4 4 4-4 4m5-8 4 4-4 4"/></svg></button></div>
+      <div class="script-head"><button type="button" class="icon-btn tool lock prompt-lock" id="promptLock" aria-pressed="false" aria-label="锁定提示词栏" title="锁定后，抽取和修改设定会自动生成提示词" data-glyph="lock" hidden></button><h2 class="label" id="scriptTitle">完整提示词</h2><span class="editable-caption" id="promptEditableLabel" data-i18n="可编辑">可编辑</span><span class="count" id="counter"></span><button type="button" class="pill copy-pill" id="copy" aria-keyshortcuts="C"><span class="copy-icon" data-glyph="copy"></span><span class="copy-label"><span class="copy-text">复制提示词</span><span class="copy-done">已复制</span></span></button><button type="button" class="icon-btn prompt-close" id="closePrompt" aria-label="收起提示词" title="收起提示词"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 4 4 4-4 4m5-8 4 4-4 4"/></svg></button></div>
       <div class="script-body"><div class="mirror" id="mirror" aria-hidden="true"></div><textarea id="output" aria-labelledby="scriptTitle" aria-describedby="promptEditableLabel" spellcheck="false"></textarea></div>
       <p class="prompt-undo" id="promptUndo" role="status" aria-live="polite" hidden><span id="promptUndoMessage">提示词已按新设定重写</span><span class="dot" aria-hidden="true">·</span><button type="button" class="link" id="undoPrompt">撤销</button></p>
       <div class="script-foot">
@@ -366,7 +366,7 @@
       <div><dt><i class="glyph" aria-hidden="true"></i><span class="vh">○</span></dt><dd><span data-i18n="可变">可变</span>&nbsp;·<wbr> <span data-i18n="抽取时重抽">抽取时重抽</span></dd></div>
       <div><dt><i class="glyph is-fixed" aria-hidden="true"></i><span class="vh">●</span></dt><dd><span data-i18n="已锁定">已锁定</span>&nbsp;·<wbr> <span data-i18n="抽取时保留">抽取时保留</span></dd></div>
       <div class="keys"><dt><kbd>R</kbd></dt><dd data-i18n="抽取">抽取</dd></div>
-      <div class="keys"><dt><kbd>G</kbd></dt><dd data-i18n="生成">生成</dd></div>
+      <div class="keys" id="generatePromptKey"><dt><kbd>G</kbd></dt><dd data-i18n="生成">生成</dd></div>
       <div class="keys"><dt><kbd>C</kbd></dt><dd data-i18n="复制">复制</dd></div>
       <div class="keys undo-key"><dt><kbd id="undoKey">Ctrl+Z</kbd></dt><dd data-i18n="撤销">撤销</dd></div>
     </dl>

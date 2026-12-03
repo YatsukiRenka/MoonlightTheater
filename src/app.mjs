@@ -22,12 +22,12 @@ import {createPointerReadingState} from './studio/pointer-reading.mjs';
 import {mountSwipeBack} from './ui/swipe-back.mjs';
 import {initializeImageDrawer} from './images/image-drawer.mjs';
 import {mountSky} from './sky/sky.mjs';
-import {COMPACT_QUERY, promptFocusDestination, studioPromptState, studioRowSections} from './studio/studio-layout.mjs';
+import {COMPACT_QUERY, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections} from './studio/studio-layout.mjs';
 import {tritone} from './sky/moon-surface.mjs';
 import {focusPageHeading, setupAboutDialog, setupPageNavigation} from './ui/masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './engine/ephemeris.mjs';
-import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,ratePromptHistorySelection,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './studio/cast-session.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,prepareLockedPrompt,ratePromptHistorySelection,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './studio/cast-session.mjs';
 import {castEntryText, castWeightLabel, mountCastEditor, namedChoicePresentation, paletteChoicePresentation, renderNamedChoice, renderPaletteChoice, swatches} from './studio/cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './ui/i18n.mjs';
 import {dictionary} from './ui/i18n-dict.mjs';
@@ -116,16 +116,28 @@ function refreshMergedModel(previous,{refreshLibrary=true}={}){
  const libraryViewChanged=libraryChanged||!sameStoredModel(previous.manualMaterials,model.manualMaterials)
   ||!sameStoredModel(previous.prefs,model.prefs);
  const locksChanged=castLocksChanged(changedSlotIds(previous,model),previous,model);
- if(!sameStoredModel(oldCast,cur())||castProfileChanged){
+ const castUpdated=!sameStoredModel(oldCast,cur())||castProfileChanged;
+ const locked=promptLockActive();
+ const promptLockChanged=locked!==isPromptLockEffective(previous.prefs?.promptLock,compactStudio.matches);
+ let promptGenerated=false;
+ if(castUpdated){
   const castChanged=oldCast?.id!==cur()?.id;
   if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;rateUndo=null;clearEditReceipt()}
   const libraryEdit=oldCast?.seed===cur()?.seed&&oldCast?.profileId!==cur()?.profileId;
-  if((castChanged&&!libraryEdit)||hasGeneratedPrompt(oldCast)!==hasGeneratedPrompt(cur()))resetPromptZone();
+  if((castChanged&&!libraryEdit)||hasGeneratedPrompt(oldCast)!==hasGeneratedPrompt(cur()))promptGenerated=resetPromptZone();
+  else if(locked||promptLockChanged)promptGenerated=syncPromptLock();
   draw(castChanged?'restore':'none');
   if(!castChanged&&(castProfileChanged||oldCast.seed!==cur().seed||oldCast.selection.palette!==sel().palette)){
    instrument.cast({seed:cur().seed,colors:paletteInks(characterProfile(),sel()),kind:'restore'});
   }
- }else if(libraryViewChanged||locksChanged)syncLockControls();
+ }else{
+  if(promptLockChanged){
+   promptGenerated=syncPromptLock();
+   if(promptGenerated)renderCurrentPrompt();
+  }
+  if(libraryViewChanged||locksChanged)syncLockControls();
+ }
+ if(promptGenerated)void persist();
  if(libraryViewChanged){
   if(currentPage==='library'&&refreshLibrary)libraryPage.refresh();
   else libraryPage.refreshIndex();
@@ -143,8 +155,8 @@ function enqueueModelWrite(previous,next,version){
   librarySnapshotStorage.didSave(saved);
   const local=structuredClone(model);
   applyStoredModel(mergeModelChanges(next,local,saved));
-  refreshMergedModel(local);
   if(version===scheduledWriteVersion)scheduledModel=saved;
+  refreshMergedModel(local);
   modelChannel?.postMessage(saved);
   return saved;
  });
@@ -179,8 +191,8 @@ async function transactStoredModel(mutate,afterMerge=trimStoredHistory,{refreshL
   modelWriter.acknowledge(transaction.model);
   const local=structuredClone(model);
   applyStoredModel(mergeModelChanges(beforeMutation,local,transaction.model));
-  refreshMergedModel(local,{refreshLibrary});
   if(version===scheduledWriteVersion)scheduledModel=transaction.model;
+  refreshMergedModel(local,{refreshLibrary});
   if(transaction.committed)modelChannel?.postMessage(transaction.model);
   return transaction.result;
  });
@@ -282,9 +294,9 @@ function matchChangedPresentation(previous){
 }
 function generatedPrompt(record,language){
  const profile=storedProfile(record);
- return record.prompt[language]??renderPrompt(profile,record.selection,language,manualFor(record.selection,model.manualMaterials,profile));
+ return record.prompt?.[language]??renderPrompt(profile,record.selection,language,manualFor(record.selection,model.manualMaterials,profile));
 }
-async function generateCastPrompt(record){
+function generateCastPrompt(record){
  return Object.fromEntries(['zh','en','ja'].map(language=>[language,generatedPrompt(record,language)]));
 }
 function updateLibraryState(state,profile,{replace=false,reuse=false,preserveCast=false,manual=state.manualMaterials,exploration=state.prefs.exploration}={}){
@@ -485,13 +497,14 @@ function commit(seed,result,kind='cast',key,{lock=false,locks=[],changed=[]}={})
  Object.assign(model,castChange(model,record,editing));
  if(lock)setLock(key,true);
  for(const row of locks)setLock(row,true);
- Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
+ const locked=promptLockActive();
+ if(!generateLockedPrompt())Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
  showPromptGenerationError(null);
  if(!editing){
   castSession.rememberDraw(s);
   similar=Boolean(result.similarityWarning);
-  setPromptZone(false);
  }
+ if(!editing||locked)setPromptZone(locked);
  const saved=persist();draw(kind,key?[key,...changed]:changed);
  if(kind==='cast')announceCast();
  return saved;
@@ -1009,12 +1022,26 @@ function updateRows(motion='none',changed=[],profile=characterProfile()){
  updateRollState();
  if(rebuilt)syncReading(true);
 }
-// The prompt develops with the new cast and keeps the current row's phrase in view.
+function promptLockActive(){
+ return isPromptLockEffective(pref.promptLock,compactStudio.matches);
+}
+function applyGeneratedPrompt(patch){
+ Object.assign(model,patch);
+ Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
+}
+function generateLockedPrompt(){
+ const patch=prepareLockedPrompt(model,promptLockActive(),generateCastPrompt,Date.now());
+ if(!patch)return false;
+ applyGeneratedPrompt(patch);
+ return true;
+}
 function setPromptZone(requested){
  const studio=$('studio'),zone=$('promptZone'),button=$('generatePrompt');
+ const lock=$('promptLock'),close=$('closePrompt');
  const drawerOpen=studio.dataset.imageDrawer==='open';
- const {open,exposed}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerOpen);
  const compact=compactStudio.matches;
+ const locked=promptLockActive();
+ const {open,exposed}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerOpen,locked);
  const designZones=studio.querySelectorAll('.moon-zone, .settings-zone');
  const activeElement=document.activeElement;
  const focusInside=zone.contains(activeElement);
@@ -1033,12 +1060,25 @@ function setPromptZone(requested){
  for(const section of designZones)section.inert=compact&&open;
  zone.setAttribute('aria-hidden',!exposed);
  button.setAttribute('aria-expanded',exposed);
- if(!studio.hidden&&!drawerOpen&&focusDestination==='close')$('closePrompt').focus({preventScroll:true});
- if(!studio.hidden&&(!compact||!drawerOpen)&&focusDestination==='generate')button.focus({preventScroll:true});
+ lock.hidden=compact;
+ lock.setAttribute('aria-pressed',locked);
+ button.hidden=close.hidden=$('generatePromptKey').hidden=locked;
+ if(studio.hidden)return;
+ if(locked&&exposed&&(activeElement===button||activeElement===close))lock.focus({preventScroll:true});
+ if(!drawerOpen&&(focusDestination==='close'||(compact&&open&&activeElement===lock)))close.focus({preventScroll:true});
+ if(!locked&&(!compact||!drawerOpen)&&focusDestination==='generate')button.focus({preventScroll:true});
 }
 function resetPromptZone(){
+ const generated=generateLockedPrompt();
  showPromptGenerationError(null);
  setPromptZone(hasGeneratedPrompt(cur()));
+ return generated;
+}
+function syncPromptLock(){
+ const generated=generateLockedPrompt();
+ if(generated)showPromptGenerationError(null);
+ setPromptZone($('studio').dataset.prompt==='open');
+ return generated;
 }
 function showPromptGenerationError(error){
  promptGenerationError=error;
@@ -1052,6 +1092,7 @@ function renderCurrentPrompt(motion){
  renderRating();
  imageViews?.updatePromptAvailability();
 }
+// The prompt develops with the new cast and keeps the current row's phrase in view.
 function renderScript(motion){
  const output=$('output'),record=cur();
  const value=hasGeneratedPrompt(record)?promptDrafts.text(record,lang,generatedPrompt(record,lang)):'';
@@ -1324,7 +1365,12 @@ $('undoKey').textContent=t(undoShortcut(navigator.platform));
 instrument=mountInstrument($('dial'),{keys:slotIds(characterProfile()),text:t,label,onFirstFrame:()=>bootCurtain.milestone('moon')});
 const sky=mountSky($('sky'));
 const compactStudio=window.matchMedia(COMPACT_QUERY);
-compactStudio.addEventListener('change',()=>setPromptZone($('studio').dataset.prompt==='open'));
+compactStudio.addEventListener('change',()=>{
+ if(syncPromptLock()){
+  renderCurrentPrompt();
+  void persist();
+ }
+});
 document.addEventListener('moonlight:themechange',()=>instrument.themeChanged());
 const roll=()=>{
  const {reason}=currentRollState();
@@ -1343,8 +1389,7 @@ const generatePrompt=createPromptGeneration({
  getState:()=>model,
  generate:generateCastPrompt,
  onGenerated(patch){
-  Object.assign(model,patch);
-  Object.assign(model,trimPromptHistory(model,readHistoryLimits().promptCount));
+  applyGeneratedPrompt(patch);
   void persist();
  },
  onOpen(){
@@ -1359,7 +1404,15 @@ const generatePrompt=createPromptGeneration({
  onError:showPromptGenerationError,
 });
 $('generatePrompt').onclick=generatePrompt;
+$('promptLock').onclick=()=>{
+ if(compactStudio.matches)return;
+ pref.promptLock=!promptLockActive();
+ if(syncPromptLock())renderCurrentPrompt();
+ void persist();
+ announce(t(pref.promptLock?'提示词栏已锁定，抽取后自动生成提示词。':'提示词栏已解锁。'));
+};
 function closePrompt(){
+ if(promptLockActive())return;
  promptDrafts.flush();
  setPromptZone(false);
 }
@@ -1416,7 +1469,7 @@ $('unlock').onclick=()=>{
  rememberCast('unlock-all');
  releaseCastLocks(model);
  persist();draw();
- $('generatePrompt').focus({preventScroll:true});
+ $(promptLockActive()?'promptLock':'generatePrompt').focus({preventScroll:true});
  announce(t(isLocked('style')?'已解锁全部角色设定，画风保持锁定':'已解锁全部角色设定'));
 };
 $('slots').onclick=e=>{
@@ -1581,7 +1634,7 @@ document.addEventListener('keydown',event=>{
   return;
  }
  if(key==='r'){event.preventDefault();roll()}
- else if(key==='g'){event.preventDefault();generatePrompt()}
+ else if(key==='g'&&!promptLockActive()){event.preventDefault();generatePrompt()}
  else if(key==='c'&&hasGeneratedPrompt(cur())){event.preventDefault();copyPrompt()}
 });
 $('exportConfig').onclick=()=>{
@@ -1688,7 +1741,7 @@ if(!('closedBy' in HTMLDialogElement.prototype)){
 }
 if(!cur())make('new');
 else{
- resetPromptZone();
+ if(resetPromptZone())void persist();
  draw();
 }
 const libraryPage=mountLibraryPage({

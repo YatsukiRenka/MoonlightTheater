@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {archiveLockedLibraryValues, canRollCast, captureCast, castChange, castEditAdjustment, castLocksChanged,
   castUndoLimit, createCastSession, createPromptGeneration, editCastRecord, isArchivedLockedValue, missingLockedValues,
-  prepareCastRowEdit, ratePromptHistorySelection, restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
+  markCurrentCastGenerated, prepareCastRowEdit, prepareLockedPrompt, ratePromptHistorySelection,
+  restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
   saveCastDesignFeedback, setCastLock, studioCastSelection, undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
 import {prepareAiFill} from './ai-fill-cast.mjs';
 import {localizeAppError} from '../app-errors.mjs';
@@ -237,6 +238,59 @@ test('editing the displayed deleted cast records only its new generated prompt',
 
   assert.equal(changed.history.some(record => record.id === current.id), false);
   assert.deepEqual(changed.history.map(record => record.id), [next.id]);
+});
+
+test('marking the current cast generated stores prompt and time, and appends its history record once', () => {
+  const current = {...cast(7), generated: false};
+  const state = {...model(current), history: [], promptHistoryDeletions: {}};
+  const prompt = {zh: '锁定提示词', en: 'Locked prompt', ja: 'ロック済みのプロンプト'};
+
+  const marked = markCurrentCastGenerated(state, prompt, 123);
+
+  assert.equal(marked.current.generated, true);
+  assert.equal(marked.current.time, 123);
+  assert.deepEqual(marked.current.prompt, prompt);
+  assert.deepEqual(marked.history, [marked.current]);
+  assert.equal(current.generated, false);
+  assert.equal(state.history.length, 0);
+
+  const repeated = markCurrentCastGenerated({...state, ...marked}, prompt, 123);
+  assert.equal(repeated.history.length, 1);
+  assert.ok(repeated.history === marked.history);
+});
+
+test('locked prompt preparation generates only for a locked draft cast', () => {
+  const current = {...cast(8), generated: false};
+  const state = {...model(current), history: [], promptHistoryDeletions: {}};
+  const prompt = {zh: '锁定提示词', en: 'Locked prompt', ja: 'ロック済みのプロンプト'};
+  let calls = 0;
+  const generate = castRecord => {
+    calls++;
+    assert.ok(castRecord === current);
+    return prompt;
+  };
+
+  const prepared = prepareLockedPrompt(state, true, generate, 456);
+  assert.equal(calls, 1);
+  assert.equal(prepared.current.generated, true);
+  assert.equal(prepared.current.time, 456);
+  assert.deepEqual(prepared.current.prompt, prompt);
+  assert.deepEqual(prepared.history, [prepared.current]);
+  assert.equal(prepareLockedPrompt(state, false, generate, 789), null);
+  assert.equal(prepareLockedPrompt({...state, current: {...current, generated: true}}, true, generate, 789), null);
+  assert.equal(calls, 1);
+});
+
+test('marking a deleted current cast generated does not reattach its prompt to History', () => {
+  const current = {...cast(9), generated: false};
+  const state = {...model(current), history: [], promptHistoryDeletions: {
+    [current.id]: {deletedAt: Date.now(), restoredAt: 0},
+  }};
+
+  const marked = markCurrentCastGenerated(state, current.prompt, 321);
+
+  assert.equal(marked.current.generated, true);
+  assert.equal(marked.history.length, 0);
 });
 
 test('generating prompt for a deleted current cast does not reattach it to history', async () => {

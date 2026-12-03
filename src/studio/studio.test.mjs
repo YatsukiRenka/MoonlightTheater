@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {castChange} from './cast-session.mjs';
+import {castChange, prepareLockedPrompt} from './cast-session.mjs';
 import {availableSelection, generate, materialChoices, promptValue, renderPrompt, rowsFor, validate, withBuiltInJapanese} from '../engine/engine.mjs';
 import {drawWithSimilarity, replaySavedCast, seededPresentation, seededStyle} from '../engine/ephemeris.mjs';
 import {hasGeneratedPrompt} from '../history/prompt-history.mjs';
@@ -9,7 +9,7 @@ import {importManualMaterials, resolveManualMaterial} from '../engine/manual-mat
 import {catalogPrice, modelPrice, summarizeImageUsage} from '../images/image-usage.mjs';
 import {importDesignLibrary} from '../engine/design-library.mjs';
 import {imageCapabilities, imageOptionFields, prepareImageOptions} from '../images/image-options.mjs';
-import {compactStudioLayout, promptFocusDestination, studioPromptState, studioRowSections, studioZones, studioZonesAt} from './studio-layout.mjs';
+import {compactStudioLayout, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections, studioZones, studioZonesAt} from './studio-layout.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('../../profile.json', import.meta.url), 'utf8')));
 const savedSeed = 'TESTSEED';
@@ -58,6 +58,46 @@ test('a prompt needs a generated cast, and the drawer covers it without changing
   assert.deepEqual(studioPromptState(true, false, false), {open: false, exposed: false});
   assert.deepEqual(studioPromptState(true, true, false), {open: true, exposed: true});
   assert.deepEqual(studioPromptState(true, true, true), {open: true, exposed: false});
+});
+
+test('prompt lock is off by default and takes effect only on desktop', () => {
+  assert.equal(isPromptLockEffective(undefined, false), false);
+  assert.equal(isPromptLockEffective(false, false), false);
+  assert.equal(isPromptLockEffective(false, true), false);
+  assert.equal(isPromptLockEffective(true, false), true);
+  assert.equal(isPromptLockEffective(true, true), false);
+});
+
+test('a desktop roll with prompt lock generates and opens in one step', () => {
+  const seed = 'ROLLLOCK';
+  const selection = generate(profile, seed).selection;
+  const draft = castChange({current: original, history}, {id: 'new-roll', seed, selection});
+  const prompt = Object.fromEntries(['zh', 'en', 'ja'].map(language => [language, renderPrompt(profile, selection, language)]));
+  for (const [preference, compact] of [[false, false], [true, true]]) {
+    const locked = isPromptLockEffective(preference, compact);
+    assert.equal(prepareLockedPrompt(draft, locked, () => assert.fail('unlocked roll generated a prompt'), 20), null);
+    assert.equal(hasGeneratedPrompt(draft.current), false);
+    assert.deepEqual(draft.history, [original]);
+    assert.deepEqual(studioPromptState(hasGeneratedPrompt(draft.current), false, false, locked), {open: false, exposed: false});
+  }
+
+  const locked = isPromptLockEffective(true, false);
+  const generated = prepareLockedPrompt(draft, locked, () => prompt, 20);
+  assert.equal(generated.current.generated, true);
+  assert.deepEqual(generated.current.prompt, prompt);
+  assert.deepEqual(generated.history.map(record => record.id), ['original', 'new-roll']);
+  assert.deepEqual(studioPromptState(hasGeneratedPrompt(generated.current), false, false, locked), {open: true, exposed: true});
+});
+
+test('prompt lock generates an edited draft and leaves a generated cast untouched on reentry', () => {
+  const draft = {...original, id: 'draft', generated: false};
+  const prompt = {zh: '修改后的设定', en: 'Edited settings', ja: '編集した設定'};
+  const edit = castChange({current: draft, history}, {...draft, id: 'edited', prompt}, true);
+  const generated = prepareLockedPrompt(edit, true, cast => cast.prompt, 20);
+  assert.equal(generated.current.generated, true);
+  assert.deepEqual(generated.current.prompt, prompt);
+  assert.deepEqual(studioPromptState(hasGeneratedPrompt(generated.current), false, true, true), {open: true, exposed: false});
+  assert.equal(prepareLockedPrompt(generated, true, () => assert.fail('generated cast was regenerated'), 21), null);
 });
 
 test('studio row sections preserve the legacy lead rows and use declared group order for custom libraries', () => {
