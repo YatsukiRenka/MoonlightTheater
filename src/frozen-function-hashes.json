@@ -1049,7 +1049,7 @@
       },
       {
         "name": "createCloudHistory",
-        "hash": "090c9246ba16ef8dad27eb61518653db9576ceb82463627b50db425753169310"
+        "hash": "7b060c301fac15dc942ebf19a09d370eb58cd6c5420d0428223c2962e4c59e38"
       },
       {
         "name": "readSettings",
@@ -1069,7 +1069,7 @@
       },
       {
         "name": "transfer",
-        "hash": "bd81edf05af9b716cef8d4b62f4dbd056bfa82342324fbf694bd7f9f4c3851f8"
+        "hash": "c20637408f3b68aacbe4b800b55a3ee4123509e51e8cdc411bec06564167b3f2"
       },
       {
         "name": "checkConsent",
@@ -1081,7 +1081,7 @@
       },
       {
         "name": "<arrow>",
-        "hash": "04986cbd19606d57ac9ebb9f555fe909ac7eed5e6b3dd7c86bb70b3077666cd1"
+        "hash": "abeda2f4bb247169ac2fbd4181c94ecc79f3df251b11f3fae0685675a534906d"
       },
       {
         "name": "ready",
@@ -1133,11 +1133,11 @@
       },
       {
         "name": "optimize",
-        "hash": "0b746b5b2e77b696cdc7dd979831e03c1bf1918d7d52aaef4e295c6045f289b3"
+        "hash": "f190d66c9050c15a98644b513a3386159e2d0a32770b54621751e1cf8be0eb75"
       },
       {
         "name": "restore",
-        "hash": "2357b0126c0e7e00d1a330025733d383a94dd069626c720a2c33a46e70245f02"
+        "hash": "2efed3f53110361053d38acbb948ddb368d2136f8eda83f830ca050840c40799"
       },
       {
         "name": "<arrow>",
@@ -1169,7 +1169,7 @@
       },
       {
         "name": "<arrow>",
-        "hash": "2b814bd0109b387c785950eb2cca0515b867453521ef1005b2e0c6ec66db8806"
+        "hash": "bb3c6144f594bb1b0d11a071dab8ba2f27b532e1602fdd7954dc2fdcbe814858"
       },
       {
         "name": "<arrow>",
@@ -1177,15 +1177,15 @@
       },
       {
         "name": "<arrow>",
-        "hash": "daa1ef5cbf4bc5edf4d94bb5c8f3f401cd63ab2d264858e425219d7dcc2b8d05"
+        "hash": "ad23c0762a8689610a8bba652fbc0389198aac180b7c1956d04a7d850bd75ed8"
       },
       {
         "name": "<arrow>",
-        "hash": "9cfccc13a1981df6bd015e3f70b6cec8650a7dccefb61cafcf6d740f12574a70"
+        "hash": "aad659df1de35b19811a423bb8bba9ef23fa0adbde78be034f9fcd780c432545"
       },
       {
         "name": "<arrow>",
-        "hash": "581ea4e44fe85983b9c0903cc02f294d0976d554f3ddbde5973198f1b8682abf"
+        "hash": "08db4f9b69f65872f35fa8feb5bda3240956b83e35babf83f9daf9b7f486fc26"
       }
     ],
     "cloud/cloud-image-store.mjs": [
@@ -1633,7 +1633,7 @@
       },
       {
         "name": "mountImageDeck",
-        "hash": "43d590971f1aa7d12d4a65f8a03472a6e6b7658bfbd150f2421d465fd04fa117"
+        "hash": "1b06a51cd0ef346b73fe66c9dd8c94a3cbf47a57c4190f82c86db06a4c996b6b"
       },
       {
         "name": "canRate",
@@ -1841,7 +1841,7 @@
       },
       {
         "name": "updateRecord",
-        "hash": "ecd01be6de3103888bd7ea6e9aaaa55eabb823b11a4333cbab69b6b0ec0a9f29"
+        "hash": "224345d0fb717fef9999f93b19b1360495048b737ee17cfdd8da820506f4d358"
       },
       {
         "name": "<arrow>",
@@ -1849,7 +1849,7 @@
       },
       {
         "name": "<arrow>",
-        "hash": "4863b831b6ac889f18c2716e655410863a795c9e73a5e100abe006618476d40e"
+        "hash": "ed2392ce898f91f45cd8f75a0cfa395a52817123f8abb8a13e7a31329f45b9b6"
       },
       {
         "name": "<arrow>",

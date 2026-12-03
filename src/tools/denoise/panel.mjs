@@ -2,6 +2,7 @@ import {DENOISE_PRESETS, getFileLimitError, getImageLimitError, normalizeDenoise
 import {lang, t} from '../../ui/i18n.mjs';
 import {icon} from '../../ui/icons.mjs';
 import {isDesktopImagePaste} from '../../ui/image-paste.mjs';
+import {COMPACT_QUERY} from '../../studio/studio-layout.mjs';
 
 const acceptedTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const presetLabels = {gentle: '轻柔', recommended: '推荐', strong: '强力'};
@@ -134,6 +135,14 @@ export function createDenoisePanel({
   refs.fileInput.tabIndex = -1;
   sourceActions.append(refs.importButton, refs.historyButton, refs.fileInput);
   refs.sourceEmpty = createElement(doc, 'p', 'note denoise-source-empty', '拖放图片到这里，或粘贴图片');
+  const pasteHintQueries = [
+    doc.defaultView?.matchMedia?.('(pointer: fine)'),
+    doc.defaultView?.matchMedia?.(COMPACT_QUERY),
+  ].filter(Boolean);
+  function updatePasteHint() {
+    refs.sourceEmpty.hidden = !isDesktopImagePaste(doc.defaultView);
+  }
+  updatePasteHint();
   refs.dropArea.append(sourceActions, refs.sourceEmpty);
   refs.sourceImage = createElement(doc, 'img', 'denoise-source-preview');
   refs.sourceImage.alt = t('原图');
@@ -369,6 +378,7 @@ export function createDenoisePanel({
     const moveFocus = refs.viewControls.contains(doc.activeElement)
       || refs.compareStage.contains(doc.activeElement) || doc.activeElement === refs.stageViewport
       || (!hasResult && refs.resultActions.contains(doc.activeElement));
+    stage.classList.toggle('is-empty', !hasSource);
     refs.dropArea.hidden = hasSource;
     refs.sourceImage.hidden = !hasSource || showResult;
     refs.sourceCaption.hidden = !hasSource;
@@ -1066,10 +1076,13 @@ export function createDenoisePanel({
   return {
     open() {
       state.opened = true;
+      pasteHintQueries.forEach(query => query.addEventListener('change', updatePasteHint));
+      updatePasteHint();
       void checkWebGpu();
     },
     close() {
       state.opened = false;
+      pasteHintQueries.forEach(query => query.removeEventListener('change', updatePasteHint));
       state.gpuCheck += 1;
       if (refs.historyDialog.open) refs.historyDialog.close();
       if (state.sourceLoading) {

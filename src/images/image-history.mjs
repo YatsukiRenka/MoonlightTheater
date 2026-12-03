@@ -673,6 +673,131 @@ export async function replaceImageHistoryWithCloud(originalRecord, thinRecord, l
   }
 }
 
+export async function replaceImageHistoryCloudCaches(upgrades, limits) {
+  const candidates = upgrades.map(({originalRecord, replacementRecord}) => {
+    const original = historyRecord(originalRecord);
+    const replacement = historyRecord(replacementRecord);
+    if (original.id !== replacement.id || !sameImageFrameIndices(original, replacement)) {
+      return {original, slots: [], unavailable: original.images.length};
+    }
+    const slots = [];
+    for (let slot = 0; slot < original.images.length; slot++) {
+      if (original.images[slot] !== replacement.images[slot]) slots.push(slot);
+    }
+    return {original, replacement, slots};
+  });
+
+  return withWriteLock(retentionLock, async () => {
+    const activeUploads = await heldStorageLocks(stagedLockPrefix);
+    const db = await openHistory();
+    try {
+      return await new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, 'readwrite');
+        const store = transaction.objectStore(storeName);
+        const request = store.openCursor();
+        const rows = [];
+        const rowsById = new Map();
+        let result;
+        let failure;
+        request.onsuccess = () => {
+          try {
+            const cursor = request.result;
+            if (cursor) {
+              const row = {key: cursor.primaryKey, raw: cursor.value, record: historyRecord(cursor.value)};
+              rows.push(row);
+              if (!rowsById.has(row.record.id)) rowsById.set(row.record.id, row);
+              cursor.continue();
+              return;
+            }
+
+            let bytes = rows.reduce((total, row) => total + row.record.size, 0);
+            const maxBytes = imageHistoryByteLimit(limits ?? readHistoryLimits());
+            const outcomes = candidates.map(candidate => {
+              if (candidate.unavailable) return {replaced: 0, limited: 0, unavailable: candidate.unavailable};
+              const row = rowsById.get(candidate.original.id);
+              if (!row) return {replaced: 0, limited: 0, unavailable: candidate.slots.length};
+              const current = row.record;
+              if (row.raw.stagedOriginal === true && activeUploads.has(current.id)) {
+                return {replaced: 0, limited: 0, unavailable: candidate.slots.length};
+              }
+              const originalIndices = candidate.original.imageIndices ?? candidate.original.images.map((_, index) => index);
+              const currentIndices = current.imageIndices ?? current.images.map((_, index) => index);
+              const images = [...current.images];
+              let replaced = 0;
+              let limited = 0;
+              let unavailable = 0;
+              for (const slot of candidate.slots) {
+                const frameIndex = originalIndices[slot];
+                const currentSlot = currentIndices.indexOf(frameIndex);
+                if (currentSlot < 0) {
+                  unavailable++;
+                  continue;
+                }
+                const before = current.images[currentSlot];
+                const after = candidate.replacement.images[slot];
+                const expectedFrame = imageHistoryCloudFrame(candidate.original, slot);
+                const currentFrame = imageHistoryCloudFrame(current, currentSlot);
+                const expectedItem = expectedFrame?.cloud.renditions[expectedFrame.slot];
+                const currentItem = currentFrame?.cloud.renditions[currentFrame.slot];
+                const expectedThumbnail = expectedItem?.details?.thumbnail;
+                const expectedPreview = expectedItem?.details?.preview;
+                const currentThumbnail = currentItem?.details?.thumbnail;
+                const currentPreview = currentItem?.details?.preview;
+                const sameSource = expectedFrame && currentFrame
+                  && expectedFrame.cloud.manifestId === currentFrame.cloud.manifestId
+                  && expectedFrame.slot === currentFrame.slot
+                  && expectedItem?.thumbnail === currentItem?.thumbnail
+                  && expectedItem?.preview === currentItem?.preview
+                  && expectedThumbnail?.bytes === currentThumbnail?.bytes
+                  && expectedThumbnail?.mime === currentThumbnail?.mime
+                  && expectedThumbnail?.digest === currentThumbnail?.digest
+                  && expectedPreview?.bytes === currentPreview?.bytes
+                  && expectedPreview?.mime === currentPreview?.mime
+                  && expectedPreview?.digest === currentPreview?.digest;
+                if (currentPreview && before.size === currentPreview.bytes && before.type === currentPreview.mime) continue;
+                if (!sameSource || !currentThumbnail || !currentPreview
+                  || before.size !== currentThumbnail.bytes || before.type !== currentThumbnail.mime
+                  || after.size !== currentPreview.bytes || after.type !== currentPreview.mime
+                  || (before.size === after.size && before.type === after.type)) {
+                  unavailable++;
+                  continue;
+                }
+                const increase = after.size - before.size;
+                if (increase > maxBytes - bytes) {
+                  limited++;
+                  continue;
+                }
+                images[currentSlot] = after;
+                bytes += increase;
+                replaced++;
+              }
+              if (replaced) {
+                const size = images.reduce((total, image) => total + image.size, 0);
+                store.put({...row.raw, images, size, storageVersion: crypto.randomUUID()}, row.key);
+                row.record = historyRecord({...row.raw, images, size});
+              }
+              return {replaced, limited, unavailable};
+            });
+            result = outcomes;
+          } catch (error) {
+            failure = error;
+            transaction.abort();
+          }
+        };
+        request.onerror = () => {
+          failure = request.error;
+          transaction.abort();
+        };
+        transaction.oncomplete = () => resolve(result);
+        transaction.onabort = transaction.onerror = () => reject(failure ?? transaction.error
+          ?? new Error(t('无法更新生图记录的云端位置。')));
+      });
+    } finally {
+      db.close();
+    }
+  });
+}
+
 async function readImageHistoryDeletionRows(id) {
   const database = await openHistory();
   try {

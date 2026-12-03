@@ -5,7 +5,7 @@ import {createCloudHistory} from '../cloud/cloud-history.mjs';
 import {createImageJobHistorySaver} from './images.mjs';
 import {deleteImageHistoryRecord, historyRecord, imageHistoryCloudFrame, imageHistoryIsCloudCache,
   mergeCloudImageHistory, mergeImageHistory, pruneImageHistory, readImageHistoryRecord, releaseStagedCloudImageHistory,
-  readImageHistoryDeletionSnapshot, replaceImageHistoryWithCloud, retainImageHistory, saveImageJobHistory,
+  readImageHistoryDeletionSnapshot, replaceImageHistoryCloudCaches, replaceImageHistoryWithCloud, retainImageHistory, saveImageJobHistory,
   stageCloudImageHistory} from './image-history.mjs';
 import {withWriteLock} from '../history/storage-locks.mjs';
 import {readImageHistoryMarkers} from './image-storage.mjs';
@@ -235,6 +235,38 @@ test('thumbnail replacement keeps originals if the verified frame order changes'
   assert.deepEqual(await Promise.all(rows.get(1).images.map(blob => blob.text())), ['third original', 'first original']);
 });
 
+test('preview upgrade writes back to the same frame and keeps a newly merged slot and local original', async t => {
+  const thumb = new Blob(['thumb'], {type: 'image/png'});
+  const preview = new Blob(['preview'], {type: 'image/png'});
+  const details = {
+    thumbnail: {bytes: thumb.size, mime: thumb.type, digest: 'thumbnail-digest'},
+    preview: {bytes: preview.size, mime: preview.type, digest: 'preview-digest'},
+  };
+  const descriptor = {...cloud, imageIndices: [1, 4], renditions: [
+    {thumbnail: 'thumb-1', preview: 'preview-1', details},
+    {thumbnail: 'thumb-4', preview: 'preview-4', details},
+  ]};
+  // The downloaded upgrade started before sync restored the missing frame at index 1.
+  const originalRecord = {id: 'cached', images: [thumb], imageIndices: [4], cloud: descriptor};
+  const newlyMerged = {...originalRecord, images: [preview, thumb], imageIndices: [1, 4]};
+  const original = new Blob(['original'], {type: 'image/png'});
+  const rows = memoryImageHistory(t, [newlyMerged, {id: 'local-original', images: [original]}]);
+  const upgrades = [{originalRecord, replacementRecord: {...originalRecord, images: [preview]}}];
+  const imageBytes = preview.size * 2 + original.size;
+
+  const [limited] = await replaceImageHistoryCloudCaches(upgrades, {imageCount: 2, imageBytes: imageBytes - 1});
+  assert.equal(limited.replaced, 0);
+  assert.equal(limited.limited, 1);
+  assert.equal(await rows.get(1).images[1].text(), 'thumb');
+
+  const [result] = await replaceImageHistoryCloudCaches(upgrades, {imageCount: 2, imageBytes});
+  assert.equal(result.replaced, 1);
+  assert.deepEqual(rows.get(1).imageIndices, [1, 4]);
+  assert.deepEqual(await Promise.all(rows.get(1).images.map(blob => blob.text())), ['preview', 'preview']);
+  assert.equal(await rows.get(2).images[0].text(), 'original');
+  assert.equal(rows.size, 2);
+});
+
 test('terminal job metadata can update a saved batch without writing originals again or losing feedback', async t => {
   const id = 'final-metadata';
   const feedback = {image: {rating: '喜欢', note: 'Keep my original notes'}};
@@ -275,7 +307,7 @@ test('staging saves a batch even when it cannot fit by itself', () => {
 test('cloud staging keeps over-limit originals through upload failure and replaces them after success', async t => {
   const rows = memoryImageHistory(t);
   replaceGlobal(t, 'navigator', {});
-  const capacity = {imageCount: 1, imageBytes: 4};
+  const capacity = {imageCount: 1, imageBytes: 7};
   const original = {id: 'cloud-stage-success', time: 1, imageIndices: [0],
     images: [new Blob(['original exceeds quota'])]};
   const failed = {...original, id: 'cloud-stage-failure'};
@@ -303,7 +335,7 @@ test('cloud staging keeps over-limit originals through upload failure and replac
   assert.equal(await stagedRow.images[0].text(), 'original exceeds quota');
   const thin = await cloud.prepareUpload()(stagedRow);
   assert.equal(await replaceImageHistoryWithCloud(original, thin, capacity, async () => null), true);
-  assert.equal(await (await readImageHistoryRecord(original.id)).images[0].text(), 'thumb');
+  assert.equal(await (await readImageHistoryRecord(original.id)).images[0].text(), 'preview');
   await releaseStagedCloudImageHistory(original.id);
 
   const failedStage = await stageCloudImageHistory(failed, capacity);
@@ -538,15 +570,18 @@ test('cloud sync transaction evicts only cache and reports the exact count', asy
 test('cloud restore fills only missing indices using available bytes and keeps local originals and feedback', async t => {
   const id = 'partly-restored';
   const original = new Blob(['local original']);
-  const thumbnail = new Blob(['missing thumbnail']);
+  const thumbnail = new Blob(['thumb'], {type: 'image/png'});
+  const preview = new Blob(['missing preview'], {type: 'image/png'});
   const feedback = {image: {rating: '喜欢', note: 'keep this feedback'}};
   const notes = ['keep this note'];
   const rows = memoryImageHistory(t, [{id, time: 1, images: [original], imageIndices: [0], feedback, notes}]);
   replaceGlobal(t, 'navigator', {});
+  let imageBytes = original.size + thumbnail.size;
   replaceGlobal(t, 'localStorage', {getItem: () => JSON.stringify({imageCount: 1, imageUnit: 'MB',
-    imageCapacity: (original.size + thumbnail.size) / 1_000_000})});
+    imageCapacity: imageBytes / 1_000_000})});
+  const details = {thumbnail: {bytes: thumbnail.size, mime: thumbnail.type}, preview: {bytes: preview.size, mime: preview.type}};
   const cloudRecord = {id, time: 1, imageIndices: [0, 1], cloud: {version: 1, batchId: id, manifestId: 'remote-manifest',
-    renditions: [thumbnail, thumbnail].map(blob => ({details: {thumbnail: {bytes: blob.size}}}))}};
+    renditions: [{details}, {details}]}};
   const downloads = [];
   const gallery = createCloudHistory({storage: {getItem: () => null}, events: new EventTarget(),
     readHistory: async () => [await readImageHistoryRecord(id)],
@@ -555,22 +590,26 @@ test('cloud restore fills only missing indices using available bytes and keeps l
       listBatches: async () => ({records: [cloudRecord], skipped: 0}),
       async getImage(descriptor, slot, tier) {
         downloads.push([descriptor.manifestId, slot, tier]);
-        return tier === 'thumbnail' ? thumbnail : new Blob([`remote original ${slot}`]);
+        return tier === 'preview' ? preview : new Blob([`remote original ${slot}`]);
       },
     }),
   });
   await gallery.unlock({}, 'example passphrase', 'example passphrase');
 
+  const limited = await gallery.restore(() => {});
+  assert.equal(limited.limited, true);
+  assert.deepEqual(downloads, []);
+  imageBytes = original.size + preview.size;
   const outcome = await gallery.restore(() => {});
   assert.equal(outcome.added, 1);
   assert.equal(outcome.limited, false);
   assert.equal(outcome.unavailable, 0);
-  assert.deepEqual(downloads, [['remote-manifest', 1, 'thumbnail']]);
+  assert.deepEqual(downloads, [['remote-manifest', 1, 'preview']]);
   const merged = await readImageHistoryRecord(id);
   assert.deepEqual(merged.imageIndices, [0, 1]);
   assert.equal(await merged.images[0].text(), 'local original');
-  assert.equal(await merged.images[1].text(), 'missing thumbnail');
-  assert.equal(merged.size, original.size + thumbnail.size);
+  assert.equal(await merged.images[1].text(), 'missing preview');
+  assert.equal(merged.size, original.size + preview.size);
   assert.deepEqual(rows.get(1).feedback, feedback);
   assert.deepEqual(rows.get(1).notes, notes);
   assert.equal(imageHistoryCloudFrame(merged, 0), null);

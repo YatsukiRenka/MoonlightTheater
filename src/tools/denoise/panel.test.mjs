@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {COMPACT_QUERY} from '../../studio/studio-layout.mjs';
 import {t as translate} from '../../ui/i18n.mjs';
 import {createDenoisePanel} from './panel.mjs';
 
@@ -92,18 +93,39 @@ class TestElement extends EventTarget {
   async decode() { return undefined; }
 }
 
-class TestDocument extends EventTarget {
-  constructor() {
+class TestMediaQueryList extends EventTarget {
+  constructor(matches) {
     super();
-    this.defaultView = {navigator: {}};
+    this.matches = matches;
+  }
+
+  setMatches(matches) {
+    this.matches = matches;
+    this.dispatchEvent(new Event('change'));
+  }
+}
+
+class TestDocument extends EventTarget {
+  constructor({pointerFine = false, compact = false} = {}) {
+    super();
+    this.mediaQueries = new Map([
+      ['(pointer: fine)', new TestMediaQueryList(pointerFine)],
+      [COMPACT_QUERY, new TestMediaQueryList(compact)],
+    ]);
+    this.defaultView = {
+      navigator: {},
+      matchMedia: query => this.mediaQueries.get(query) ?? new TestMediaQueryList(false),
+    };
     this.body = new TestElement('body', this);
   }
 
   createElement(tagName) { return new TestElement(tagName, this); }
+
+  setMedia(query, matches) { this.mediaQueries.get(query).setMatches(matches); }
 }
 
-function mountPanel() {
-  const document = new TestDocument();
+function mountPanel(media) {
+  const document = new TestDocument(media);
   const root = new TestElement('div', document);
   const controller = createDenoisePanel({root});
   return {root, document, controller};
@@ -161,6 +183,49 @@ test('denoise workspace puts one image stage before controls and keeps empty act
   assert.ok(findByClass(panel, 'denoise-source-section') === null, 'input image has no separate section');
   assert.ok(findByClass(panel, 'denoise-result') === null, 'result has no separate section');
   assert.equal(document.body.children.length, 1, 'history dialog stays attached to document body');
+});
+
+test('empty stage is compact and paste hint follows desktop paste availability', async t => {
+  const compact = mountPanel({pointerFine: true, compact: true});
+  const compactStage = findByClass(compact.root, 'denoise-stage');
+  const compactHint = findByClass(compactStage, 'denoise-source-empty');
+  assert.ok(compactStage.classList.contains('is-empty'));
+  assert.equal(compactHint.hidden, true);
+
+  t.after(() => {
+    compact.controller.close();
+    const sourceImage = findByClass(compactStage, 'denoise-source-preview');
+    if (sourceImage.src) URL.revokeObjectURL(sourceImage.src);
+  });
+  compact.controller.open();
+  const file = new Blob(['img'], {type: 'image/png'});
+  Object.defineProperty(file, 'name', {value: 'sample.png'});
+  assert.equal(await compact.controller.paste(file), true);
+  assert.equal(compactStage.classList.contains('is-empty'), false);
+
+  const desktop = mountPanel({pointerFine: true, compact: false});
+  const desktopHint = findByClass(desktop.root, 'denoise-source-empty');
+  assert.equal(desktopHint.hidden, false);
+  t.after(() => desktop.controller.close());
+
+  desktop.controller.open();
+  desktop.document.setMedia(COMPACT_QUERY, true);
+  assert.equal(desktopHint.hidden, true);
+  desktop.document.setMedia(COMPACT_QUERY, false);
+  assert.equal(desktopHint.hidden, false);
+  desktop.document.setMedia('(pointer: fine)', false);
+  assert.equal(desktopHint.hidden, true);
+  desktop.document.setMedia('(pointer: fine)', true);
+  assert.equal(desktopHint.hidden, false);
+  desktop.controller.close();
+  desktop.document.setMedia(COMPACT_QUERY, true);
+  assert.equal(desktopHint.hidden, false, 'closed panel stops listening to media changes');
+  desktop.controller.open();
+  assert.equal(desktopHint.hidden, true, 'reopened panel refreshes current media state');
+  desktop.controller.close();
+
+  const coarsePointer = mountPanel({pointerFine: false, compact: false});
+  assert.equal(findByClass(coarsePointer.root, 'denoise-source-empty').hidden, true);
 });
 
 test('denoise controls retain visual and keyboard order through the credit note', () => {

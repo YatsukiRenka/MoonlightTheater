@@ -179,6 +179,99 @@ test('viewer offers View original only for a frame displaying a cloud rendition 
   assert.deepEqual(requests, [[0, 'preview'], [0, 'original']]);
 });
 
+test('a cloud frame already holding its preview does not download another preview', async t => {
+  const preview = new Blob(['preview'], {type: 'image/png'});
+  const record = {
+    id: 'viewer-local-preview', seed: 'seed', images: [preview], imageIndices: [0],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [0], renditions: [{details: {
+      preview: {bytes: preview.size, mime: preview.type},
+    }}]},
+  };
+  const requests = [];
+  const {deck, viewerControls} = mountViewerDeck(t, record, {
+    cloud: {image(_record, _slot, tier) { requests.push(tier); return Promise.resolve(new Blob([tier])); }},
+  });
+  const progress = viewerControls.progress.children[0];
+
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(requests, []);
+  assert.equal(progress.textContent, '');
+  assert.equal(progress.hidden, true);
+  const originalButton = viewerControls.original.children[0];
+  assert.equal(originalButton.hidden, false);
+  originalButton.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ['original']);
+  assert.equal(originalButton.hidden, true);
+  assert.equal(deck.isShowingOriginal(), false);
+});
+
+test('a cloud frame holding its thumbnail still downloads and shows preview loading status', async t => {
+  const thumbnail = new Blob(['thumbnail'], {type: 'image/png'});
+  const preview = new Blob(['preview'], {type: 'image/png'});
+  const record = {
+    id: 'viewer-local-thumbnail', seed: 'seed', images: [thumbnail], imageIndices: [0],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [0], renditions: [{details: {
+      thumbnail: {bytes: thumbnail.size, mime: thumbnail.type},
+      preview: {bytes: preview.size, mime: preview.type},
+    }}]},
+  };
+  const requests = [];
+  const {viewerControls} = mountViewerDeck(t, record, {
+    cloud: {image(_record, _slot, tier) {
+      requests.push(tier);
+      return Promise.resolve(preview);
+    }},
+  });
+  const progress = viewerControls.progress.children[0];
+
+  assert.equal(progress.textContent, translate('正在加载预览图…'));
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(requests, ['preview']);
+  assert.equal(progress.textContent, '');
+});
+
+test('updating a pending thumbnail deck with its local preview keeps that preview', async t => {
+  const thumbnail = new Blob(['thumbnail'], {type: 'image/png'});
+  const preview = new Blob(['local preview'], {type: 'image/png'});
+  const previewRead = deferredPromise();
+  const requests = [];
+  const record = {
+    id: 'viewer-preview-upgrade', seed: 'seed', images: [thumbnail], imageIndices: [0],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [0], renditions: [{details: {
+      thumbnail: {bytes: thumbnail.size, mime: thumbnail.type},
+      preview: {bytes: preview.size, mime: preview.type},
+    }}]},
+  };
+  const {deck, viewerControls} = mountViewerDeck(t, record, {
+    cloud: {image(_record, _slot, tier) {
+      requests.push(tier);
+      return previewRead.promise;
+    }},
+  });
+  const progress = viewerControls.progress.children[0];
+  const image = descendants(deck.stage).find(element => element.tag === 'img');
+
+  assert.equal(progress.textContent, translate('正在加载预览图…'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ['preview']);
+
+  deck.updateRecord({...record, images: [preview]});
+  const localPreviewURL = image.src;
+  assert.equal(progress.textContent, '');
+  assert.equal(progress.hidden, true);
+
+  previewRead.resolve(new Blob(['stale remote preview'], {type: 'image/png'}));
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(requests, ['preview']);
+  assert.equal(image.src, localPreviewURL);
+  assert.equal(progress.textContent, '');
+  assert.equal(progress.hidden, true);
+});
+
 test('viewer deck reports original only for local frames or a loaded cloud original', async t => {
   const record = {id: 'viewer-original-state', seed: 'seed', images: [new Blob(['thumbnail']), new Blob(['local-original'])],
     imageIndices: [4, 7], cloud: {version: 1, manifestId: 'manifest', imageIndices: [4], renditions: [{}]}};

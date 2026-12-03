@@ -835,7 +835,7 @@ export function initializeImages(getPrompt, cloud, {
           }
         } else if (uploaded) {
           messages.push(() => t(limits.imageCount
-            ? '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步缩略图。' : '本机生图历史已停用。'));
+            ? '本机历史未写入。可在保存与备份中整理原图或调高上限，再同步预览图。' : '本机生图历史已停用。'));
           warning = Boolean(limits.imageCount) || warning;
         } else {
           const available = jobRecords.has(record.id);

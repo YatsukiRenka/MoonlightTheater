@@ -2,7 +2,7 @@ import {createCloudImageStore, importCloudGalleryKey, isCloudGalleryBaseKey} fro
 import {cloudGalleryKeyStorage} from './cloud-gallery-key-storage.mjs';
 import {makeImageRenditions} from '../images/image-renditions.mjs';
 import {imageHistoryCanGrow, imageHistoryCloudFrame, imageHistoryIsCloudCache, mergeCloudImageHistory,
-  readImageHistory, replaceImageHistoryWithCloud} from '../images/image-history.mjs';
+  readImageHistory, replaceImageHistoryCloudCaches, replaceImageHistoryWithCloud} from '../images/image-history.mjs';
 import {readImageHistoryMarker, readImageHistoryMarkers, withImageHistoryDeletionLock} from '../images/image-storage.mjs';
 import {migrateImageJobResultId} from '../images/image-jobs.mjs';
 import {readImageJobStatus} from '../images/image-jobs.mjs';
@@ -141,7 +141,7 @@ export function createCloudHistory({storage, events = globalThis.window,
     const clouds = previous ? [previous, ...(Array.isArray(previous.additional) ? previous.additional : [])] : [];
     const [primary, ...additional] = clouds;
     const mergedCloud = primary ? {...primary, additional: [...additional, cloud]} : cloud;
-    return {...record, images: renditions.map(image => image.thumbnail), cloud: mergedCloud};
+    return {...record, images: renditions.map(image => image.preview), cloud: mergedCloud};
   }
 
   return {
@@ -259,7 +259,7 @@ export function createCloudHistory({storage, events = globalThis.window,
           if (!thin) continue;
           if (await replaceHistoryWithCloud(record, thin, readHistoryLimits(), readJobStatus)) replaced++;
         } catch (error) {
-          const failure = new Error(t('已将 {n} 批换为缩略图。本次遇到错误，余下本地原图继续保留。', {n: replaced}), {cause: error});
+          const failure = new Error(t('已将 {n} 批换为预览图。本次遇到错误，余下本地原图继续保留。', {n: replaced}), {cause: error});
           failure.status = error.status ?? error.cause?.status;
           throw failure;
         }
@@ -274,13 +274,15 @@ export function createCloudHistory({storage, events = globalThis.window,
       let slots = limits.imageCount - originals.length;
       let bytes = imageHistoryByteLimit(limits) - originals.reduce((total, record) => total + record.size, 0);
       if (!limits.imageCount) {
-        return {...await mergeUnmarkedImageHistory([]), unavailable: 0, limited: true};
+        return {...await mergeUnmarkedImageHistory([]), upgraded: 0, unavailable: 0, limited: true};
       }
       const {records, skipped} = await session.listBatches({limit: limits.imageCount});
       const localById = new Map(local.map(record => [record.id, record]));
       const rankedById = new Map(records.map(record => [record.id, record]));
-      for (const record of local.filter(imageHistoryIsCloudCache)) {
-        if (!rankedById.has(record.id)) rankedById.set(record.id, record);
+      for (const record of local) {
+        if (!rankedById.has(record.id) && record.images.some((_, slot) => imageHistoryCloudFrame(record, slot))) {
+          rankedById.set(record.id, record);
+        }
       }
       const ranked = [...rankedById.values()]
         .sort((a, b) => b.time - a.time || a.id.localeCompare(b.id, 'en'));
@@ -288,50 +290,126 @@ export function createCloudHistory({storage, events = globalThis.window,
       let limited = false;
       for (const record of ranked) {
         const localRecord = localById.get(record.id);
-        const imageIndices = record.imageIndices?.length === record.cloud.renditions.length
-          ? record.imageIndices : record.cloud.renditions.map((_, index) => index);
+        const renditionCount = record.cloud.renditions.length;
+        const imageIndices = Array.isArray(record.cloud.imageIndices)
+          ? record.cloud.imageIndices.length === renditionCount ? record.cloud.imageIndices : []
+          : record.imageIndices?.length === renditionCount
+            && record.imageIndices.every(index => Number.isSafeInteger(index) && index >= 0)
+            ? record.imageIndices
+            : record.cloud.renditions.map((_, index) => index);
         const localIndices = new Set(localRecord
           ? localRecord.imageIndices ?? localRecord.images.map((_, index) => index) : []);
-        const missingSlots = imageIndices.map((index, slot) => localIndices.has(index) ? -1 : slot)
+        const missingSlots = imageIndices.map((index, slot) => Number.isSafeInteger(index) && index >= 0 && !localIndices.has(index) ? slot : -1)
           .filter(slot => slot >= 0);
+        if (!localRecord && !missingSlots.length) continue;
         const cachedRecord = localRecord && imageHistoryIsCloudCache(localRecord);
         const cachedBytes = cachedRecord ? localRecord.size : 0;
         const slotCost = !localRecord || cachedRecord ? 1 : 0;
-        if (!missingSlots.length) {
-          if (slotCost && (slots < slotCost || cachedBytes > bytes)) {
-            limited = true;
-            continue;
+        const upgrades = [];
+        if (localRecord) {
+          for (let slot = 0; slot < localRecord.images.length; slot++) {
+            const frame = imageHistoryCloudFrame(localRecord, slot);
+            const details = frame?.cloud.renditions[frame.slot]?.details;
+            const image = localRecord.images[slot];
+            const thumbnail = details?.thumbnail;
+            const preview = details?.preview;
+            if (!thumbnail || !preview || (image.size === preview.bytes && image.type === preview.mime)) continue;
+            if (image.size === thumbnail.bytes && image.type === thumbnail.mime) upgrades.push({slot, frame, preview});
           }
-          slots -= slotCost;
-          bytes -= cachedBytes;
-          continue;
         }
-        const addedBytes = missingSlots.reduce((total, slot) => total + record.cloud.renditions[slot].details.thumbnail.bytes, 0);
-        if (slots < slotCost || cachedBytes + addedBytes > bytes) {
+        if (slots < slotCost || cachedBytes > bytes) {
           limited = true;
           continue;
         }
-        selected.push({record, missingSlots, imageIndices});
+        let remainingBytes = bytes - cachedBytes;
+        let selectedMissingSlots = missingSlots;
+        const addedBytes = missingSlots.reduce((total, slot) => total + record.cloud.renditions[slot].details.preview.bytes, 0);
+        if (addedBytes > remainingBytes) {
+          limited = true;
+          selectedMissingSlots = [];
+          if (!localRecord) continue;
+        } else {
+          remainingBytes -= addedBytes;
+        }
+        const selectedUpgrades = [];
+        for (const upgrade of upgrades) {
+          const increase = upgrade.preview.bytes - localRecord.images[upgrade.slot].size;
+          if (increase > remainingBytes) {
+            limited = true;
+            continue;
+          }
+          remainingBytes -= increase;
+          selectedUpgrades.push(upgrade);
+        }
         slots -= slotCost;
-        bytes -= cachedBytes + addedBytes;
+        bytes = remainingBytes;
+        if (selectedMissingSlots.length || selectedUpgrades.length) {
+          selected.push({record, missingSlots: selectedMissingSlots, imageIndices, localRecord,
+            upgrades: selectedUpgrades});
+        }
       }
       const restored = [];
-      let failed = 0;
+      const pendingUpgrades = [];
+      const unavailableBatches = new Set();
+      let completed = 0;
       for (const candidate of selected) {
-        onProgress(restored.length + failed, selected.length);
+        onProgress(completed, selected.length);
         try {
-          const {record, missingSlots, imageIndices} = candidate;
-          const images = await Promise.all(missingSlots.map(slot => session.getImage(record.cloud, slot, 'thumbnail')));
-          const cloud = {...record.cloud, imageIndices};
-          restored.push({...record, images, imageIndices: missingSlots.map(slot => imageIndices[slot]), cloud});
+          const successfulUpgrades = [];
+          if (candidate.upgrades.length) {
+            const settled = await Promise.allSettled(candidate.upgrades.map(async upgrade =>
+              session.getImage(upgrade.frame.cloud, upgrade.frame.slot, 'preview')));
+            for (let index = 0; index < settled.length; index++) {
+              const result = settled[index];
+              if (result.status === 'rejected') {
+                if (result.reason?.status === 401) throw result.reason;
+                unavailableBatches.add(candidate.record.id);
+                continue;
+              }
+              successfulUpgrades.push({slot: candidate.upgrades[index].slot, image: result.value});
+            }
+          }
+          if (successfulUpgrades.length) {
+            const images = [...candidate.localRecord.images];
+            for (const upgrade of successfulUpgrades) images[upgrade.slot] = upgrade.image;
+            pendingUpgrades.push({originalRecord: candidate.localRecord,
+              replacementRecord: {...candidate.localRecord, images}});
+          }
+          if (candidate.missingSlots.length) {
+            const images = await Promise.all(candidate.missingSlots.map(slot => session.getImage(candidate.record.cloud, slot, 'preview')));
+            const cloud = {...candidate.record.cloud, imageIndices: candidate.imageIndices};
+            restored.push({...candidate.record, images,
+              imageIndices: candidate.missingSlots.map(slot => candidate.imageIndices[slot]), cloud});
+          }
         } catch (error) {
           if (error.status === 401) throw error;
-          failed++;
+          unavailableBatches.add(candidate.record.id);
         }
+        completed++;
       }
       if (store !== session) throw new Error(t('云图库连接已变更，请重新合并。'));
       const result = await mergeUnmarkedImageHistory(restored);
-      return {...result, limited: limited || result.skipped > 0, unavailable: skipped + failed};
+      let upgraded = 0;
+      if (pendingUpgrades.length) {
+        try {
+          const persisted = await withImageHistoryDeletionLock(async () => {
+            const markers = await readImageHistoryMarkers();
+            const markedIds = new Set(markers.map(marker => marker.id));
+            const visible = pendingUpgrades.filter(candidate => !markedIds.has(migrateImageJobResultId(candidate.originalRecord.id)));
+            if (!visible.length) return {visible, outcomes: []};
+            return {visible, outcomes: await replaceImageHistoryCloudCaches(visible)};
+          });
+          for (let index = 0; index < persisted.outcomes.length; index++) {
+            const outcome = persisted.outcomes[index];
+            if (outcome.limited) limited = true;
+            upgraded += outcome.replaced;
+            if (outcome.unavailable) unavailableBatches.add(persisted.visible[index].originalRecord.id);
+          }
+        } catch {
+          for (const candidate of pendingUpgrades) unavailableBatches.add(candidate.originalRecord.id);
+        }
+      }
+      return {...result, upgraded, limited: limited || result.skipped > 0, unavailable: skipped + unavailableBatches.size};
     },
   };
 }

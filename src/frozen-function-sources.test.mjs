@@ -28,8 +28,8 @@ function withoutApprovedHooks(file, source) {
       ],
       ['      const result = await mergeUnmarkedImageHistory(restored);',
         '      const result = await mergeCloudImageHistory(restored);'],
-      ['        return {...await mergeUnmarkedImageHistory([]), unavailable: 0, limited: true};',
-        '        return {...await mergeCloudImageHistory([]), unavailable: 0, limited: true};'],
+      ['        return {...await mergeUnmarkedImageHistory([]), upgraded: 0, unavailable: 0, limited: true};',
+        '        return {...await mergeCloudImageHistory([]), upgraded: 0, unavailable: 0, limited: true};'],
     ],
     'cloud/cloud-image-store.mjs': [
       ['      if (await readImageHistoryMarker(metadata.id)) return {skipped: true};\n', ''],

@@ -50,9 +50,21 @@ test('the viewer position and cloud mark are localized in every interface langua
   assert.equal(t('第 {n} / {total} 张', position, 'zh'), '第 3 / 27 张');
   assert.equal(t('第 {n} / {total} 张', position, 'en'), 'Image 3 of 27');
   assert.equal(t('第 {n} / {total} 张', position, 'ja'), '3 / 27 枚目');
-  assert.equal(t('云端缩略图', undefined, 'zh'), '云端缩略图');
-  assert.equal(t('云端缩略图', undefined, 'en'), 'Cloud thumbnail');
-  assert.equal(t('云端缩略图', undefined, 'ja'), 'クラウドのサムネイル');
+  assert.equal(t('已同步到云端', undefined, 'zh'), '已同步到云端');
+  assert.equal(t('已同步到云端', undefined, 'en'), 'Synced to the cloud');
+  assert.equal(t('已同步到云端', undefined, 'ja'), 'クラウドに同期済み');
+});
+
+test('gallery sync localizes preview progress and upgraded frame counts', () => {
+  const progress = '正在同步预览图 · {done} / {total}';
+  const upgraded = '已将 {n} 张本地缩略图更新为预览图。';
+  const counts = {done: 1, total: 3};
+  assert.equal(t(progress, counts, 'zh'), '正在同步预览图 · 1 / 3');
+  assert.equal(t(progress, counts, 'en'), 'Syncing previews · 1 / 3');
+  assert.equal(t(progress, counts, 'ja'), 'プレビューを同期中 · 1 / 3');
+  assert.equal(t(upgraded, {n: 2}, 'zh'), '已将 2 张本地缩略图更新为预览图。');
+  assert.equal(t(upgraded, {n: 2}, 'en'), 'Upgraded 2 local thumbnails to previews.');
+  assert.equal(t(upgraded, {n: 2}, 'ja'), 'ローカルのサムネイル 2 枚をプレビューに更新しました。');
 });
 
 test('material names use all three locales, with English fallback for old entries', () => {

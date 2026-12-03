@@ -191,6 +191,23 @@ function nextTurn() {
   return new Promise(resolve => setImmediate(resolve));
 }
 
+test('sync reports sharpened images and refreshes history when no new batch was added', async t => {
+  const refreshHistory = t.mock.fn();
+  const {elements} = initializeFixture(t, {
+    ready: true,
+    async restore(progress) {
+      progress(1, 3);
+      assert.match(elements.get('driveHistoryStatus').textContent, /正在同步预览图 · 1 \/ 3/);
+      return {added: 0, upgraded: 2, removed: 0, unavailable: 0, limited: false};
+    },
+  }, {refreshHistory});
+
+  await elements.get('restoreCloudGallery').onclick();
+
+  assert.equal(refreshHistory.mock.callCount(), 1);
+  assert.match(elements.get('driveHistoryStatus').textContent, /已将 2 张本地缩略图更新为预览图。/);
+});
+
 test('stale retention form asks before saving its displayed capacity', async t => {
   const {elements, fields, form, storage, window, drawnSelectButton, submitButton} = initializeFixture(t);
   let allowSave = false;
@@ -374,7 +391,7 @@ test('manual optimization reports retryable batches without saying zero images w
   result = {replaced: 1, skippedGrowing: 2};
   optimize.onclick();
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(status.textContent, /已将 1 批本地原图替换为缩略图。/);
+  assert.match(status.textContent, /已将 1 批本地原图替换为预览图。/);
   assert.match(status.textContent, /2 批仍可重试补全，已跳过。/);
 });
 

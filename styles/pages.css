@@ -901,6 +901,8 @@
       block-size: min(60vh, 36rem);
     }
 
+    #tools .denoise-stage.is-empty { block-size: min(16rem, 60vh); }
+
     #tools .denoise-stage-viewport[data-original-size="true"] {
       overscroll-behavior: auto;
     }
