@@ -214,6 +214,20 @@
 
   .image-reference-controls .note { margin: 0; }
 
+  .image-reference-paste-hint { display: none; }
+
+  @media (width > 59.999em) and (pointer: fine) {
+    .image-reference-controls.is-dragging {
+      outline: 1px dashed var(--accent);
+      outline-offset: .25rem;
+    }
+
+    .image-reference-controls .image-reference-paste-hint {
+      display: block;
+      margin-block-start: calc(-1 * var(--image-reference-gap));
+    }
+  }
+
   .image-reference-controls .image-reference-character-note { margin-block-start: -.25rem; }
 
   .image-mask-content-launcher {

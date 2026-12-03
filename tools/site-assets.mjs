@@ -12,7 +12,7 @@ export const assets = [
   'src/app.mjs', 'src/app-errors.mjs', 'src/library/library-update-dialog.mjs', 'src/browser-compat.mjs', 'src/ui/live-region.mjs', 'src/images/image-url.mjs', 'src/studio/instrument.mjs', 'src/engine/ephemeris.mjs', 'src/engine/engine.mjs', 'src/ui/icons.mjs', 'src/images/images.mjs',
   'src/studio/pointer-reading.mjs', 'src/local-recovery.mjs',
   'src/studio/cast-editor.mjs', 'src/studio/cast-session.mjs', 'src/studio/studio-layout.mjs', 'src/history/model-persistence.mjs', 'src/history/storage-locks.mjs',
-  'src/studio/ai-fill-dialog.mjs', 'src/studio/ai-fill-client.mjs', 'src/studio/ai-fill-cast.mjs',
+  'src/studio/ai-fill-dialog.mjs', 'src/studio/ai-fill-client.mjs', 'src/studio/ai-fill-cast.mjs', 'src/ui/image-paste.mjs',
   'src/images/image-settings.mjs', 'src/images/image-client.mjs', 'src/images/api-resources.mjs', 'src/images/image-history.mjs', 'src/images/image-storage.mjs', 'src/images/image-usage.mjs', 'src/engine/manual-materials.mjs',
   'src/images/image-options.mjs', 'src/images/image-controls.mjs', 'src/images/mask-painter.mjs', 'src/images/mask-redraw-content.mjs', 'src/images/image-stream.mjs', 'src/images/image-deck.mjs', 'src/images/image-rating-sync.mjs', 'src/engine/design-library.mjs',
   'src/images/image-preferences.mjs', 'src/images/image-reference-prompt.mjs', 'src/images/image-jobs.mjs', 'src/images/image-job-view.mjs', 'src/images/image-drawer.mjs', 'src/sky/sky.mjs', 'src/sky/sky-poses.mjs',

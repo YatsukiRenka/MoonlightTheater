@@ -3,6 +3,7 @@ import {DESIGN_API_RESOURCES_KEY, localizedAPIResourceName, readAPIResources} fr
 import {localizeAppError} from '../app-errors.mjs';
 import {t} from '../ui/i18n.mjs';
 import {setLiveRegionText} from '../ui/live-region.mjs';
+import {getPastedImages, isDesktopImagePaste} from '../ui/image-paste.mjs';
 
 export const AI_FILL_SELECTION_KEY = 'moonlight-ai-fill-selection-v1';
 export const aiFillLibraryChanged = 'ai-fill-library-changed';
@@ -262,6 +263,14 @@ export function mountAiFillDialog({
       }
     }
 
+    function handlePaste(event) {
+      if (!dialog.open || form.hidden || busy || !isDesktopImagePaste(dialog.ownerDocument.defaultView)) return;
+      const images = getPastedImages(event);
+      if (!images.length) return;
+      event.preventDefault();
+      pickFile([images[0]]);
+    }
+
     function renderReview() {
       const details = describePreview(result.preview);
       rows.replaceChildren(...details.map(({label, value, type, note}) => {
@@ -491,6 +500,7 @@ export function mountAiFillDialog({
     form.hidden = !resources.length;
     body.replaceChildren(fragment);
     showDialog(render, opener);
+    dialog.ownerDocument.addEventListener('paste', handlePaste, {signal: abort.signal});
     if (resourceId) {
       const selected = resources.find(item => item.id === resourceId);
       void loadModels(readAiFillModelChoice(resourceId, storage), selected?.model || '');

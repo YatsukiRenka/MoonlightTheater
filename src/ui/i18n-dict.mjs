@@ -427,6 +427,7 @@ export const dictionary = {
   '参考图': ['References', '参照画像'],
   '参考图片': ['Reference images', '参照画像'],
   '添加参考图片': ['Add reference images', '参照画像を追加'],
+  '也可粘贴或拖入图片': ['Paste or drop images here', '画像の貼り付け・ドロップも可'],
   '当前模型不支持参考图。': ['This model does not support reference images.', '現在のモデルは参照画像に対応していません。'],
   '按参考图画这个角色': ['Draw the character in the reference image', '参照画像のキャラクターを描く'],
   '画参考图中的这位角色，外貌以参考图为准；下文只补充服装、姿势与画风。': ['Draw the character shown in the reference image; her appearance follows the reference. The text below only adds the outfit, pose and art style.', '参考画像のキャラクターを描いてください。外見は参考画像に従い、以下の文は衣装・ポーズ・画風だけを補います。'],
