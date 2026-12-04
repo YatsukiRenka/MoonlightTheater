@@ -1,20 +1,42 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {initializeHistoryBackup} from './history-backup.mjs';
-import {createHistoryArchive} from './history-archive.mjs';
+import {createHistoryArchive, encryptHistoryArchive} from './history-archive.mjs';
 import {defaultHistoryLimits, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
+import {listDriveBackups, uploadDriveImageObject} from '../cloud/drive-history.mjs';
 import {DRIVE_SESSION_KEY, saveDriveSession} from '../cloud/drive-session.mjs';
+import {authorizeGoogle} from '../images/image-client.mjs';
+import {t} from '../ui/i18n.mjs';
 
 class ElementStub {
-  tagName = 'ELEMENT';
+  constructor(tagName = 'ELEMENT') {
+    this.tagName = tagName.toUpperCase();
+  }
+
   value = '';
+  type = '';
   min = '';
   disabled = false;
   hidden = false;
   checked = false;
+  open = false;
+  className = '';
+  tabIndex = 0;
+  parentElement = null;
+  children = [];
   focusCount = 0;
+  focusOptions;
   attributes = new Map();
-  classList = {toggle() {}};
+  _textContent = '';
+  classList = {
+    toggle: (name, force) => {
+      const classes = new Set(this.className.split(/\s+/u).filter(Boolean));
+      if (force ?? !classes.has(name)) classes.add(name);
+      else classes.delete(name);
+      this.className = [...classes].join(' ');
+    },
+    contains: name => this.className.split(/\s+/u).includes(name),
+  };
 
   [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
 
@@ -22,11 +44,43 @@ class ElementStub {
     return this.value === '' ? NaN : Number(this.value);
   }
 
+  get textContent() {
+    return this._textContent + this.children.map(child => child.textContent).join('');
+  }
+  set textContent(value) {
+    this._textContent = String(value ?? '');
+    this.children = [];
+  }
   addEventListener() {}
-  querySelector() { return new ElementStub(); }
-  replaceChildren() {}
-  focus() {
+  querySelector(selector) {
+    if (selector === 'button[type="submit"]') return new ElementStub('button');
+    const matches = element => selector.startsWith('.')
+      ? element.classList.contains(selector.slice(1))
+      : selector.startsWith('#') ? element.id === selector.slice(1) : false;
+    const pending = [...this.children];
+    while (pending.length) {
+      const element = pending.shift();
+      if (matches(element)) return element;
+      pending.push(...element.children);
+    }
+    return null;
+  }
+  replaceChildren(...children) {
+    this.children = [];
+    this.append(...children);
+  }
+  append(...children) {
+    for (const child of children) {
+      child.parentElement = this;
+      this.children.push(child);
+    }
+  }
+  contains(target) {
+    return target === this || this.children.some(child => child.contains(target));
+  }
+  focus(options) {
     this.focusCount++;
+    this.focusOptions = options;
     if (globalThis.document) globalThis.document.activeElement = this;
   }
   click() {}
@@ -41,12 +95,14 @@ class ElementStub {
 
 function initializeFixture(t, cloud,
   {storedClientId = '', loadOAuth, readDeletionMarkers, clearDeletionMarkers, mergeImages, readImages, mergePrompts,
-    withDeletionLock, refreshHistory, authorizeDriveClient, readDriveBackups, driveSession, rememberedClientId} = {}) {
+    withDeletionLock, refreshHistory, authorizeDriveClient, readDriveBackups, driveSession, rememberedClientId,
+    keepSignIn = false, readAccount, validateGallery} = {}) {
   let cleanup;
   t.after(async () => { await cleanup?.(); });
   const stored = new Map();
   if (storedClientId) stored.set('moonlight-history-drive-client', storedClientId);
   if (rememberedClientId) stored.set('moonlight-history-drive-connected', rememberedClientId);
+  if (keepSignIn) stored.set('moonlight-history-drive-keep', '1');
   const storage = {
     getItem: key => stored.get(key) ?? null,
     setItem: (key, value) => stored.set(key, String(value)),
@@ -81,16 +137,19 @@ function initializeFixture(t, cloud,
     ['historyLimits', form], ['connectDrive', connectButton], ['historyBackup', backupSection],
     ['historyHeading', historyHeading],
     ['historyBackupHeading', backupHeading],
+    ['driveBackupEmpty', Object.assign(new ElementStub(), {textContent: '暂无备份'})],
   ]);
-  const document = {
+  const document = Object.assign(new EventTarget(), {
     documentElement: {lang: 'zh'},
+    visibilityState: 'visible',
     activeElement: null,
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, new ElementStub());
       return elements.get(id);
     },
+    createElement: tagName => new ElementStub(tagName),
     querySelector: () => null,
-  };
+  });
   const window = Object.assign(new EventTarget(), {confirm: () => true, sessionStorage});
 
   overrideGlobal(t, 'document', document);
@@ -131,6 +190,8 @@ function initializeFixture(t, cloud,
   };
   if (loadOAuth) options.loadOAuth = loadOAuth;
   if (authorizeDriveClient) options.authorizeDriveClient = authorizeDriveClient;
+  if (readAccount) options.readAccount = readAccount;
+  if (validateGallery) options.validateGallery = validateGallery;
   const controller = initializeHistoryBackup(options);
   cleanup = async () => {
     if (sessionStorage.getItem(DRIVE_SESSION_KEY) !== null) await elements.get('disconnectDrive').onclick();
@@ -151,6 +212,50 @@ function overrideGlobal(t, name, value) {
 
 function driveSession(clientId, expires = Date.now() + 600_000) {
   return {token: 'test-drive-token', expires, clientId};
+}
+
+function driveBackup(id, createdTime, size) {
+  return {id, name: id + '.moonlight-history.enc', createdTime, size};
+}
+
+function backupCheckboxes(fixture) {
+  return fixture.elements.get('driveBackupList').children
+    .map(row => row.querySelector('.drive-backup-checkbox'));
+}
+
+function selectBackup(checkbox, {checked = true, shiftKey = false} = {}) {
+  checkbox.checked = checked;
+  checkbox.onclick({checked, shiftKey});
+}
+
+function installFakeDriveFetch(t, backups, {deleteStatuses = {}, waitBeforeDelete, mediaBody = 'cipher'} = {}) {
+  const files = new Map(backups.map(backup => [backup.id, {...backup, size: String(backup.size)}]));
+  const requests = [];
+  overrideGlobal(t, 'fetch', async (href, options = {}) => {
+    const url = new URL(href);
+    const method = options.method ?? 'GET';
+    const id = decodeURIComponent(url.pathname.split('/').pop());
+    requests.push({id, method, pathname: url.pathname, search: url.search});
+    if (method === 'GET' && url.pathname.endsWith('/drive/v3/files')) {
+      return Response.json({files: [...files.values()]});
+    }
+    if (method === 'DELETE') {
+      await waitBeforeDelete?.(id);
+      const responseStatus = deleteStatuses[id] ?? 204;
+      if (responseStatus === 204 || responseStatus === 404) files.delete(id);
+      return responseStatus === 204 || responseStatus === 404
+        ? new Response(null, {status: responseStatus})
+        : Response.json({error: {message: 'fake Drive failure'}}, {status: responseStatus});
+    }
+    if (method === 'GET' && url.searchParams.get('alt') === 'media') return new Response(mediaBody);
+    return Response.json({error: {message: 'unexpected fake Drive request'}}, {status: 400});
+  });
+  return {files, requests};
+}
+
+async function settleBackupRefresh() {
+  await nextTurn();
+  await nextTurn();
 }
 
 function createRememberedGallery(t, {ready = true, enabled = false} = {}) {
@@ -189,6 +294,453 @@ function assertDriveExpired(fixture, gallery) {
 
 function nextTurn() {
   return new Promise(resolve => setImmediate(resolve));
+}
+
+function fakeDriveGis(t) {
+  const requests = [];
+  const oauth2 = {
+    initTokenClient({client_id, callback, error_callback}) {
+      return {requestAccessToken({prompt}) { requests.push({client_id, prompt, callback, error_callback}); }};
+    },
+    hasGrantedAllScopes: () => true,
+  };
+  overrideGlobal(t, 'google', {accounts: {oauth2}});
+  return requests;
+}
+
+function setDriveTestClock(t) {
+  t.mock.timers.enable({apis: ['Date', 'setTimeout', 'setInterval'], now: 1_700_000_000_000});
+}
+
+test('opt-in renews Drive five minutes before expiry and leaves the unlocked gallery attached', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const initial = driveSession(clientId, Date.now() + 3_600_000);
+  const detach = t.mock.fn();
+  const validateGallery = t.mock.fn(async () => 'valid');
+  let activeAuthorization;
+  const fixture = initializeFixture(t, {ready: true, detach}, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, validateGallery,
+    readAccount: async () => 'saved-account',
+    readDriveBackups: async authorization => { activeAuthorization = authorization; return []; },
+  });
+  await nextTurn();
+  const priorStatus = fixture.elements.get('driveHistoryStatus').textContent;
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).accountId, 'saved-account');
+  assert.equal(fixture.elements.get('driveKeepSignIn').checked, true);
+  assert.match(fixture.elements.get('cloudGallerySchedule').textContent, /已开启保持登录/);
+
+  t.mock.timers.tick(55 * 60_000 - 1);
+  assert.equal(requests.length, 0);
+  t.mock.timers.tick(1);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].client_id, clientId);
+  assert.equal(requests[0].prompt, '');
+  requests[0].callback({access_token: 'renewed-token', expires_in: 3600});
+  await nextTurn();
+
+  assert.equal(activeAuthorization.token, 'renewed-token');
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'renewed-token');
+  assert.equal(detach.mock.callCount(), 0);
+  assert.equal(validateGallery.mock.callCount(), 1);
+  assert.equal(fixture.elements.get('unlockCloudGallery').textContent, '锁定云图库');
+  assert.equal(fixture.elements.get('driveHistoryStatus').textContent, priorStatus);
+  t.mock.timers.tick(55 * 60_000);
+  assert.equal(requests.length, 2);
+});
+
+test('Drive sign-in records the account ID while the original token is usable', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const readAccount = t.mock.fn(async () => 'signed-in-account');
+  const fixture = initializeFixture(t, undefined, {storedClientId: clientId, keepSignIn: true, readAccount});
+
+  fixture.elements.get('connectDrive').onclick();
+  requests[0].callback({access_token: 'sign-in-token', expires_in: 3600});
+  await nextTurn();
+
+  assert.equal(readAccount.mock.callCount(), 1);
+  assert.equal(readAccount.mock.calls[0].arguments[0].token, 'sign-in-token');
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).accountId, 'signed-in-account');
+});
+
+test('an expired saved token without an account ID requires explicit Google sign-in', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const gallery = createRememberedGallery(t);
+  const readAccount = t.mock.fn(async () => 'different-account');
+  const validateGallery = t.mock.fn(async () => 'empty');
+  const loadOAuth = t.mock.fn(async () => {});
+  const fixture = initializeFixture(t, gallery.cloud, {
+    storedClientId: clientId, rememberedClientId: clientId, keepSignIn: true,
+    driveSession: driveSession(clientId, Date.now() - 1_000), readAccount, validateGallery, loadOAuth,
+  });
+
+  fixture.document.dispatchEvent(new Event('pointerdown'));
+  await nextTurn();
+  assertDriveExpired(fixture, gallery);
+  assert.equal(requests.length, 0);
+  assert.equal(readAccount.mock.callCount(), 0);
+  assert.equal(validateGallery.mock.callCount(), 0);
+  assert.equal(loadOAuth.mock.callCount(), 0);
+
+  fixture.elements.get('connectDrive').onclick();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].prompt, 'select_account');
+  requests[0].callback({access_token: 'explicit-sign-in', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'explicit-sign-in');
+});
+
+test('an empty gallery cannot verify renewal when the original account lookup failed', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const initial = driveSession(clientId, Date.now() + 3_600_000);
+  const gallery = createRememberedGallery(t);
+  const readAccount = t.mock.fn(async ({token}) => {
+    if (token === initial.token) throw new Error('Original account lookup unavailable');
+    return 'different-account';
+  });
+  const validateGallery = t.mock.fn(async () => 'empty');
+  const fixture = initializeFixture(t, gallery.cloud, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, readAccount, validateGallery,
+  });
+  await nextTurn();
+
+  t.mock.timers.tick(55 * 60_000);
+  requests[0].callback({access_token: 'unverified-replacement', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, initial.token);
+  assert.equal(validateGallery.mock.callCount(), 0);
+
+  t.mock.timers.tick(5 * 60_000);
+  assertDriveExpired(fixture, gallery);
+});
+
+test('an expired session preloads Google and renews synchronously on the first ready gesture', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const google = globalThis.google;
+  globalThis.google = undefined;
+  let finishLoading;
+  const loadOAuth = t.mock.fn(() => new Promise(resolve => { finishLoading = resolve; }));
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const initial = {...driveSession(clientId, Date.now() - 1_000), accountId: 'saved-account'};
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, loadOAuth, readAccount: async () => 'saved-account',
+  });
+  await nextTurn();
+  assert.equal(loadOAuth.mock.callCount(), 1);
+  fixture.document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(requests.length, 0);
+
+  globalThis.google = google;
+  finishLoading(google.accounts.oauth2);
+  await nextTurn();
+  assert.equal(requests.length, 0);
+  fixture.document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(requests.length, 1);
+  requests[0].callback({access_token: 'gesture-sign-in', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'gesture-sign-in');
+});
+
+test('Drive renewal waits for Gemini authorization and retries when it settles', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const initial = {...driveSession(clientId, Date.now() + 3_600_000), accountId: 'saved-account'};
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, readAccount: async () => 'saved-account',
+  });
+
+  t.mock.timers.tick(55 * 60_000 - 1);
+  const gemini = authorizeGoogle({clientId, project: 'fixture-project'});
+  t.mock.timers.tick(1);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].prompt, 'select_account');
+  requests[0].callback({access_token: 'gemini-token', expires_in: 3600});
+  assert.equal((await gemini).token, 'gemini-token');
+
+  await nextTurn();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].prompt, '');
+  requests[1].callback({access_token: 'renewed-drive-token', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'renewed-drive-token');
+});
+
+test('a blocked popup pauses new uploads at expiry and releases them with the verified replacement', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const initial = {...driveSession(clientId, Date.now() + 3_600_000), accountId: 'saved-account'};
+  const detach = t.mock.fn();
+  let activeAuthorization;
+  const fixture = initializeFixture(t, {ready: true, detach}, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true,
+    readAccount: async () => 'saved-account', validateGallery: async () => 'valid',
+    readDriveBackups: async authorization => { activeAuthorization = authorization; return []; },
+  });
+  const payload = new Blob(['MLCIMG01 encrypted fixture']);
+  const uploadReply = () => Response.json({id: 'file', name: 'image.moonlight-image.enc', size: payload.size,
+    createdTime: '2026-12-01T00:00:00Z'});
+  let finishOldUpload;
+  const initialSend = t.mock.fn(() => new Promise(resolve => { finishOldUpload = () => resolve(uploadReply()); }));
+  const running = uploadDriveImageObject(activeAuthorization, payload, 'rendition', {send: initialSend});
+  await nextTurn();
+  assert.equal(initialSend.mock.calls[0].arguments[1].headers.Authorization, 'Bearer ' + initial.token);
+
+  t.mock.timers.tick(55 * 60_000);
+  requests[0].error_callback({type: 'popup_failed_to_open'});
+  await nextTurn();
+  t.mock.timers.tick(5 * 60_000);
+  assert.equal(detach.mock.callCount(), 0);
+  assert.match(fixture.elements.get('driveHistoryStatus').textContent, /授权待续期/);
+
+  const queuedSend = t.mock.fn(async () => uploadReply());
+  const queued = uploadDriveImageObject(activeAuthorization, payload, 'rendition', {send: queuedSend});
+  await nextTurn();
+  assert.equal(queuedSend.mock.callCount(), 0);
+  fixture.document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(requests.length, 2);
+  requests[1].callback({access_token: 'renewed-token', expires_in: 3600});
+  assert.equal((await queued).id, 'file');
+  assert.equal(queuedSend.mock.calls[0].arguments[1].headers.Authorization, 'Bearer renewed-token');
+  finishOldUpload();
+  assert.equal((await running).id, 'file');
+  assert.equal(detach.mock.callCount(), 0);
+});
+
+test('renewal preserves a periodic sync scheduled less often than token renewal', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const tokens = [];
+  let activeAuthorization;
+  const cloud = {
+    enabled: true, interval: 60, resumable: true, ready: false,
+    relink: async () => { cloud.ready = true; return {status: 'verified'}; },
+    restore: async () => {
+      tokens.push(activeAuthorization.token);
+      return {added: 0, upgraded: 0, removed: 0, unavailable: 0, limited: false};
+    },
+  };
+  initializeFixture(t, cloud, {
+    storedClientId: clientId, driveSession: driveSession(clientId, Date.now() + 3_600_000),
+    keepSignIn: true, readAccount: async () => 'saved-account', validateGallery: async () => 'valid',
+    readDriveBackups: async authorization => { activeAuthorization = authorization; return []; },
+  });
+  await nextTurn();
+  assert.deepEqual(tokens, ['test-drive-token']);
+  t.mock.timers.tick(55 * 60_000);
+  requests[0].callback({access_token: 'renewed-token', expires_in: 3600});
+  await nextTurn();
+  assert.deepEqual(tokens, ['test-drive-token']);
+  t.mock.timers.tick(5 * 60_000);
+  await nextTurn();
+  assert.deepEqual(tokens, ['test-drive-token', 'renewed-token']);
+});
+
+test('cancelling an early account switch keeps the existing connection eligible for renewal', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId, driveSession: driveSession(clientId, Date.now() + 3_600_000),
+    keepSignIn: true, readAccount: async () => 'saved-account',
+  });
+  fixture.elements.get('connectDrive').onclick();
+  assert.equal(requests[0].prompt, 'select_account');
+  requests[0].error_callback({type: 'popup_closed'});
+  await nextTurn();
+  t.mock.timers.tick(55 * 60_000);
+  assert.equal(requests[1].prompt, '');
+});
+
+test('switching accounts retires a stuck renewal and starts explicit sign-in on the same click', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const initial = driveSession(clientId, Date.now() + 3_600_000);
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, readAccount: async () => 'saved-account',
+  });
+  t.mock.timers.tick(55 * 60_000);
+  assert.equal(requests.length, 1);
+  const connect = fixture.elements.get('connectDrive');
+  connect.onclick();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].prompt, 'select_account');
+  requests[0].callback({access_token: 'cancelled-renewal', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, initial.token);
+
+  requests[1].callback({access_token: 'new-account-token', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'new-account-token');
+});
+
+test('a renewal with no GIS callback times out and explicit sign-in still works', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const initial = {...driveSession(clientId, Date.now() - 1_000), accountId: 'saved-account'};
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, readAccount: async () => 'saved-account',
+  });
+  fixture.document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(2 * 60_000);
+  await nextTurn();
+  assert.match(fixture.elements.get('driveHistoryStatus').textContent, /Drive 授权已过期/);
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+
+  fixture.elements.get('connectDrive').onclick();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].prompt, 'select_account');
+  requests[0].callback({access_token: 'timed-out-token', expires_in: 3600});
+  requests[1].callback({access_token: 'new-sign-in', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'new-sign-in');
+});
+
+test('disconnect releases a stuck renewal and its late result cannot reconnect Drive', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const initial = {...driveSession(clientId, Date.now() - 1_000), accountId: 'saved-account'};
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, readAccount: async () => 'saved-account',
+  });
+  fixture.document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(requests.length, 1);
+  await fixture.elements.get('disconnectDrive').onclick();
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+
+  fixture.elements.get('connectDrive').onclick();
+  assert.equal(requests.length, 2);
+  requests[0].callback({access_token: 'disconnected-token', expires_in: 3600});
+  await nextTurn();
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  requests[1].callback({access_token: 'reconnected-token', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'reconnected-token');
+});
+
+for (const remember of [false, true]) {
+  test(`expired session waits for a gesture after reload (remember gallery key: ${remember})`, async t => {
+    setDriveTestClock(t);
+    const requests = fakeDriveGis(t);
+    const clientId = 'history-backup-test.apps.googleusercontent.com';
+    const initial = {...driveSession(clientId, Date.now() - 1_000), accountId: 'saved-account'};
+    const cloud = {resumable: remember, restoreRememberedKey: async () => remember};
+    cloud.relink = t.mock.fn(async authorization => {
+      assert.equal(authorization.token, 'restored-token');
+      cloud.ready = true;
+      return {status: 'verified'};
+    });
+    const readDriveBackups = t.mock.fn(async () => []);
+    const fixture = initializeFixture(t, cloud, {storedClientId: clientId, driveSession: initial,
+      keepSignIn: true, readAccount: async () => 'saved-account', readDriveBackups, validateGallery: async () => 'valid'});
+    await nextTurn();
+
+    assert.equal(fixture.elements.get('disconnectDrive').hidden, false);
+    assert.equal(fixture.elements.get('driveHistoryActions').disabled, true);
+    assert.match(fixture.elements.get('driveHistoryStatus').textContent, /授权待续期/);
+    assert.equal(readDriveBackups.mock.callCount(), 0);
+    assert.equal(requests.length, 0);
+
+    fixture.document.dispatchEvent(new Event('pointerdown'));
+    assert.equal(requests.length, 1, 'gesture starts GIS before it returns');
+    requests[0].callback({access_token: 'restored-token', expires_in: 3600});
+    await nextTurn();
+
+    assert.equal(readDriveBackups.mock.callCount(), 1);
+    assert.equal(cloud.relink.mock.callCount(), Number(remember));
+    assert.equal(cloud.ready, remember);
+    assert.equal(fixture.elements.get('cloudGalleryRemember').checked, remember);
+    assert.equal(fixture.elements.get('driveHistoryActions').disabled, false);
+    assert.doesNotMatch(fixture.elements.get('driveHistoryStatus').textContent, /授权待续期/);
+  });
+}
+
+for (const mismatch of ['account', 'gallery key']) {
+  test(`renewal expires without installing a mismatched ${mismatch}`, async t => {
+    setDriveTestClock(t);
+    const requests = fakeDriveGis(t);
+    const clientId = 'history-backup-test.apps.googleusercontent.com';
+    const initial = {...driveSession(clientId, Date.now() + 3_600_000), accountId: 'saved-account'};
+    const gallery = createRememberedGallery(t);
+    const validateGallery = t.mock.fn(async () => 'invalid');
+    let activeAuthorization;
+    const fixture = initializeFixture(t, gallery.cloud, {
+      storedClientId: clientId, driveSession: initial, keepSignIn: true, validateGallery,
+      readAccount: async () => mismatch === 'account' ? 'different-account' : 'saved-account',
+      readDriveBackups: async authorization => { activeAuthorization = authorization; return []; },
+    });
+    await nextTurn();
+    t.mock.timers.tick(55 * 60_000);
+    requests[0].callback({access_token: 'rejected-token', expires_in: 3600});
+    await nextTurn();
+
+    assertDriveExpired(fixture, gallery);
+    assert.equal(activeAuthorization.token, initial.token);
+    assert.equal(validateGallery.mock.callCount(), mismatch === 'account' ? 0 : 1);
+    fixture.document.dispatchEvent(new Event('pointerdown'));
+    assert.equal(requests.length, 1);
+  });
+}
+
+for (const action of ['switch account', 'disconnect', 'edit client ID', 'change client mode', 'turn setting off']) {
+  test(`${action} removes the pending renewal gesture`, async t => {
+    setDriveTestClock(t);
+    const requests = fakeDriveGis(t);
+    const clientId = 'history-backup-test.apps.googleusercontent.com';
+    const fixture = initializeFixture(t, undefined, {
+      storedClientId: clientId, driveSession: driveSession(clientId, Date.now() + 3_600_000),
+      keepSignIn: true, readAccount: async () => 'saved-account',
+    });
+    t.mock.timers.tick(55 * 60_000);
+    requests[0].error_callback({type: 'popup_failed_to_open'});
+    await nextTurn();
+
+    const element = id => fixture.elements.get(id);
+    switch (action) {
+      case 'switch account':
+        element('connectDrive').onclick();
+        assert.equal(requests[1].prompt, 'select_account');
+        requests[1].error_callback({type: 'popup_closed'});
+        break;
+      case 'disconnect':
+        await element('disconnectDrive').onclick();
+        break;
+      case 'edit client ID':
+        element('driveClientId').oninput();
+        break;
+      case 'change client mode':
+        element('driveUseCustomClient').onchange();
+        break;
+      case 'turn setting off':
+        element('driveKeepSignIn').checked = false;
+        element('driveKeepSignIn').onchange();
+        assert.equal(fixture.storage.getItem('moonlight-history-drive-keep'), null);
+        assert.equal(element('disconnectDrive').hidden, false);
+        break;
+    }
+    await nextTurn();
+    fixture.document.dispatchEvent(new Event('pointerdown'));
+    assert.equal(requests.length, action === 'switch account' ? 2 : 1);
+    if (action === 'turn setting off') {
+      t.mock.timers.tick(5 * 60_000);
+      assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+      assert.match(element('driveHistoryStatus').textContent, /Drive 授权已过期/);
+    }
+  });
 }
 
 test('sync reports sharpened images and refreshes history when no new batch was added', async t => {
@@ -697,6 +1249,7 @@ test('a 401 from a Drive user action expires connection and preserves remembered
 });
 
 test('token expiry detaches the gallery and clears only the Drive connection', async t => {
+  const requests = fakeDriveGis(t);
   const clientId = 'history-backup-test.apps.googleusercontent.com';
   const nativeSetTimeout = globalThis.setTimeout;
   const expiryCallbacks = [];
@@ -724,6 +1277,7 @@ test('token expiry detaches the gallery and clears only the Drive connection', a
   assert.equal(fixture.elements.get('disconnectDrive').hidden, true);
   assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
   assert.equal(fixture.storage.getItem('moonlight-history-drive-connected'), clientId);
+  assert.equal(requests.length, 0);
 });
 
 test('changing Drive client mode or custom client ID clears the active session', t => {
@@ -1006,4 +1560,313 @@ test('remember failure while gallery is unlocked reverts checkbox and keeps gall
   assert.equal(remember.mock.calls[0].arguments[0], true);
   assert.equal(rememberCheckbox.checked, false);
   assert.equal(cloud.ready, true);
+});
+
+test('Drive backup deletion is sequential, accepts 404, reloads list, and reports progress and success', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const backups = [
+    driveBackup('newest', '2026-12-05T10:00:00.000Z', 1_500_000),
+    driveBackup('already-removed', '2026-12-04T10:00:00.000Z', 3_000_000),
+    driveBackup('oldest', '2026-12-03T10:00:00.000Z', 1_500_000),
+  ];
+  let releaseFirstDelete;
+  const firstDeleteGate = new Promise(resolve => { releaseFirstDelete = resolve; });
+  const api = installFakeDriveFetch(t, backups, {
+    deleteStatuses: {'already-removed': 404},
+    waitBeforeDelete: id => id === 'newest' ? firstDeleteGate : undefined,
+  });
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: listDriveBackups,
+  });
+  await settleBackupRefresh();
+  const checkboxes = backupCheckboxes(fixture);
+  selectBackup(checkboxes[0]);
+  selectBackup(checkboxes[1]);
+  fixture.elements.get('deleteDriveBackups').onclick();
+
+  const deletion = fixture.elements.get('confirmDriveBackupDeletion').onclick();
+  await nextTurn();
+  assert.match(fixture.elements.get('driveHistoryStatus').textContent, /正在删除 0 \/ 2/u);
+  assert.equal(fixture.elements.get('driveHistoryActions').attributes.get('aria-busy'), 'true');
+  releaseFirstDelete();
+  await deletion;
+
+  assert.deepEqual(api.requests.filter(request => request.method === 'DELETE').map(request => request.id), [
+    'newest', 'already-removed',
+  ]);
+  assert.equal(api.requests.filter(request => request.method === 'GET' && request.pathname.endsWith('/files')).length, 2);
+  assert.deepEqual(backupCheckboxes(fixture).map(checkbox => checkbox.value), ['oldest']);
+  assert.equal(fixture.elements.get('driveHistoryStatus').textContent, '已删除 2 份备份。');
+  assert.equal(fixture.elements.get('driveBackupListRegion').focusCount > 0, true);
+});
+
+test('Drive backup deletion continues after a failed file and reports partial success', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const backups = Array.from({length: 3}, (_, index) => driveBackup(
+    'backup-' + index,
+    `2026-12-0${5 - index}T10:00:00.000Z`,
+    1_000_000,
+  ));
+  const api = installFakeDriveFetch(t, backups, {deleteStatuses: {'backup-1': 500}});
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: listDriveBackups,
+  });
+  await settleBackupRefresh();
+  backupCheckboxes(fixture).forEach(checkbox => selectBackup(checkbox));
+  fixture.elements.get('deleteDriveBackups').onclick();
+  await fixture.elements.get('confirmDriveBackupDeletion').onclick();
+
+  assert.deepEqual(api.requests.filter(request => request.method === 'DELETE').map(request => request.id), [
+    'backup-0', 'backup-1', 'backup-2',
+  ]);
+  assert.deepEqual(backupCheckboxes(fixture).map(checkbox => checkbox.value), ['backup-1']);
+  assert.equal(fixture.elements.get('driveHistoryStatus').textContent, '已删除 2 份；1 份未能删除。');
+});
+
+test('a Drive backup deletion 401 stops remaining requests and expires authorization', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const backups = Array.from({length: 3}, (_, index) => driveBackup(
+    'backup-' + index,
+    `2026-12-0${5 - index}T10:00:00.000Z`,
+    1_000_000,
+  ));
+  const api = installFakeDriveFetch(t, backups, {deleteStatuses: {'backup-1': 401}});
+  const detach = t.mock.fn();
+  const fixture = initializeFixture(t, {detach}, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: listDriveBackups,
+  });
+  await settleBackupRefresh();
+  backupCheckboxes(fixture).forEach(checkbox => selectBackup(checkbox));
+  fixture.elements.get('deleteDriveBackups').onclick();
+  await fixture.elements.get('confirmDriveBackupDeletion').onclick();
+
+  assert.deepEqual(api.requests.filter(request => request.method === 'DELETE').map(request => request.id), [
+    'backup-0', 'backup-1',
+  ]);
+  assert.equal(detach.mock.callCount(), 1);
+  assert.equal(fixture.elements.get('disconnectDrive').hidden, true);
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  assert.equal(fixture.elements.get('driveBackupList').children.length, 0);
+});
+
+test('Drive backup manager dynamic strings have zh, en, and ja values and substitute counts', () => {
+  const examples = [
+    ['共 {n} 份备份 · {size}', {n: 1, size: '1.0 MB'}],
+    ['正在删除 {done} / {total}', {done: 0, total: 1}],
+    ['已删除 {n} 份备份。', {n: 1}],
+    ['已删除 {n} 份；{m} 份未能删除。', {n: 1, m: 2}],
+    ['永久删除 {n} 份备份', {n: 1}],
+    ['另外 {n} 份', {n: 1}],
+    ['这会删除全部云端备份。', undefined],
+  ];
+  for (const [key, params] of examples) {
+    const chinese = t(key, params, 'zh');
+    const english = t(key, params, 'en');
+    const japanese = t(key, params, 'ja');
+    assert.equal(/[{}]/u.test(chinese), false, key + ' Chinese placeholders');
+    assert.equal(/[{}]/u.test(english), false, key + ' English placeholders');
+    assert.equal(/[{}]/u.test(japanese), false, key + ' Japanese placeholders');
+    assert.notEqual(english, key, key + ' English translation exists');
+    assert.notEqual(japanese, key, key + ' Japanese translation exists');
+  }
+  const success = '已删除 {n} 份备份。';
+  assert.match(t(success, {n: 1}, 'en'), /1.*backup/u);
+  assert.match(t(success, {n: 2}, 'en'), /2.*backups/u);
+});
+
+test('Drive restore downloads exactly one selected backup and merges decrypted archive', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const archive = createHistoryArchive({
+    prompts: {records: [], profiles: {}, manualMaterials: {}},
+    images: [],
+  });
+  const passphrase = 'restore-passphrase';
+  const encrypted = await encryptHistoryArchive(archive, passphrase);
+  const file = driveBackup('restore-target', '2026-12-05T10:00:00.000Z', encrypted.size);
+  const api = installFakeDriveFetch(t, [file], {mediaBody: encrypted});
+  const mergePrompts = t.mock.fn(async prompts => ({added: prompts.records.length, skipped: 0, duplicates: 0, removed: 0}));
+  const mergeImages = t.mock.fn(async () => ({added: 0, duplicates: 0, skipped: 0, removed: 0, total: 0, addedFrames: 0}));
+  const refreshHistory = t.mock.fn();
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDeletionMarkers: async () => [],
+    clearDeletionMarkers: async ids => ids,
+    readDriveBackups: listDriveBackups,
+    mergePrompts,
+    mergeImages,
+    refreshHistory,
+    readImages: async () => [],
+    withDeletionLock: action => action(),
+  });
+  await settleBackupRefresh();
+
+  const checkbox = backupCheckboxes(fixture)[0];
+  selectBackup(checkbox);
+  fixture.elements.get('drivePassphrase').value = passphrase;
+  await fixture.elements.get('restoreFromDrive').onclick();
+
+  const mediaRequest = api.requests.find(request => request.search.includes('alt=media'));
+  assert.ok(mediaRequest, 'restore requests selected backup media');
+  assert.equal(mediaRequest.pathname.endsWith('/restore-target'), true);
+  assert.equal(mergePrompts.mock.callCount(), 1);
+  assert.equal(mergePrompts.mock.calls[0].arguments[0].records.length, 0);
+  assert.equal(refreshHistory.mock.callCount(), 1);
+  assert.equal(fixture.elements.get('drivePassphrase').value, '');
+});
+
+test('Drive backup list shows dates, accessible sizes, total size, and newest marker', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const newest = driveBackup('newest', '2026-12-05T10:00:00.000Z', 1_500_000);
+  const middle = driveBackup('middle', '2026-12-04T10:00:00.000Z', 3_000_000);
+  const oldest = driveBackup('oldest', '2026-12-03T10:00:00.000Z', 1_500_000);
+  const backups = [
+    newest, middle, oldest,
+  ];
+  installFakeDriveFetch(t, [oldest, newest, middle]);
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: listDriveBackups,
+  });
+  await settleBackupRefresh();
+
+  const rows = fixture.elements.get('driveBackupList').children;
+  const checkboxes = backupCheckboxes(fixture);
+  assert.deepEqual(checkboxes.map(checkbox => checkbox.value), ['newest', 'middle', 'oldest']);
+  assert.equal(rows[0].children[1].children[0].textContent, new Date(backups[0].createdTime).toLocaleString('zh'));
+  assert.equal(rows[0].children[1].querySelector('.drive-backup-latest').textContent, '最新');
+  assert.ok(rows[1].children[1].querySelector('.drive-backup-latest') === null);
+  assert.equal(rows[0].children[2].textContent, '1.5 MB');
+  assert.ok(checkboxes[0].attributes.get('aria-label').includes(rows[0].children[1].children[0].textContent));
+  assert.ok(checkboxes[0].attributes.get('aria-label').includes('1.5 MB'));
+  assert.match(fixture.elements.get('driveBackupSummary').textContent, /3/u);
+  assert.match(fixture.elements.get('driveBackupSummary').textContent, /6(?:\.0)? MB/u);
+  assert.equal(fixture.elements.get('driveBackupTable').hidden, false);
+  assert.equal(fixture.elements.get('driveBackupEmpty').hidden, true);
+});
+
+test('Drive backup empty state hides table and keeps both actions disabled', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => [],
+  });
+  await settleBackupRefresh();
+
+  assert.equal(fixture.elements.get('driveBackupList').children.length, 0);
+  assert.match(fixture.elements.get('driveBackupSummary').textContent, /0/u);
+  assert.equal(fixture.elements.get('driveBackupEmpty').textContent, '暂无备份');
+  assert.equal(fixture.elements.get('driveBackupEmpty').hidden, false);
+  assert.equal(fixture.elements.get('driveBackupTable').hidden, true);
+  assert.equal(fixture.elements.get('restoreFromDrive').disabled, true);
+  assert.equal(fixture.elements.get('deleteDriveBackups').disabled, true);
+});
+
+test('Drive backup actions follow exactly-one restore and any-selection delete rules', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const backups = [
+    driveBackup('newest', '2026-12-05T10:00:00.000Z', 1_500_000),
+    driveBackup('middle', '2026-12-04T10:00:00.000Z', 3_000_000),
+  ];
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => backups,
+  });
+  await settleBackupRefresh();
+  const checkboxes = backupCheckboxes(fixture);
+  const restore = fixture.elements.get('restoreFromDrive');
+  const remove = fixture.elements.get('deleteDriveBackups');
+
+  assert.equal(restore.disabled, true);
+  assert.equal(remove.disabled, true);
+  selectBackup(checkboxes[0]);
+  assert.equal(restore.disabled, false);
+  assert.equal(remove.disabled, false);
+  selectBackup(checkboxes[1]);
+  assert.equal(restore.disabled, true);
+  assert.equal(remove.disabled, false);
+  selectBackup(checkboxes[1], {checked: false});
+  assert.equal(restore.disabled, false);
+  assert.equal(remove.disabled, false);
+  selectBackup(checkboxes[0], {checked: false});
+  assert.equal(restore.disabled, true);
+  assert.equal(remove.disabled, true);
+});
+
+test('Drive backup selection supports Shift-click and Shift-Space ranges', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const backups = Array.from({length: 4}, (_, index) => driveBackup(
+    'backup-' + index,
+    `2026-12-0${5 - index}T10:00:00.000Z`,
+    1_000_000,
+  ));
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => backups,
+  });
+  await settleBackupRefresh();
+  const checkboxes = backupCheckboxes(fixture);
+
+  selectBackup(checkboxes[0]);
+  selectBackup(checkboxes[2], {shiftKey: true});
+  assert.deepEqual(checkboxes.map(checkbox => checkbox.checked), [true, true, true, false]);
+
+  checkboxes.forEach(checkbox => selectBackup(checkbox, {checked: false}));
+  selectBackup(checkboxes[1]);
+  let prevented = false;
+  checkboxes[3].onkeydown({
+    shiftKey: true, key: ' ', repeat: false,
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(checkboxes.map(checkbox => checkbox.checked), [false, true, true, true]);
+});
+
+test('Drive backup deletion dialog lists first six selections and cancel sends no request', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const backups = Array.from({length: 7}, (_, index) => driveBackup(
+    'backup-' + index,
+    `2026-12-0${7 - index}T10:00:00.000Z`,
+    1_000_000 + index,
+  ));
+  const requests = [];
+  overrideGlobal(t, 'fetch', async href => {
+    requests.push(href);
+    throw new Error('cancel must not contact Drive');
+  });
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: async () => backups,
+  });
+  await settleBackupRefresh();
+  const checkboxes = backupCheckboxes(fixture);
+  checkboxes.forEach(checkbox => selectBackup(checkbox));
+  const remove = fixture.elements.get('deleteDriveBackups');
+  remove.onclick();
+
+  const dialog = fixture.elements.get('driveBackupDeletionDialog');
+  const items = fixture.elements.get('driveBackupDeletionItems').children.map(item => item.textContent);
+  assert.equal(dialog.open, true);
+  assert.equal(fixture.elements.get('cancelDriveBackupDeletion').focusCount, 1);
+  assert.deepEqual(items.slice(0, 6), checkboxes.slice(0, 6).map(checkbox => checkbox.attributes.get('aria-label')));
+  assert.match(items[6], /1/u);
+  assert.equal(fixture.elements.get('driveBackupDeletionAllWarning').hidden, false);
+  assert.match(fixture.elements.get('confirmDriveBackupDeletion').textContent, /7/u);
+
+  fixture.elements.get('cancelDriveBackupDeletion').onclick();
+  assert.equal(dialog.open, false);
+  assert.equal(requests.length, 0);
+  assert.equal(remove.focusCount, 1);
+  assert.equal(checkboxes.every(checkbox => checkbox.checked), true);
 });

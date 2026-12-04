@@ -115,13 +115,94 @@ test('anonymous statistics privacy notice covers sent data, storage, and opt-out
   }
 });
 
-test('analytics preference storage key and update date are listed in all languages', () => {
+test('analytics and Drive renewal preference storage keys and update date are listed in all languages', () => {
   for (const language of ['zh', 'en', 'ja']) {
     const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
     const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
     const section = privacyPolicy.slice(sectionStart, sectionEnd);
     assert.ok(section.includes('moonlight-analytics-v1'), `${language} lists analytics storage key`);
+    assert.ok(section.includes('moonlight-history-drive-keep'), `${language} lists Drive renewal setting key`);
     assert.ok(section.includes('2026-12-04'), `${language} shows policy update date`);
+  }
+});
+
+test('Drive renewal privacy notice explains token renewal and tab-local account verification in all languages', () => {
+  const notices = [
+    {language: 'zh', phrases: ['当前访问令牌到期前向 Google 请求新令牌', '不透明的 Drive 账户 ID', '等待续期期间继续保存在此标签页', '续期失败后会移除会话', '<code>sessionStorage</code>']},
+    {language: 'en', phrases: ['request a new access token before the current one expires', 'opaque Drive account ID', 'an expired token may remain in this tab while renewal is pending', 'a failed renewal removes the session', '<code>sessionStorage</code>']},
+    {language: 'ja', phrases: ['有効期限前に新しいトークンを要求', '不透明な Drive アカウント ID', '更新待ちの間は期限切れのトークンがこのタブに残る', '更新に失敗するとセッションが削除されます', '<code>sessionStorage</code>']},
+  ];
+
+  for (const {language, phrases} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    for (const phrase of phrases) {
+      assert.ok(section.includes(phrase), `${language} privacy section includes ${phrase}`);
+    }
+  }
+});
+
+test('Google Identity Services load timing is disclosed for sign-in and opted-in Drive renewal in all languages', () => {
+  const notices = [
+    {
+      language: 'zh',
+      heading: '网站托管与 Google 登录',
+      phrases: [
+        '主动点击 Google Drive 登录',
+        'Gemini Google OAuth 授权操作后',
+        '页面载入、Drive 卡片进入视口、悬停或获得焦点本身不会触发加载',
+        '启用「保持登录状态」后',
+        '恢复已过期的 Drive 会话时',
+        '当前访问令牌到期前',
+      ],
+    },
+    {
+      language: 'en',
+      heading: 'Hosting and Google sign-in',
+      phrases: [
+        'after you activate Google Drive sign-in',
+        'Gemini Google OAuth authorization',
+        'Page load, Drive-card visibility, hover, and focus do not trigger the request by themselves',
+        'When Keep me signed in is enabled',
+        'when restoring an expired session',
+        'before the access token expires',
+      ],
+    },
+    {
+      language: 'ja',
+      heading: 'サイトのホスティングと Google ログイン',
+      phrases: [
+        'Google Drive ログイン',
+        'Gemini の Google OAuth 認可を利用者が操作した後',
+        'ページ読み込み、Drive 欄の表示、ホバー、フォーカスだけでは読み込みません',
+        '「ログイン状態を保持」を有効にすると',
+        '期限切れの Drive セッションを復元するとき',
+        'アクセストークンの期限が切れる前',
+      ],
+    },
+  ];
+
+  for (const {language, heading, phrases} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    const headingIndex = section.indexOf(`<h2>${heading}</h2>`);
+    const firstParagraphStart = section.indexOf('<p>', headingIndex);
+    const firstParagraphEnd = section.indexOf('</p>', firstParagraphStart);
+    const paragraphStart = section.indexOf('<p>', firstParagraphEnd);
+    const paragraphEnd = section.indexOf('</p>', paragraphStart);
+    assert.ok(headingIndex >= 0 && firstParagraphStart > headingIndex && firstParagraphEnd > firstParagraphStart &&
+      paragraphStart > firstParagraphEnd && paragraphEnd > paragraphStart,
+      `${language} hosting paragraph exists`);
+    const paragraph = section.slice(paragraphStart, paragraphEnd);
+    for (const phrase of phrases) {
+      assert.ok(paragraph.includes(phrase), `${language} hosting paragraph includes ${phrase}`);
+    }
+    assert.ok(paragraph.includes('https://accounts.google.com/gsi/client'),
+      `${language} hosting paragraph names Google Identity Services script`);
   }
 });
 

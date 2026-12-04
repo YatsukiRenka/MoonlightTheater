@@ -1,4 +1,4 @@
-import {createCloudImageStore, importCloudGalleryKey, isCloudGalleryBaseKey} from './cloud-image-store.mjs';
+import {createTrackedCloudImageStore as createCloudImageStore, importCloudGalleryKey, isCloudGalleryBaseKey} from './cloud-image-store.mjs';
 import {cloudGalleryKeyStorage} from './cloud-gallery-key-storage.mjs';
 import {makeImageRenditions} from '../images/image-renditions.mjs';
 import {imageHistoryCanGrow, imageHistoryCloudFrame, imageHistoryIsCloudCache, mergeCloudImageHistory,
