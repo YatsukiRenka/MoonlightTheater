@@ -140,7 +140,7 @@ function createHarness(t, initial, options = {}) {
   const ids = [
     'imageAdvanced', 'imageShapeField', 'imageCountField', 'imageAdjustments', 'imageAdvancedFields',
     'imagePresentationAspectNote', 'imagePresentationAspectMessage', 'imageUsePresentationAspect',
-    'imageAdvancedNote', 'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
+    'imageAdvancedNote', 'imageBackgroundOmissionNote', 'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
     'imageReferenceCharacterMaskNote', 'imageMaskRedrawContent', 'imageMaskContentDialog',
     'imageMaskContentClose', 'imageMaskContentPainter', 'imageMaskContentReference', 'imageMaskContentDetails',
     'imageMaskContentSummary', 'imageMaskContentValidation', 'imageMaskContentFinish',
@@ -163,7 +163,7 @@ function createHarness(t, initial, options = {}) {
         : ['dialog', 'imageMaskPainter', 'imageMaskContentDialog'].includes(id) ? 'dialog'
           : id === 'imageMaskContentDetails' ? 'details'
             : id === 'imageMaskContentSummary' ? 'summary'
-              : id === 'imageMaskContentValidation' ? 'p'
+          : ['imageMaskContentValidation', 'imageBackgroundOmissionNote'].includes(id) ? 'p'
         : id === 'imageReferenceStatus' ? 'p'
           : id === 'imageReferenceMessage' ? 'span'
             : buttonIds.has(id) || id === 'imageEditLayerShortcut' ? 'button' : 'div')]));
@@ -201,6 +201,7 @@ function createHarness(t, initial, options = {}) {
   elements.get('imageMaskContentDialog').close = function() { this.open = false; };
   elements.get('imageMaskContentDetails').open = false;
   elements.get('imageMaskContentValidation').hidden = true;
+  elements.get('imageBackgroundOmissionNote').hidden = true;
   elements.get('imageMaskRedrawContent').hidden = true;
   elements.get('imageReferenceStatus').append(
     elements.get('imageReferenceMessage'), elements.get('imageEditLayerShortcut'), elements.get('imageMaskRedrawContent'));
@@ -822,6 +823,83 @@ test('captured generation inputs retain options, references, character prompt, a
   assert.equal(advanced.open, true, 'shortcut opens advanced settings');
   assert.equal(shortcut.hidden, true, 'shortcut hides after opening advanced settings');
   assert.deepEqual(inputs(controls.capture()), beforeShortcut, 'opening edit settings leaves captured job inputs unchanged');
+});
+
+test('transparent background omission note follows option eligibility, prompt edits, and page language', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
+  const wording = {
+    zh: '暮色中的庭院',
+    en: 'a courtyard at dusk',
+    ja: '夕暮れの中庭',
+  };
+  const expectedNote = {
+    zh: '透明背景：发送时会省略提示词中的背景描述「暮色中的庭院」。',
+    en: 'Transparent background: the prompt background description “a courtyard at dusk” will be omitted when sent.',
+    ja: '透明背景：送信時にプロンプトの背景描写「夕暮れの中庭」を省略します。',
+  };
+  const callbackInputs = [];
+  let removable = true;
+  const {controls, elements} = createHarness(t, createImagePreferences(), {
+    getBackgroundOmission({options, editLayer}) {
+      callbackInputs.push({background: options.background, editLayerType: editLayer?.type});
+      if (!removable || options.background !== 'transparent' || editLayer?.type === 'mask') return undefined;
+      return wording[lang];
+    },
+  });
+  const note = elements.get('imageBackgroundOmissionNote');
+  const advancedFields = elements.get('imageAdvancedFields');
+  controls.update('custom', 'openai', 'gpt-image-1.5', true);
+
+  const backgroundControl = () => advancedFields.children
+    .filter(child => child.tagName === 'LABEL')
+    .flatMap(label => label.children)
+    .find(child => child.name === 'background');
+  let background = backgroundControl();
+  assert.ok(background, 'background option renders for the selected image model');
+  assert.equal(note.hidden, true, 'no omission note appears before transparent background is selected');
+
+  background.value = 'transparent';
+  background.oninput();
+  assert.equal(note.hidden, false, 'note appears when background sentence is removable');
+  const optionLabels = advancedFields.children.filter(child => child.tagName === 'LABEL');
+  const backgroundIndex = optionLabels.findIndex(label => label.children.includes(background));
+  const insertionIndex = Math.min(optionLabels.length, backgroundIndex + 2 - backgroundIndex % 2);
+  assert.equal(advancedFields.children.indexOf(note), insertionIndex,
+    'note occupies row after background field pair');
+  assert.equal(note.attributes.get('data-column'), backgroundIndex % 2 ? 'right' : undefined,
+    'note aligns to background column when it is in the right column');
+
+  for (const language of ['zh', 'en', 'ja']) {
+    setLanguage(language);
+    controls.refreshLanguage();
+    assert.equal(note.textContent, expectedNote[language],
+      `note and wording follow page language for ${language}`);
+  }
+
+  removable = false;
+  controls.refreshBackgroundOmission();
+  assert.equal(note.hidden, true, 'note hides when current prompt has no removable background sentence');
+  assert.equal(note.textContent, '', 'hidden note leaves no stale wording');
+
+  removable = true;
+  background = backgroundControl();
+  background.value = 'opaque';
+  background.oninput();
+  assert.equal(note.hidden, true, 'opaque background never shows omission note');
+  background.value = 'transparent';
+  background.oninput();
+  assert.equal(note.hidden, false, 'transparent background restores note when sentence becomes removable');
+
+  controls.addReference(new File(['reference'], 'reference.png', {type: 'image/png'}));
+  const layerType = elements.get('imageEditType');
+  const layerFile = elements.get('imageLayerFile');
+  layerType.value = 'mask';
+  layerType.onchange();
+  layerFile.files = [new File(['mask'], 'mask.png', {type: 'image/png'})];
+  layerFile.onchange();
+  assert.equal(note.hidden, true, 'mask redraw does not show a note for cast prompt text');
+  assert.equal(callbackInputs.at(-1).editLayerType, 'mask', 'callback receives active mask layer state');
 });
 
 test('active local editing appears in reference status and shortcut opens and focuses advanced select', t => {

@@ -297,9 +297,15 @@ function matchChangedPresentation(previous){
  const aspect=changedCastPresentationAspect(previous,currentPresentation());
  if(aspect)void imageViews?.matchPresentationAspect(aspect);
 }
+function castPromptSource(record){
+ const profile=storedProfile(record),{selection}=record;
+ return {profile,selection,manual:manualFor(selection,model.manualMaterials,profile)};
+}
 function generatedPrompt(record,language){
- const profile=storedProfile(record);
- return record.prompt?.[language]??renderPrompt(profile,record.selection,language,manualFor(record.selection,model.manualMaterials,profile));
+ const stored=record.prompt?.[language];
+ if(stored!=null)return stored;
+ const {profile,selection,manual}=castPromptSource(record);
+ return renderPrompt(profile,selection,language,manual);
 }
 function generateCastPrompt(record){
  return Object.fromEntries(['zh','en','ja'].map(language=>[language,generatedPrompt(record,language)]));
@@ -1114,6 +1120,7 @@ function renderScript(motion){
  $('promptUndo').hidden=promptUndo?.language!==lang;
  $('promptUndoMessage').textContent=t('提示词已按新设定重写');
  $('undoPrompt').textContent=t('撤销');
+ imageViews?.refreshBackgroundOmission();
 }
 function count(){
  const output=$('output');
@@ -1811,6 +1818,7 @@ imageViews=initializeImages(()=>{
 },cloudHistory,{
  notify,
  getMaskContentRows,
+ getPromptSource:()=>castPromptSource(cur()),
  getPresentationAspect:()=>currentPresentation()?.aspect,
  imageRatings:imageRatingsForHistory,
  ratingForImage(record,imageIndex){

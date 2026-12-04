@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {generate, validate} from '../engine/engine.mjs';
+import {generate, renderPrompt, validate} from '../engine/engine.mjs';
 import {generateImage} from './image-client.mjs';
 import {readImageHistoryRecord} from './image-history.mjs';
 import {createFakeIndexedDB} from './image-history.test-support.mjs';
@@ -37,6 +37,17 @@ function maskCast() {
   const selection = {...generate(profile, 'redraw-skirt').selection, faceShape: 'unspecified', nonhuman: null,
     eyeColor: 'manual-eyes', hairColor: 'manual-hair', outfit: 'manual-outfit'};
   return language => imageMaskContentRows(profile, selection, language, manual, id => `display value for ${id}`);
+}
+
+function transparentCast(language = 'en') {
+  const profile = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
+  const selection = generate(profile, 'transparent-background', {
+    fixed: {presentation: 'white_fullbody', background: 'white'},
+  }).selection;
+  const prompt = renderPrompt(profile, selection, language);
+  const withoutBackground = renderPrompt(profile, {...selection, background: 'unspecified'}, language);
+  assert.notEqual(prompt, withoutBackground, 'fixture contains a rendered background sentence');
+  return {profile, selection, prompt, withoutBackground};
 }
 
 test('masked redraw choices use studio order, localized labels, and only rows with prompt text', () => {
@@ -155,7 +166,7 @@ test('prefixed prompt reaches OpenAI and Gemini image request bodies with the re
 });
 
 test('stored image job and History record retain prefixed prompt, and retry sends it once', async () => {
-  const prompt = imagePromptWithReferenceCharacter('A short character prompt.', 'ja', true, true);
+  const prompt = imagePromptWithReferenceCharacter('A short character prompt with a pure white background.', 'ja', true, true);
   const stored = new Map();
   const storage = {
     async read() { return []; },
@@ -165,7 +176,7 @@ test('stored image job and History record retain prefixed prompt, and retry send
   const queue = new ImageJobQueue({storage, ownerId: 'reference-prompt-test', clock: null,
     id: () => 'reference-prompt-job', canRun: () => false, run: async () => ({images: []})});
   const job = queue.enqueue({resourceId: 'resource', provider: 'openai', model: 'gpt-image-2.6-flare',
-    context: {prompt, language: 'ja'}, references: [reference()]});
+    context: {prompt, language: 'ja'}, options: {background: 'transparent'}, references: [reference()]});
   for (let attempt = 0; attempt < 100 && !stored.has(job.id); attempt++) {
     await new Promise(resolve => setImmediate(resolve));
   }
@@ -179,7 +190,7 @@ test('stored image job and History record retain prefixed prompt, and retry send
     editsURL: 'https://gateway.example/v1/images/edits', format: 'openai', key: 'fixture-key',
   }};
   const snapshot = {resourceId: resource.id, resource, endpointIdentity: imageEndpointIdentity(resource),
-    model: 'image-model', context: {prompt, language: 'ja'}};
+    model: 'image-model', context: {prompt, language: 'ja'}, options: {background: 'transparent'}};
   const sent = [];
   const dispatch = {getResource: () => resource, async request(input) {
     sent.push(input.prompt);
@@ -204,7 +215,7 @@ test('masked job persists the composed prompt for retry and image History', asyn
   };
   const editLayer = mask();
   const drawChoice = {rowIds: ['outfit'], text: 'pink ribbon trim'};
-  const captured = {references: [reference()], editLayer, options: {n: 1}, referenceCharacterPrompt: true,
+  const captured = {references: [reference()], editLayer, options: {n: 1, background: 'transparent'}, referenceCharacterPrompt: true,
     maskContent: drawChoice};
   const getRows = maskCast();
   const expected = maskPhrases.en.lead + 'white pleated skirt, pink ribbon trim.';
@@ -217,12 +228,15 @@ test('masked job persists the composed prompt for retry and image History', asyn
   const queue = new ImageJobQueue({storage, ownerId: 'redraw-test', clock: null, id: () => 'masked-job',
     run: job => dispatchImageJob(job, dispatch)});
   const context = {prompt: '', language: 'en', seed: 'REDRAW'};
+  let promptSourceCalls = 0;
   const job = submitImageJob({context, resource, model: 'image-model'}, {
     controls: {hasActiveMask: () => true, hasPaintedMask: () => false, capture: () => captured},
     jobQueue: queue, getMaskContentRows: getRows,
+    getPromptSource() { promptSourceCalls++; return transparentCast(); },
     showStatus: (message, error) => { if (error) assert.fail(message()); },
   });
   assert.ok(job, 'mask content is enough once the cast has a generated prompt');
+  assert.equal(promptSourceCalls, 0, 'mask redraw does not ask for the studio prompt source');
 
   const waitForStatus = async status => {
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -249,4 +263,97 @@ test('masked job persists the composed prompt for retry and image History', asyn
   assert.ifError(writeError);
   assert.equal(local.saved, true);
   assert.equal((await readImageHistoryRecord(record.id)).prompt, expected);
+});
+
+test('transparent studio submission strips background before reference prompt, stores sent text, and retries it once', async t => {
+  createFakeIndexedDB(t);
+  const {profile, selection, prompt: studioPrompt, withoutBackground} = transparentCast();
+  const source = {profile, selection, manual: undefined};
+  const context = {prompt: studioPrompt, language: 'en', seed: 'CLEAR', castId: 'transparent-cast',
+    castNo: 'CLEAR·0000', castSnapshot: {id: 'transparent-cast', seed: 'CLEAR', selection: {...selection}}};
+  const contextBefore = structuredClone(context);
+  const selectionBefore = {...selection};
+  const resource = {id: 'gateway', provider: 'custom', config: {
+    url: 'https://gateway.example/v1/images/generations',
+    editsURL: 'https://gateway.example/v1/images/edits', format: 'openai', key: 'fixture-key',
+  }};
+  const captured = {options: {background: 'transparent'}, references: [reference()],
+    referenceCharacterPrompt: true};
+  const expected = imagePromptWithReferenceCharacter(withoutBackground, 'en', true, true);
+  const sent = [];
+  let sourceCalls = 0;
+  const dispatch = {getResource: () => resource, async request(input) {
+    sent.push(input.prompt);
+    if (sent.length === 1) throw new Error('First request failed.');
+    return {images: [{blob: new Blob(['finished image'], {type: 'image/png'}), mime: 'image/png'}]};
+  }};
+  const storage = {
+    async read() { return []; },
+    async write() { return true; },
+    async delete() { return true; },
+  };
+  const queue = new ImageJobQueue({storage, ownerId: 'transparent-background-test', clock: null,
+    id: () => 'transparent-background-job', run: job => dispatchImageJob(job, dispatch)});
+  const job = submitImageJob({context, resource, model: 'image-model'}, {
+    controls: {hasActiveMask: () => false, hasPaintedMask: () => false, capture: () => captured},
+    jobQueue: queue, getMaskContentRows: () => [],
+    getPromptSource() { sourceCalls++; return source; },
+    showStatus: (message, error) => { if (error) assert.fail(message()); },
+  });
+  assert.ok(job);
+
+  const waitForStatus = async status => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const current = queue.get(job.id);
+      if (current?.status === status && current.settled) return current;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.fail(`Expected transparent job status ${status}.`);
+  };
+  const failed = await waitForStatus('failed');
+  assert.equal(failed.snapshot.context.prompt, expected);
+  assert.equal(sent[0], expected, 'provider receives transparent prompt with reference instruction intact');
+  assert.equal(sourceCalls, 1, 'background is removed once during submission');
+  assert.deepEqual(context, contextBefore, 'studio prompt context stays unchanged');
+  assert.deepEqual(selection, selectionBefore, 'cast selection stays unchanged');
+  assert.deepEqual(source.selection, selectionBefore, 'prompt source selection stays unchanged');
+
+  assert.equal(queue.retry(job.id), true);
+  const completed = await waitForStatus('completed');
+  assert.deepEqual(sent, [expected, expected], 'retry sends stored prompt without stripping again');
+  assert.equal(sourceCalls, 1, 'retry does not render the cast again');
+  assert.equal(context.prompt, studioPrompt, 'studio text still contains original background sentence');
+
+  const record = imageJobResultRecord(completed);
+  const {local, writeError} = await saveImageJobBatch(record, {limits: {imageCount: 2, imageBytes: 1000}, upload: false});
+  assert.ifError(writeError);
+  assert.equal(local.saved, true);
+  assert.equal((await readImageHistoryRecord(record.id)).prompt, expected,
+    'image History retains prompt sent to provider');
+});
+
+test('opaque, default and transparent options without a current prompt source keep studio text unchanged', () => {
+  const {profile, selection, prompt} = transparentCast();
+  const context = {prompt, language: 'en', seed: 'UNCHANGED'};
+  const source = {profile, selection, manual: undefined};
+  const jobs = [];
+  const optionCases = [
+    {name: 'opaque', options: {background: 'opaque'}, getPromptSource: () => source},
+    {name: 'default', options: {}, getPromptSource: () => source},
+    {name: 'missing source', options: {background: 'transparent'}},
+  ];
+  for (const {name, options, getPromptSource} of optionCases) {
+    const contextBefore = structuredClone(context);
+    submitImageJob({context, resource: {id: 'resource'}, model: 'image-model'}, {
+      controls: {hasActiveMask: () => false, hasPaintedMask: () => false,
+        capture: () => ({options, references: [], referenceCharacterPrompt: false})},
+      jobQueue: {enqueue: input => { jobs.push({name, ...input}); return input; }},
+      getMaskContentRows: () => [], getPromptSource,
+      showStatus: (_message, error) => { if (error) assert.fail('Unexpected image submission error.'); },
+    });
+    assert.deepEqual(context, contextBefore, `${name} submission leaves editable prompt unchanged`);
+  }
+  assert.deepEqual(jobs.map(({name, context: submitted}) => [name, submitted.prompt]), [
+    ['opaque', prompt], ['default', prompt], ['missing source', prompt],
+  ]);
 });

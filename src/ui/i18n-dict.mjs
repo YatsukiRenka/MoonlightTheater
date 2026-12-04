@@ -494,6 +494,7 @@ export const dictionary = {
   '已使用涂抹的遮罩': ['Painted mask in use', '描画マスクを使用中'],
   '第一张参考图已更换，已取消局部编辑。': ['The first reference image changed. Local editing was canceled.', '1 枚目の参照画像が変わったため、部分編集を解除しました。'],
   '上传透明 PNG': ['Upload a transparent PNG', '透過 PNG をアップロード'],
+  '透明背景：发送时会省略提示词中的背景描述「{text}」。': ['Transparent background: the prompt background description “{text}” will be omitted when sent.', '透明背景：送信時にプロンプトの背景描写「{text}」を省略します。'],
   '涂抹想要重画的地方，其余部分保持不变。': ['Paint the areas to redraw. Everything else stays unchanged.', '描き直したい部分を塗ってください。それ以外の部分はそのままです。'],
   '涂抹仅支持指针操作。键盘用户可在高级图像设置中上传准备好的遮罩。': ['Painting uses a pointer. Keyboard users can upload a prepared mask in Advanced image settings.', '塗り操作はポインターのみです。キーボードでは塗れないため、高度な画像設定で用意したマスクをアップロードできます。'],
   '涂抹工具': ['Painting tools', '塗りツール'],

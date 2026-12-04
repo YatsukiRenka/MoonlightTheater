@@ -24,6 +24,8 @@ import {
 import {authorizeGoogle, currentGoogleToken, describeImageResources, generateImage} from './image-client.mjs';
 import {hasGeneratedPrompt} from '../history/prompt-history.mjs';
 import {imagePromptForJob} from './image-reference-prompt.mjs';
+import {requestsTransparentBackground} from './image-options.mjs';
+import {omitPromptBackground} from './prompt-background.mjs';
 
 function imageBlob(image) {
   if (image instanceof Blob) return image;
@@ -101,7 +103,14 @@ export async function dispatchImageJob(job, {getResource, getAuthorization = () 
   }
 }
 
-export function submitImageJob({context, resource, model}, {controls, jobQueue, showStatus, getMaskContentRows}) {
+function studioPromptForImage({prompt, language}, captured, getPromptSource) {
+  const source = captured.editLayer?.type !== 'mask' && requestsTransparentBackground(captured.options)
+    ? getPromptSource?.()
+    : undefined;
+  return source ? omitPromptBackground({...source, prompt, language}) : {prompt};
+}
+
+export function submitImageJob({context, resource, model}, {controls, jobQueue, showStatus, getMaskContentRows, getPromptSource}) {
   if (!hasGeneratedPrompt(context)) return;
   if (!controls.hasActiveMask() && !context.prompt.trim()) {
     showStatus(() => t('请先填写完整提示词。'), true);
@@ -111,7 +120,8 @@ export function submitImageJob({context, resource, model}, {controls, jobQueue, 
 
   try {
     const captured = controls.capture();
-    const prompt = imagePromptForJob(context.prompt, context.language, captured, getMaskContentRows);
+    const {prompt: studioPrompt} = studioPromptForImage(context, captured, getPromptSource);
+    const prompt = imagePromptForJob(studioPrompt, context.language, captured, getMaskContentRows);
     if (prompt === null) {
       showStatus(() => t('请先选择要在涂抹区域里重画的内容。'), true);
       controls.focusMaskContent();
@@ -439,7 +449,7 @@ export function mountImageHistoryFeed({
 }
 
 export function initializeImages(getPrompt, cloud, {
-  notify = () => {}, getPresentationAspect = () => undefined, getMaskContentRows = () => [],
+  notify = () => {}, getPresentationAspect = () => undefined, getMaskContentRows = () => [], getPromptSource,
   imageRatings = () => null, ratingForImage, onRateImage, canRate,
   onDeleteRecord, onHistoryVisible, onHistorySelect,
   onRemoteHistoryChange = () => {}, onReferenceAvailabilityChange = () => {},
@@ -464,7 +474,14 @@ export function initializeImages(getPrompt, cloud, {
 
   const selection = readImageSelection();
   const controls = initializeImageControls(readImagePreferences(selection),
-    change => mutateImagePreferences(change, selection), {getMaskContentRows});
+    change => mutateImagePreferences(change, selection), {getMaskContentRows, getBackgroundOmission});
+
+  function getBackgroundOmission(captured) {
+    const context = getPrompt();
+    if (!hasGeneratedPrompt(context)) return;
+    return studioPromptForImage(context, captured, getPromptSource).backgroundText;
+  }
+
   const ratingOptions = {ratingForImage, canRate, onRateImage: onRateImage && ((record, index, feedback) => {
     const previousRatings = historyFeed.viewer.isOpen ? imageRatings(record) : undefined;
     const changed = onRateImage(record, index, feedback);
@@ -1351,7 +1368,7 @@ export function initializeImages(getPrompt, cloud, {
     event.preventDefault();
     if (generate.disabled) return;
     submitImageJob({context: getPrompt(), resource: resources.get(resourceSelect.value), model: model.value},
-      {controls, jobQueue, showStatus, getMaskContentRows});
+      {controls, jobQueue, showStatus, getMaskContentRows, getPromptSource});
   };
 
   refreshAvailability();
@@ -1375,6 +1392,7 @@ export function initializeImages(getPrompt, cloud, {
   });
   return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability, matchPresentationAspect,
     deleteHistoryImages, downloadHistoryImages, readHistoryDeletionRequest,
+    refreshBackgroundOmission: controls.refreshBackgroundOmission,
     historyRecords: () => historyFeed.visible,
     setHistorySelection: selection => historyFeed.setSelection(selection),
     getJobs: () => jobQueue.jobs,
