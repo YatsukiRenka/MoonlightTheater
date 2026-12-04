@@ -256,13 +256,20 @@ export function withArchivedManualMaterials(manual, archive, selection, keys, pr
   if (!archive) return manual;
   const selected = {...manual};
   for (const key of keys) {
+    if (!Object.hasOwn(selection ?? {}, key)) continue;
     const id = selection[key];
     if (id == null) continue;
+    const entries = Object.hasOwn(manual ?? {}, key) && Array.isArray(manual[key]) ? manual[key] : [];
+    if (!Object.hasOwn(selected, key) && key in selected) {
+      Object.defineProperty(selected, key, {value: entries, enumerable: true, writable: true, configurable: true});
+    }
     const entry = findArchivedMaterial(archive, key, id);
     if (entry?.archivedFromLibrary && profile
       && pool(profile, key, selection, selected)?.some(item => item.id === id)) continue;
-    if (entry && !manual[key]?.some(item => item.id === entry.id)) {
-      selected[key] = [...(manual[key] ?? []), entry];
+    if (entry && !entries.some(item => item.id === entry.id)) {
+      Object.defineProperty(selected, key, {
+        value: [...entries, entry], enumerable: true, writable: true, configurable: true,
+      });
     }
   }
   return selected;
@@ -362,6 +369,61 @@ export function restoreHistoryCast(state, record, libraryProfile) {
   return true;
 }
 
+export function importSharedCast(state, payload, libraryProfile, {id = crypto.randomUUID(), now = Date.now()} = {}) {
+  const shared = payload.cast;
+  const selection = {...shared.selection};
+  const archive = {...(state.archivedManualMaterials ?? {})};
+  for (const [row, entries] of Object.entries(payload.materials ?? {})) {
+    const active = Object.hasOwn(state.manualMaterials ?? {}, row) && Array.isArray(state.manualMaterials[row])
+      ? state.manualMaterials[row] : [];
+    for (const entry of entries) {
+      if (!Object.hasOwn(selection, row) || selection[row] !== entry.id || active.some(item => item.id === entry.id)) continue;
+      const key = archivedManualMaterialKey(row, entry.id);
+      if (Object.hasOwn(archive, key)) continue;
+      const legacy = Object.hasOwn(archive, entry.id) ? archive[entry.id] : undefined;
+      const sameLegacyText = legacy?.zh === entry.zh && legacy?.en === entry.en && legacy?.ja === entry.ja;
+      if (legacy && (legacy.category === row || (!legacy.category && sameLegacyText))) continue;
+      archive[key] = {...entry};
+    }
+  }
+  const manual = withArchivedManualMaterials(state.manualMaterials, archive, selection,
+    Object.keys(selection), libraryProfile);
+  const existingIds = new Set([
+    state.current?.id,
+    ...(state.history ?? []).map(record => record?.id),
+    ...Object.keys(state.promptHistoryDeletions ?? {}),
+  ]);
+  let recordId = id;
+  while (existingIds.has(recordId)) recordId = crypto.randomUUID();
+  const record = editCastRecord(libraryProfile, state.library, selection, manual, {
+    id: recordId,
+    seed: shared.seed,
+    language: shared.language,
+    time: now,
+  });
+  record.algorithmVersion = shared.algorithmVersion;
+  record.profileVersion = shared.profileVersion;
+  record.generated = true;
+  record.prompt[shared.language] = shared.prompt;
+
+  const next = {...state, archivedManualMaterials: archive,
+    prefs: {...state.prefs}, locks: [...state.locks]};
+  restoreHistoryCast(next, record, libraryProfile);
+  next.history = appendGeneratedCast(next.history, record, next.promptHistoryDeletions);
+  state.archivedManualMaterials = next.archivedManualMaterials;
+  state.current = next.current;
+  state.active = next.active;
+  for (const key of Object.keys(state.prefs)) {
+    if (!Object.hasOwn(next.prefs, key)) delete state.prefs[key];
+  }
+  for (const [key, value] of Object.entries(next.prefs)) {
+    Object.defineProperty(state.prefs, key, {value, enumerable: true, writable: true, configurable: true});
+  }
+  state.locks.splice(0, state.locks.length, ...next.locks);
+  state.history = next.history;
+  return record;
+}
+
 export function isArchivedLockedValue(state, key) {
   const id = state.current?.selection?.[key];
   return id != null && isCastSlotLocked(state, key)
@@ -391,7 +453,9 @@ export function captureCast(state) {
     if (hasStoredProfile) profiles[profileId] = stored;
     for (const [key, id] of Object.entries(selection ?? {})) {
       if (!rowFor(profile, key)) continue;
-      const entry = state.manualMaterials[key]?.find(item => item.id === id)
+      const manual = Object.hasOwn(state.manualMaterials ?? {}, key) && Array.isArray(state.manualMaterials[key])
+        ? state.manualMaterials[key] : [];
+      const entry = manual.find(item => item.id === id)
         ?? findArchivedMaterial(state.archivedManualMaterials, key, id);
       if (entry) (materials[key] ??= new Map()).set(id, {...entry});
     }
@@ -436,7 +500,8 @@ export function restoreCapturedCast(state, snapshot) {
     else delete state.prefs[key];
   }
   for (const [key, entries] of Object.entries(snapshot.materials)) {
-    const library = state.manualMaterials[key] ?? [];
+    const library = Object.hasOwn(state.manualMaterials ?? {}, key) && Array.isArray(state.manualMaterials[key])
+      ? state.manualMaterials[key] : [];
     for (const [id, entry] of entries) {
       if (!library.some(item => item.id === id)) {
         const archived = state.archivedManualMaterials ??= Object.create(null);

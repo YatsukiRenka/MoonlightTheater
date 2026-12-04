@@ -503,6 +503,8 @@
 
   #dialog,
   #historyImportDialog,
+  #imageShareDialog,
+  #sharedCastDialog,
   #bootError {
     position: fixed;
     width: min(32rem, calc(100vw - 1.5rem));
@@ -534,7 +536,33 @@
   #bootError .pill { max-inline-size: 100%; white-space: normal; }
   .boot-error-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
-  :is(#dialog, #historyImportDialog, #bootError)::backdrop { background: var(--scrim); }
+  :is(#dialog, #historyImportDialog, #imageShareDialog, #sharedCastDialog, #bootError)::backdrop { background: var(--scrim); }
+  :is(#imageShareDialog, #sharedCastDialog) {
+    width: min(26rem, calc(100vw - 2rem));
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(#imageShareDialog, #sharedCastDialog)[open] { transition: opacity var(--t2) var(--ease); }
+    @starting-style {
+      :is(#imageShareDialog, #sharedCastDialog)[open] { opacity: 0; }
+    }
+  }
+
+  #sharedCastDialog :is(p, ul, blockquote) { margin: 0 0 .75rem; }
+  #sharedCastRows { list-style: none; padding: 0; }
+  #sharedCastPrompt {
+    padding: .5rem 0;
+    border-block: 1px solid var(--line);
+    white-space: pre-wrap;
+  }
+  .shared-cast-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+  @media (max-width: 59.999em) {
+    :is(#imageShareDialog, #sharedCastDialog) { padding: 1rem; }
+    .shared-cast-actions > button { width: 100%; min-block-size: var(--h-m); }
+  }
+
   #dialog:modal:has(.history-deletion-form) { overscroll-behavior: contain; }
   #dialog:has(.history-deletion-form)::backdrop { overflow: hidden; overscroll-behavior: contain; }
 

@@ -1,7 +1,7 @@
 import {glyph, icon} from '../ui/icons.mjs';
 import {lang, t} from '../ui/i18n.mjs';
 import {money} from './image-usage.mjs';
-import {hasCloudImageFrame, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
+import {getImageShareFile, hasCloudImageFrame, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
 import {imageHistoryCloudFrame} from './image-history.mjs';
 import {imageProcessingRecord} from './image-processing.mjs';
 import {IMAGE_PREVIEW_LONG_EDGE} from './image-renditions.mjs';
@@ -320,6 +320,8 @@ export function createImageViewer({
   ratingForImage,
   onRateImage,
   onDeleteRecord,
+  onShareImage,
+  closeShareImage,
   canDeleteRecord = () => true,
   canRate = () => true,
   focusFallback,
@@ -345,6 +347,7 @@ export function createImageViewer({
   let copyStatus;
   let copyState;
   let copyReset;
+  let shareButton;
   let rating;
   let feedback;
   let download;
@@ -366,6 +369,7 @@ export function createImageViewer({
   let currentIndex = -1;
   let opener;
   let openerRecordId;
+  const shareOwner = Symbol('image-viewer-share');
   let draggedPointer;
   const touches = new Map();
   let pinch = null;
@@ -474,6 +478,9 @@ export function createImageViewer({
       promptText = undefined;
       copyButton = undefined;
       copyStatus = undefined;
+      if (shareButton && !shareButton.hidden && downloadActions && shareButton.parentNode !== downloadActions) {
+        downloadActions.append(shareButton);
+      }
       side.classList.remove('has-prompt');
       return;
     }
@@ -505,6 +512,10 @@ export function createImageViewer({
     if (promptText.textContent !== text) promptText.textContent = text;
     promptText.lang = frame.record.language === 'en' || frame.record.language === 'ja'
       ? frame.record.language : 'zh-CN';
+    const heading = copyButton?.parentNode;
+    if (shareButton && !shareButton.hidden && heading && shareButton.parentNode !== heading) {
+      heading.insertBefore(shareButton, copyStatus);
+    }
   }
 
   function refreshSyncState() {
@@ -532,6 +543,21 @@ export function createImageViewer({
     clearTimeout(copyReset);
     copyState = undefined;
     updateCopyLabel();
+  }
+
+  function shareCurrentImage() {
+    const frame = currentFrame();
+    if (!frame || !onShareImage) return;
+    const record = frame.record;
+    const frameIndex = frame.frameIndex;
+    const size = imageViewerOriginalSize(frame, activeImage(), deck?.isShowingOriginal?.());
+    onShareImage({
+      record,
+      frameIndex,
+      owner: shareOwner,
+      imageSize: hasImageSize(size) ? `${size.width}x${size.height}` : undefined,
+      getImage: () => getImageShareFile(record, frameIndex, cloud),
+    });
   }
 
   async function copyStoredPrompt() {
@@ -690,6 +716,15 @@ export function createImageViewer({
     bottomRow.append(ratingLine, feedback);
     download = viewerElement(doc, 'div', 'download');
     downloadActions = viewerElement(doc, 'div', 'download-actions');
+    shareButton = doc.createElement('button');
+    shareButton.type = 'button';
+    shareButton.className = 'image-viewer-download-action pill sm secondary image-viewer-share';
+    shareButton.textContent = t('分享');
+    shareButton.setAttribute('aria-label', t('分享'));
+    shareButton.title = t('分享');
+    shareButton.hidden = !onShareImage;
+    shareButton.addEventListener('click', shareCurrentImage);
+    if (!shareButton.hidden) downloadActions.append(shareButton);
     deleteButton = doc.createElement('button');
     deleteButton.type = 'button';
     deleteButton.className = 'pill sm secondary image-viewer-delete-action';
@@ -1090,6 +1125,7 @@ export function createImageViewer({
   function close() {
     if (!dialog) return false;
     const recordId = openerRecordId;
+    closeShareImage?.(shareOwner);
     clearTransitions();
     handlePointerCancel();
     clearTimeout(copyReset);
@@ -1117,6 +1153,11 @@ export function createImageViewer({
     nextButton.setAttribute('aria-label', t('下一张'));
     stageRegion.setAttribute('aria-label', t('角色图预览'));
     detailsTitle.textContent = t('图像信息');
+    if (shareButton) {
+      shareButton.textContent = t('分享');
+      shareButton.setAttribute('aria-label', t('分享'));
+      shareButton.title = t('分享');
+    }
     deck?.refreshLanguage();
     updatePosition();
   }

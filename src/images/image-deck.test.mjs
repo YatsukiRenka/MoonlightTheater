@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
+import {getImageShareFile, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 import {lang, setLanguage, t as translate} from '../ui/i18n.mjs';
 
@@ -205,6 +205,51 @@ test('a cloud frame already holding its preview does not download another previe
   assert.deepEqual(requests, ['original']);
   assert.equal(originalButton.hidden, true);
   assert.equal(deck.isShowingOriginal(), false);
+});
+
+test('sharing a cloud frame falls back to the local preview while the gallery is locked', async () => {
+  const preview = new Blob(['preview'], {type: 'image/webp'});
+  const original = new Blob(['cloud original'], {type: 'image/png'});
+  const record = {id: 'share-cloud', seed: 'F3B9B0BC', images: [preview], imageIndices: [5],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [5], renditions: [{details: {
+      preview: {bytes: preview.size, mime: preview.type, width: 512, height: 288},
+      original: {bytes: original.size, mime: original.type},
+    }}]}};
+  const requests = [];
+  const cloud = {ready: false, async image(_record, slot, tier) {
+    requests.push([slot, tier]);
+    return original;
+  }};
+  const locked = await getImageShareFile(record, 5, cloud);
+  assert.equal(await locked.blob.text(), 'preview');
+  assert.equal(locked.isPreview, true);
+  assert.equal(locked.name, 'moonlight-F3B9B0BC-1.webp');
+  assert.deepEqual([locked.width, locked.height], [512, 288]);
+  assert.deepEqual(requests, []);
+
+  cloud.ready = true;
+  const unlocked = await getImageShareFile(record, 5, cloud);
+  assert.equal(await unlocked.blob.text(), 'cloud original');
+  assert.equal(unlocked.isPreview, false);
+  assert.equal(unlocked.name, 'moonlight-F3B9B0BC-1.png');
+  assert.deepEqual(requests, [[0, 'original']]);
+});
+
+test('sharing a synced frame uses the local original when it is still present', async () => {
+  const original = new Blob(['local original'], {type: 'image/png'});
+  const record = {id: 'share-local-original', seed: 'F3B9B0BC', images: [original],
+    cloud: {version: 1, manifestId: 'manifest', renditions: [{details: {
+      original: {bytes: original.size, mime: original.type},
+    }}]}};
+  const requests = [];
+  const cloud = {ready: true, async image(_record, _slot, tier) {
+    requests.push(tier);
+    return new Blob([tier], {type: 'image/webp'});
+  }};
+  const shared = await getImageShareFile(record, 0, cloud);
+  assert.equal(await shared.blob.text(), 'local original');
+  assert.equal(shared.isPreview, false);
+  assert.ok(!requests.includes('original'));
 });
 
 test('a cloud frame holding its thumbnail still downloads and shows preview loading status', async t => {

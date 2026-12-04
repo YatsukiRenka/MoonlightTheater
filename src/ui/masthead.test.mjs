@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {enableTouchActive, focusPageHeading, navigationNeedsMenu, setupAboutDialog, setupMenu, setupPageNavigation, setupResponsiveNavigation} from './masthead.mjs';
+import {enableTouchActive, focusPageHeading, navigationNeedsMenu, setupAboutDialog, setupMenu, setupPageNavigation, setupResponsiveNavigation, watchShareFragments} from './masthead.mjs';
 import {lang, setLanguage} from './i18n.mjs';
 import {placeIndicator} from './moving-indicator.mjs';
 
@@ -390,16 +390,17 @@ test('language changes refresh an open menu name without closing it or moving fo
   setLanguage(previousLanguage);
 });
 
-function navigationFixture(hash, {onFragment, reducedMotion = false, readyForPage = () => undefined} = {}) {
+function navigationFixture(hash, {onFragment, onShare, reducedMotion = false, readyForPage = () => undefined} = {}) {
   const rendered = [];
   const frames = [];
   const positions = [];
   const focused = [];
+  const replacements = [];
   let transitions = 0;
   const events = () => ({
     handlers: {},
-    addEventListener(name, callback) { this.handlers[name] = callback; },
-    fire(name, event) { this.handlers[name](event); },
+    addEventListener(name, callback) { (this.handlers[name] ??= []).push(callback); },
+    fire(name, event) { for (const callback of this.handlers[name] ?? []) callback(event); },
   });
   const target = id => {
     const classes = new Set();
@@ -440,18 +441,26 @@ function navigationFixture(hash, {onFragment, reducedMotion = false, readyForPag
     return {finished: Promise.resolve()};
   }};
   const win = {
-    ...events(), location: {hash}, history: {scrollRestoration: 'auto'},
+    ...events(), location: {hash}, history: {
+      scrollRestoration: 'auto',
+      state: {previous: 'kept'},
+      replaceState(state, unused, next) {
+        replacements.push({state, next});
+        win.location.hash = next;
+      },
+    },
     matchMedia: query => query === '(prefers-reduced-motion: reduce)' ? reducedPreference : {matches: false},
     scrollTo(options) { positions.push(options); },
     requestAnimationFrame(callback) { frames.push(callback); },
   };
-  setupPageNavigation(key => {
+  if (onShare) watchShareFragments(fragment => onShare(fragment, win.location.hash), win);
+  const navigate = setupPageNavigation(key => {
     rendered.push(key);
     return readyForPage(key);
   }, doc, win, onFragment);
   function visit(next) {
     win.location.hash = next;
-    win.fire('hashchange');
+    win.fire('hashchange', {newURL: `https://example.test/studio/${next}`});
   }
   function click(href, modifiers = {}) {
     const link = {getAttribute: () => href};
@@ -462,11 +471,27 @@ function navigationFixture(hash, {onFragment, reducedMotion = false, readyForPag
     doc.fire('click', event);
     return event.defaultPrevented;
   }
-  return {win, frames, rendered, positions, focused, elements, visit, click, reducedPreference, get transitions() { return transitions; }};
+  return {win, frames, rendered, positions, focused, elements, visit, click, navigate, replacements, reducedPreference, get transitions() { return transitions; }};
 }
 
 const atTop = {top: 0, left: 0, behavior: 'instant'};
 const atAnchor = id => ({id, block: 'start', behavior: 'instant'});
+
+test('share hashes are removed at boot and at runtime before any import, leaving regular routes alone', () => {
+  const received = [];
+  const nav = navigationFixture('#share=1.first', {onShare: (...args) => received.push(args)});
+  assert.deepEqual(received, [['#share=1.first', '#studio']]);
+  assert.deepEqual(nav.rendered, ['studio']);
+  nav.visit('#history');
+  assert.equal(nav.win.location.hash, '#history');
+  nav.visit('#share=invalid');
+  assert.equal(nav.win.location.hash, '#studio');
+  assert.deepEqual(received.at(-1), ['#share=invalid', '#studio']);
+  assert.deepEqual(nav.rendered, ['studio', 'history']);
+  assert.deepEqual(nav.replacements, Array.from({length: 2}, () => ({state: {previous: 'kept'}, next: '#studio'})));
+  nav.navigate();
+  assert.deepEqual(nav.rendered, ['studio', 'history', 'studio']);
+});
 
 test('Tools opens from its direct hash and focuses its heading on later navigation', () => {
   const nav = navigationFixture('#tools');

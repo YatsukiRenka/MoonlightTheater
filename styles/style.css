@@ -3,6 +3,7 @@
 @import "./image-feed.css";
 @import "./image-job-card.css";
 @import "./image-viewer.css";
+@import "./image-share.css";
 
 /* Image settings and shared image controls. Shared controls live in components.css. */
 @layer legacy {

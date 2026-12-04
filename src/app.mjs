@@ -4,6 +4,7 @@ import {initializeImages} from './images/images.mjs';
 import {imageMaskContentRows} from './images/image-reference-prompt.mjs';
 import {drawAiFillWithFallback} from './studio/ai-fill-cast.mjs';
 import {aiFillLibraryChanged, mountAiFillDialog} from './studio/ai-fill-dialog.mjs';
+import {mountSharedCastDialog} from './studio/shared-cast-dialog.mjs';
 import {manualTextLimit, resolveManualMaterial} from './engine/manual-materials.mjs';
 import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './engine/design-library.mjs';
 import {mountLibraryPage} from './library/library-page.mjs';
@@ -24,12 +25,12 @@ import {initializeImageDrawer} from './images/image-drawer.mjs';
 import {mountSky} from './sky/sky.mjs';
 import {COMPACT_QUERY, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections} from './studio/studio-layout.mjs';
 import {tritone} from './sky/moon-surface.mjs';
-import {focusPageHeading, setupAboutDialog, setupPageNavigation} from './ui/masthead.mjs';
+import {focusPageHeading, setupAboutDialog, setupPageNavigation, watchShareFragments} from './ui/masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './engine/ephemeris.mjs';
-import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,prepareLockedPrompt,ratePromptHistorySelection,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './studio/cast-session.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,importSharedCast,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,prepareLockedPrompt,ratePromptHistorySelection,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './studio/cast-session.mjs';
 import {castEntryText, castWeightLabel, mountCastEditor, namedChoicePresentation, paletteChoicePresentation, renderNamedChoice, renderPaletteChoice, swatches} from './studio/cast-editor.mjs';
-import {t, lang, materialText, onLanguageChange} from './ui/i18n.mjs';
+import {t, lang, languages, materialText, onLanguageChange} from './ui/i18n.mjs';
 import {dictionary} from './ui/i18n-dict.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {createLibraryUpdateActions} from './library/library-update-dialog.mjs';
@@ -45,6 +46,11 @@ import {applyLibraryRelease, applyLibrarySave, checkLibraryRelease, createLibrar
 import './ui/fancy-select.mjs';
 const bootCurtain=startBootCurtain();
 const $=id=>document.getElementById(id),storage=modelStorageKey;
+let pendingShareFragment,receiveShareFragment;
+watchShareFragments(fragment=>{
+ if(receiveShareFragment)void receiveShareFragment(fragment);
+ else pendingShareFragment=fragment;
+});
 const requestLibraryProfile=url=>fetch(url);
 const base=await readLibraryProfile(requestLibraryProfile,'./library/official.json');
 const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
@@ -66,7 +72,7 @@ function trimStoredHistory(state){
 let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
 let modelChannel;
 try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
-let dialogOpener,dialogRender,dialogError,imageViews,toolsPage,restorePending,restoreTimer,currentPage='studio',pageShown=false;
+let dialogOpener,dialogRender,dialogError,imageViews,toolsPage,restorePending,restoreStatusKey,restoreTimer,currentPage='studio',pageShown=false;
 const slotIds=(profile=characterProfile())=>rowsFor(profile,'studio').map(row=>row.id);
 const leadSlotIds=(profile=characterProfile())=>rowsFor(profile,'studio').filter(row=>row.lead).map(row=>row.id);
 const slotIdsForState=state=>rowsFor(state.profiles?.[state.current?.profileId]??state.profiles?.[state.library],'studio').map(row=>row.id);
@@ -1337,7 +1343,7 @@ function page(key) {
  // The odds follow the library, which may have changed on another page.
  if(key==='studio'){
   updateRows();
-  showRestoreStatus(restorePending===cur().id);
+  showRestoreStatus(restorePending&&restorePending.id===cur()?.id?restorePending.message:undefined);
   restorePending=undefined;
   syncReading(true);
  }
@@ -1351,10 +1357,11 @@ function page(key) {
  else{historyManagement.exit({focus:false});imageViews.hideHistory()}
  return entrance;
 }
-function showRestoreStatus(restored){
+function showRestoreStatus(message){
  clearTimeout(restoreTimer);
- setLiveRegionText($('restoreStatus'),restored?t('已恢复角色设定和编辑文本'):'',{repeat:restored});
- if(restored)restoreTimer=setTimeout(()=>setLiveRegionText($('restoreStatus'),''),3200);
+ restoreStatusKey=message;
+ setLiveRegionText($('restoreStatus'),message?t(message):'',{repeat:Boolean(message)});
+ if(message)restoreTimer=setTimeout(()=>showRestoreStatus(),3200);
 }
 function showError(message){
  if($('dialog').open){
@@ -1697,8 +1704,9 @@ $('records').onclick=event=>{
  location.hash='studio';
  void saved.then(ok=>{
   if(!ok||cur().id!==record.id)return;
-  if(currentPage==='studio')showRestoreStatus(true);
-  else restorePending=record.id;
+  const message='已恢复角色设定和编辑文本';
+  if(currentPage==='studio')showRestoreStatus(message);
+  else restorePending={id:record.id,message};
  });
 };
 const dialog=$('dialog');
@@ -1803,6 +1811,8 @@ imageViews=initializeImages(()=>{
   castNo:formatSeed(seed,variant),castSnapshot:{id,seed,time,selection:{...selection}}};
 },cloudHistory,{
  notify,
+ shareContext:()=>({history:model.history,manualMaterials:model.manualMaterials,
+  archivedManualMaterials:model.archivedManualMaterials,profile:libraryProfile(),languages}),
  getMaskContentRows,
  getPresentationAspect:()=>currentPresentation()?.aspect,
  imageRatings:imageRatingsForHistory,
@@ -2019,6 +2029,41 @@ mountSwipeBack({
  onSwipeBack:closePrompt,
 });
 setupAboutDialog($('aboutDialog'));
+const sharedCastImport=mountSharedCastDialog({
+ dialog:$('sharedCastDialog'),seed:$('sharedCastSeed'),rows:$('sharedCastRows'),prompt:$('sharedCastPrompt'),
+ image:$('sharedCastImage'),accept:$('sharedCastAccept'),cancel:$('sharedCastCancel'),
+ getRowKeys:()=>rowsFor(libraryProfile()).map(row=>row.id),
+ describeSelection(selection){
+  const profile=libraryProfile(),manual=manualFor(selection,model.manualMaterials,profile);
+  return rowsFor(profile).filter(row=>Object.hasOwn(selection,row.id)).map(({id})=>{
+   const entry=choicesFor(id,selection,profile,manual).find(choice=>choice.id===selection[id]);
+   const value=selection[id]===''?t('无'):entry&&entryText(id,selection,entry,profile,manual,lang,true);
+   return {label:label(id,profile),value};
+  });
+ },
+ onAccept(payload){
+  rememberCast('history-restore');
+  castEditor?.close({restoreFocus:false});
+  imageDrawer.close({restoreFocus:false});
+  const record=importSharedCast(model,payload,libraryProfile());
+  promptUndo=null;
+  rateUndo=null;
+  similar=false;
+  resetPromptZone();
+  void persist();
+  draw('cast');
+  announceCast();
+  const message='已导入分享的角色。';
+  if(location.hash==='#studio'){
+   navigatePage();
+   showRestoreStatus(message);
+  }else{
+   restorePending={id:record.id,message};
+   location.hash='studio';
+  }
+ },
+ onInvalid:()=>notify(()=>t('分享链接无效或已损坏。'),'error'),
+});
 onLanguageChange(()=>{
  promptDrafts.flush();
  updateTitle();
@@ -2036,16 +2081,17 @@ onLanguageChange(()=>{
  backupView?.refreshLanguage?.();
  historyManagement.refreshLanguage();
  notify.refreshLanguage();
+ sharedCastImport.refreshLanguage();
  if(dialog.open&&dialogRender){
   const mode=document.activeElement?.dataset.mode;
   dialogRender();
   if(mode)$('dbody').querySelector('[data-mode="'+CSS.escape(mode)+'"]')?.focus({preventScroll:true});
   if(dialogError)setLiveRegionText($('dstatus'),dialogError());
  }
- if($('restoreStatus').textContent)setLiveRegionText($('restoreStatus'),t('已恢复角色设定和编辑文本'));
+ if(restoreStatusKey)setLiveRegionText($('restoreStatus'),t(restoreStatusKey));
  if(currentPage==='history'&&historyIndex===0)records();
 });
-setupPageNavigation(page,document,window,(anchor,{focus})=>{
+const navigatePage=setupPageNavigation(page,document,window,(anchor,{focus})=>{
  promptDrafts.flush();
  if(anchor==='historyBackup'){
   const heading=$('historyBackupHeading');
@@ -2066,6 +2112,11 @@ setupPageNavigation(page,document,window,(anchor,{focus})=>{
  }
  return false;
 });
+receiveShareFragment=sharedCastImport.receive;
+if(pendingShareFragment){
+ void receiveShareFragment(pendingShareFragment);
+ pendingShareFragment=undefined;
+}
 bootCurtain.milestone('app');
 unreadableLibraryRecovery.notify(notify);
 enrichSchemaOneProfiles();

@@ -1,0 +1,75 @@
+#imageShareDialog {
+  inline-size: min(32rem, calc(100vw - 2rem));
+  max-block-size: min(90dvh, 48rem);
+}
+
+#imageShareDialog #imageSharePreview {
+  display: block;
+  inline-size: 100%;
+  max-block-size: min(38dvh, 18rem);
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--paper-2);
+}
+
+#imageShareDialog #imageShareNote,
+#imageShareDialog #imageSharePreviewNote,
+#imageShareDialog #imageShareStatus {
+  margin-block: .75rem 0;
+}
+
+#imageShareDialog #imageSharePreviewNote:empty,
+#imageShareDialog #imageShareStatus:empty {
+  display: none;
+}
+
+#imageShareDialog #imageShareLinkSection {
+  display: grid;
+  gap: .4rem;
+  margin-block-start: 1rem;
+}
+
+#imageShareDialog #imageShareLinkSection[hidden] {
+  display: none !important;
+}
+
+#imageShareDialog #imageShareLink {
+  inline-size: 100%;
+  min-inline-size: 0;
+  direction: ltr;
+  user-select: all;
+}
+
+#imageShareDialog .image-share-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  margin-block-start: 1rem;
+}
+
+#imageShareDialog .image-share-actions button {
+  inline-size: 100%;
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#imageShareDialog .image-share-actions button[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 59.999em) {
+  #imageShareDialog {
+    inline-size: min(28rem, calc(100vw - 2rem));
+    max-block-size: calc(100dvh - 2rem);
+  }
+
+  #imageShareDialog #imageSharePreview {
+    max-block-size: min(30dvh, 14rem);
+  }
+
+  #imageShareDialog .image-share-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

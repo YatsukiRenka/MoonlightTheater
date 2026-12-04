@@ -4,12 +4,12 @@ import {test} from 'node:test';
 import {archiveLockedLibraryValues, canRollCast, captureCast, castChange, castEditAdjustment, castLocksChanged,
   castUndoLimit, createCastSession, createPromptGeneration, editCastRecord, isArchivedLockedValue, missingLockedValues,
   markCurrentCastGenerated, prepareCastRowEdit, prepareLockedPrompt, ratePromptHistorySelection,
-  restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
+  importSharedCast, restoreCapturedCast, restoreHistoricalStyle, restoreHistoryCast,
   saveCastDesignFeedback, setCastLock, studioCastSelection, undoShortcut, withArchivedManualMaterials} from './cast-session.mjs';
 import {prepareAiFill} from './ai-fill-cast.mjs';
 import {localizeAppError} from '../app-errors.mjs';
 import {availableSelection, compatibilityIssue, generate, hasCastRowReroll, materialChoices, validate} from '../engine/engine.mjs';
-import {resolveManualMaterial} from '../engine/manual-materials.mjs';
+import {archivedManualMaterialKey, resolveManualMaterial} from '../engine/manual-materials.mjs';
 
 const officialProfile = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
 
@@ -195,6 +195,85 @@ test('restoring history without its snapshot uses current library IDs and preser
   assert.equal(state.history[0].feedbackByTarget.design.rating, '喜欢');
   assert.deepEqual(state.history[0].selection, before.selection);
   assert.deepEqual(state.history[0].prompt, before.prompt);
+});
+
+test('archived manual materials remain own properties for prototype-named rows', () => {
+  const selection = JSON.parse('{"__proto__":"manual-proto","constructor":"manual-constructor"}');
+  const archive = {
+    [archivedManualMaterialKey('__proto__', 'manual-proto')]: {
+      id: 'manual-proto', zh: '原型行', en: 'Prototype row', manual: true,
+    },
+    [archivedManualMaterialKey('constructor', 'manual-constructor')]: {
+      id: 'manual-constructor', zh: '构造行', en: 'Constructor row', manual: true,
+    },
+  };
+
+  const manual = withArchivedManualMaterials({}, archive, selection, ['__proto__', 'constructor']);
+
+  assert.ok(Object.hasOwn(manual, '__proto__'));
+  assert.ok(Object.hasOwn(manual, 'constructor'));
+  assert.equal(manual['__proto__'][0].en, 'Prototype row');
+  assert.equal(manual.constructor[0].en, 'Constructor row');
+});
+
+test('importing a shared cast creates history entry, archives missing materials and supports undo', () => {
+  const current = cast(2);
+  const state = {...model(current), active: 'library', library: 'library', history: [current],
+    profiles: {library: officialProfile},
+    manualMaterials: {hair: [{id: 'manual-local', zh: '本地发型', en: 'Local hair', manual: true}]},
+    archivedManualMaterials: {
+      'manual-shared-hair': {id: 'manual-shared-hair', zh: 'Legacy unrelated value',
+        en: 'Legacy unrelated value', manual: true},
+    },
+    apiResources: {resourceId: 'keep-local'}};
+  const resources = state.apiResources;
+  const preferences = state.prefs;
+  const locks = state.locks;
+  const selection = {...generate(officialProfile, 'shared-cast-selection').selection,
+    face: 'unknown-normal-entry', hair: 'manual-shared-hair'};
+  const payload = {
+    cast: {seed: 'F3B9B0BC', selection, language: 'ja', prompt: '共有された日本語プロンプト',
+      profileVersion: '0.1.0', algorithmVersion: 1},
+    materials: {hair: [{id: 'manual-shared-hair', zh: '共享发型', en: 'Shared hair',
+      ja: '共有ヘア', manual: true}]},
+    image: {model: 'informational-only', size: '1024x1024'},
+  };
+  const session = createCastSession();
+  session.remember('history-restore', captureCast(state));
+
+  const imported = importSharedCast(state, payload, officialProfile, {id: 'imported-cast', now: 123});
+
+  assert.equal(imported.id, 'imported-cast');
+  assert.equal(imported.time, 123);
+  assert.equal(imported.profileId, 'library');
+  assert.equal(imported.profileVersion, '0.1.0');
+  assert.equal(imported.algorithmVersion, 1);
+  assert.equal(imported.seed, 'F3B9B0BC');
+  assert.equal(imported.language, 'ja');
+  assert.equal(imported.selection.face, 'unknown-normal-entry');
+  assert.equal(imported.prompt.ja, payload.cast.prompt);
+  assert.equal(state.current.id, imported.id);
+  assert.equal(state.current.generated, true);
+  assert.equal(state.current.selection.face, 'unknown-normal-entry');
+  assert.equal(state.history.some(record => record.id === imported.id), true);
+  const sharedMaterialKey = archivedManualMaterialKey('hair', 'manual-shared-hair');
+  assert.equal(state.archivedManualMaterials[sharedMaterialKey].en, 'Shared hair');
+  assert.equal(state.archivedManualMaterials['manual-shared-hair'].en, 'Legacy unrelated value');
+  const resolvedManual = withArchivedManualMaterials(state.manualMaterials, state.archivedManualMaterials,
+    selection, ['hair'], officialProfile);
+  assert.equal(resolvedManual.hair.find(entry => entry.id === 'manual-shared-hair').en, 'Shared hair');
+  assert.deepEqual(state.manualMaterials, {hair: [{id: 'manual-local', zh: '本地发型', en: 'Local hair', manual: true}]});
+  assert.ok(state.apiResources === resources);
+  assert.ok(state.prefs === preferences);
+  assert.ok(state.locks === locks);
+
+  restoreCapturedCast(state, session.restore());
+
+  assert.equal(state.current.id, current.id);
+  assert.deepEqual(state.manualMaterials.hair.map(entry => entry.id), ['manual-local']);
+  assert.equal(state.archivedManualMaterials[sharedMaterialKey].id, 'manual-shared-hair');
+  assert.ok(state.apiResources === resources);
+  assert.ok(state.prefs === preferences);
 });
 
 test('batch design ratings preserve notes, update current, skip deleted rows, and clear design only', () => {

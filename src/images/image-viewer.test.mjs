@@ -157,6 +157,49 @@ function mountTestDeck(doc, {naturalWidth = 400, naturalHeight = 900, isShowingO
   };
 }
 
+test('share action follows frame, stays available without prompt, and binds original bytes lazily', async () => {
+  const doc = fakeDocument();
+  const opener = doc.createElement('button');
+  doc.body.append(opener);
+  doc.activeElement = opener;
+  const first = {id: 'first-share', prompt: '', imageIndices: [4], images: [image('first')]};
+  const second = {id: 'second-share', prompt: 'Stored prompt', language: 'ja', imageIndices: [8], images: [image('second')]};
+  const shares = [];
+  const closedOwners = [];
+  const viewer = createImageViewer({document: doc, mountDeck: mountTestDeck(doc),
+    onShareImage: options => shares.push(options),
+    closeShareImage: owner => closedOwners.push(owner),
+  });
+
+  assert.equal(viewer.open({frames: [{record: first}, {record: second}], record: first, frameIndex: 4}), true);
+  const dialog = findClass(doc.body, 'image-viewer');
+  const share = findClass(dialog, 'image-viewer-share');
+  const downloadActions = findClass(dialog, 'image-viewer-download-actions');
+  assert.ok(share.parentNode === downloadActions, 'image without prompt still has share action near download actions');
+  share.listeners.get('click')[0]();
+  assert.equal(shares.length, 1);
+  assert.ok(shares[0].record === first, 'share callback receives selected record');
+  assert.equal(shares[0].frameIndex, 4);
+  assert.equal(shares[0].imageSize, '400x900');
+  const firstImage = await shares[0].getImage();
+  assert.equal(await firstImage.blob.text(), 'first');
+  assert.equal(firstImage.isPreview, false);
+
+  findClass(dialog, 'is-next').listeners.get('click')[0]();
+  const promptHeading = findClass(dialog, 'image-viewer-prompt-heading');
+  assert.ok(share.parentNode === promptHeading, 'prompted image places share beside prompt copy');
+  share.listeners.get('click')[0]();
+  assert.equal(shares.length, 2);
+  assert.ok(shares[1].record === second, 'share follows current record');
+  assert.equal(shares[1].frameIndex, 8);
+  const secondImage = await shares[1].getImage();
+  assert.equal(await secondImage.blob.text(), 'second');
+  viewer.close();
+  assert.equal(closedOwners.length, 1);
+  assert.ok(closedOwners[0] === shares[0].owner && shares[0].owner === shares[1].owner,
+    'closing parent viewer only closes its own share dialog');
+});
+
 test('viewer protects the picture, rows, columns and steps, and closes on blurred space or close control', async () => {
   const doc = fakeDocument();
   const copied = [];
