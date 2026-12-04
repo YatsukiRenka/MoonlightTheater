@@ -11,6 +11,7 @@ import {isSafeHistoryImage} from '../images/image-file.mjs';
 import {canRequestGoogleToken, isGoogleTokenRequestBusy, loadGoogleOAuth, onGoogleTokenIdle, validGoogleClientId} from '../cloud/google-oauth.mjs';
 import {localizeAppError} from '../app-errors.mjs';
 import {setLiveRegionText} from '../ui/live-region.mjs';
+import {bindFieldCommit, createSaveFeedback} from '../ui/settings-save.mjs';
 import {t} from '../ui/i18n.mjs';
 
 const driveClientKey = 'moonlight-history-drive-client';
@@ -69,8 +70,10 @@ async function saveBackup(blob, filename, destination) {
 }
 
 export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptLimit, refreshHistory, cloud,
+  historySyncButton, setHistoryCloudSyncEnabled = () => {}, drainCloudUploads = async () => {},
+  discardCloudUploadRetries = () => {}, notify = () => {},
   readDeletionMarkers = readImageHistoryMarkers, clearDeletionMarkers = restoreImageHistoryMarkers,
-  mergeImages = mergeImageHistory, readImages = readImageHistory,
+  mergeImages = mergeImageHistory, readImages = readImageHistory, pruneImages = pruneImageHistory,
   withDeletionLock = withImageHistoryDeletionLock,
   authorizeDriveClient = authorizeDrive, readDriveBackups = listDriveBackups, readAccount = readDriveAccount,
   validateGallery = validateCloudGalleryAuthorization,
@@ -87,7 +90,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const limitsStatus = byId('historyLimitStatus');
   const imageCapacityInput = limitsForm.elements.namedItem('imageCapacity');
   const imageUnitInput = limitsForm.elements.namedItem('imageUnit');
-  const limitsSubmit = limitsForm.querySelector('button[type="submit"]');
+  const saveFeedback = createSaveFeedback();
   const connect = byId('connectDrive');
   const connectLabel = connect.querySelector('[data-drive-login-label]');
   const connectSpinner = connect.querySelector('.drive-login-spinner');
@@ -122,6 +125,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const galleryRemember = byId('cloudGalleryRemember');
   const cloudUnlock = byId('unlockCloudGallery');
   const cloudRestore = byId('restoreCloudGallery');
+  const cloudSyncButtons = [cloudRestore, historySyncButton].filter(Boolean).map(button => ({
+    button,
+    label: button.querySelector('[data-cloud-sync-label]') ?? button,
+    spinner: button.querySelector('[data-cloud-sync-spinner]'),
+  }));
   const cloudOptimize = byId('optimizeCloudGallery');
   const restoreRemovedImages = byId('restoreRemovedCloudImages');
   const importDialog = byId('historyImportDialog');
@@ -130,14 +138,17 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const importStatus = byId('historyImportStatus');
   const importClose = byId('closeHistoryImport');
   const importSubmit = importForm.querySelector('button[type="submit"]');
-  const busyControls = [exportButton, importButton, limitsSubmit, driveActions, cloudEnabled, cloudInterval,
-    galleryRemember, cloudUnlock, cloudRestore, cloudOptimize, restoreRemovedImages, importSubmit];
+  const busyControls = [exportButton, importButton, driveActions, cloudEnabled, cloudInterval,
+    galleryRemember, cloudUnlock, cloudOptimize, restoreRemovedImages, importSubmit];
   let pendingFile;
   let busy = false;
   let auth;
   let expiryTimer;
   let syncTimer;
   let syncPending = false;
+  let syncingNow = false;
+  let mergingCloud = false;
+  let lastCloudSync;
   let googleLogin = 'idle';
   let manualSignIn = false;
   let driveSignInVersion = 0;
@@ -149,6 +160,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const pendingDriveRequests = [];
   let driveIdentity;
   let displayedCapacity;
+  let retentionCleanup = Promise.resolve();
   let importFocusRestorePending = false;
   let busyFocusTarget;
   let busyFocusLandingTarget;
@@ -160,6 +172,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let removedHereCount = 0;
   let removedCountRead = 0;
   let rememberChoice = 0;
+  let rememberGallery = false;
+  let rememberOnUnlock = false;
   let manualUnlockAuth;
   const statusEntries = new Map();
 
@@ -168,15 +182,18 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let driveSessionStorage;
   try { driveSessionStorage = globalThis.sessionStorage; } catch {}
   let savedMode;
+  let savedClientId = '';
   byId('driveOAuthOrigin').value = location.origin;
   try {
-    clientId.value = localStorage.getItem(driveClientKey) || '';
+    savedClientId = localStorage.getItem(driveClientKey)?.trim() || '';
     savedMode = localStorage.getItem(driveModeKey);
     keepSignIn = localStorage.getItem(driveKeepKey) === '1';
   } catch {}
+  clientId.value = savedClientId;
   keepDrive.checked = keepSignIn;
-  useCustomClient.checked = !hostedClientId || savedMode === 'custom'
-    || (!savedMode && validGoogleClientId(clientId.value));
+  let customClient = !hostedClientId || savedMode === 'custom'
+    || (!savedMode && validGoogleClientId(savedClientId));
+  useCustomClient.checked = customClient;
   advanced.open = useCustomClient.checked;
   for (const [key, {min, max}] of Object.entries(historyLimitRanges)) {
     Object.assign(limitsForm.elements.namedItem(key), {min, max});
@@ -188,6 +205,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     isConnected: () => Boolean(auth),
     isManualSignIn: () => manualSignIn || googleLogin === 'loading',
     shouldHandleGesture({target}) {
+      if (target?.closest?.('a[href="#historyBackup"]') ||
+        cloudSyncButtons.some(({button}) => button === target || button.contains?.(target))) return false;
       const label = target?.closest?.('label');
       return ![connect, disconnect, keepDrive, useCustomClient, clientId].some(control =>
         !control.disabled && (control === target || control.contains?.(target) || label?.contains(control)));
@@ -206,6 +225,17 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const entry = {message, error};
     statusEntries.set(element, entry);
     paintStatus(element, entry, repeat || error);
+  }
+
+  function clearSettingError(field, area) {
+    if (field.getAttribute('aria-invalid') !== 'true') return;
+    saveFeedback.clear(field);
+    if (statusEntries.get(area)?.error) status(area, '');
+  }
+
+  function settingError(field, area, message) {
+    saveFeedback.invalid(field);
+    status(area, message, true);
   }
 
   function paintStatus(element, {message, error} = {message: '', error: false}, repeat = false) {
@@ -246,6 +276,22 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     else element.removeAttribute('aria-busy');
   }
 
+  function renderCloudSync() {
+    setHistoryCloudSyncEnabled(cloud.enabled);
+    const time = lastCloudSync != null && new Date(lastCloudSync).toLocaleTimeString(document.documentElement.lang || undefined, {
+      hour: 'numeric', minute: '2-digit',
+    });
+    const labelText = t(syncingNow ? '正在同步…' : '立即同步');
+    for (const {button, label, spinner} of cloudSyncButtons) {
+      setDisabled(button, syncingNow, button === historySyncButton ? historyHeading : backupHeading);
+      setBusy(button, syncingNow);
+      if (spinner) spinner.hidden = !syncingNow;
+      label.textContent = labelText;
+      if (time) button.title = t('上次同步 {time}', {time});
+      else button.removeAttribute('title');
+    }
+  }
+
   function restoreBusyFocus() {
     const target = busyFocusTarget;
     const landing = busyFocusLandingTarget;
@@ -260,7 +306,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   }
 
   function selectedClientId() {
-    const value = useCustomClient.checked ? clientId.value.trim() : hostedClientId;
+    const value = customClient ? savedClientId || hostedClientId : hostedClientId;
     return validGoogleClientId(value) ? value : '';
   }
 
@@ -282,13 +328,13 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     setBusy(connect, busy || googleLogin === 'loading');
     loginHelp.textContent = !hostedClientId && !canConnect ? t('此站点尚未配置 Google 登录。可在高级设置使用自己的 OAuth 客户端。')
       : !canConnect ? t('请填写有效的 Web 应用 Client ID，或切回使用站点的 Google 登录。')
-      : googleLogin === 'loading' || connected ? '' : useCustomClient.checked ? t('当前使用你自己的 Google OAuth 客户端。') : '';
+      : googleLogin === 'loading' || connected ? '' : customClient && savedClientId ? t('当前使用你自己的 Google OAuth 客户端。') : '';
     loginHelp.hidden = !loginHelp.textContent;
     setDisabled(disconnect, busy && (!drivePaused || manualSignIn));
     if (!connected && !disconnect.hidden && document.activeElement === disconnect) connect.focus({preventScroll: true});
     disconnect.hidden = !connected;
     setDisabled(useCustomClient, busy || googleLogin === 'loading' || !hostedClientId);
-    customFields.hidden = !useCustomClient.checked;
+    customFields.hidden = !customClient;
     setDisabled(clientId, busy || googleLogin === 'loading');
     setDisabled(driveActions, busy || !canUseDrive);
     renderBackupSelection();
@@ -305,13 +351,13 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     setDisabled(galleryRemember, busy);
     setDisabled(cloudUnlock, busy || !connected || (drivePaused && !cloud.ready));
     cloudUnlock.textContent = cloud.ready ? t('锁定云图库') : t('解锁云图库');
-    setDisabled(cloudRestore, busy || drivePaused || !cloud.ready);
+    renderCloudSync();
     setDisabled(cloudOptimize, busy || drivePaused || !cloud.ready);
     if (removedHereCount === 0) moveFocusBeforeDisable(restoreRemovedImages);
     restoreRemovedImages.hidden = removedHereCount === 0;
     restoreRemovedImages.textContent = t('从云端恢复已在本地删除的图像记录（{n} 组）', {n: removedHereCount});
     setDisabled(restoreRemovedImages, busy || removedHereCount === 0);
-    for (const button of [exportButton, importButton, importSubmit, importClose, limitsSubmit]) setDisabled(button, busy);
+    for (const button of [exportButton, importButton, importSubmit, importClose]) setDisabled(button, busy);
   }
 
   async function refreshRemovedCount() {
@@ -346,7 +392,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       : t('已暂停保存生图历史');
   }
 
-  async function run(element, action) {
+  async function run(element, action, onResult) {
     if (busy) return;
     const authorization = element === driveStatus ? auth : undefined;
     busy = true;
@@ -356,9 +402,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       const message = await action();
       if (authorization && !driveIsCurrent(authorization)) return;
       status(element, message || '', false, true);
+      if (message) onResult?.(message, 'success');
     } catch (error) {
       if (authorization) reportDriveError(authorization, error);
       else status(element, () => error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
+      if (error.name !== 'AbortError') onResult?.(() => localizeAppError(error), 'error');
     } finally {
       busy = false;
       render();
@@ -457,39 +505,92 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     });
   };
 
-  limitsForm.onsubmit = event => {
-    event.preventDefault();
-    const next = Object.fromEntries(Object.keys(historyLimitRanges)
-      .map(key => [key, limitsForm.elements.namedItem(key).valueAsNumber]));
+  limitsForm.onsubmit = event => event.preventDefault();
+
+  function savedLimitInput(key) {
+    if (key === 'imageCapacity') return Number(formatImageCapacity(displayedCapacity).imageCapacity);
+    if (key === 'imageUnit') return displayedCapacity.imageUnit;
+    return readHistoryLimits()[key];
+  }
+
+  function commitLimit(field, key, value) {
+    const capacityField = key === 'imageCapacity' || key === 'imageUnit';
     const previous = readHistoryLimits();
-    const capacity = parseImageCapacityInput({
-      imageCapacity: imageCapacityInput.valueAsNumber,
-      imageUnit: imageUnitInput.value,
-    }, displayedCapacity);
-    if ((next.promptCount < previous.promptCount || next.imageCount < previous.imageCount || capacity?.imageBytes < previous.imageBytes)
-      && !window.confirm(t('调低上限可能清理较旧的本地历史。要保存吗？'))) return;
-    void run(limitsStatus, async () => {
-      const saved = saveHistoryLimits({...next, ...capacity});
-      renderLimits(true);
+    const displayedAmount = savedLimitInput('imageCapacity');
+    const capacity = capacityField ? parseImageCapacityInput({
+      imageCapacity: key === 'imageCapacity' ? value : displayedAmount,
+      imageUnit: key === 'imageUnit' ? value : displayedCapacity.imageUnit,
+    }, displayedCapacity) : null;
+    const range = historyLimitRanges[key];
+    const validCount = range && Number.isInteger(value) && value >= range.min && value <= range.max;
+    const decreasing = capacityField ? capacity?.imageBytes < previous.imageBytes
+      : validCount && value < previous[key];
+    if (decreasing && !window.confirm(t('调低上限可能清理较旧的本地历史。要保存吗？'))) {
+      if (capacityField) {
+        const formatted = formatImageCapacity(previous);
+        imageUnitInput.value = formatted.imageUnit;
+        if (key === 'imageCapacity' || imageCapacityInput.valueAsNumber === displayedAmount) imageCapacityInput.value = formatted.imageCapacity;
+        displayedCapacity = previous;
+        updateCapacityMinimum();
+      } else field.value = String(previous[key]);
+      saveFeedback.clear(field);
+      status(limitsStatus, '');
+      return;
+    }
+
+    let saved;
+    try {
+      const next = capacityField ? {...previous, imageCapacity: NaN, ...capacity} : {...previous, [key]: value};
+      saved = saveHistoryLimits(next);
+    } catch (error) {
+      settingError(field, limitsStatus, () => localizeAppError(error));
+      return;
+    }
+
+    if (capacityField) {
+      const formatted = formatImageCapacity(saved);
+      if (key === 'imageCapacity' || imageCapacityInput.valueAsNumber === displayedAmount) {
+        imageCapacityInput.value = formatted.imageCapacity;
+      }
+      displayedCapacity = saved;
+    }
+    renderLimits();
+    status(limitsStatus, '');
+    saveFeedback.saved(field);
+    if (!decreasing) return;
+    retentionCleanup = retentionCleanup.then(async () => {
+      const limits = readHistoryLimits();
       let images;
-      let promptsRemoved;
       try {
         try {
-          images = await pruneImageHistory(saved);
+          images = await pruneImages(limits);
         } catch (error) {
-          await applyPromptLimit(saved.promptCount);
+          await applyPromptLimit(limits.promptCount);
           throw new Error(t('上限已保存，生图历史暂时无法整理。'), {cause: error});
         }
-        promptsRemoved = await applyPromptLimit(saved.promptCount, await readImageHistory());
+        const promptsRemoved = await applyPromptLimit(limits.promptCount, await readImages());
+        if (promptsRemoved || images.removed) {
+          status(limitsStatus, () => t('清理了 {prompts} 条提示词、{images} 批生图。',
+            {prompts: promptsRemoved, images: images.removed}));
+        }
+      } catch (error) {
+        status(limitsStatus, () => localizeAppError(error), true);
       } finally {
         refreshHistory();
       }
-      return () => t('已保存保留设置。') + (promptsRemoved || images.removed
-        ? t('清理了 {prompts} 条提示词、{images} 批生图。', {prompts: promptsRemoved, images: images.removed}) : '');
     });
-  };
+    return retentionCleanup;
+  }
 
-  imageUnitInput.onchange = updateCapacityMinimum;
+  for (const key of [...Object.keys(historyLimitRanges), 'imageCapacity', 'imageUnit']) {
+    const field = limitsForm.elements.namedItem(key);
+    bindFieldCommit(field, {
+      readValue: () => key === 'imageUnit' ? field.value : field.valueAsNumber,
+      getSavedValue: () => savedLimitInput(key),
+      commit: value => commitLimit(field, key, value),
+      onUnchanged: () => clearSettingError(field, limitsStatus),
+    });
+  }
 
   function backupDetails(backup) {
     const date = new Date(backup.createdTime);
@@ -606,6 +707,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     cancelDriveRenewal();
     auth = undefined;
     driveIdentity = undefined;
+    lastCloudSync = undefined;
+    discardCloudUploadRetries();
     restoreAfterRenewal = false;
     manualUnlockAuth = undefined;
     clearTimeout(expiryTimer);
@@ -620,7 +723,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   function uncheckGalleryRemember() {
     rememberChoice++;
-    galleryRemember.checked = false;
+    galleryRemember.checked = rememberGallery = rememberOnUnlock = false;
+    saveFeedback.clear(galleryRemember);
   }
 
   function showGalleryRememberError() {
@@ -628,6 +732,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   }
 
   function lockGallery() {
+    discardCloudUploadRetries();
     uncheckGalleryRemember();
     return cloud.lock();
   }
@@ -789,6 +894,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   function useDriveAuthorization(authorization) {
     auth = authorization;
     driveIdentity = undefined;
+    lastCloudSync = undefined;
     if (keepSignIn) armDriveRenewal(authorization);
     if (auth !== authorization) return;
     if (driveAvailable() || !keepSignIn) armDriveExpiry();
@@ -836,21 +942,54 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     return 'select_account';
   }
 
-  useCustomClient.onchange = () => {
-    void disconnectDrive();
-    try { localStorage.setItem(driveModeKey, useCustomClient.checked ? 'custom' : 'hosted'); } catch {}
-    if (useCustomClient.checked && !selectedClientId()) clientId.focus();
-  };
-  clientId.oninput = () => {
-    void disconnectDrive();
-  };
-  keepDrive.onchange = () => {
-    try {
-      if (keepDrive.checked) localStorage.setItem(driveKeepKey, '1');
-      else localStorage.removeItem(driveKeepKey);
-    } catch {}
-    applyKeepDrive(keepDrive.checked);
-  };
+  function driveSetting(field, getSavedValue, commit, readValue) {
+    bindFieldCommit(field, {
+      getSavedValue,
+      readValue,
+      onUnchanged: () => clearSettingError(field, loginStatus),
+      commit(value) {
+        try {
+          const result = commit(value);
+          if (result === false) return;
+          status(loginStatus, '');
+          saveFeedback.saved(field);
+          return result;
+        } catch {
+          settingError(field, loginStatus, () => t('无法在此浏览器中保存 Google Drive 设置。'));
+        }
+      },
+    });
+  }
+
+  function disconnectForClientChange() {
+    return Promise.resolve(disconnectDrive()).then(forgotten => {
+      if (forgotten === false) showGalleryRememberError();
+    }, () => showGalleryRememberError());
+  }
+
+  driveSetting(useCustomClient, () => customClient, checked => {
+    localStorage.setItem(driveModeKey, checked ? 'custom' : 'hosted');
+    customClient = checked;
+    const disconnected = disconnectForClientChange();
+    if (checked && !savedClientId) clientId.focus();
+    return disconnected;
+  });
+  driveSetting(clientId, () => savedClientId, value => {
+    if (value && !validGoogleClientId(value)) {
+      settingError(clientId, loginStatus, () => t('请输入有效的 Google OAuth Client ID。'));
+      return false;
+    }
+    if (value) localStorage.setItem(driveClientKey, value);
+    else localStorage.removeItem(driveClientKey);
+    savedClientId = value;
+    clientId.value = value;
+    return disconnectForClientChange();
+  }, () => clientId.value.trim());
+  driveSetting(keepDrive, () => keepSignIn, checked => {
+    if (checked) localStorage.setItem(driveKeepKey, '1');
+    else localStorage.removeItem(driveKeepKey);
+    applyKeepDrive(checked);
+  });
   function connectDrive(id, switchAccount, restoreRenewal, interrupted) {
     if (busy || interrupted()) {
       restoreRenewal();
@@ -883,11 +1022,6 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       useDriveAuthorization(authorization);
       saveDriveSession(driveSessionStorage, authorization);
       try { localStorage.setItem(driveConnectedKey, id); } catch {}
-      let customClientSaved = true;
-      if (useCustomClient.checked) {
-        try { localStorage.setItem(driveClientKey, id); }
-        catch { customClientSaved = false; }
-      }
       status(driveStatus, '');
       render();
       await loadDriveBackups(authorization);
@@ -895,10 +1029,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       const forgetFailed = await forgetRememberedKey === false;
       if (!driveIsCurrent(authorization)) return '';
       if (forgetFailed) showGalleryRememberError();
-      return () => customClientSaved ? t('已连接 Google Drive。') : t('已连接 Google Drive。自定义 Client ID 只在当前页面保留。');
+      return () => t('已连接 Google Drive。');
     });
   }
   connect.onclick = () => {
+    if (customClient && clientId.value.trim() !== savedClientId) return;
     const id = selectedClientId();
     if (!id || busy || googleLogin === 'loading') return;
     const switchAccount = chooseAccountOnNextSignIn || driveAvailable() || drivePaused || renewalArmed;
@@ -1042,21 +1177,70 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     return result;
   }
 
-  async function syncCloud() {
+  async function syncCloud(manual = false) {
+    if (mergingCloud) return null;
     const authorization = auth;
-    const result = await cloud.restore((completed, total) => {
-      if (auth === authorization && cloud.ready) {
-        status(driveStatus, () => t('正在同步预览图 · {done} / {total}', {done: completed, total}));
-      }
-    });
+    mergingCloud = true;
+    let result;
+    try {
+      result = await cloud.restore((completed, total) => {
+        if (auth === authorization && cloud.ready) {
+          status(driveStatus, () => t('正在同步预览图 · {done} / {total}', {done: completed, total}));
+        }
+      });
+    } finally {
+      mergingCloud = false;
+    }
+    if (auth === authorization && driveAvailable() && cloud.ready) {
+      lastCloudSync = Date.now();
+      renderCloudSync();
+    }
     if (result.added || result.upgraded || result.removed) refreshHistory();
+    const changedOrIncomplete = result.added || result.upgraded || result.removed || result.limited || result.unavailable;
+    const summary = manual ? (changedOrIncomplete ? '已同步 · 新增 {n} 组' : '已是最新') : '已同步 {n} 批预览图。';
     return () => [
-      t('已同步 {n} 批预览图。', {n: result.added}),
+      t(summary, {n: result.added}),
       result.upgraded && t('已将 {n} 张本地缩略图更新为预览图。', {n: result.upgraded}),
       result.limited && t('已按本机上限保留原图，剩余预览图可待有空间时同步。'),
       result.removed && t('移除了 {n} 批已有云端备份的本地缓存。', {n: result.removed}),
       result.unavailable && t('有 {n} 批暂不可恢复。', {n: result.unavailable}).trim(),
     ].filter(Boolean).join(' ');
+  }
+
+  function notifySyncUnavailable() {
+    const waiting = drivePaused || renewal.isWaiting;
+    notify(() => [
+      waiting && t('Drive 授权待续期，点击页面任意位置后继续。'),
+      t('请先在「保存与备份」中连接并解锁云图库。'),
+    ].filter(Boolean).join(' '), 'warning', {href: '#historyBackup', label: () => t('保存与备份')});
+  }
+
+  function canSyncNow() {
+    return driveAvailable() && !drivePaused && !renewal.isWaiting && cloud.ready;
+  }
+
+  function syncNow(button) {
+    if (syncingNow) return;
+    if (!canSyncNow()) {
+      notifySyncUnavailable();
+      return;
+    }
+    if (busy || mergingCloud) {
+      notify(() => t('正在进行其他云端操作，请稍后再试。'), 'warning');
+      return;
+    }
+    const authorization = auth;
+    const canContinue = () => auth === authorization && canSyncNow();
+    syncingNow = true;
+    return run(driveStatus, async () => {
+      try {
+        await drainCloudUploads(canContinue);
+        if (canContinue()) return await syncCloud(true);
+        notifySyncUnavailable();
+      } finally {
+        syncingNow = false;
+      }
+    }, button === historySyncButton ? notify : undefined);
   }
 
   restoreRemovedImages.onclick = () => run(driveStatus, async () => {
@@ -1075,9 +1259,9 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   function restartSync() {
     clearInterval(syncTimer);
     syncPending = false;
-    if (cloud.enabled && cloud.ready) {
+    if (auth && cloud.enabled && cloud.ready) {
       syncTimer = setInterval(() => {
-        if (!cloud.enabled) return;
+        if (!cloud.enabled || mergingCloud) return;
         if (keepSignIn && !driveAvailable()) syncPending = true;
         else void run(driveStatus, syncCloud);
       }, cloud.interval * 60_000);
@@ -1086,7 +1270,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   async function startGallerySync(rememberFailed = false) {
     restartSync();
-    const synced = cloud.enabled ? await syncCloud() : null;
+    const synced = cloud.enabled && !syncingNow ? await syncCloud() : null;
     return () => [
       rememberFailed ? t('无法在此设备上记住云图库口令。') : t('云图库已解锁。'),
       synced?.(),
@@ -1119,33 +1303,78 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   cloudEnabled.checked = cloud.enabled;
   cloudInterval.value = cloud.interval;
+  let displayedCloudEnabled = cloud.enabled;
+  let displayedCloudInterval = cloud.interval;
   cloud.onSettingsChange(() => {
-    cloudEnabled.checked = cloud.enabled;
-    cloudInterval.value = cloud.interval;
+    if (cloudEnabled.checked === displayedCloudEnabled) cloudEnabled.checked = cloud.enabled;
+    if (cloudInterval.valueAsNumber === displayedCloudInterval) cloudInterval.value = cloud.interval;
+    displayedCloudEnabled = cloud.enabled;
+    displayedCloudInterval = cloud.interval;
     restartSync();
     render();
     void refreshRemovedCount();
   });
-  async function configureCloud(change) {
-    try {
-      await cloud.configure(change);
-    } catch (error) {
-      cloudEnabled.checked = cloud.enabled;
-      cloudInterval.value = cloud.interval;
-      status(driveStatus, () => localizeAppError(error), true);
-    }
-    render();
+
+  function bindCloudSetting(field, key, readValue) {
+    let pending;
+    bindFieldCommit(field, {
+      readValue,
+      getSavedValue: () => pending ? pending.value : cloud[key],
+      onUnchanged: () => clearSettingError(field, driveStatus),
+      async commit(value) {
+        const setting = {value};
+        pending = setting;
+        try {
+          await cloud.configure({[key]: value});
+          if (pending === setting && readValue() === value) {
+            clearSettingError(field, driveStatus);
+            saveFeedback.saved(field);
+          }
+        } catch (error) {
+          if (pending === setting && Object.is(readValue(), value)) {
+            settingError(field, driveStatus, () => localizeAppError(error));
+          }
+        } finally {
+          if (pending === setting) pending = undefined;
+          render();
+        }
+      },
+    });
   }
-  cloudEnabled.onchange = () => void configureCloud({enabled: cloudEnabled.checked});
-  cloudInterval.onchange = () => void configureCloud({interval: cloudInterval.valueAsNumber});
-  galleryRemember.onchange = async () => {
-    const checked = galleryRemember.checked;
-    const choice = ++rememberChoice;
-    if (checked && !cloud.resumable) return;
-    if (await cloud.remember(checked) || choice !== rememberChoice) return;
-    galleryRemember.checked = !checked;
-    showGalleryRememberError();
-  };
+  bindCloudSetting(cloudEnabled, 'enabled', () => cloudEnabled.checked);
+  bindCloudSetting(cloudInterval, 'interval', () => cloudInterval.valueAsNumber);
+  let pendingRemember;
+  bindFieldCommit(galleryRemember, {
+    getSavedValue: () => pendingRemember?.value ?? (rememberGallery || rememberOnUnlock),
+    onUnchanged: () => clearSettingError(galleryRemember, driveStatus),
+    async commit(checked) {
+      const choice = ++rememberChoice;
+      if (checked && !cloud.resumable) {
+        pendingRemember = undefined;
+        rememberOnUnlock = true;
+        return;
+      }
+      rememberOnUnlock = false;
+      const request = {value: checked};
+      pendingRemember = request;
+      try {
+        if (await cloud.remember(checked)) {
+          if (choice !== rememberChoice) return;
+          rememberGallery = checked;
+          clearSettingError(galleryRemember, driveStatus);
+          saveFeedback.saved(galleryRemember);
+          return;
+        }
+      } catch {
+        // Storage failures use the gallery's existing message.
+      } finally {
+        if (pendingRemember === request) pendingRemember = undefined;
+      }
+      if (choice !== rememberChoice) return;
+      saveFeedback.invalid(galleryRemember);
+      showGalleryRememberError();
+    },
+  });
   cloudUnlock.onclick = () => run(driveStatus, async () => {
     if (cloud.ready) {
       const forgotten = lockGallery();
@@ -1162,12 +1391,18 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const result = await cloud.unlock(authorization, passphrase, confirmation, {remember: galleryRemember.checked});
     if (!driveIsCurrent(authorization)) return;
     if (result?.rememberFailed) {
-      uncheckGalleryRemember();
+      rememberOnUnlock = false;
+      saveFeedback.invalid(galleryRemember);
       showGalleryRememberError();
+    } else if (rememberOnUnlock && cloud.ready) {
+      rememberOnUnlock = false;
+      rememberGallery = true;
+      clearSettingError(galleryRemember, driveStatus);
+      saveFeedback.saved(galleryRemember);
     }
     return startGallerySync(result?.rememberFailed);
   });
-  cloudRestore.onclick = () => run(driveStatus, syncCloud);
+  for (const {button} of cloudSyncButtons) button.onclick = () => syncNow(button);
   cloudOptimize.onclick = () => {
     if (!window.confirm(t('原图上传并校验成功后，本地历史将只保留预览图。要继续吗？'))) return;
     void run(driveStatus, async () => {
@@ -1196,7 +1431,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   render();
   const initialRememberChoice = rememberChoice;
   const rememberedGallery = cloud.restoreRememberedKey().then(remembered => {
-    if (rememberChoice === initialRememberChoice) galleryRemember.checked = remembered;
+    if (rememberChoice === initialRememberChoice) galleryRemember.checked = rememberGallery = remembered;
   });
   if (restored && auth === restored && !restoreAfterRenewal) {
     void loadDriveBackups(restored);

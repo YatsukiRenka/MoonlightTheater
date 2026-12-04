@@ -434,7 +434,7 @@
 
   #historyBackup .history-backup-error { color: var(--error); }
 
-  #connectDrive .drive-login-spinner {
+  .drive-login-spinner {
     position: relative;
     display: none;
     flex: none;
@@ -445,12 +445,12 @@
     overflow: hidden;
   }
 
-  #connectDrive[aria-busy="true"] .drive-login-spinner:not([hidden]) {
+  button[aria-busy="true"] .drive-login-spinner:not([hidden]) {
     display: inline-block;
     animation: drive-login-turn var(--t4) steps(4, end) infinite;
   }
 
-  #connectDrive .drive-login-spinner::before {
+  .drive-login-spinner::before {
     position: absolute;
     inset: 0;
     border-radius: inherit;
@@ -458,8 +458,6 @@
     clip-path: inset(0 0 0 50%);
     content: "";
   }
-
-  #connectDrive[aria-busy="true"] .drive-login-spinner[hidden] { display: none; }
 
   @keyframes drive-login-turn { to { rotate: 1turn; } }
 
@@ -478,7 +476,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    #connectDrive[aria-busy="true"] .drive-login-spinner { animation: none; }
+    button[aria-busy="true"] .drive-login-spinner { animation: none; }
     #historyBackup details > summary > svg { transition: none; }
     #historyBackup .drive-backup-checkbox::before { transition: none; }
   }
@@ -486,7 +484,7 @@
   @media (forced-colors: active) {
     #historyBackup .fs-trigger { border-block-end-color: ButtonText; }
     #historyBackup .fs-trigger:focus-visible { outline-color: Highlight; }
-    #connectDrive .drive-login-spinner { border-color: ButtonText; }
+    .drive-login-spinner { border-color: ButtonText; }
     #historyBackup .drive-backup-checkbox {
       forced-color-adjust: none;
       border-color: ButtonText;

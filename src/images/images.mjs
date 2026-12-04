@@ -519,6 +519,9 @@ export function initializeImages(getPrompt, cloud, {
   let historyRead = 0;
   let historyCriteria = {rating: '', query: ''};
   let uploadQueue = Promise.resolve();
+  const failedCloudUploads = new Map();
+  const deletingImages = new Map();
+  let cloudUploadRetryVersion = 0;
   const queuedCloudUploads = new Set();
   let activeCloudUpload;
   const cloudUploadCounts = new Map();
@@ -601,7 +604,9 @@ export function initializeImages(getPrompt, cloud, {
   });
 
   const imageSettings = initializeImageSettings({
-    verify: (provider, values, id) => verifyAPIResource(provider, values, {id, authorization: authorizations.get(id)}),
+    verify: (provider, values, id, signal) => verifyAPIResource(provider, values, {
+      id, signal, authorization: authorizations.get(id),
+    }),
     async save(draft) {
       const saved = await saveAPIResource(draft);
       if (saved.provider === 'gemini-oauth' && currentGoogleToken(draft.verification?.authorization, saved.config)) {
@@ -623,7 +628,7 @@ export function initializeImages(getPrompt, cloud, {
   studioResource.onclick = () => {
     if (!availability) return;
     showStatus('');
-    imageSettings.openAdd(studioResource, (message, error) => showStatus(message, error), {
+    imageSettings.openAdd(studioResource, {
       provider: availability.get(resourceSelect.value)?.provider ?? 'custom',
       onSaved({id, model: savedModel}) {
         selection.resourceId = id;
@@ -773,11 +778,15 @@ export function initializeImages(getPrompt, cloud, {
       for (const upload of uploads) upload.deletion = decision;
     }
     let removed = false;
+    deletingImages.set(id, (deletingImages.get(id) ?? 0) + 1);
     try {
       const outcome = await remove();
       removed = outcome.deleted === true;
       return outcome;
     } finally {
+      const remaining = deletingImages.get(id) - 1;
+      if (remaining) deletingImages.set(id, remaining);
+      else deletingImages.delete(id);
       settle?.(removed);
     }
   }
@@ -845,13 +854,14 @@ export function initializeImages(getPrompt, cloud, {
     return job.status === 'partial' || (job.status === 'completed' && !job.result?.warning) ? '' : jobMessage(job);
   }
 
-  function queueCloudUpload(record, staged, upload) {
+  function queueCloudUpload(record, staged, upload, retry) {
     if (!cloud.enabled) {
       if (staged?.saved) void releaseStagedCloudImageHistory(record.id).catch(() => {});
       showCloudStatus(() => [t('自动同步已关闭。'), staged?.saved && t('本机已保留原图。')].filter(Boolean).join(' '));
       return;
     }
-    const queued = {record, staged, upload};
+    const queued = {record, staged, upload, retryVersion: cloudUploadRetryVersion};
+    failedCloudUploads.delete(record.id);
     queuedCloudUploads.add(queued);
     cloudUploadCounts.set(record.id, (cloudUploadCounts.get(record.id) ?? 0) + 1);
     uploadsPending++;
@@ -864,23 +874,34 @@ export function initializeImages(getPrompt, cloud, {
       let messages = [];
       let warning = false;
       let uploaded = false;
-      let skippedDeleted = false;
+      let skipped = false;
       try {
-        const thin = queued.deletion && await queued.deletion ? null : await upload(record);
-        if (!thin || queued.deletion && await queued.deletion) skippedDeleted = true;
-        else {
-          uploaded = true;
-          const merged = staged?.saved && await withImageHistoryDeletionLock(async () => {
-            if (await readImageHistoryMarker(record.id)) return null;
-            return await replaceImageHistoryWithCloud(record, thin) ? null : mergeCloudImageHistory([thin]);
-          });
-          messages.push(() => t('图片已保存到云图库。'));
-          if (merged?.removed) messages.push(() => t('移除了 {n} 批已有云端备份的本地缓存。', {n: merged.removed}));
+        if (queued.deletion && await queued.deletion) skipped = true;
+        else if (retry && !retry.canContinue()) {
+          if (queued.retryVersion === cloudUploadRetryVersion) failedCloudUploads.set(record.id, retry.entry);
+          skipped = true;
+        } else {
+          const thin = await upload(record);
+          if (!thin || queued.deletion && await queued.deletion) skipped = true;
+          else {
+            uploaded = true;
+            failedCloudUploads.delete(record.id);
+            const merged = (staged?.saved || retry) && await withImageHistoryDeletionLock(async () => {
+              if (await readImageHistoryMarker(record.id)) return null;
+              return await replaceImageHistoryWithCloud(record, thin) ? null : mergeCloudImageHistory([thin]);
+            });
+            messages.push(() => t('图片已保存到云图库。'));
+            if (merged?.removed) messages.push(() => t('移除了 {n} 批已有云端备份的本地缓存。', {n: merged.removed}));
+          }
         }
       } catch (error) {
         if (error.code === 'cloud-sync-disabled') {
           messages = [() => t('自动同步已关闭。')];
         } else {
+          if (!uploaded && !record.cloud && (staged?.saved || retry) && cloud.enabled &&
+            queued.retryVersion === cloudUploadRetryVersion) {
+            failedCloudUploads.set(record.id, {upload, signature: cloudUploadSignature(record)});
+          }
           messages = uploaded
             ? [() => `${t('图片已保存到云图库。')} ${t('暂时无法更新本机历史。')}`]
             : [() => `${t('云图库同步失败。')} ${localizeAppError(error)}`];
@@ -890,8 +911,12 @@ export function initializeImages(getPrompt, cloud, {
         activeCloudUpload = undefined;
         if (staged?.saved) await releaseStagedCloudImageHistory(record.id).catch(() => {});
       }
-      if (!skippedDeleted) try {
+      if (!skipped) try {
         const local = await readImageHistory();
+        if (failedCloudUploads.size) {
+          const retainedIds = new Set(local.map(item => item.id));
+          for (const id of failedCloudUploads.keys()) if (!retainedIds.has(id)) failedCloudUploads.delete(id);
+        }
         const limits = readHistoryLimits();
         const entry = local.find(item => item.id === record.id);
         if (entry) {
@@ -922,7 +947,21 @@ export function initializeImages(getPrompt, cloud, {
     });
   }
 
+  async function waitForCloudUploads() {
+    let observed;
+    do {
+      observed = uploadQueue;
+      await observed;
+    } while (observed !== uploadQueue);
+  }
+
+  function discardCloudUploadRetries() {
+    cloudUploadRetryVersion++;
+    failedCloudUploads.clear();
+  }
+
   function cancelQueuedCloudUpload(recordId, {includeStaged = false} = {}) {
+    if (includeStaged) failedCloudUploads.delete(recordId);
     for (const queued of queuedCloudUploads) {
       if (queued.record.id !== recordId || (!includeStaged && queued.staged?.saved)) continue;
       queuedCloudUploads.delete(queued);
@@ -936,7 +975,9 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   cloud.onSettingsChange(() => {
-    if (cloud.enabled || !queuedCloudUploads.size) return;
+    if (cloud.enabled) return;
+    discardCloudUploadRetries();
+    if (!queuedCloudUploads.size) return;
     for (const queued of queuedCloudUploads) {
       const {record, staged} = queued;
       if (staged?.saved) void releaseStagedCloudImageHistory(record.id).catch(() => {});
@@ -1419,6 +1460,11 @@ export function initializeImages(getPrompt, cloud, {
   });
   return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability, matchPresentationAspect,
     deleteHistoryImages, downloadHistoryImages, readHistoryDeletionRequest,
+    drainCloudUploads: canContinue => drainCloudUploads({
+      waitForUploads: waitForCloudUploads, failedUploads: failedCloudUploads, readRecord: imageJobHistory.read,
+      canContinue: () => cloud.enabled && canContinue(), isDeleting: id => deletingImages.has(id), queueUpload: queueCloudUpload,
+    }),
+    discardCloudUploadRetries,
     historyRecords: () => historyFeed.visible,
     setHistorySelection: selection => historyFeed.setSelection(selection),
     getJobs: () => jobQueue.jobs,
@@ -1443,4 +1489,28 @@ export function initializeImages(getPrompt, cloud, {
 
 export function canGenerateImage(promptContext, resourceReady, modelId) {
   return Boolean(hasGeneratedPrompt(promptContext) && resourceReady && modelId);
+}
+
+export async function drainCloudUploads({waitForUploads, failedUploads, readRecord, canContinue, isDeleting, queueUpload}) {
+  await waitForUploads();
+  // Keep only identifiers and the original account/consent binding between attempts.
+  for (const [id, entry] of [...failedUploads]) {
+    if (!canContinue()) break;
+    let record;
+    try { record = await readRecord(id); }
+    catch { continue; }
+    if (!canContinue()) break;
+    if (isDeleting(id) || failedUploads.get(id) !== entry) continue;
+    if (!record || record.cloud || cloudUploadSignature(record) !== entry.signature) {
+      failedUploads.delete(id);
+      continue;
+    }
+    queueUpload(record, null, entry.upload, {entry, canContinue});
+  }
+  await waitForUploads();
+}
+
+export function cloudUploadSignature(record) {
+  const frames = record.images.map((image, index) => [record.imageIndices?.[index] ?? index, image.type, image.size]);
+  return JSON.stringify([record.time, frames]);
 }

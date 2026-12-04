@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createHistoryArchive, encryptHistoryArchive} from './history-archive.mjs';
-import {defaultHistoryLimits, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
+import {defaultHistoryLimits, readHistoryLimits} from './history-limits.mjs';
 import {listDriveBackups, uploadDriveImageObject} from '../cloud/drive-history.mjs';
 import {DRIVE_SESSION_KEY, saveDriveSession} from '../cloud/drive-session.mjs';
 import {authorizeGoogle} from '../images/image-client.mjs';
@@ -29,6 +29,8 @@ class ElementStub {
   attributes = new Map();
   _textContent = '';
   classList = {
+    add: name => this.classList.toggle(name, true),
+    remove: name => this.classList.toggle(name, false),
     toggle: (name, force) => {
       const classes = new Set(this.className.split(/\s+/u).filter(Boolean));
       if (force ?? !classes.has(name)) classes.add(name);
@@ -84,6 +86,7 @@ class ElementStub {
     if (globalThis.document) globalThis.document.activeElement = this;
   }
   click() {}
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
   setAttribute(name, value) { this.attributes.set(name, value); }
   removeAttribute(name) { this.attributes.delete(name); }
   showModal() { this.open = true; }
@@ -96,7 +99,8 @@ class ElementStub {
 function initializeFixture(t, cloud,
   {storedClientId = '', loadOAuth, readDeletionMarkers, clearDeletionMarkers, mergeImages, readImages, mergePrompts,
     withDeletionLock, refreshHistory, authorizeDriveClient, readDriveBackups, driveSession, rememberedClientId,
-    keepSignIn = false, readAccount, validateGallery} = {}) {
+    keepSignIn = false, readAccount, validateGallery, drainCloudUploads, notify,
+    hostedClientId, pruneImages, applyPromptLimit} = {}) {
   let cleanup;
   t.after(async () => { await cleanup?.(); });
   const stored = new Map();
@@ -115,18 +119,24 @@ function initializeFixture(t, cloud,
     removeItem: key => sessionStored.delete(key),
   };
   if (driveSession) saveDriveSession(sessionStorage, driveSession);
-  const fields = new Map(['promptCount', 'imageCount', 'imageCapacity', 'imageUnit']
-    .map(name => [name, new ElementStub()]));
-  const drawnSelectButton = new ElementStub();
-  const submitButton = new ElementStub();
-  const form = Object.assign(new ElementStub(), {
+  const limitIds = {
+    promptCount: 'historyLimitPrompts', imageCount: 'historyLimitImages',
+    imageCapacity: 'historyImageCapacity', imageUnit: 'historyImageUnit',
+  };
+  const fields = new Map(Object.entries(limitIds).map(([name, id]) => [
+    name, Object.assign(new ElementStub(name === 'imageUnit' ? 'select' : 'input'),
+      {id, type: name === 'imageUnit' ? 'select-one' : 'number'}),
+  ]));
+  const form = Object.assign(new ElementStub('form'), {
     elements: {namedItem: name => fields.get(name)},
-    querySelector(selector) {
-      return selector === 'button[type="submit"]' ? submitButton : drawnSelectButton;
-    },
   });
   const loginLabel = new ElementStub();
   const loginSpinner = new ElementStub();
+  const historySyncButton = new ElementStub('button');
+  const historySyncLabel = new ElementStub('span');
+  const historySyncSpinner = new ElementStub('span');
+  historySyncButton.querySelector = selector => selector === '[data-cloud-sync-label]' ? historySyncLabel
+    : selector === '[data-cloud-sync-spinner]' ? historySyncSpinner : null;
   const backupSection = new ElementStub();
   const historyHeading = new ElementStub();
   const backupHeading = new ElementStub();
@@ -138,18 +148,26 @@ function initializeFixture(t, cloud,
     ['historyHeading', historyHeading],
     ['historyBackupHeading', backupHeading],
     ['driveBackupEmpty', Object.assign(new ElementStub(), {textContent: '暂无备份'})],
+    ...Array.from(fields.values(), field => [field.id, field]),
   ]);
+  const checkboxIds = new Set(['driveUseCustomClient', 'driveKeepSignIn', 'cloudGalleryEnabled', 'cloudGalleryRemember']);
   const document = Object.assign(new EventTarget(), {
     documentElement: {lang: 'zh'},
     visibilityState: 'visible',
     activeElement: null,
     getElementById(id) {
-      if (!elements.has(id)) elements.set(id, new ElementStub());
-      return elements.get(id);
+      if (!elements.has(id)) elements.set(id, new ElementStub(checkboxIds.has(id) ? 'input' : 'element'));
+      const element = elements.get(id);
+      element.id = id;
+      element.ownerDocument = document;
+      if (checkboxIds.has(id)) element.type = 'checkbox';
+      return element;
     },
     createElement: tagName => new ElementStub(tagName),
-    querySelector: () => null,
+    querySelector: selector => hostedClientId && selector === 'meta[name="moonlight-drive-client-id"]'
+      ? {content: hostedClientId} : null,
   });
+  for (const field of fields.values()) field.ownerDocument = document;
   const window = Object.assign(new EventTarget(), {confirm: () => true, sessionStorage});
 
   overrideGlobal(t, 'document', document);
@@ -169,7 +187,7 @@ function initializeFixture(t, cloud,
   const cloudOptions = cloud ?? {};
   const cloudDefaults = {
     enabled: false, interval: 15, ready: false,
-    lock() {}, detach() {}, configure() {}, onSettingsChange() {},
+    lock() { this.ready = false; }, detach() {}, configure() {}, onSettingsChange() {},
     restoreRememberedKey: async () => false, relink: async () => undefined, remember: async () => true,
   };
   for (const [name, value] of Object.entries(cloudDefaults)) {
@@ -178,7 +196,7 @@ function initializeFixture(t, cloud,
   const options = {
     readPrompts: () => [],
     mergePrompts: mergePrompts ?? (() => ({added: 0, skipped: 0, duplicates: 0, removed: 0})),
-    applyPromptLimit: () => 0,
+    applyPromptLimit: applyPromptLimit ?? (() => 0),
     refreshHistory: refreshHistory ?? (() => {}),
     readDeletionMarkers: readDeletionMarkers ?? (async () => []),
     readDriveBackups: readDriveBackups ?? (async () => []),
@@ -186,7 +204,11 @@ function initializeFixture(t, cloud,
     clearDeletionMarkers,
     mergeImages,
     readImages,
+    pruneImages,
     withDeletionLock,
+    historySyncButton,
+    drainCloudUploads,
+    notify,
   };
   if (loadOAuth) options.loadOAuth = loadOAuth;
   if (authorizeDriveClient) options.authorizeDriveClient = authorizeDriveClient;
@@ -197,8 +219,8 @@ function initializeFixture(t, cloud,
     if (sessionStorage.getItem(DRIVE_SESSION_KEY) !== null) await elements.get('disconnectDrive').onclick();
   };
 
-  return {elements, fields, form, storage, sessionStorage, window, document, drawnSelectButton, submitButton, loginLabel, loginSpinner,
-    historyHeading, backupHeading, controller};
+  return {elements, fields, form, storage, sessionStorage, window, document, loginLabel, loginSpinner,
+    historyHeading, backupHeading, historySyncButton, historySyncLabel, historySyncSpinner, controller};
 }
 
 function overrideGlobal(t, name, value) {
@@ -704,6 +726,7 @@ for (const action of ['switch account', 'disconnect', 'edit client ID', 'change 
     const fixture = initializeFixture(t, undefined, {
       storedClientId: clientId, driveSession: driveSession(clientId, Date.now() + 3_600_000),
       keepSignIn: true, readAccount: async () => 'saved-account',
+      hostedClientId: 'hosted-history-backup-test.apps.googleusercontent.com',
     });
     t.mock.timers.tick(55 * 60_000);
     requests[0].error_callback({type: 'popup_failed_to_open'});
@@ -720,10 +743,12 @@ for (const action of ['switch account', 'disconnect', 'edit client ID', 'change 
         await element('disconnectDrive').onclick();
         break;
       case 'edit client ID':
-        element('driveClientId').oninput();
+        element('driveClientId').value = 'new-history-backup-test.apps.googleusercontent.com';
+        await element('driveClientId').onblur();
         break;
       case 'change client mode':
-        element('driveUseCustomClient').onchange();
+        element('driveUseCustomClient').checked = false;
+        await element('driveUseCustomClient').onchange();
         break;
       case 'turn setting off':
         element('driveKeepSignIn').checked = false;
@@ -743,8 +768,147 @@ for (const action of ['switch account', 'disconnect', 'edit client ID', 'change 
   });
 }
 
+test('manual sync asks the user to connect and unlock before starting any cloud work', async t => {
+  const clientId = 'client.apps.googleusercontent.com';
+  const restore = t.mock.fn();
+  const notify = t.mock.fn();
+  const drainCloudUploads = t.mock.fn();
+  const cloud = {enabled: true, ready: false, restore};
+  const {elements, historySyncButton} = initializeFixture(t, cloud, {
+    storedClientId: clientId, driveSession: driveSession(clientId), drainCloudUploads, notify,
+  });
+
+  await historySyncButton.onclick();
+  await elements.get('disconnectDrive').onclick();
+  cloud.ready = true;
+  await elements.get('restoreCloudGallery').onclick();
+
+  assert.equal(drainCloudUploads.mock.callCount(), 0);
+  assert.equal(restore.mock.callCount(), 0);
+  assert.equal(notify.mock.callCount(), 2);
+  for (const {arguments: [message, tone, action]} of notify.mock.calls) {
+    assert.equal(message(), '请先在「保存与备份」中连接并解锁云图库。');
+    assert.equal(tone, 'warning');
+    assert.equal(action.href, '#historyBackup');
+    assert.equal(action.label(), '保存与备份');
+  }
+});
+
+test('manual sync does not start or trigger renewal while Drive waits with a valid token', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'client.apps.googleusercontent.com';
+  const restore = t.mock.fn();
+  const notify = t.mock.fn();
+  const drainCloudUploads = t.mock.fn();
+  const initial = {...driveSession(clientId, Date.now() + 60 * 60_000), accountId: 'saved-account'};
+  const {document, historySyncButton, sessionStorage} = initializeFixture(t, {enabled: true, ready: true, restore}, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, readAccount: async () => 'saved-account',
+    drainCloudUploads, notify,
+  });
+  await nextTurn();
+  t.mock.timers.tick(55 * 60_000);
+  assert.equal(requests.length, 1);
+  requests[0].error_callback({type: 'popup_failed_to_open'});
+  await nextTurn();
+
+  const gesture = new Event('pointerdown');
+  Object.defineProperty(gesture, 'target', {value: historySyncButton});
+  document.dispatchEvent(gesture);
+  await historySyncButton.onclick();
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(sessionStorage.getItem(DRIVE_SESSION_KEY)).token, initial.token);
+  assert.equal(drainCloudUploads.mock.callCount(), 0);
+  assert.equal(restore.mock.callCount(), 0);
+  assert.match(notify.mock.calls[0].arguments[0](), /Drive 授权待续期/u);
+});
+
+test('manual sync drains uploads, merges once, and keeps both buttons busy until completion', async t => {
+  const clientId = 'client.apps.googleusercontent.com';
+  const uploads = Promise.withResolvers();
+  const merge = Promise.withResolvers();
+  const drainCloudUploads = t.mock.fn(() => uploads.promise);
+  const restore = t.mock.fn(() => merge.promise);
+  const notify = t.mock.fn();
+  const {historySyncButton, historySyncLabel, historySyncSpinner, elements} = initializeFixture(t, {
+    enabled: true, ready: true, restore,
+  }, {storedClientId: clientId, driveSession: driveSession(clientId), drainCloudUploads, notify});
+  const settingsSyncButton = elements.get('restoreCloudGallery');
+  const buttons = [historySyncButton, settingsSyncButton];
+
+  const operation = historySyncButton.onclick();
+  await settingsSyncButton.onclick();
+  assert.equal(drainCloudUploads.mock.callCount(), 1);
+  assert.equal(restore.mock.callCount(), 0);
+  assert.equal(historySyncLabel.textContent, '正在同步…');
+  assert.equal(historySyncSpinner.hidden, false);
+  assert.ok(buttons.every(button => button.disabled && button.attributes.get('aria-busy') === 'true'));
+
+  uploads.resolve();
+  await nextTurn();
+  await historySyncButton.onclick();
+  assert.equal(restore.mock.callCount(), 1);
+  merge.resolve({added: 3});
+  await operation;
+
+  assert.equal(historySyncLabel.textContent, '立即同步');
+  assert.equal(historySyncSpinner.hidden, true);
+  assert.ok(buttons.every(button => !button.disabled && !button.attributes.has('aria-busy')));
+  assert.match(historySyncButton.title, /^上次同步 /u);
+  assert.equal(settingsSyncButton.title, historySyncButton.title);
+  assert.equal(elements.get('driveHistoryStatus').textContent, '已同步 · 新增 3 组');
+  assert.equal(notify.mock.calls[0].arguments[0](), '已同步 · 新增 3 组');
+});
+
+test('manual sync reports other busy cloud work and an unchanged merge separately', async t => {
+  const clientId = 'client.apps.googleusercontent.com';
+  const optimization = Promise.withResolvers();
+  const restore = t.mock.fn(async () => ({added: 0}));
+  const drainCloudUploads = t.mock.fn();
+  const notify = t.mock.fn();
+  const {elements, historySyncButton} = initializeFixture(t, {
+    enabled: true, ready: true, restore, optimize: () => optimization.promise,
+  }, {storedClientId: clientId, driveSession: driveSession(clientId), drainCloudUploads, notify});
+
+  elements.get('optimizeCloudGallery').onclick();
+  await historySyncButton.onclick();
+  assert.equal(notify.mock.calls[0].arguments[0](), '正在进行其他云端操作，请稍后再试。');
+  assert.equal(drainCloudUploads.mock.callCount(), 0);
+  assert.equal(restore.mock.callCount(), 0);
+  optimization.resolve({replaced: 0});
+  await nextTurn();
+  await historySyncButton.onclick();
+  assert.equal(notify.mock.calls[1].arguments[0](), '已是最新');
+});
+
+test('scheduled sync updates the last-sync time on both buttons', async t => {
+  setDriveTestClock(t);
+  const clientId = 'client.apps.googleusercontent.com';
+  const cloud = {
+    enabled: true, ready: false, interval: 15,
+    async unlock() { cloud.ready = true; },
+    restore: t.mock.fn(async () => ({added: 0})),
+    lock() { cloud.ready = false; },
+  };
+  const {elements, historySyncButton} = initializeFixture(t, cloud, {
+    storedClientId: clientId, driveSession: driveSession(clientId, Date.now() + 3_600_000),
+  });
+  elements.get('cloudGalleryPassword').value = 'long passphrase';
+  await elements.get('unlockCloudGallery').onclick();
+  const previousTitle = historySyncButton.title;
+
+  t.mock.timers.tick(15 * 60_000);
+  await nextTurn();
+  const time = new Date().toLocaleTimeString('zh', {hour: 'numeric', minute: '2-digit'});
+  assert.equal(cloud.restore.mock.callCount(), 2);
+  assert.notEqual(historySyncButton.title, previousTitle);
+  assert.equal(historySyncButton.title, `上次同步 ${time}`);
+  assert.equal(elements.get('restoreCloudGallery').title, historySyncButton.title);
+});
+
 test('sync reports sharpened images and refreshes history when no new batch was added', async t => {
   const refreshHistory = t.mock.fn();
+  const clientId = 'client.apps.googleusercontent.com';
   const {elements} = initializeFixture(t, {
     ready: true,
     async restore(progress) {
@@ -752,7 +916,7 @@ test('sync reports sharpened images and refreshes history when no new batch was 
       assert.match(elements.get('driveHistoryStatus').textContent, /正在同步预览图 · 1 \/ 3/);
       return {added: 0, upgraded: 2, removed: 0, unavailable: 0, limited: false};
     },
-  }, {refreshHistory});
+  }, {refreshHistory, storedClientId: clientId, driveSession: driveSession(clientId)});
 
   await elements.get('restoreCloudGallery').onclick();
 
@@ -760,40 +924,122 @@ test('sync reports sharpened images and refreshes history when no new batch was 
   assert.match(elements.get('driveHistoryStatus').textContent, /已将 2 张本地缩略图更新为预览图。/);
 });
 
-test('stale retention form asks before saving its displayed capacity', async t => {
-  const {elements, fields, form, storage, window, drawnSelectButton, submitButton} = initializeFixture(t);
+test('retention commits each field and confirms decreases before pruning', async t => {
+  const pruneImages = t.mock.fn(async () => ({removed: 2}));
+  const applyPromptLimit = t.mock.fn(async () => 0);
+  const {elements, fields, storage, window} = initializeFixture(t, undefined, {
+    pruneImages, applyPromptLimit, readImages: async () => [],
+  });
   let allowSave = false;
   const confirm = t.mock.fn(() => allowSave);
   window.confirm = confirm;
-
-  const capacityInput = fields.get('imageCapacity');
-  const unitInput = fields.get('imageUnit');
-  const filledLimits = readHistoryLimits(storage);
-  assert.deepEqual(filledLimits, defaultHistoryLimits);
-  assert.equal(capacityInput.min, String(1 / 1_000_000));
-  unitInput.value = 'GB';
-  unitInput.onchange();
-  assert.equal(capacityInput.min, '1e-9');
-  unitInput.value = 'MB';
-  unitInput.onchange();
-  const changedLimits = saveHistoryLimits({...filledLimits, imageCapacity: 100, imageUnit: 'MB'}, storage);
-  window.dispatchEvent(new Event('storage'));
-  assert.match(elements.get('imageHistoryLimit').textContent, /总计 100 MB/);
-  assert.equal(capacityInput.value, '64');
-  assert.equal(unitInput.value, 'MB');
-
-  const submit = () => form.onsubmit({preventDefault() {}});
-  submit();
+  const prompts = fields.get('promptCount');
+  const images = fields.get('imageCount');
+  prompts.value = '25';
+  images.value = '41';
+  prompts.onblur();
   assert.equal(confirm.mock.callCount(), 1);
-  assert.deepEqual(readHistoryLimits(storage), changedLimits);
+  assert.equal(prompts.value, String(defaultHistoryLimits.promptCount));
+  assert.equal(prompts.classList.contains('setting-saved'), false);
+  assert.equal(images.value, '41');
+  assert.deepEqual(readHistoryLimits(storage), defaultHistoryLimits);
 
+  await images.onkeydown({key: 'Enter', preventDefault() {}});
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(readHistoryLimits(storage).imageCount, 41);
+  assert.equal(images.classList.contains('setting-saved'), true);
+  assert.equal(pruneImages.mock.callCount(), 0);
+
+  prompts.value = '-1';
+  prompts.onblur();
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(prompts.value, '-1');
+  assert.equal(prompts.getAttribute('aria-invalid'), 'true');
+  assert.match(elements.get('historyLimitStatus').textContent, /0 到 500/);
+  prompts.value = '25';
   allowSave = true;
-  submit();
+  await prompts.onblur();
   assert.equal(confirm.mock.callCount(), 2);
-  assert.equal(drawnSelectButton.disabled, false);
-  assert.equal(submitButton.disabled, true);
-  assert.deepEqual(readHistoryLimits(storage), filledLimits);
-  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readHistoryLimits(storage).promptCount, 25);
+  assert.equal(readHistoryLimits(storage).imageCount, 41);
+  assert.equal(prompts.getAttribute('aria-invalid'), null);
+  assert.equal(prompts.classList.contains('setting-saved'), true);
+  assert.equal(pruneImages.mock.callCount(), 1);
+  assert.equal(applyPromptLimit.mock.calls[0].arguments[0], 25);
+});
+
+test('capacity unit commits on change and a cancelled lower unit restores the saved unit and minimum', async t => {
+  const {fields, storage, window} = initializeFixture(t);
+  const capacity = fields.get('imageCapacity');
+  const unit = fields.get('imageUnit');
+  const confirm = t.mock.fn(() => false);
+  window.confirm = confirm;
+
+  assert.equal(capacity.min, '0.000001');
+  unit.value = 'GB';
+  await unit.onchange();
+  assert.equal(confirm.mock.callCount(), 0);
+  assert.equal(readHistoryLimits(storage).imageBytes, 64_000_000_000);
+  assert.equal(capacity.min, '1e-9');
+  assert.equal(unit.classList.contains('setting-saved'), true);
+
+  unit.value = 'MB';
+  unit.onchange();
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(readHistoryLimits(storage).imageUnit, 'GB');
+  assert.equal(unit.value, 'GB');
+  assert.equal(capacity.min, '1e-9');
+  assert.equal(unit.classList.contains('setting-saved'), false);
+});
+
+test('cloud gallery settings save individually and a failed interval keeps the typed value', async t => {
+  let settingsChange;
+  const cloud = {
+    resumable: true,
+    onSettingsChange(listener) { settingsChange = listener; },
+    configure: t.mock.fn(async change => {
+      if (change.interval === 0) throw new Error('同步间隔需填写 1 到 1440 分钟。');
+      Object.assign(cloud, change);
+      settingsChange();
+    }),
+    remember: t.mock.fn(async () => true),
+  };
+  const {elements} = initializeFixture(t, cloud);
+  await nextTurn();
+  const enabled = elements.get('cloudGalleryEnabled');
+  const interval = elements.get('cloudGalleryInterval');
+  const remember = elements.get('cloudGalleryRemember');
+  enabled.checked = true;
+  await enabled.onchange();
+  assert.equal(cloud.enabled, true);
+  assert.equal(enabled.classList.contains('setting-saved'), true);
+  interval.value = '20';
+  interval.oninput?.();
+  assert.equal(cloud.configure.mock.callCount(), 1);
+  await interval.onblur();
+  assert.equal(cloud.interval, 20);
+  assert.equal(interval.classList.contains('setting-saved'), true);
+  await interval.onblur();
+  assert.equal(cloud.configure.mock.callCount(), 2);
+
+  interval.value = '0';
+  await interval.onkeydown({key: 'Enter', preventDefault() {}});
+  assert.equal(cloud.interval, 20);
+  assert.equal(interval.value, '0');
+  assert.equal(interval.getAttribute('aria-invalid'), 'true');
+  assert.equal(interval.classList.contains('setting-saved'), false);
+  assert.match(elements.get('driveHistoryStatus').textContent, /1 到 1440/);
+  enabled.checked = false;
+  await enabled.onchange();
+  assert.equal(interval.value, '0');
+  assert.equal(cloud.enabled, false);
+
+  remember.checked = true;
+  await remember.onchange();
+  assert.deepEqual(cloud.remember.mock.calls[0].arguments, [true]);
+  assert.equal(remember.classList.contains('setting-saved'), true);
+  await remember.onchange();
+  assert.equal(cloud.remember.mock.callCount(), 1);
 });
 
 test('dismissing encrypted history import returns focus to its opener', async t => {
@@ -835,11 +1081,12 @@ test('history export moves focus to the visible history heading and restores it 
 });
 
 test('history import focus waits until a busy operation enables its opener', async t => {
+  const clientId = 'client.apps.googleusercontent.com';
   let finishRestore;
   const restoreResult = new Promise(resolve => { finishRestore = resolve; });
   const {elements} = initializeFixture(t, {
     enabled: false, interval: 15, ready: true, lock() {}, configure() {}, restore: () => restoreResult,
-  });
+  }, {storedClientId: clientId, driveSession: driveSession(clientId)});
   const importButton = elements.get('importHistory');
   const dialog = elements.get('historyImportDialog');
   dialog.showModal();
@@ -902,11 +1149,14 @@ test('blocked Google sign-in script shows translated retry feedback', async t =>
   assert.equal(loginLabel.textContent, '重试加载 Google 登录');
 });
 
-test('background sync keeps settings controls busy and restores focus to settings section', async t => {
+test('sync keeps settings controls busy and restores focus to settings section', async t => {
+  const clientId = 'client.apps.googleusercontent.com';
   let finishRestore;
   const restoreResult = new Promise(resolve => { finishRestore = resolve; });
-  const cloud = {enabled: true, interval: 15, ready: true, lock() {}, configure() {}, restore: () => restoreResult};
-  const {elements, document, backupHeading} = initializeFixture(t, cloud);
+  const cloud = {enabled: true, interval: 15, ready: true, configure() {}, restore: () => restoreResult};
+  const {elements, document, backupHeading} = initializeFixture(t, cloud, {
+    storedClientId: clientId, driveSession: driveSession(clientId),
+  });
   const backupSection = elements.get('historyBackup');
   const cloudEnabled = elements.get('cloudGalleryEnabled');
   document.activeElement = cloudEnabled;
@@ -1280,23 +1530,70 @@ test('token expiry detaches the gallery and clears only the Drive connection', a
   assert.equal(requests.length, 0);
 });
 
-test('changing Drive client mode or custom client ID clears the active session', t => {
+test('Drive Client ID saves on commit and disconnects once only for a valid change', async t => {
   const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const next = 'updated-history-backup-test.apps.googleusercontent.com';
   const lock = t.mock.fn();
   const fixture = initializeFixture(t, {lock}, {
     storedClientId: clientId,
     driveSession: driveSession(clientId),
   });
+  const field = fixture.elements.get('driveClientId');
+  const key = 'moonlight-history-drive-client';
+  field.value = 'invalid';
+  field.oninput?.();
+  assert.equal(lock.mock.callCount(), 0);
+  await field.onblur();
+  assert.equal(field.getAttribute('aria-invalid'), 'true');
+  assert.equal(field.value, 'invalid');
+  assert.match(fixture.elements.get('driveLoginStatus').textContent, /Google OAuth Client ID/);
+  assert.equal(fixture.storage.getItem(key), clientId);
+  assert.ok(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY));
+  assert.equal(field.classList.contains('setting-saved'), false);
+  assert.equal(lock.mock.callCount(), 0);
 
-  fixture.elements.get('driveClientId').oninput();
+  field.value = next;
+  await field.onkeydown({key: 'Enter', preventDefault() {}});
+  assert.equal(fixture.storage.getItem(key), next);
+  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
+  assert.equal(field.getAttribute('aria-invalid'), null);
+  assert.equal(field.classList.contains('setting-saved'), true);
+  await field.onblur();
+  assert.equal(lock.mock.callCount(), 1);
+});
+
+test('switching off custom Drive client saves the mode and clears the active session', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const lock = t.mock.fn();
+  const fixture = initializeFixture(t, {lock}, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    hostedClientId: 'hosted-history-backup-test.apps.googleusercontent.com',
+  });
+  const mode = fixture.elements.get('driveUseCustomClient');
+  mode.checked = false;
+  await mode.onchange();
+  assert.equal(fixture.storage.getItem('moonlight-history-drive-client-mode'), 'hosted');
+  assert.equal(mode.classList.contains('setting-saved'), true);
   assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
   assert.equal(lock.mock.callCount(), 1);
+});
 
-  saveDriveSession(fixture.sessionStorage, driveSession(clientId));
-  fixture.elements.get('driveUseCustomClient').checked = false;
-  fixture.elements.get('driveUseCustomClient').onchange();
-  assert.equal(fixture.sessionStorage.getItem(DRIVE_SESSION_KEY), null);
-  assert.equal(lock.mock.callCount(), 2);
+test('clearing a custom Drive Client ID uses the hosted default', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const hostedClientId = 'hosted-history-backup-test.apps.googleusercontent.com';
+  const authorizeDriveClient = t.mock.fn(async id => driveSession(id));
+  fakeDriveGis(t);
+  const fixture = initializeFixture(t, undefined, {storedClientId: clientId,
+    hostedClientId, authorizeDriveClient, driveSession: driveSession(clientId)});
+  const field = fixture.elements.get('driveClientId');
+  field.value = '';
+  await field.onblur();
+  assert.equal(fixture.storage.getItem('moonlight-history-drive-client'), null);
+  assert.equal(field.classList.contains('setting-saved'), true);
+  fixture.elements.get('connectDrive').onclick();
+  await nextTurn();
+  assert.equal(authorizeDriveClient.mock.calls[0].arguments[0], hostedClientId);
 });
 
 test('remembered Drive reconnect skips chooser and connected account switch keeps it', async t => {
@@ -1536,7 +1833,7 @@ test('an invalid relink unchecks remembered gallery key and leaves passphrase un
   assert.equal(fixture.elements.get('unlockCloudGallery').disabled, false);
 });
 
-test('remember failure while gallery is unlocked reverts checkbox and keeps gallery ready', async t => {
+test('remember failure while gallery is unlocked keeps the selected value until explicit lock', async t => {
   const clientId = 'history-backup-test.apps.googleusercontent.com';
   const remember = t.mock.fn(async () => false);
   const cloud = {
@@ -1558,8 +1855,44 @@ test('remember failure while gallery is unlocked reverts checkbox and keeps gall
 
   assert.equal(remember.mock.callCount(), 1);
   assert.equal(remember.mock.calls[0].arguments[0], true);
-  assert.equal(rememberCheckbox.checked, false);
+  assert.equal(rememberCheckbox.checked, true);
+  assert.equal(rememberCheckbox.getAttribute('aria-invalid'), 'true');
+  assert.equal(rememberCheckbox.classList.contains('setting-saved'), false);
   assert.equal(cloud.ready, true);
+
+  await fixture.elements.get('unlockCloudGallery').onclick();
+  assert.equal(rememberCheckbox.checked, false);
+  assert.equal(rememberCheckbox.getAttribute('aria-invalid'), null);
+  assert.equal(cloud.ready, false);
+});
+
+test('unlock keeps the remember choice visible when saving the derived key fails', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const cloud = {
+    unlock: t.mock.fn(async () => {
+      cloud.ready = cloud.resumable = true;
+      return {rememberFailed: true};
+    }),
+  };
+  const {elements} = initializeFixture(t, cloud, {storedClientId: clientId, driveSession: driveSession(clientId)});
+  await nextTurn();
+  const remember = elements.get('cloudGalleryRemember');
+  const passphrase = elements.get('cloudGalleryPassword');
+  const confirmation = elements.get('cloudGalleryConfirm');
+  remember.checked = true;
+  await remember.onchange();
+  passphrase.value = confirmation.value = 'test passphrase';
+  await elements.get('unlockCloudGallery').onclick();
+
+  assert.equal(cloud.unlock.mock.calls[0].arguments[3].remember, true);
+  assert.equal(passphrase.value, '');
+  assert.equal(confirmation.value, '');
+  assert.equal(remember.checked, true);
+  assert.equal(remember.getAttribute('aria-invalid'), 'true');
+  assert.equal(remember.classList.contains('setting-saved'), false);
+  t.mock.timers.tick(100);
+  assert.match(elements.get('driveHistoryStatus').textContent, /无法在此设备上记住云图库口令/);
 });
 
 test('Drive backup deletion is sequential, accepts 404, reloads list, and reports progress and success', async t => {

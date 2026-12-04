@@ -2003,6 +2003,11 @@ async function confirmHistoryDeletion(request){
 
 const backupView=initializeHistoryBackup({
  cloud:cloudHistory,
+ historySyncButton:historyManagement.cloudSyncButton,
+ setHistoryCloudSyncEnabled:historyManagement.setCloudSyncEnabled,
+ drainCloudUploads:imageViews.drainCloudUploads,
+ discardCloudUploadRetries:imageViews.discardCloudUploadRetries,
+ notify,
  readPrompts(images){promptDrafts.flush();return makePromptBackup(model,images)},
  async mergePrompts(backup,images){
   return transactStoredModel(latest=>{
@@ -2154,6 +2159,7 @@ onLanguageChange(()=>{
 });
 const refreshAnalyticsSettings=mountAnalyticsSettings({
  checkbox:$('analyticsEnabled'),description:$('analyticsDescription'),blockedNote:$('analyticsPrivacyBlocked'),
+ status:$('analyticsSettingsStatus'),
 });
 const navigatePage=setupPageNavigation(page,document,window,(anchor,{focus})=>{
  promptDrafts.flush();

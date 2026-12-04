@@ -47,6 +47,8 @@ class HistoryDomElement {
     };
   }
 
+  [Symbol.for('nodejs.util.inspect.custom')]() { return '<' + this.tagName + '>'; }
+
   get firstElementChild() { return this.children.find(child => child instanceof HistoryDomElement) ?? null; }
   get nextSibling() {
     const siblings = this.parentElement?.children || [];
@@ -427,6 +429,25 @@ test('a new result with an owner does not inherit unbound legacy feedback or ano
   const image = {id: 'new-image', castId: owner.id, seed: owner.seed, language: 'en', prompt: owner.prompt.en, time: 2};
   assert.deepEqual(findImageRatings([owner, unrelated], image), []);
   assert.equal(findImageRating([owner, unrelated], image, 0), null);
+});
+
+test('Sync now appears beside Manage only in image history with the cloud gallery enabled', () => {
+  const document = historyDomDocument();
+  const host = document.createElement('section');
+  const toolbar = document.createElement('div');
+  host.append(toolbar);
+  const manager = mountHistoryManagement({container: host, toolbar, document});
+  const {manageButton, cloudSyncButton} = manager;
+  assert.ok(manageButton.nextSibling === cloudSyncButton, 'Sync now follows Manage in the same header');
+  manager.setCloudSyncEnabled(true);
+  assert.equal(cloudSyncButton.hidden, true);
+  manager.setKind('image');
+  assert.equal(cloudSyncButton.hidden, false);
+  manager.enter('image');
+  assert.equal(cloudSyncButton.hidden, false);
+  manager.setCloudSyncEnabled(false);
+  assert.equal(cloudSyncButton.hidden, true);
+  manager.exit({focus: false});
 });
 
 test('history batch selection supports shift ranges, filtered select-all, and clears on search changes', () => {

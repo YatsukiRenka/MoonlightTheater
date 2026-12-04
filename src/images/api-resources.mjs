@@ -221,7 +221,7 @@ async function verifyResource(kind, provider, values, options = {}) {
   return makeVerificationProof(kind, provider, verified, {id: row?.id, origin, storage});
 }
 
-async function saveResource(kind, {id, provider, name, values, verification, concurrency} = {}, options = {}) {
+async function saveResource(kind, {id, provider, name, values, verification, concurrency, metadataOnly} = {}, options = {}) {
   validatedProvider(kind, provider);
   const storage = options.storage ?? globalThis.localStorage;
   const origin = options.origin ?? defaultOrigin();
@@ -234,7 +234,8 @@ async function saveResource(kind, {id, provider, name, values, verification, con
       throw new Error(t('请先验证当前接口配置并获取模型。'));
     }
     const label = validateResourceName(name, previous, provider, all, kind.providers);
-    const config = kind.resolve(provider, values, {previous: previous?.config, origin, verification: match?.verified});
+    const config = metadataOnly && previous ? previous.config
+      : kind.resolve(provider, values, {previous: previous?.config, origin, verification: match?.verified});
     const row = {id: previous?.id ?? kind.newId(), provider, name: label};
     if (kind === imageResourceKind) {
       row.concurrency = normalizeAPIResourceConcurrency(concurrency, previous?.concurrency ?? 1);

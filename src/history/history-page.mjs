@@ -217,7 +217,30 @@ export function mountHistoryManagement({
   const manageButton = managementButton(doc, 'pill history-manage-button', '管理');
   manageButton.setAttribute('aria-controls', 'historyBatchToolbar');
   manageButton.setAttribute('aria-expanded', 'false');
-  toolbar.append(manageButton);
+  const cloudSyncButton = doc.createElement('button');
+  cloudSyncButton.type = 'button';
+  cloudSyncButton.className = 'pill history-cloud-sync-button';
+  cloudSyncButton.id = 'syncHistoryCloudGallery';
+  cloudSyncButton.hidden = true;
+  const cloudSyncSpinner = doc.createElement('span');
+  cloudSyncSpinner.className = 'drive-login-spinner';
+  cloudSyncSpinner.setAttribute('aria-hidden', 'true');
+  cloudSyncSpinner.dataset.cloudSyncSpinner = '';
+  cloudSyncSpinner.hidden = true;
+  const cloudSyncLabel = doc.createElement('span');
+  cloudSyncLabel.dataset.cloudSyncLabel = '';
+  cloudSyncLabel.textContent = t('立即同步');
+  cloudSyncButton.append(cloudSyncSpinner, cloudSyncLabel);
+  const actions = doc.createElement('div');
+  actions.className = 'history-control-actions';
+  actions.append(manageButton, cloudSyncButton);
+  toolbar.append(actions);
+  let cloudSyncEnabled = false;
+
+  function updateCloudSyncVisibility() {
+    cloudSyncButton.hidden = !cloudSyncEnabled || kind !== 'image';
+    actions.hidden = manageButton.hidden && cloudSyncButton.hidden;
+  }
 
   const bar = doc.createElement('div');
   bar.id = 'historyBatchToolbar';
@@ -323,6 +346,7 @@ export function mountHistoryManagement({
     deleteButton.hidden = kind === 'image' && !imageDeleteAvailable;
     manageButton.hidden = active;
     manageButton.setAttribute('aria-expanded', String(active));
+    updateCloudSyncVisibility();
     bar.hidden = !active;
     container.classList?.toggle('is-managing', active);
   }
@@ -581,6 +605,11 @@ export function mountHistoryManagement({
 
   return {
     manageButton,
+    cloudSyncButton,
+    setCloudSyncEnabled(enabled) {
+      cloudSyncEnabled = enabled;
+      updateCloudSyncVisibility();
+    },
     bar,
     count,
     buttons: {selectAll: selectAllButton, clearSelection: clearSelectionButton, delete: deleteButton, done: doneButton, rate: rateButtons, clearRating: clearRatingButton, download: downloadButton, cancelDownload: cancelDownloadButton},

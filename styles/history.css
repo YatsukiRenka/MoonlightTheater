@@ -126,7 +126,14 @@
   .history-ratings button { min-block-size: var(--h-m); }
   .history-ratings .indicator { inset-block-end: 0; }
 
-  .history-manage-button { grid-column: 3; }
+  .history-control-actions {
+    grid-column: 3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    min-inline-size: 0;
+  }
 
   .history-batch-toolbar {
     z-index: 8;
@@ -455,7 +462,8 @@
     .history-frontispiece::before { inline-size: 70%; }
     .history-controls { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
     .history-search { max-inline-size: none; }
-    .history-manage-button { grid-column: auto; justify-self: start; }
+    .history-control-actions { grid-column: auto; justify-self: start; }
+    .history-cloud-sync-button { min-block-size: 2.75rem; }
 
     .history-batch-toolbar {
       position: fixed;

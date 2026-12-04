@@ -35,14 +35,17 @@ export function createAnalytics({
     return enabled;
   }
 
-  function setEnabled(value) {
+  function setEnabled(value, {persist = true, throwOnStorageError = false} = {}) {
     enabled = value === true;
-    unsavedPreference = true;
+    if (!enabled) pending = [];
+    unsavedPreference = persist;
+    if (!persist) return enabled;
     try {
       (store ?? win.localStorage).setItem(ANALYTICS_STORAGE_KEY, JSON.stringify({enabled}));
       unsavedPreference = false;
-    } catch {}
-    if (!enabled) pending = [];
+    } catch (error) {
+      if (throwOnStorageError) throw error;
+    }
     return enabled;
   }
 
@@ -113,5 +116,5 @@ export function createAnalytics({
 const analytics = createAnalytics();
 export const trackPage = key => analytics.trackPage(key);
 export const getAnalyticsEnabled = () => analytics.getAnalyticsEnabled();
-export const setAnalyticsEnabled = enabled => analytics.setAnalyticsEnabled(enabled);
+export const setAnalyticsEnabled = (enabled, options) => analytics.setAnalyticsEnabled(enabled, options);
 export const isAnalyticsPrivacyBlocked = () => analytics.isAnalyticsPrivacyBlocked();

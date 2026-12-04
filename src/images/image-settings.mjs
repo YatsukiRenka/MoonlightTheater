@@ -7,6 +7,7 @@ import {
 } from './api-resources.mjs';
 import {localizeAppError} from '../app-errors.mjs';
 import {t, translateMixedLabel} from '../ui/i18n.mjs';
+import {bindFieldCommit, createSaveFeedback} from '../ui/settings-save.mjs';
 import {modelPrice, priceLabel} from './image-usage.mjs';
 import {seedreamModels} from './image-providers.mjs';
 
@@ -171,9 +172,8 @@ export function initializeImageSettings({verify, save, remove, google}) {
   const concurrencyField = byId('imageConcurrencyField');
   const price = form.querySelector('[data-price]');
   const verifyButton = form.querySelector('[data-verify]');
-  const saveButton = form.querySelector('[type="submit"]');
+  const doneButton = byId('doneApiResource');
   const verifyIndicator = verifyButton.querySelector('[data-busy-indicator]');
-  const saveIndicator = saveButton.querySelector('[data-busy-indicator]');
   const origin = byId('oauthOrigin');
   const editsLabel = byId('customEditsLabel');
   const customFields = form.querySelector('[data-provider-fields="custom"]');
@@ -198,15 +198,22 @@ export function initializeImageSettings({verify, save, remove, google}) {
     },
   };
   const transportFields = ['clientId', 'project', 'url', 'format', 'modelsURL', 'editsURL', 'region'];
+  const connectionInputs = [...transportFields.map(name => form.elements.namedItem(name)), keyInput, clearKey];
+  const editableInputs = [nameInput, concurrencyInput, ...connectionInputs, reuseImageKey, model, manualModel];
+  const fieldFeedback = createSaveFeedback();
   const transportDefault = (field, provider) => ({format: 'openai', region: provider === 'dashscope' ? 'cn' : 'intl'})[field] ?? '';
   let operation;
+  let session;
+  let verificationTask;
+  let pendingWrite;
   let editingKind = 'image';
   let editingId;
   let selectedModel = '';
   let seedreamManualModel = false;
   let verification;
-  let connectionChanged = false;
-  let saveFeedback = sections.image.feedback;
+  let committed = new Map();
+  let savedFields = new Map();
+  let connectionRevision = 0;
   let afterSave;
   let confirmingDelete;
   let editingDefaultName;
@@ -224,10 +231,6 @@ export function initializeImageSettings({verify, save, remove, google}) {
   }
 
   function feedback(element, message, error = false) {
-    if (typeof element === 'function') {
-      element(message, error);
-      return;
-    }
     feedbackMessages.set(element, {message, error});
     element.textContent = typeof message === 'function' ? message() : message;
     element.classList.toggle('image-error', error);
@@ -272,7 +275,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const actions = document.createElement('td');
     actions.className = 'resource-row-actions';
     for (const cell of [provider, models, status, actions]) cell.setAttribute('role', 'cell');
-    const editButton = action('', () => edit(item._resource, section.add, section.feedback, {kind}));
+    const editButton = action('', () => edit(item._resource, section.add, {kind}));
     editButton.dataset.editResource = '';
     const googleButton = action('', () => {});
     const removeButton = action('', () => {});
@@ -312,7 +315,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const [editButton, googleButton, removeButton, cancelButton] = actions.children;
     editButton.textContent = t('编辑');
     editButton.setAttribute('aria-label', t('编辑资源 {name}', {name: localizedName}));
-    editButton.onclick = () => edit(row, sections[kind].add, sections[kind].feedback, {kind});
+    editButton.onclick = () => edit(row, sections[kind].add, {kind});
     googleButton.hidden = !oauth || !row.ready;
     googleButton.disabled = !row.ready;
     googleButton.textContent = t(row.connected ? '断开 Google 授权' : '连接 Google');
@@ -399,7 +402,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
   }
 
   function isManualModelMode(kind, provider) {
-    return kind === 'design' && designResourceUsesManualModel(provider, modelListURL.value);
+    return kind === 'design' && designResourceUsesManualModel(provider, committed.get(modelListURL) ?? modelListURL.value);
   }
 
   function renderEditor() {
@@ -420,7 +423,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const manualModelMode = designManualModel || (seedream && seedreamManualModel);
     const usesKey = kind === 'design' ? Object.hasOwn(designAPIProviderNames, provider)
       : Object.hasOwn(apiProviderNames, provider) && !oauth;
-    const fieldsDisabled = !Array.isArray(section.rows) || Boolean(editingId && !row) || operation?.kind === 'save';
+    const fieldsDisabled = !Array.isArray(section.rows) || Boolean(editingId && !row);
     const secretAvailable = rowHasSecret(row);
     if (fieldsDisabled && fields.contains(document.activeElement)) close.focus({preventScroll: true});
     fields.disabled = fieldsDisabled;
@@ -469,10 +472,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
     manualModel.disabled = !manualModelMode;
     manualModel.required = manualModelMode;
     modelSelectField.hidden = designManualModel;
-    const savedModelList = rowModels(row);
-    const modelListReady = kind === 'image' ? row?.ready : rowReady(row, kind);
-    const availableModels = verification?.models
-      ?? (!connectionChanged && modelListReady ? savedModelList : []);
+    const availableModels = verification?.proof.models ?? (connectionChanges().length ? [] : rowModels(row));
     const modelPlaceholder = t(availableModels.length || seedream ? '请选择模型' : '验证后获取模型');
     if (seedream) {
       setSeedreamModelOptions(model, seedreamModels, selectedModel, seedreamManualModel,
@@ -481,27 +481,18 @@ export function initializeImageSettings({verify, save, remove, google}) {
       setModelOptions(model, availableModels, selectedModel, modelPlaceholder);
     }
     model.disabled = designManualModel || (!seedream && !availableModels.length);
-    if (manualModel.value !== selectedModel) manualModel.value = selectedModel;
     for (const select of form.querySelectorAll('select')) syncDrawnSelectDisabled(select);
     const verifyLabel = verifyButton.querySelector('[data-busy-label]');
     const verifyText = designManualModel ? '检查手动模型设置' : oauth ? '授权并获取模型' : '验证并获取模型';
     if (verifyLabel) verifyLabel.textContent = t(verifyText);
     else verifyButton.textContent = t(verifyText);
     verifyButton.hidden = seedream;
-    setDisabled(verifyButton, Boolean(operation) || !provider || seedream);
-    setBusy(verifyButton, operation?.kind === 'verify');
-    if (verifyIndicator) verifyIndicator.hidden = operation?.kind !== 'verify' || !operation.indicatorVisible;
-    const saveLabel = saveButton.querySelector('[data-busy-label]');
-    if (saveLabel) saveLabel.textContent = t('保存资源');
-    else saveButton.textContent = t('保存资源');
-    const chosenModel = manualModelMode ? manualModel.value.trim() : model.value;
-    const needsDesignCheck = kind === 'design' && (!row || connectionChanged);
-    setDisabled(saveButton, Boolean(operation) || !chosenModel || (needsDesignCheck && !verification));
-    setBusy(saveButton, operation?.kind === 'save');
-    setBusy(form, Boolean(operation));
-    if (saveIndicator) saveIndicator.hidden = operation?.kind !== 'save' || !operation.indicatorVisible;
+    setDisabled(verifyButton, Boolean(operation || verificationTask) || !provider || seedream);
+    setBusy(verifyButton, Boolean(verificationTask));
+    setBusy(form, Boolean(verificationTask));
+    if (verifyIndicator) verifyIndicator.hidden = !verificationTask?.indicatorVisible;
     price.hidden = kind === 'design' || seedream || novelai || !model.value;
-    price.textContent = !price.hidden ? priceLabel(modelPrice(provider, model.value, verification?.prices || row?.prices)) : '';
+    price.textContent = !price.hidden ? priceLabel(modelPrice(provider, model.value, verification?.proof.prices || row?.prices)) : '';
   }
 
   function render() {
@@ -514,8 +505,11 @@ export function initializeImageSettings({verify, save, remove, google}) {
   function refreshLanguage() {
     providerOptions(editingKind);
     if (editingDefaultName && nameInput.value === nameInput.dataset.defaultDisplay) {
+      const previous = nameInput.value;
       nameInput.value = localizedAPIResourceName({provider: providerInput.value, name: editingDefaultName});
       nameInput.dataset.defaultDisplay = nameInput.value;
+      if (committed.get(nameInput) === previous) committed.set(nameInput, nameInput.value);
+      if (savedFields.get(nameInput) === previous) savedFields.set(nameInput, nameInput.value);
     }
     render();
     for (const [element, {message, error}] of feedbackMessages) {
@@ -532,25 +526,11 @@ export function initializeImageSettings({verify, save, remove, google}) {
     let finish;
     let failure;
     let failed = false;
-    if (kind === 'verify' || kind === 'save') {
-      current.waitTimer = setTimeout(() => {
-        if (operation !== current) return;
-        current.indicatorVisible = true;
-        current.indicatorShownAt = performance.now();
-        feedback(element, () => t(kind === 'verify' ? '正在验证并获取模型…' : '正在保存资源…'));
-        renderEditor();
-      }, 300);
-    }
     try {
       finish = await work(current);
     } catch (error) {
       failed = true;
       failure = error;
-    }
-    clearTimeout(current.waitTimer);
-    if (operation === current && current.indicatorVisible) {
-      const visibleFor = performance.now() - current.indicatorShownAt;
-      if (visibleFor < 600) await new Promise(resolve => setTimeout(resolve, 600 - visibleFor));
     }
     if (failed) {
       if (operation === current) feedback(element, () => localizeAppError(failure), true);
@@ -563,15 +543,59 @@ export function initializeImageSettings({verify, save, remove, google}) {
     }
   }
 
-  function edit(row, opener, completion, options = {}) {
+  function editorHeading() {
+    const heading = editingId ? editingKind === 'design' ? '编辑设计接口' : '编辑 API 资源'
+      : editingKind === 'design' ? '添加设计接口' : '添加 API 资源';
+    translateMixedLabel(byId('apiResourceEditorTitle'), heading);
+  }
+
+  function fieldValue(field) {
+    return field.type === 'checkbox' ? field.checked : field.value.trim();
+  }
+
+  function editorIsOpen(target = session) {
+    return target === session && dialog.open && !dialog.classList.contains('is-closing');
+  }
+
+  function activeConnectionInputs() {
+    return connectionInputs.filter(field => !field.matches(':disabled'));
+  }
+
+  function connectionChanges() {
+    const candidates = [...activeConnectionInputs(), reuseImageKey];
+    if (isManualModelMode(editingKind, providerInput.value)) candidates.push(manualModel);
+    return candidates.filter(field => committed.get(field) !== savedFields.get(field));
+  }
+
+  function writeError(field, error) {
+    fieldFeedback.invalid(field);
+    const message = typeof error === 'function' ? error : () => localizeAppError(error);
+    feedback(formFeedback, message, true);
+    feedback(sections[editingKind].feedback, message, true);
+  }
+
+  function cancelVerification() {
+    verificationTask?.controller.abort();
+    clearTimeout(verificationTask?.timer);
+    verificationTask = undefined;
+  }
+
+  function invalidateConnection() {
+    cancelVerification();
+    verification = undefined;
+    connectionRevision++;
+    feedback(formFeedback, '');
+    feedback(sections[editingKind].feedback, '');
+  }
+
+  function edit(row, opener, options = {}) {
     if (operation) return;
     const kind = options.kind || 'image';
     const section = sections[kind];
+    session = {};
     editingKind = kind;
     editingId = row?.id;
-    verification = undefined;
-    connectionChanged = kind === 'design' && !row;
-    saveFeedback = completion || section.feedback;
+    invalidateConnection();
     afterSave = options.onSaved;
     selectedModel = row ? rowValue(row, 'model') : '';
     seedreamManualModel = false;
@@ -589,135 +613,333 @@ export function initializeImageSettings({verify, save, remove, google}) {
       form.elements.namedItem(field).value = value || transportDefault(field, providerInput.value);
     }
     reuseImageKey.value = '';
-    const heading = row ? kind === 'design' ? '编辑设计接口' : '编辑 API 资源'
-      : kind === 'design' ? '添加设计接口' : '添加 API 资源';
-    translateMixedLabel(byId('apiResourceEditorTitle'), heading);
-    feedback(formFeedback, '');
+    committed.clear();
+    manualModel.value = isManualModelMode(kind, providerInput.value) || seedreamManualModel ? selectedModel : '';
+    committed = new Map([...editableInputs, providerInput].map(field => [field, fieldValue(field)]));
+    savedFields = new Map(committed);
+    for (const field of editableInputs) fieldFeedback.clear(field);
+    editorHeading();
     renderEditor();
+    committed.set(model, model.value);
+    savedFields.set(model, model.value);
     const focus = resourceEditorInitialFocus(row, providerInput, nameInput);
     const openerId = row?.id;
     drawer.open(row ? () => resolveResourceOpener(section.list, openerId, section.add) : opener || section.add, focus);
   }
 
-  function values() {
-    const draft = Object.fromEntries(new FormData(form));
-    delete draft.name;
-    delete draft.provider;
-    delete draft.concurrency;
-    delete draft.reuseImageKey;
-    delete draft.manualModel;
-    if (draft.clearKey) draft.clearKey = true;
-    else delete draft.clearKey;
-    if (isManualModelMode(editingKind, providerInput.value)
-      || (editingKind === 'image' && providerInput.value === 'seedream' && seedreamManualModel)) {
-      draft.model = manualModel.value.trim();
-    }
-    return draft;
+  function connectionValues() {
+    return Object.fromEntries(activeConnectionInputs().map(field => [field.name, committed.get(field)]));
   }
 
-  function invalidateConnection() {
-    verification = undefined;
-    connectionChanged = true;
-    feedback(formFeedback, '');
+  function resetCredentials(requested) {
+    for (const [field, empty] of [[keyInput, ''], [clearKey, false], [reuseImageKey, '']]) {
+      if (!requested.has(field) || committed.get(field) !== requested.get(field)) continue;
+      if (fieldValue(field) === requested.get(field)) {
+        if (field.type === 'checkbox') field.checked = empty;
+        else field.value = empty;
+      }
+      committed.set(field, empty);
+      savedFields.set(field, empty);
+    }
   }
 
-  form.oninput = event => {
-    if (operation?.kind === 'save') return;
-    const {target} = event;
-    if (target === nameInput) {
-      if (editingDefaultName && nameInput.value !== nameInput.dataset.defaultDisplay) editingDefaultName = undefined;
-    } else if (target === providerInput) {
-      for (const field of transportFields) {
-        form.elements.namedItem(field).value = transportDefault(field, providerInput.value);
-      }
-      keyInput.value = '';
-      clearKey.checked = false;
-      reuseImageKey.value = '';
-      selectedModel = '';
-      seedreamManualModel = false;
-      invalidateConnection();
-    } else if (target === reuseImageKey) {
-      if (applyImageResourceKey(keyInput, readReusableImageResources(providerInput.value), reuseImageKey.value, providerInput.value)) {
-        invalidateConnection();
-      }
-    } else if (target === model) {
-      if (editingKind === 'image' && providerInput.value === 'seedream') {
-        seedreamManualModel = model.value === seedreamOtherModel;
-        selectedModel = seedreamManualModel ? '' : model.value;
-        manualModel.value = '';
-      } else {
-        selectedModel = model.value;
-      }
-    } else if (target === manualModel) {
-      selectedModel = manualModel.value;
-      if (isManualModelMode(editingKind, providerInput.value)) invalidateConnection();
-    } else if (target !== concurrencyInput) {
-      if (target === keyInput) reuseImageKey.value = '';
-      invalidateConnection();
-    }
-    renderEditor();
-  };
+  function persist(trigger, {input, verified, metadataOnly = false} = {}) {
+    const target = session;
+    const revision = connectionRevision;
+    const provider = providerInput.value;
+    const kind = editingKind;
+    const chosenModel = selectedModel;
+    const changed = metadataOnly ? [trigger] : connectionChanges();
+    if (!metadataOnly && trigger) changed.push(trigger);
+    if (!editingId) changed.push(nameInput, concurrencyInput, model, manualModel);
+    const requested = new Map(changed.map(field => [field, committed.get(field)]));
+    const name = requested.get(nameInput);
+    const resourceName = editingDefaultName && name === nameInput.dataset.defaultDisplay ? editingDefaultName : name;
 
-  verifyButton.onclick = () => {
-    if (!dialog.open || dialog.classList.contains('is-closing') || !form.reportValidity() || operation) return;
-    const input = values();
+    const write = (pendingWrite ?? Promise.resolve()).then(async () => {
+      if (!editorIsOpen(target) || (!metadataOnly && connectionRevision !== revision)) return false;
+      const proof = verification === verified ? verified?.proof : undefined;
+      if (verified && !proof && !editingId) return false;
+      const resource = {
+        id: editingId, provider, name: resourceName, metadataOnly,
+        values: metadataOnly ? undefined : {...input, model: chosenModel},
+        verification: proof,
+        concurrency: requested.has(concurrencyInput) ? normalizeAPIResourceConcurrency(requested.get(concurrencyInput)) : undefined,
+      };
+      const saved = kind === 'design' ? await saveDesignAPIResource(resource) : await save(resource);
+      if (kind === 'design') sections.design.rows = readDesignRows();
+      if (!editorIsOpen(target) || providerInput.value !== provider) {
+        render();
+        return true;
+      }
+      const created = !editingId;
+      editingId = saved.id;
+      if (!metadataOnly && verification === verified) verification = undefined;
+      feedback(formFeedback, '');
+      feedback(sections[kind].feedback, '');
+      for (const [field, value] of requested) {
+        if (savedFields.get(field) === value) continue;
+        savedFields.set(field, value);
+        if (fieldValue(field) === value && (field !== nameInput || value)) {
+          fieldFeedback.saved(field === clearKey ? keyInput : field);
+        }
+      }
+      if (requested.has(nameInput) && fieldValue(nameInput) === name) {
+        nameInput.value = localizedAPIResourceName({provider, name: saved.name});
+        committed.set(nameInput, nameInput.value);
+        savedFields.set(nameInput, nameInput.value);
+        editingDefaultName = canonicalAPIResourceName(saved.name, provider) ? saved.name : undefined;
+        nameInput.dataset.defaultDisplay = editingDefaultName ? nameInput.value : '';
+      }
+      if (!metadataOnly) resetCredentials(requested);
+      if (created) {
+        editorHeading();
+        afterSave?.(saved);
+      }
+      render();
+      return true;
+    }).catch(error => {
+      if (editorIsOpen(target)) writeError(trigger, error);
+      return false;
+    }).finally(() => {
+      if (pendingWrite === write) pendingWrite = undefined;
+    });
+    pendingWrite = write;
+    return write;
+  }
+
+  async function verifyConnection(trigger, input) {
+    cancelVerification();
+    const target = session;
     const kind = editingKind;
     const provider = providerInput.value;
     const targetId = editingId;
-    const snapshot = JSON.stringify(input);
-    const manualMode = isManualModelMode(kind, provider);
-    void run(formFeedback, 'verify', async current => {
-      verification = undefined;
-      const verified = kind === 'design'
-        ? await verifyDesignAPIResource(provider, input, {id: targetId})
-        : await verify(provider, input, targetId);
-      return () => {
-        if (operation !== current || !dialog.open || dialog.classList.contains('is-closing')) return;
-        if (editingKind !== kind || editingId !== targetId || providerInput.value !== provider || JSON.stringify(values()) !== snapshot) {
-          feedback(formFeedback, () => t('设置已更改，请重新验证'));
-          return;
-        }
-        verification = verified;
-        selectedModel = verified.models.includes(selectedModel) ? selectedModel : '';
-        feedback(formFeedback, () => t(manualMode ? '已检查手动模型设置。' : '已获取 {n} 个模型。', {n: verified.models.length}));
-      };
-    });
-  };
-
-  form.onsubmit = event => {
-    event.preventDefault();
-    if (!dialog.open || dialog.classList.contains('is-closing') || saveButton.disabled || fields.disabled || operation) return;
-    const kind = editingKind;
-    const resourceName = editingDefaultName && nameInput.value === nameInput.dataset.defaultDisplay
-      ? editingDefaultName : nameInput.value.trim();
-    const resource = {id: editingId, provider: providerInput.value, name: resourceName,
-      values: values(), verification, concurrency: normalizeAPIResourceConcurrency(concurrencyInput.value)};
-    const completion = saveFeedback;
-    const onSaved = afterSave;
-    void run(formFeedback, 'save', async current => {
-      const saved = kind === 'design'
-        ? await saveDesignAPIResource(resource)
-        : await save(resource);
-      if (kind === 'design') {
-        sections.design.rows = readDesignRows();
-        renderConnection();
-        renderList('design');
+    const controller = new AbortController();
+    const current = {controller};
+    const canApply = () => verificationTask === current && editorIsOpen(target) && editingId === targetId;
+    verification = undefined;
+    verificationTask = current;
+    feedback(formFeedback, '');
+    current.timer = setTimeout(() => {
+      if (!canApply()) return;
+      current.indicatorVisible = true;
+      current.indicatorShownAt = performance.now();
+      feedback(formFeedback, () => t('正在验证并获取模型…'));
+      renderEditor();
+    }, 300);
+    renderEditor();
+    let proof;
+    let failure;
+    try {
+      proof = kind === 'design'
+        ? await verifyDesignAPIResource(provider, input, {id: targetId, signal: controller.signal})
+        : await verify(provider, input, targetId, controller.signal);
+    } catch (error) {
+      failure = error;
+    }
+    clearTimeout(current.timer);
+    if (canApply() && current.indicatorVisible) {
+      const remaining = 600 - (performance.now() - current.indicatorShownAt);
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+    }
+    if (!canApply()) {
+      if (verificationTask === current) {
+        verificationTask = undefined;
+        if (editorIsOpen(target)) renderEditor();
       }
-      return () => {
-        feedback(completion, () => t('已保存「{name}」。', {
-          name: localizedAPIResourceName({provider: resource.provider, name: saved?.name || resource.name})
-            || localizedAPIProviderName(resource.provider),
-        }));
-        onSaved?.(saved);
-        if (operation === current && dialog.open && editingId === resource.id) drawer.close();
+      return false;
+    }
+    verificationTask = undefined;
+    if (failure) {
+      writeError(trigger ?? connectionChanges().at(-1), failure);
+      renderEditor();
+      return false;
+    }
+    verification = {proof, input};
+    const row = sections[kind].rows?.find(item => item.id === targetId);
+    const preferredModel = selectedModel || rowValue(row, 'model');
+    selectedModel = provider !== 'gemini-oauth' && proof.models.includes(preferredModel) ? preferredModel : '';
+    renderEditor();
+    if (selectedModel) return persist(trigger, {input, verified: verification});
+    committed.set(model, '');
+    feedback(formFeedback, () => t('请选择模型'));
+    return false;
+  }
+
+  function commitModelOrConnection(trigger, explicit = false) {
+    const provider = providerInput.value;
+    if (!provider) return;
+    // A proof for a new resource cannot be used once the first write assigns its ID.
+    if (!editingId && pendingWrite && !explicit) {
+      const target = session;
+      const revision = connectionRevision;
+      const chosenModel = selectedModel;
+      return pendingWrite.then(() => (
+        editorIsOpen(target) && revision === connectionRevision && chosenModel === selectedModel
+          ? commitModelOrConnection(trigger) : false
+      ));
+    }
+    const designManual = isManualModelMode(editingKind, provider);
+    const input = connectionValues();
+    if (designManual) input.model = selectedModel;
+    const required = [...activeConnectionInputs(), manualModel].filter(field => field.required && !committed.get(field));
+    if (required.length) {
+      const invalid = explicit ? required[0] : required.includes(trigger) ? trigger : undefined;
+      const geminiFormat = provider === 'custom-gemini' || (provider === 'custom' && format.value === 'gemini');
+      const urlError = editingKind === 'design'
+        ? geminiFormat ? '请填写包含 models/{model}:generateContent 的外部 Gemini 对话接口地址。' : '请填写外部 HTTPS chat/completions 接口或本机回环 HTTP 地址。'
+        : geminiFormat ? '请填写包含 /models/{model}:generateContent 的外部 Gemini 接口地址。' : '请填写外部 HTTPS 接口或本机回环 HTTP 地址。';
+      const errorKeys = {
+        key: provider === 'novelai' ? '请填写 NovelAI 持久 API 令牌。' : '请填写有效的 API Key。',
+        manualModel: '请填写有效的模型 ID。',
+        url: urlError,
+        project: '请填写有效的 Google Cloud 项目 ID 或项目编号。',
+        clientId: '请填写 Google Cloud 的 Web 应用 Client ID。',
       };
+      if (invalid) writeError(invalid, () => t(errorKeys[invalid.name]));
+      return;
+    }
+    if (verification && !explicit) {
+      if (selectedModel) return persist(trigger, {input: verification.input, verified: verification});
+      return;
+    }
+    if (editingKind === 'image' && provider === 'seedream') {
+      if (selectedModel) return persist(trigger, {input});
+      return;
+    }
+    const needsVerification = explicit || !editingId || connectionChanges().length;
+    if (needsVerification) {
+      if (provider !== 'gemini-oauth' || explicit) {
+        const result = verifyConnection(trigger, input);
+        if (verificationTask) verificationTask.completion = result;
+        return result;
+      }
+      feedback(formFeedback, () => t('请先验证当前接口配置并获取模型。'));
+    } else if (selectedModel && (trigger === model || trigger === manualModel)) {
+      return persist(trigger, {input});
+    }
+  }
+
+  function commitField(field, value, reverted = false) {
+    if (!editorIsOpen() || field.matches(':disabled')) return;
+    committed.set(field, value);
+    fieldFeedback.clear(field);
+    if (field === nameInput || field === concurrencyInput) {
+      if (field === nameInput && !value && editingId) {
+        nameInput.value = savedFields.get(nameInput);
+        committed.set(nameInput, nameInput.value);
+        reverted = true;
+      }
+      if (reverted) {
+        feedback(formFeedback, '');
+        feedback(sections[editingKind].feedback, '');
+        return;
+      }
+      if (editingId) return persist(field, {metadataOnly: true});
+      if (pendingWrite) {
+        const target = session;
+        return pendingWrite.then(() => {
+          if (editorIsOpen(target) && editingId && committed.get(field) === value && savedFields.get(field) !== value) {
+            return commitField(field, value);
+          }
+        });
+      }
+      return;
+    }
+    if (field === model) {
+      const other = value === seedreamOtherModel;
+      if (other || seedreamManualModel) {
+        seedreamManualModel = other;
+        committed.set(manualModel, '');
+        manualModel.value = '';
+      }
+      selectedModel = other ? '' : value;
+    } else if (field === manualModel) {
+      selectedModel = value;
+      if (isManualModelMode(editingKind, providerInput.value)) invalidateConnection();
+    } else {
+      if (field === reuseImageKey) {
+        if (!applyImageResourceKey(keyInput, readReusableImageResources(providerInput.value), value)) return;
+        committed.set(keyInput, fieldValue(keyInput));
+      } else if (field === keyInput) {
+        reuseImageKey.value = '';
+        committed.set(reuseImageKey, '');
+      } else if (field === clearKey && value) {
+        keyInput.value = '';
+        committed.set(keyInput, '');
+      } else if (field === modelListURL && isManualModelMode(editingKind, providerInput.value)) {
+        manualModel.value = selectedModel;
+        committed.set(manualModel, selectedModel);
+      }
+      invalidateConnection();
+      if (editingId && !selectedModel && !connectionChanges().length) {
+        const row = sections[editingKind].rows?.find(item => item.id === editingId);
+        selectedModel = rowValue(row, 'model');
+        committed.set(model, selectedModel);
+      }
+    }
+    renderEditor();
+    if (reverted && !connectionChanges().length) {
+      feedback(formFeedback, '');
+      feedback(sections[editingKind].feedback, '');
+      return;
+    }
+    return commitModelOrConnection(field);
+  }
+
+  for (const field of editableInputs) {
+    const invalid = () => field.getAttribute('aria-invalid') === 'true';
+    bindFieldCommit(field, {
+      readValue: () => fieldValue(field),
+      getSavedValue: () => (invalid() ? savedFields : committed).get(field),
+      commit: value => commitField(field, value),
+      onUnchanged: value => { if (invalid()) return commitField(field, value, true); },
+    });
+  }
+  providerInput.onchange = () => {
+    if (!editorIsOpen() || editingId || committed.get(providerInput) === providerInput.value) return;
+    committed.set(providerInput, providerInput.value);
+    for (const name of transportFields) {
+      const field = form.elements.namedItem(name);
+      field.value = transportDefault(name, providerInput.value);
+    }
+    keyInput.value = '';
+    clearKey.checked = false;
+    reuseImageKey.value = '';
+    manualModel.value = '';
+    selectedModel = '';
+    seedreamManualModel = false;
+    for (const field of [...connectionInputs, reuseImageKey, model, manualModel]) {
+      fieldFeedback.clear(field);
+      committed.set(field, fieldValue(field));
+      savedFields.set(field, fieldValue(field));
+    }
+    invalidateConnection();
+    renderEditor();
+    committed.set(model, model.value);
+    savedFields.set(model, model.value);
+  };
+  verifyButton.onclick = () => {
+    if (editorIsOpen() && !operation && !verificationTask) return commitModelOrConnection(undefined, true);
+  };
+  form.onsubmit = event => event.preventDefault();
+  const closeEditor = () => {
+    cancelVerification();
+    drawer.close();
+  };
+  doneButton.onclick = () => {
+    const committing = verificationTask?.completion ?? pendingWrite;
+    if (!editingId || !committing) return closeEditor();
+    const target = session;
+    return committing.then(saved => {
+      if (saved && editorIsOpen(target)) closeEditor();
     });
   };
 
   for (const [kind, section] of Object.entries(sections)) {
-    section.add.onclick = () => edit(undefined, section.add, section.feedback, {kind});
+    section.add.onclick = () => edit(undefined, section.add, {kind});
   }
-  close.onclick = () => drawer.close();
+  close.onclick = closeEditor;
 
   function cancelRemove(id, kind) {
     if (operation) return;
@@ -757,13 +979,17 @@ export function initializeImageSettings({verify, save, remove, google}) {
   }
 
   dialog.addEventListener('close', () => {
-    if (operation?.kind === 'verify' || operation?.kind === 'save') operation = undefined;
+    if (dialog.open) return;
+    cancelVerification();
+    for (const field of editableInputs) fieldFeedback.clear(field);
     keyInput.value = '';
     reuseImageKey.value = '';
     verification = undefined;
     editingId = undefined;
     editingKind = 'image';
-    connectionChanged = false;
+    committed.clear();
+    savedFields.clear();
+    session = undefined;
     afterSave = undefined;
   });
   byId('copyOAuthOrigin').onclick = async () => {
@@ -786,8 +1012,8 @@ export function initializeImageSettings({verify, save, remove, google}) {
 
   render();
   return {
-    openAdd(opener, completion, options) {
-      if (Array.isArray(sections.image.rows)) edit(undefined, opener, completion, {...options, kind: 'image'});
+    openAdd(opener, options) {
+      if (Array.isArray(sections.image.rows)) edit(undefined, opener, {...options, kind: 'image'});
     },
     update(value) { sections.image.rows = value; render(); },
     refreshLanguage,

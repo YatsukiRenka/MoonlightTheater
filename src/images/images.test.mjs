@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {cloudUploadSignature, drainCloudUploads} from './images.mjs';
 import test from 'node:test';
 import {CLOUD_ORIGINAL_LOCKED} from '../history/history-download.mjs';
 import {imageDownloadFilename, imageDownloadTimestamp} from './image-deck.mjs';
@@ -199,6 +200,43 @@ test('Studio reuses decoded frame data until a later attempt replaces it', async
   assert.equal(await replacement.text(), 'retried frame');
   const historySource = {base64: Buffer.from('history thumbnail').toString('base64'), mime: 'image/png'};
   assert.equal(cacheImageFrameBlob(cache, 2, historySource), replacement);
+});
+
+test('manual cloud sync retries unchanged retained originals and waits for the retry before merging', async () => {
+  const original = new Blob(['original'], {type: 'image/png'});
+  const failedRecord = {time: 1000, imageIndices: [0], images: [original]};
+  const upload = async () => {};
+  const failedUploads = new Map(['retained', 'changed', 'deleted', 'deleting', 'cached'].map(id => [id, {
+    upload, signature: cloudUploadSignature(failedRecord),
+  }]));
+  const retained = {
+    retained: {...failedRecord, id: 'retained', images: [original.slice(0, original.size, original.type)]},
+    changed: {...failedRecord, id: 'changed', images: [new Blob(['different original'], {type: 'image/png'})]},
+    deleting: {...failedRecord, id: 'deleting'},
+    cached: {...failedRecord, id: 'cached', cloud: {id: 'cached-preview'}},
+  };
+  const events = [];
+  let pending = Promise.resolve();
+  await drainCloudUploads({
+    waitForUploads: () => {
+      events.push('drain');
+      return pending;
+    },
+    failedUploads,
+    readRecord: async id => retained[id],
+    canContinue: () => true,
+    isDeleting: id => id === 'deleting',
+    queueUpload(record, _staged, send) {
+      assert.ok(send === upload, 'retry keeps the original account and consent binding');
+      events.push(record.id);
+      pending = new Promise(resolve => setImmediate(() => {
+        events.push('retry finished');
+        resolve();
+      }));
+    },
+  });
+  assert.deepEqual(events, ['drain', 'retained', 'drain', 'retry finished']);
+  for (const id of ['changed', 'deleted', 'cached']) assert.equal(failedUploads.has(id), false);
 });
 
 test('retry sends the current key to the captured endpoint with the original request inputs', async () => {
