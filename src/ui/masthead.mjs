@@ -5,6 +5,7 @@ import {watchIndicator} from './moving-indicator.mjs';
 
 const plainClick = event => !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 const compactQuery = '(max-width: 59.999em)';
+const sharePrefix = '#share=';
 const touchEnabledDocuments = new WeakSet();
 
 // WebKit needs a touch listener to apply :active to taps.
@@ -22,11 +23,23 @@ export function focusPageHeading(section) {
 }
 
 function pageFragment(hash) {
+  if (hash.startsWith(sharePrefix)) return null;
   if (hash === '#historyBackup') return {key: 'settings', anchor: 'historyBackup'};
   if (hash === '#libraryRules') return {key: 'library', anchor: 'libraryRules'};
   if (hash === '#imageStudio') return {key: 'studio', anchor: 'imageStudio'};
   const key = hash.slice(1);
   return {key: ['library', 'history', 'tools', 'settings'].includes(key) ? key : 'studio'};
+}
+
+export function watchShareFragments(receive, win = window) {
+  function consume() {
+    const fragment = win.location.hash;
+    if (!fragment.startsWith(sharePrefix)) return;
+    win.history.replaceState(win.history.state, '', '#studio');
+    receive(fragment);
+  }
+  win.addEventListener('hashchange', consume);
+  consume();
 }
 
 export function navigationNeedsMenu(nav) {
@@ -126,6 +139,7 @@ export function setupResponsiveNavigation(doc = document, win = window, closeMen
 
 export function setupPageNavigation(render, doc = document, win = window, onFragment = () => false) {
   const initialHash = win.location.hash;
+  const initialRoute = pageFragment(initialHash) ?? pageFragment('#studio');
   let shownPage;
   let enteringSection = null;
   let entrancePending = false;
@@ -177,10 +191,12 @@ export function setupPageNavigation(render, doc = document, win = window, onFrag
     else finish();
   }
 
-  function navigate() {
+  function navigate(event) {
     navigated = true;
+    // Share handling has already replaced the URL. Keep the visible page until import is accepted.
+    if (event?.newURL && new URL(event.newURL).hash.startsWith(sharePrefix)) return;
     const route = pageFragment(win.location.hash);
-    show(route, true);
+    if (route) show(route, true);
   }
 
   win.history.scrollRestoration = 'manual';
@@ -198,10 +214,11 @@ export function setupPageNavigation(render, doc = document, win = window, onFrag
   win.addEventListener('pageshow', event => {
     if (event.persisted || navigated) return;
     win.requestAnimationFrame(() => {
-      if (!navigated && win.location.hash === initialHash) scrollToFragment(pageFragment(initialHash).anchor, false);
+      if (!navigated && win.location.hash === initialHash) scrollToFragment(initialRoute.anchor, false);
     });
   }, {once: true});
-  show(pageFragment(initialHash), initialHash === '#historyBackup');
+  show(initialRoute, initialHash === '#historyBackup');
+  return navigate;
 }
 
 export function setupMenu(doc = document, win = window) {

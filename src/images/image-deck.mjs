@@ -5,6 +5,11 @@ import {imageHistoryCloudFrame} from './image-history.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 
 const extensions = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg'};
+function imageDownloadName(record, index, blob) {
+  const seed = String(record.seed ?? '').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40);
+  return `moonlight-${seed}-${index + 1}.${extensions[blob.type]}`;
+}
+
 function cloudFrameSourceKey(record, frameIndex) {
   if (!record.cloud) return null;
   const slot = record.imageIndices?.indexOf(frameIndex) ?? frameIndex;
@@ -38,6 +43,26 @@ function imageFrameHasCloudPreview(record, slot, image) {
   const cloudFrame = imageHistoryCloudFrame(record, slot);
   const preview = cloudFrame?.cloud.renditions[cloudFrame.slot]?.details?.preview;
   return preview?.bytes === image.size && preview.mime === image.type;
+}
+
+const matchesRendition = (blob, rendition) => rendition?.bytes === blob.size && rendition.mime === blob.type;
+
+export function getImageShareFile(record, frameIndex, retainedOriginal) {
+  const slot = record.imageIndices?.indexOf(frameIndex) ?? frameIndex;
+  const local = record.images[slot];
+  if (!local && !retainedOriginal) return null;
+
+  const cloudFrame = imageHistoryCloudFrame(record, slot);
+  const details = cloudFrame?.cloud.renditions[cloudFrame.slot]?.details;
+  const localOriginal = local && (!cloudFrame || matchesRendition(local, details?.original)) ? local : null;
+  const original = localOriginal ?? retainedOriginal ?? null;
+  const blob = original ?? local;
+  const rendition = original ? details?.original
+    : [details?.preview, details?.thumbnail].find(candidate => matchesRendition(local, candidate));
+  return {
+    blob, name: imageDownloadName(record, slot, blob), isPreview: !original,
+    width: rendition?.width, height: rendition?.height,
+  };
 }
 
 export function nextImageRating(previous, rating, time = Date.now()) {
@@ -501,6 +526,9 @@ export function mountImageDeck(container, record, {
     element: deck,
     stage,
     isShowingOriginal,
+    getLoadedOriginal(frameIndex) {
+      return originals.get(frameIndex) ?? null;
+    },
     selectFrame(frameIndex) {
       const index = imageIndices.indexOf(frameIndex);
       if (index < 0) return false;

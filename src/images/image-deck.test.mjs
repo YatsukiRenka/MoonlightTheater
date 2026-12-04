@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
+import {getImageShareFile, imageFrameSourceKey, mountImageDeck} from './image-deck.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 import {lang, setLanguage, t as translate} from '../ui/i18n.mjs';
 
@@ -205,6 +205,64 @@ test('a cloud frame already holding its preview does not download another previe
   assert.deepEqual(requests, ['original']);
   assert.equal(originalButton.hidden, true);
   assert.equal(deck.isShowingOriginal(), false);
+});
+
+test('sharing a cloud frame uses its local preview when no original is already loaded', () => {
+  const preview = new Blob(['preview'], {type: 'image/webp'});
+  const original = new Blob(['cloud original'], {type: 'image/png'});
+  const record = {id: 'share-cloud', seed: 'F3B9B0BC', images: [preview], imageIndices: [5],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [5], renditions: [{details: {
+      preview: {bytes: preview.size, mime: preview.type, width: 512, height: 288},
+      original: {bytes: original.size, mime: original.type},
+    }}]}};
+  const shared = getImageShareFile(record, 5);
+  assert.equal(shared.blob, preview);
+  assert.equal(shared.isPreview, true);
+  assert.equal(shared.name, 'moonlight-F3B9B0BC-1.webp');
+  assert.deepEqual([shared.width, shared.height], [512, 288]);
+});
+
+test('sharing uses the original already retained by the viewer after loading it', async t => {
+  const preview = new Blob(['preview'], {type: 'image/webp'});
+  const original = new Blob(['cloud original'], {type: 'image/png'});
+  const record = {id: 'share-retained-original', seed: 'F3B9B0BC', images: [preview], imageIndices: [5],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [5], renditions: [{details: {
+      preview: {bytes: preview.size, mime: preview.type, width: 512, height: 288},
+      original: {bytes: original.size, mime: original.type, width: 2048, height: 1152},
+    }}]}};
+  const requests = [];
+  const {deck, viewerControls} = mountViewerDeck(t, record, {
+    cloud: {async image(_record, _slot, tier) {
+      requests.push(tier);
+      return tier === 'original' ? original : preview;
+    }},
+  });
+
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, []);
+  viewerControls.original.children[0].click();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const retainedOriginal = deck.getLoadedOriginal(5);
+  assert.ok(retainedOriginal === original, 'viewer exposes the original it already loaded');
+  const shared = getImageShareFile(record, 5, retainedOriginal);
+  assert.equal(shared.blob, original);
+  assert.equal(shared.isPreview, false);
+  assert.equal(shared.name, 'moonlight-F3B9B0BC-1.png');
+  assert.deepEqual([shared.width, shared.height], [2048, 1152]);
+  assert.deepEqual(requests, ['original']);
+});
+
+test('sharing prefers local original over a separately retained original', () => {
+  const original = new Blob(['local original'], {type: 'image/png'});
+  const retainedOriginal = new Blob(['retained original'], {type: 'image/webp'});
+  const record = {id: 'share-local-original', seed: 'F3B9B0BC', images: [original],
+    cloud: {version: 1, manifestId: 'manifest', renditions: [{details: {
+      original: {bytes: original.size, mime: original.type},
+    }}]}};
+  const shared = getImageShareFile(record, 0, retainedOriginal);
+  assert.equal(shared.blob, original);
+  assert.equal(shared.isPreview, false);
 });
 
 test('a cloud frame holding its thumbnail still downloads and shows preview loading status', async t => {

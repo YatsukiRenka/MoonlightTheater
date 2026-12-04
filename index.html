@@ -567,6 +567,36 @@
   </div>
   <div class="mask-redraw-content" id="imageMaskContentReference"></div>
 </dialog>
+<dialog id="imageShareDialog" aria-labelledby="imageShareTitle" aria-describedby="imageShareNote">
+  <div class="dialoghead">
+    <h2 id="imageShareTitle" data-i18n="分享这张图">分享这张图</h2>
+    <button id="closeImageShare" class="icon-btn" type="button" aria-label="关闭" autofocus><i data-icon="x"></i></button>
+  </div>
+  <img id="imageSharePreview" alt="" decoding="async" hidden>
+  <p id="imageShareNote" class="note"></p>
+  <p id="imageSharePreviewNote" class="note" hidden></p>
+  <div id="imageShareLinkSection" hidden>
+    <label class="settinglabel"><span data-i18n="分享链接">分享链接</span><input id="imageShareLink" type="text" dir="ltr" readonly></label>
+  </div>
+  <div class="image-share-actions">
+    <button id="copyImageShareLink" class="copy" type="button" data-i18n="复制链接" hidden>复制链接</button>
+    <button id="shareImageSystem" class="secondary" type="button" data-i18n="系统分享" hidden>系统分享</button>
+    <button id="copyImageBinary" class="secondary" type="button" data-i18n="复制图片" hidden>复制图片</button>
+  </div>
+  <p id="imageShareStatus" class="note" role="status"></p>
+</dialog>
+<dialog id="sharedCastDialog" aria-labelledby="sharedCastHeading" aria-describedby="sharedCastNote">
+  <div class="dialoghead"><h2 id="sharedCastHeading" data-i18n="导入分享的角色">导入分享的角色</h2></div>
+  <p id="sharedCastSeed"></p>
+  <ul id="sharedCastRows" hidden></ul>
+  <blockquote id="sharedCastPrompt" dir="auto" hidden></blockquote>
+  <p id="sharedCastImage" class="note" dir="auto" hidden></p>
+  <p id="sharedCastNote" class="note" data-i18n="不会自动生图，导入后可继续编辑。">不会自动生图，导入后可继续编辑。</p>
+  <div class="shared-cast-actions">
+    <button id="sharedCastAccept" class="copy" type="button" data-i18n="导入">导入</button>
+    <button id="sharedCastCancel" class="secondary" type="button" data-i18n="取消" autofocus>取消</button>
+  </div>
+</dialog>
 <div class="toast-stack" id="toastStack" tabindex="-1" aria-label="通知"></div>
 <div class="vh" id="toastPolite" aria-live="polite" aria-relevant="additions"></div>
 <div class="vh" id="toastAssertive" aria-live="assertive" aria-relevant="additions"></div>

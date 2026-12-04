@@ -34,6 +34,9 @@ function withoutApprovedHooks(file, source) {
     'cloud/cloud-image-store.mjs': [
       ['      if (await readImageHistoryMarker(metadata.id)) return {skipped: true};\n', ''],
     ],
+    'images/image-deck.mjs': [
+      ['    getLoadedOriginal(frameIndex) {\n      return originals.get(frameIndex) ?? null;\n    },\n', ''],
+    ],
   }[file] ?? [];
   for (const [hook, headSource] of edits) {
     const occurrenceCount = source.split(hook).length - 1;

@@ -5,6 +5,7 @@ import {initializeImageControls} from './image-controls.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 import {mountImageFeed} from './image-feed.mjs';
 import {createImageViewer} from './image-viewer.mjs';
+import {createImageShareDialog} from './image-share-dialog.mjs';
 import {downloadImageBlob, downloadImageOriginal, imageDownloadFilename, imageDownloadTimestamp, readImageOriginal} from './image-deck.mjs';
 import {imageEndpointIdentity, ImageJobQueue, migrateImageJobResultId, readImageJobStatuses, sameImageEndpoint} from './image-jobs.mjs';
 import {isImagePlateOnScreen, localizeImageJobError, mountImageJobView} from './image-job-view.mjs';
@@ -456,6 +457,7 @@ export function mountImageHistoryFeed({
 export function initializeImages(getPrompt, cloud, {
   notify = () => {}, getPresentationAspect = () => undefined, getMaskContentRows = () => [],
   imageRatings = () => null, ratingForImage, onRateImage, canRate,
+  shareContext,
   onDeleteRecord, onHistoryVisible, onHistorySelect,
   onRemoteHistoryChange = () => {}, onReferenceAvailabilityChange = () => {},
 } = {}) {
@@ -547,8 +549,17 @@ export function initializeImages(getPrompt, cloud, {
     onDeleteRecord,
     canDeleteRecord: (record, job) => canDeleteImage(record?.id ?? job.resultId, feedJobStatuses),
   });
+  const imageShareDialog = shareContext && createImageShareDialog({
+    document,
+    getContext: shareContext,
+    getLocation: () => document.defaultView?.location ?? globalThis.location,
+  });
   const viewerOptions = {
     document, ...ratingOptions, cloud, onDeleteRecord,
+    ...(imageShareDialog && {
+      onShareImage: options => imageShareDialog.open(options),
+      closeShareImage: owner => imageShareDialog.close(owner),
+    }),
     isUploading: record => cloudUploadCounts.has(record?.id),
   };
   const viewer = createImageViewer({
@@ -1347,6 +1358,7 @@ export function initializeImages(getPrompt, cloud, {
     jobsView.refreshLanguage(jobCardMessage);
     feed.refreshLanguage();
     viewer.refreshLanguage();
+    imageShareDialog?.refreshLanguage();
     if (feedStatus.textContent) feedStatus.textContent = t('无法读取此浏览器的生图记录。');
     historyFeed.refreshLanguage();
     showStatus(statusMessage, statusError);

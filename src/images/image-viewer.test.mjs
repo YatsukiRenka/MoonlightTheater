@@ -129,7 +129,9 @@ function findClass(root, className) {
   return null;
 }
 
-function mountTestDeck(doc, {naturalWidth = 400, naturalHeight = 900, isShowingOriginal = () => true} = {}) {
+function mountTestDeck(doc, {
+  naturalWidth = 400, naturalHeight = 900, isShowingOriginal = () => true, loadedOriginals = new Map(),
+} = {}) {
   return (container, _record, {viewerControls}) => {
     const element = doc.createElement('figure');
     const stage = doc.createElement('div');
@@ -149,6 +151,7 @@ function mountTestDeck(doc, {naturalWidth = 400, naturalHeight = 900, isShowingO
       element,
       stage,
       isShowingOriginal,
+      getLoadedOriginal(frameIndex) { return loadedOriginals.get(frameIndex) ?? null; },
       dispose() { element.remove(); },
       selectFrame() { return true; },
       updateRecord() {},
@@ -156,6 +159,69 @@ function mountTestDeck(doc, {naturalWidth = 400, naturalHeight = 900, isShowingO
     };
   };
 }
+
+test('share action follows frame and reuses the viewer-retained original without starting a download', async () => {
+  const doc = fakeDocument();
+  const opener = doc.createElement('button');
+  doc.body.append(opener);
+  doc.activeElement = opener;
+  const firstPreview = image('first preview');
+  const firstOriginal = image('first retained original');
+  const first = {id: 'first-share', prompt: '', imageIndices: [4], images: [firstPreview],
+    cloud: {version: 1, manifestId: 'manifest', imageIndices: [4], renditions: [{details: {
+      preview: {bytes: firstPreview.size, mime: firstPreview.type},
+      original: {bytes: firstOriginal.size, mime: firstOriginal.type},
+    }}]}};
+  const secondPreview = image('second preview');
+  const secondOriginal = image('second original');
+  const second = {id: 'second-share', prompt: 'Stored prompt', language: 'ja', imageIndices: [8], images: [secondPreview],
+    cloud: {version: 1, manifestId: 'second-manifest', imageIndices: [8], renditions: [{details: {
+      preview: {bytes: secondPreview.size, mime: secondPreview.type},
+      original: {bytes: secondOriginal.size, mime: secondOriginal.type},
+    }}]}};
+  const shares = [];
+  const closedOwners = [];
+  const cloudRequests = [];
+  const loadedOriginals = new Map([[4, firstOriginal]]);
+  const viewer = createImageViewer({document: doc,
+    cloud: {ready: true, async image(...request) { cloudRequests.push(request); throw new Error('share must not fetch'); }},
+    mountDeck: mountTestDeck(doc, {loadedOriginals}),
+    onShareImage: options => shares.push(options),
+    closeShareImage: owner => closedOwners.push(owner),
+  });
+
+  assert.equal(viewer.open({frames: [{record: first}, {record: second}], record: first, frameIndex: 4}), true);
+  const dialog = findClass(doc.body, 'image-viewer');
+  const share = findClass(dialog, 'image-viewer-share');
+  const downloadActions = findClass(dialog, 'image-viewer-download-actions');
+  assert.ok(share.parentNode === downloadActions, 'image without prompt still has share action near download actions');
+  share.listeners.get('click')[0]();
+  assert.equal(shares.length, 1);
+  assert.ok(shares[0].record === first, 'share callback receives selected record');
+  assert.equal(shares[0].frameIndex, 4);
+  assert.equal(shares[0].imageSize, '400x900');
+  loadedOriginals.set(4, image('later original for same frame index'));
+  const firstImage = await shares[0].getImage();
+  assert.equal(firstImage.blob, firstOriginal);
+  assert.equal(firstImage.isPreview, false);
+  assert.deepEqual(cloudRequests, []);
+
+  findClass(dialog, 'is-next').listeners.get('click')[0]();
+  const promptHeading = findClass(dialog, 'image-viewer-prompt-heading');
+  assert.ok(share.parentNode === promptHeading, 'prompted image places share beside prompt copy');
+  share.listeners.get('click')[0]();
+  assert.equal(shares.length, 2);
+  assert.ok(shares[1].record === second, 'share follows current record');
+  assert.equal(shares[1].frameIndex, 8);
+  const secondImage = await shares[1].getImage();
+  assert.equal(await secondImage.blob.text(), 'second preview');
+  assert.equal(secondImage.isPreview, true);
+  assert.deepEqual(cloudRequests, []);
+  viewer.close();
+  assert.equal(closedOwners.length, 1);
+  assert.ok(closedOwners[0] === shares[0].owner && shares[0].owner === shares[1].owner,
+    'closing parent viewer only closes its own share dialog');
+});
 
 test('viewer protects the picture, rows, columns and steps, and closes on blurred space or close control', async () => {
   const doc = fakeDocument();
