@@ -26,6 +26,7 @@ const metadataTimeout = 30_000;
 const chunkTimeout = 180_000;
 const fileTimeout = 1_800_000;
 const uploadedRenditions = new WeakMap();
+const driveBackupListings = new WeakMap();
 
 export async function authorizeDrive(clientId, options) {
   if (!validGoogleClientId(clientId)) throw new Error(t('请填写 Google Cloud 的 Web 应用 Client ID。'));
@@ -131,6 +132,39 @@ function fileRecord(item, kind) {
 export async function listDriveBackups(auth, {send = globalThis.fetch} = {}) {
   const {files} = await listAppDataFiles(auth, fileKinds.backup, send);
   return files.sort((a, b) => Date.parse(b.createdTime) - Date.parse(a.createdTime));
+}
+
+// Register authorized IDs at the public entry point after the frozen reader succeeds.
+const readDriveBackupListing = listDriveBackups;
+listDriveBackups = async function listManagedDriveBackups(auth, options) {
+  const backups = await readDriveBackupListing(auth, options);
+  if (auth && (typeof auth === 'object' || typeof auth === 'function')) {
+    driveBackupListings.set(auth, new Set(backups.map(file => file.id)));
+  }
+  return backups;
+};
+
+export async function deleteDriveBackup(auth, id, {send = globalThis.fetch} = {}) {
+  if (typeof id !== 'string' || !fileIdPattern.test(id) || !driveBackupListings.get(auth)?.has(id)) {
+    throw new Error(t('Google Drive 备份编号无效。'));
+  }
+
+  const waitForAccess = auth.waitForDriveAccess;
+  if (waitForAccess) {
+    const access = waitForAccess();
+    if (access !== true && (!await access || waitForAccess() !== true)) throw statusError(401);
+  }
+  if (!driveBackupListings.get(auth)?.has(id)) throw new Error(t('Google Drive 备份编号无效。'));
+
+  try {
+    const requestAuth = {token: auth.token, expires: auth.expires};
+    const reply = await driveRequest(requestAuth, driveURL(`${filesPath}/${id}`), send, {method: 'DELETE'});
+    try { await cancelResponseBody(reply.response); }
+    finally { reply.dispose(); }
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  driveBackupListings.get(auth)?.delete(id);
 }
 
 export async function listDriveImageManifests(auth, {limit, send = globalThis.fetch} = {}) {

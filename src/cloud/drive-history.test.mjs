@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {authorizeGoogle} from '../images/image-client.mjs';
 import {
-  authorizeDrive, discardDriveImageRendition, downloadDriveBackup, downloadDriveImageObject, listDriveBackups,
+  authorizeDrive, deleteDriveBackup, discardDriveImageRendition, downloadDriveBackup, downloadDriveImageObject, listDriveBackups,
   maxDriveBackupBytes, readDriveAccount, uploadDriveBackup, uploadDriveImageObject,
 } from './drive-history.mjs';
 
@@ -148,6 +148,85 @@ test('lists only app-data backups across pages and downloads the selected versio
   }});
   assert.equal(chosen.type, 'application/octet-stream');
   assert.equal(await chosen.text(), 'cipher');
+});
+
+test('Drive backup deletion accepts only IDs in the latest successful listing', async () => {
+  const authorization = {...auth};
+  const listingIds = ['listed-before', 'listed-now'];
+  let listingCount = 0;
+  const readListing = async () => listDriveBackups(authorization, {send: async () => {
+    const id = listingIds[listingCount++];
+    return Response.json({files: [{id, name: `${id}.moonlight-history.enc`, size: '5', createdTime: createTime}]});
+  }});
+  await readListing();
+  await readListing();
+
+  let deleteCount = 0;
+  await assert.rejects(deleteDriveBackup(authorization, 'listed-before', {
+    send: async () => { deleteCount++; return new Response(null, {status: 204}); },
+  }), Error);
+  await assert.rejects(deleteDriveBackup(authorization, 'gallery-object', {
+    send: async () => { deleteCount++; return new Response(null, {status: 204}); },
+  }), Error);
+  assert.equal(deleteCount, 0);
+
+  await deleteDriveBackup(authorization, 'listed-now', {send: async (href, request) => {
+    const url = checkRequest(href, request);
+    assert.equal(url.pathname, '/drive/v3/files/listed-now');
+    assert.equal(request.method, 'DELETE');
+    deleteCount++;
+    return new Response(null, {status: 204});
+  }});
+  assert.equal(deleteCount, 1);
+  await assert.rejects(deleteDriveBackup(authorization, 'listed-now', {
+    send: async () => { deleteCount++; return new Response(null, {status: 204}); },
+  }), Error);
+  assert.equal(deleteCount, 1);
+});
+
+test('Drive backup deletion treats 404 as complete and propagates auth and other failures', async () => {
+  const authorization = {...auth};
+  await listDriveBackups(authorization, {send: async () => Response.json({files: [
+    {id: 'vanished-backup', name: 'vanished-backup.moonlight-history.enc', size: '5', createdTime: createTime},
+    {id: 'retry-backup', name: 'retry-backup.moonlight-history.enc', size: '6', createdTime: createTime},
+  ]})});
+
+  let vanishedRequests = 0;
+  await deleteDriveBackup(authorization, 'vanished-backup', {send: async (_href, request) => {
+    assert.equal(request.method, 'DELETE');
+    vanishedRequests++;
+    return new Response(null, {status: 404});
+  }});
+  await assert.rejects(deleteDriveBackup(authorization, 'vanished-backup', {
+    send: async () => { vanishedRequests++; return new Response(null, {status: 204}); },
+  }), Error);
+  assert.equal(vanishedRequests, 1);
+
+  let failureStatus;
+  await assert.rejects(deleteDriveBackup(authorization, 'retry-backup', {send: async () => {
+    return new Response(null, {status: 503});
+  }}), error => {
+    failureStatus = error.status;
+    return error.status === 503;
+  });
+  assert.equal(failureStatus, 503);
+  await assert.rejects(deleteDriveBackup(authorization, 'retry-backup', {send: async () => Response.json(null, {status: 401})}), {status: 401});
+});
+
+test('Drive backup DELETE sends once when authorization changes after a 401', async () => {
+  const authorization = {...auth, waitForDriveAccess: () => true};
+  await listDriveBackups(authorization, {send: async () => Response.json({files: [
+    {id: 'single-delete', name: 'single-delete.moonlight-history.enc', size: '5', createdTime: createTime},
+  ]})});
+
+  let requests = 0;
+  await assert.rejects(deleteDriveBackup(authorization, 'single-delete', {send: async (_href, request) => {
+    requests++;
+    assert.equal(request.headers.Authorization, 'Bearer drive-fixture-token');
+    authorization.token = 'replacement-token';
+    return new Response(null, {status: 401});
+  }}), {status: 401});
+  assert.equal(requests, 1);
 });
 
 test('Drive fallback timeout stays active through JSON consumption and clears after success', async t => {

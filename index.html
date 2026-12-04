@@ -339,10 +339,23 @@
               <label class="settinglabel">备份口令<input id="drivePassphrase" type="password" maxlength="256" autocomplete="off"></label>
               <p class="note">在浏览器内加密后上传。恢复时输入该备份的口令。</p>
               <div class="resource-actions"><button class="copy" type="button" id="backupToDrive">加密备份到 Drive</button></div>
-              <label class="settinglabel"><span class="mixed-label" data-i18n="Drive 备份" data-i18n-latin>Drive 备份</span><select id="driveBackupList"></select></label>
-              <div class="resource-actions">
+              <div class="drive-backup-manager">
+                <h4 class="vh" id="driveBackupListHeading" data-i18n="Drive 备份列表">Drive 备份列表</h4>
+                <p class="drive-backup-summary" id="driveBackupSummary"></p>
+                <div class="drive-backup-list-region" id="driveBackupListRegion" role="region" aria-labelledby="driveBackupListHeading" tabindex="-1">
+                  <div class="drive-backup-list-scroller">
+                    <table class="drive-backup-table" id="driveBackupTable" hidden>
+                      <thead><tr><th scope="col"><span class="vh">选择</span></th><th scope="col">时间</th><th scope="col">大小</th></tr></thead>
+                      <tbody id="driveBackupList"></tbody>
+                    </table>
+                    <p class="drive-backup-empty" id="driveBackupEmpty" hidden>暂无备份</p>
+                  </div>
+                </div>
+              </div>
+              <div class="resource-actions drive-backup-actions">
                 <button class="secondary" type="button" id="refreshDriveBackups">刷新列表</button>
                 <button class="secondary" type="button" id="restoreFromDrive" disabled>合并恢复</button>
+                <button class="secondary history-batch-delete" type="button" id="deleteDriveBackups" aria-haspopup="dialog" aria-controls="driveBackupDeletionDialog" disabled>删除所选</button>
               </div>
             </fieldset>
             <div class="cloud-gallery-options">
@@ -361,7 +374,7 @@
                 <button class="secondary" type="button" id="optimizeCloudGallery" disabled>用预览图替换本地原图</button>
                 <button class="secondary" type="button" id="restoreRemovedCloudImages" hidden>从云端恢复已在本地删除的图像记录（0 组）</button>
               </div>
-              <details class="note"><summary>管理 Drive 储存空间<i data-icon="down" aria-hidden="true"></i></summary><p>本地清理保留 Drive 副本。如需清空云端，请打开 Google Drive 设置中的「管理应用」，找到用于授权的应用并删除隐藏应用数据。这会同时清空云图库和整库备份。</p></details>
+              <details class="note"><summary>管理 Drive 储存空间<i data-icon="down" aria-hidden="true"></i></summary><p>本地清理会保留 Drive 副本。整库备份可在上方列表中删除。要清空 Drive 中的全部应用数据（包括云图库和整库备份），请打开 Google Drive 设置中的「管理应用」，找到用于授权的应用并删除其隐藏应用数据。</p></details>
             </div>
             <p class="resource-message" id="driveHistoryStatus" role="status"></p>
           </section>
@@ -568,6 +581,18 @@
     </button>
   </div>
   <div class="mask-redraw-content" id="imageMaskContentReference"></div>
+</dialog>
+<dialog id="driveBackupDeletionDialog" aria-labelledby="driveBackupDeletionTitle">
+  <div class="dialoghead"><h2 id="driveBackupDeletionTitle" data-i18n="删除云端备份">删除云端备份</h2></div>
+  <div class="history-deletion-form">
+    <ul class="drive-backup-deletion-list" id="driveBackupDeletionItems"></ul>
+    <p class="note" id="driveBackupDeletionNotice" data-i18n="云端备份删除后无法恢复，Google Drive 不为这类文件提供回收站。">云端备份删除后无法恢复，Google Drive 不为这类文件提供回收站。</p>
+    <p class="note" id="driveBackupDeletionAllWarning" data-i18n="这会删除全部云端备份。" hidden>这会删除全部云端备份。</p>
+    <div class="history-deletion-actions">
+      <button class="pill" type="button" id="cancelDriveBackupDeletion" autofocus data-i18n="取消">取消</button>
+      <button class="pill history-delete-confirm" type="button" id="confirmDriveBackupDeletion" aria-describedby="driveBackupDeletionNotice"></button>
+    </div>
+  </div>
 </dialog>
 <div class="toast-stack" id="toastStack" tabindex="-1" aria-label="通知"></div>
 <div class="vh" id="toastPolite" aria-live="polite" aria-relevant="additions"></div>

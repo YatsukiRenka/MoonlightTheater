@@ -503,7 +503,8 @@
 
   #dialog,
   #historyImportDialog,
-  #bootError {
+  #bootError,
+  #driveBackupDeletionDialog {
     position: fixed;
     width: min(32rem, calc(100vw - 1.5rem));
     max-height: min(90dvh, calc(100dvh - 1.5rem));
@@ -534,9 +535,9 @@
   #bootError .pill { max-inline-size: 100%; white-space: normal; }
   .boot-error-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
-  :is(#dialog, #historyImportDialog, #bootError)::backdrop { background: var(--scrim); }
-  #dialog:modal:has(.history-deletion-form) { overscroll-behavior: contain; }
-  #dialog:has(.history-deletion-form)::backdrop { overflow: hidden; overscroll-behavior: contain; }
+  :is(#dialog, #historyImportDialog, #bootError, #driveBackupDeletionDialog)::backdrop { background: var(--scrim); }
+  :is(#dialog, #driveBackupDeletionDialog):modal:has(.history-deletion-form) { overscroll-behavior: contain; }
+  :is(#dialog, #driveBackupDeletionDialog):has(.history-deletion-form)::backdrop { overflow: hidden; overscroll-behavior: contain; }
 
   .history-deletion-status { margin: 0; }
   .history-deletion-status:not(:empty) { margin-block-end: .75rem; }
@@ -1328,7 +1329,8 @@
   @media (max-width: 24.9999em) {
     #dialog,
     #historyImportDialog,
-    #bootError { padding: 1rem; }
+    #bootError,
+    #driveBackupDeletionDialog { padding: 1rem; }
 
     .dialoghead { flex-wrap: wrap; }
   }
@@ -1336,7 +1338,8 @@
   @media (max-width: 15.9999em) {
     #dialog,
     #historyImportDialog,
-    #bootError { padding: .875rem; }
+    #bootError,
+    #driveBackupDeletionDialog { padding: .875rem; }
 
     .import-modes > div { padding: .5rem 0; }
   }
