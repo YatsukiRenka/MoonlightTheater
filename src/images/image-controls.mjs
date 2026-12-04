@@ -68,6 +68,7 @@ export function initializeImageControls(initialPreferences, mutate, {
   const presentationMessage = byId('imagePresentationAspectMessage');
   const usePresentationAspect = byId('imageUsePresentationAspect');
   const picker = byId('imageReferences');
+  const referencePickerDefaultAccept = picker.accept;
   const add = byId('imageAddReference');
   const paint = byId('imagePaintMask');
   const paintAdvanced = byId('imagePaintMaskAdvanced');
@@ -331,8 +332,10 @@ export function initializeImageControls(initialPreferences, mutate, {
 
   function renderSettings() {
     advanced.hidden = !caps;
+    picker.accept = Array.isArray(caps?.referenceMimeTypes) && caps.referenceMimeTypes.length
+      ? caps.referenceMimeTypes.join(',') : referencePickerDefaultAccept;
     if (referenceCharacterLabel) referenceCharacterLabel.hidden = !items.length;
-    layer.hidden = !canAttach || caps?.format !== 'openai';
+    layer.hidden = !canAttach || caps?.supportsMask === false || caps?.format !== 'openai';
     refreshValues();
     const none = (label, value = '—') => ({key: '', label: t(label), values: [['', value]]});
     if (!caps) {
@@ -376,7 +379,8 @@ export function initializeImageControls(initialPreferences, mutate, {
 
   function renderNotes() {
     const notes = [];
-    if (caps.format === 'gemini' || (current.partial_images && !['svg', 'gif'].includes(current.output_format))) {
+    if (caps.provider === 'seedream' || caps.format === 'gemini'
+      || (current.partial_images && !['svg', 'gif'].includes(current.output_format))) {
       if (Number(current.n) > 1) notes.push(t('多张图会分次请求，各次分别计费。'));
     }
     if (current.search && caps.search.includes(current.search)) notes.push(t('Google 搜索可能另外计费。'));

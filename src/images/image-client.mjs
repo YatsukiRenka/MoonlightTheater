@@ -1,6 +1,7 @@
 import {rasterMime, sanitizeSVG} from './image-file.mjs';
 import {catalogPrice, combineImageUsage, modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {imageCapabilities, legacyImageOptions, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
+import {imageProviderAdapters, seedreamModels} from './image-providers.mjs';
 import {combineAbortSignals, isResponseTimeout, readImageStream, readResponseChunk, throwIfAborted} from './image-stream.mjs';
 import {createTimeoutSignal} from '../browser-compat.mjs';
 import {requestGoogleToken, validGoogleClientId} from '../cloud/google-oauth.mjs';
@@ -8,7 +9,8 @@ import {safeExternalLink, safeReturnedImageURL} from './image-url.mjs';
 import {t} from '../ui/i18n.mjs';
 
 const resourceKey = 'moonlight-image-resources-v1';
-const resourceIds = ['openai', 'gemini', 'gemini-oauth', 'custom'];
+const adapterIds = Object.keys(imageProviderAdapters);
+const resourceIds = ['openai', 'gemini', 'gemini-oauth', 'custom', ...adapterIds];
 const projectPattern = /^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,20})$/;
 const googleScope = 'https://www.googleapis.com/auth/cloud-platform';
 const maxResponse = 128 * 1024 * 1024;
@@ -72,10 +74,15 @@ function validModel(model, format) {
   return typeof model === 'string' && model.length <= 128 && pattern.test(model);
 }
 
-const providerFormat = (id, resource) => id === 'custom' ? resource.format : id === 'openai' ? 'openai' : 'gemini';
+function providerFormat(id, resource) {
+  if (id === 'custom') return resource.format;
+  return id === 'openai' || adapterIds.includes(id) ? id : 'gemini';
+}
+
 const array = value => Array.isArray(value) ? value : [];
 function savedModels(id, resource) {
-  return [...new Set(array(resource?.models).filter(model => validModel(model, providerFormat(id, resource))))];
+  const models = id === 'seedream' ? [...seedreamModels, resource?.model] : array(resource?.models);
+  return [...new Set(models.filter(model => validModel(model, providerFormat(id, resource))))];
 }
 
 function modelListURL(resource, origin) {
@@ -124,6 +131,15 @@ function validateResource(id, values, previous, origin) {
   if (id !== 'gemini-oauth' && (id !== 'custom' || key) && !validKey(key)) {
     throw new Error(t('请填写有效的 API Key。'));
   }
+  if (id === 'minimax') {
+    const previousRegion = previous?.region || 'intl';
+    const region = field('region') || previousRegion;
+    if (!['intl', 'cn'].includes(region)) throw new Error(t('请选择有效的 MiniMax 站点。'));
+    if (!enteredKey && previous?.key && region !== previousRegion) {
+      throw new Error(t('更换 MiniMax 站点时，请填写该站点的 API Key。'));
+    }
+    return {key, region};
+  }
   if (id === 'gemini-oauth') {
     const clientId = field('clientId');
     const project = field('project');
@@ -164,6 +180,11 @@ export function resolveImageResourceConfig(provider, values, {previous, origin =
   if (!resourceIds.includes(provider)) throw new Error(t('请选择一个有效的接口。'));
   const input = record(values);
   const draft = validateResource(provider, input, previous, origin);
+  if (provider === 'seedream') {
+    const model = typeof input.model === 'string' ? input.model.trim() : '';
+    if (!validModel(model, provider)) throw new Error(t('请填写有效的模型 ID。'));
+    return {...draft, models: savedModels(provider, {model}), model, prices: {}};
+  }
   const verified = verifications.get(verification);
   let models;
   let prices = {};
@@ -201,6 +222,7 @@ export function describeImageResources(saved, authorization, origin = location.o
     },
     custom: {ready: Boolean(customReady), format, supportsReferences: format === 'gemini' || Boolean(editURL(custom, origin))},
   };
+  for (const id of adapterIds) providers[id] = {ready: validKey(saved[id]?.key), format: id};
   for (const id of resourceIds) {
     const models = savedModels(id, saved[id]);
     const model = models.includes(saved[id]?.model) ? saved[id].model : '';
@@ -214,6 +236,7 @@ export function describeImageResources(saved, authorization, origin = location.o
   ]));
   Object.assign(resources['gemini-oauth'], {clientId: oauth.clientId || '', project: oauth.project || ''});
   Object.assign(resources.custom, {url: custom.url || '', format, modelsURL: custom.modelsURL || '', editsURL: custom.editsURL || ''});
+  resources.minimax.region = saved.minimax?.region || 'intl';
   return {providers, resources, canConfigure: true};
 }
 
@@ -255,7 +278,7 @@ const downloadTimeout = 180_000;
 const generationTimeout = 600_000;
 const streamingTimeout = 900_000;
 
-async function outbound(url, options, send, timeout, parentSignal) {
+async function outbound(url, options, send, timeout, parentSignal, {allowHTTPError = false, networkError} = {}) {
   const timeoutRequest = createTimeoutSignal(timeout);
   const combined = combineAbortSignals([parentSignal, timeoutRequest.signal]);
   const dispose = () => {
@@ -274,6 +297,7 @@ async function outbound(url, options, send, timeout, parentSignal) {
     dispose();
     if (isResponseTimeout(error, signal)) throw new Error(t('连接接口超时。'), {cause: error});
     if (signal.aborted) throwIfAborted(signal);
+    if (networkError && error instanceof TypeError) throw new Error(t(networkError), {cause: error});
     const message = loopbackHost(new URL(url).hostname)
       ? t('无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。本机服务还需在浏览器网站设置中允许本站访问本地网络。')
       : t('无法从浏览器直连接口。请检查网络，以及接口是否允许本站跨域访问（CORS）。');
@@ -283,7 +307,7 @@ async function outbound(url, options, send, timeout, parentSignal) {
     dispose();
     throwIfAborted(signal);
   }
-  if (!response.ok) {
+  if (!response.ok && !allowHTTPError) {
     await response.body?.cancel().catch(() => {});
     dispose();
     throw upstreamError(response.status);
@@ -317,9 +341,47 @@ async function boundedBlob(request, limit = maxResponse) {
   }
 }
 
-async function readAPIJSON(request, limit) {
+async function readJSON(request, limit) {
   const text = await (await boundedBlob(request, limit)).text();
-  try { return record(JSON.parse(text)); } catch { throw new Error(t('接口返回的内容不是有效 JSON。')); }
+  try { return JSON.parse(text); } catch { throw new Error(t('接口返回的内容不是有效 JSON。')); }
+}
+
+async function readAPIJSON(request, limit) {
+  return record(await readJSON(request, limit));
+}
+
+function adapterError(failure, httpStatus) {
+  const status = failure?.status ?? (failure?.messageKey ? undefined : httpStatus);
+  const error = failure?.messageKey ? new Error(t(failure.messageKey))
+    : status ? upstreamError(status) : missingImageError();
+  if (status) error.status = status;
+  if (failure?.code) error.code = failure.code;
+  return error;
+}
+
+function providerTransport(adapter, send, signal, timeout, limit = maxResponse) {
+  return async ({url, init, responseType = 'json'}) => {
+    const request = await outbound(url, init, send, timeout, signal, {
+      allowHTTPError: true, networkError: adapter.networkError,
+    });
+    const {ok, status} = request.response;
+    if (ok && responseType === 'blob') return boundedBlob(request, limit);
+    if (!ok) {
+      let result;
+      try {
+        result = await readJSON(request, Math.min(limit, maxCatalogResponse));
+      } catch (error) {
+        if (request.signal.aborted) throw error;
+      }
+      throwIfAborted(signal);
+      throw adapterError(adapter.error?.(result, status), status);
+    }
+    const result = await readJSON(request, limit);
+    throwIfAborted(signal);
+    const failure = adapter.error?.(result, status);
+    if (failure) throw adapterError(failure);
+    return result;
+  };
 }
 
 function hasImageOutput(row, id, provider, format) {
@@ -421,6 +483,17 @@ export function combineImageResponses(previous, incoming) {
   };
 }
 
+function imageVerification(provider, origin, draft, models, prices, authorization) {
+  if (!models.size) throw new Error(t('接口未返回可选的生图模型。'));
+  const verification = Object.freeze({
+    models: Object.freeze([...models].sort((a, b) => a.localeCompare(b, 'en', {numeric: true}))),
+    prices: Object.freeze(Object.fromEntries(prices)),
+    authorization: provider === 'gemini-oauth' ? authorization : undefined,
+  });
+  verifications.set(verification, {id: provider, origin, draft});
+  return verification;
+}
+
 export async function verifyImageResourceConfig(provider, values, {
   previous, origin = location.origin, send = globalThis.fetch,
   authorization, authorize = authorizeGoogle, signal,
@@ -428,6 +501,14 @@ export async function verifyImageResourceConfig(provider, values, {
   if (!resourceIds.includes(provider)) throw new Error(t('请选择一个有效的接口。'));
   const draft = validateResource(provider, record(values), previous, origin);
   const format = providerFormat(provider, draft);
+  const adapter = adapterIds.includes(provider) ? imageProviderAdapters[provider] : undefined;
+  if (adapter) {
+    if (!adapter.verify) throw new Error(t('火山方舟不支持网页验证密钥，首次生图时才能确认是否可用。'));
+    const request = providerTransport(adapter, send, signal, catalogTimeout, maxCatalogResponse);
+    const ids = await adapter.verify({resource: draft}, request);
+    const models = new Set(ids.filter(model => validModel(model, format)));
+    return imageVerification(provider, origin, draft, models, [], authorization);
+  }
   if (provider === 'gemini-oauth' && !currentGoogleToken(authorization, draft)) authorization = await authorize(draft);
   const headers = providerAuthentication(provider, draft, authorization);
   let catalog;
@@ -453,17 +534,10 @@ export async function verifyImageResourceConfig(provider, values, {
     tokens.add(next);
     catalog.searchParams.set('pageToken', next);
   }
-  if (!models.size) throw new Error(t('接口未返回可选的生图模型。'));
-  if (provider === 'custom' && draft.key) {
+  if (models.size && provider === 'custom' && draft.key) {
     await verifyAPIResourceCatalogKey(firstPage, {send, signal});
   }
-  const verification = Object.freeze({
-    models: Object.freeze([...models].sort((a, b) => a.localeCompare(b, 'en', {numeric: true}))),
-    prices: Object.freeze(Object.fromEntries(prices)),
-    authorization: provider === 'gemini-oauth' ? authorization : undefined,
-  });
-  verifications.set(verification, {id: provider, origin, draft});
-  return verification;
+  return imageVerification(provider, origin, draft, models, prices, authorization);
 }
 
 function inline(data, output) {
@@ -483,6 +557,22 @@ async function linkedImage(value, origin, send, providerOrigin, signal) {
   const mime = rasterMime(String.fromCharCode(...new Uint8Array(await data.slice(0, 12).arrayBuffer())));
   if (!mime) throw new Error(t('外部图片地址没有返回受支持的图片。'));
   return {mime, blob: data.slice(0, data.size, mime)};
+}
+
+async function adapterImage(value) {
+  if (value instanceof Blob) {
+    const prefix = new Uint8Array(await value.slice(0, 12).arrayBuffer());
+    const mime = rasterMime(String.fromCharCode(...prefix));
+    return mime ? {mime, blob: value.slice(0, value.size, mime)} : null;
+  }
+  const image = inline(value);
+  if (!image) return null;
+  const chunks = [];
+  for (let start = 0; start < value.length; start += 32768) {
+    const decoded = atob(value.slice(start, start + 32768));
+    chunks.push(Uint8Array.from(decoded, byte => byte.charCodeAt(0)));
+  }
+  return {mime: image.mime, blob: new Blob(chunks, {type: image.mime})};
 }
 
 async function extractImages(response, format, origin, send, output, providerOrigin, {
@@ -598,26 +688,10 @@ function missingImageError() {
   return Object.assign(new Error(t('接口未返回可显示的图片，请检查模型或调整提示词。')), {code: 'missing-image'});
 }
 
-export async function generateImage({provider, model: requestedModel, aspect, prompt, options = {}, references = [], editLayer}, resources, authorization, {
-  origin = location.origin, send = globalThis.fetch, signal, onPartial = () => {}, onImage = () => {}, onProgress = () => {},
-  onRequestStart = () => {}, onResponse = () => {},
-} = {}) {
-  const {providers} = describeImageResources(resources, authorization, origin);
-  const entry = providers[provider];
-  if (!entry?.ready) throw new Error(t('请先在「设置」中配置此接口。'));
-  const resource = resources[provider];
-  const format = providerFormat(provider, resource);
-  const model = requestedModel || entry.model;
-  if (!entry.models.includes(model)) throw new Error(t('请从已验证的模型列表中选择。'));
-  if (!prompt.trim() || prompt.length > 16000) throw new Error(t('请输入 1 到 16000 字符的提示词。'));
-  const caps = imageCapabilities(provider, format, model);
-  validateReferenceImages(references, caps);
-  const hasReferences = references.length > 0;
-  const legacy = legacyImageOptions(format, aspect);
-  const settings = prepareImageOptions(caps, {...legacy, ...options}, hasReferences);
+async function legacyImageRequest({provider, resource, authorization, format, model, prompt, settings, caps, references, editLayer, origin}) {
   const {n, partial_images, ...params} = settings;
   const streaming = Boolean(partial_images);
-  const requests = format === 'gemini' || streaming ? Number(n || 1) : 1;
+  const hasReferences = references.length > 0;
   let url;
   if (provider === 'openai') {
     url = 'https://api.openai.com/v1/images/' + (hasReferences ? 'edits' : 'generations');
@@ -651,7 +725,42 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
     } else body = JSON.stringify(payload);
   } else body = await geminiRequest(prompt, references, params, caps);
   if (typeof body === 'string') headers['Content-Type'] = 'application/json';
-  const rate = modelPrice(provider, model, resource.prices);
+  return {url, headers, body};
+}
+
+export async function generateImage({provider, model: requestedModel, aspect, prompt, options = {}, references = [], editLayer}, resources, authorization, {
+  origin = location.origin, send = globalThis.fetch, signal, onPartial = () => {}, onImage = () => {}, onProgress = () => {},
+  onRequestStart = () => {}, onResponse = () => {},
+} = {}) {
+  const {providers} = describeImageResources(resources, authorization, origin);
+  const entry = providers[provider];
+  if (!entry?.ready) throw new Error(t('请先在「设置」中配置此接口。'));
+  const resource = resources[provider];
+  const format = providerFormat(provider, resource);
+  const model = requestedModel || entry.model;
+  if (!entry.models.includes(model)) throw new Error(t('请从已验证的模型列表中选择。'));
+  if (!prompt.trim() || prompt.length > 16000) throw new Error(t('请输入 1 到 16000 字符的提示词。'));
+  const caps = imageCapabilities(provider, format, model);
+  validateReferenceImages(references, caps);
+  const hasReferences = references.length > 0;
+  const legacy = legacyImageOptions(format, aspect);
+  const settings = prepareImageOptions(caps, {...legacy, ...options}, hasReferences);
+  const {n, partial_images, ...params} = settings;
+  const streaming = Boolean(partial_images);
+  const adapter = adapterIds.includes(provider) ? imageProviderAdapters[provider] : undefined;
+  const transport = adapter && providerTransport(adapter, send, signal, generationTimeout);
+  const requestedCount = Number(n || 1);
+  const requests = format === 'gemini' || streaming || adapter?.singleImageRequests ? requestedCount : 1;
+  const legacyRequest = adapter ? null : await legacyImageRequest({
+    provider, resource, authorization, format, model, prompt, settings, caps, references, editLayer, origin,
+  });
+  let referenceURLs;
+  const referenceDataURLs = () => referenceURLs ??= Promise.all(references.map(async file => (
+    `data:${file.type};base64,${await base64File(file)}`
+  )));
+  const rate = modelPrice(provider, model, resource.prices, {
+    resolution: params.imageSize, quality: params.quality, referenceCount: references.length,
+  });
   const extraCharges = Boolean(params.search || params.output_format === 'svg');
   const images = [];
   let nextImageIndex = 0;
@@ -659,6 +768,7 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
   let warning;
   let warningStatus;
   let warningCode;
+  let frameError;
   function recordImage(image, imageIndex) {
     const index = Number.isInteger(imageIndex) ? imageIndex : nextImageIndex;
     images.push({...image, index});
@@ -680,6 +790,11 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
     const imageIndex = Number.isInteger(firstImageIndex) ? firstImageIndex : nextImageIndex;
     batch.forEach((image, offset) => recordImage(image, imageIndex + offset));
   }
+  function recordWarning(error) {
+    warning = error.message;
+    warningStatus = error.status;
+    warningCode = error.code;
+  }
   for (let index = 0; index < requests; index++) {
     let request;
     let responseRecorded = false;
@@ -691,6 +806,30 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
       const firstImageIndex = nextImageIndex;
       onRequestStart(firstImageIndex, requests);
       const initialCount = images.length;
+      if (adapter) {
+        const result = await adapter.generate({resource, model, prompt, options: settings, references, referenceDataURLs, signal}, transport);
+        throwIfAborted(signal);
+        const slots = result.images.slice(0, adapter.singleImageRequests ? 1 : requestedCount);
+        const batch = [];
+        for (const [offset, value] of slots.entries()) {
+          const image = await adapterImage(value);
+          throwIfAborted(signal);
+          if (image) batch.push({image, offset});
+        }
+        recordResponse(record(result.response), batch.length, performance.now() - lastResponseAt);
+        responseRecorded = true;
+        for (const {image, offset} of batch) recordImage(image, firstImageIndex + offset);
+        nextImageIndex = firstImageIndex + (adapter.singleImageRequests ? 1 : slots.length);
+        onProgress(index + 1, requests, (index + 1) / requests);
+        if (result.failure || !batch.length) {
+          const failure = result.failure ? adapterError(result.failure) : missingImageError();
+          if (!batch.length && !adapter.singleImageRequests) throw failure;
+          if (!batch.length) frameError = failure;
+          recordWarning(failure);
+        }
+        continue;
+      }
+      const {url, headers, body} = legacyRequest;
       const timeout = streaming ? streamingTimeout : generationTimeout;
       request = await outbound(url, {method: 'POST', headers, body}, send, timeout, signal);
       if (streaming && request.response.headers.get('content-type')?.includes('text/event-stream')) {
@@ -727,15 +866,13 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
       }
       if (signal?.aborted) throwIfAborted(signal);
       if (!images.length) throw error;
-      warning = error.message;
-      warningStatus = error.status;
-      warningCode = error.code;
+      recordWarning(error);
       break;
     } finally {
       request?.dispose?.();
     }
   }
-  if (!images.length) throw missingImageError();
+  if (!images.length) throw frameError || missingImageError();
   const summary = responses.reduce((result, response) => combineImageResponses(result, response), {});
   return {model, images, warning, warningStatus, warningCode, text: summary.text, sources: summary.sources,
     metrics: summary.metrics};

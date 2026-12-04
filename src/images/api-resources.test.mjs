@@ -34,6 +34,51 @@ const saveOpenai = (name, key, verification, options) => saveAPIResource({
   provider: 'openai', name, values: {key, model}, verification,
 }, options);
 
+test('new image providers keep requested default resource names and translated display labels', () => {
+  const labels = {
+    'xAI（Grok）': 'xAI (Grok)',
+    MiniMax: 'MiniMax',
+    '火山方舟 Seedream（实验性）': 'Volcengine Seedream (experimental)',
+  };
+  const translate = source => labels[source] ?? source;
+
+  assert.equal(canonicalAPIResourceName('xAI', 'xai'), 'xAI');
+  assert.equal(canonicalAPIResourceName('MiniMax', 'minimax'), 'MiniMax');
+  assert.equal(canonicalAPIResourceName('火山方舟', 'seedream'), '火山方舟');
+  assert.equal(localizedAPIProviderName('xai', translate), 'xAI (Grok)');
+  assert.equal(localizedAPIProviderName('minimax', translate), 'MiniMax');
+  assert.equal(localizedAPIProviderName('seedream', translate), 'Volcengine Seedream (experimental)');
+});
+
+test('Seedream resource saves selected preset model without browser key verification', async () => {
+  const storage = browserStorage();
+  const selectedModel = 'doubao-seedream-5-5-261028';
+  const row = await saveAPIResource({
+    provider: 'seedream', values: {key: 'fixture-seedream-key', model: selectedModel},
+  }, {storage, origin});
+
+  assert.equal(row.config.model, selectedModel);
+  assert.ok(row.config.models.includes(selectedModel));
+  assert.equal(readAPIResources(storage)[0].config.model, selectedModel);
+});
+
+test('MiniMax resources normalize old region to intl and require a new key when switching sites', async () => {
+  const storage = browserStorage();
+  storage.setItem(current, JSON.stringify([
+    {id: 'minimax-intl', provider: 'minimax', name: 'MiniMax', config: {key: 'fixture-intl-key', model: 'image-01'}},
+    {id: 'minimax-cn', provider: 'minimax', name: 'MiniMax CN', config: {key: 'fixture-cn-key', model: 'image-01', region: 'cn'}},
+  ]));
+  const rows = readAPIResources(storage);
+  assert.deepEqual(rows.map(row => row.config.region), ['intl', 'cn']);
+
+  let sent = false;
+  await assert.rejects(verifyAPIResource('minimax', {region: 'cn'}, {
+    id: 'minimax-intl', storage, origin,
+    send: () => { sent = true; throw new Error('unexpected request'); },
+  }), /MiniMax/);
+  assert.equal(sent, false);
+});
+
 test('localized default resource names translate numbered and legacy defaults without changing custom names', () => {
   const translate = (source, params = {}) => {
     const labels = {

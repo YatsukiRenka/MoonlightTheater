@@ -82,6 +82,48 @@ export function imageAspectMatch(caps, values, aspect) {
 
 export function imageCapabilities(provider, format, model) {
   const id = (model || '').split('/').at(-1).replace(/-(?:preview(?:-\d{2}-\d{2})?|\d{4}-\d{2}-\d{2})$/, '');
+  const providerId = ['xai', 'minimax', 'seedream'].includes(provider)
+    ? provider : ['xai', 'minimax', 'seedream'].includes(format) ? format : null;
+  if (providerId === 'xai') {
+    const imagine20 = id.startsWith('grok-imagine-image-2.0');
+    const ratios = [
+      '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3',
+      '2:1', '1:2', '19.5:9', '9:19.5', '20:9', '9:20',
+      ...(imagine20 ? ['21:9', '5:2'] : []),
+    ];
+    return {
+      format: providerId, provider: providerId, ratios, imagine20, supportsMask: false,
+      maxReferences: imagine20 ? 5 : 1,
+      maxReferenceBytes: 49 * 1024 * 1024,
+      maxTotalBytes: 96 * 1024 * 1024,
+      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+    };
+  }
+  if (providerId === 'minimax') {
+    return {
+      format: providerId, provider: providerId,
+      ratios: ['1:1', '16:9', '4:3', '3:2', '2:3', '3:4', '9:16', '21:9'],
+      supportsMask: false,
+      maxReferences: 1,
+      maxReferenceBytes: 10_000_000 - 1,
+      maxTotalBytes: 10_000_000 - 1,
+      referenceMimeTypes: ['image/png', 'image/jpeg'],
+    };
+  }
+  if (providerId === 'seedream') {
+    const seedream40 = /^doubao-seedream-4-0(?:$|-)/.test(id);
+    return {
+      format: providerId, provider: providerId, seedream40,
+      seedream5: /^doubao-seedream-5-(?:5|0)(?:$|-)/.test(id),
+      supportsMask: false,
+      ratios: ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16'],
+      imageSizes: seedream40 ? ['1K', '2K', '4K'] : ['1K', '2K'],
+      maxReferences: seedream40 ? 14 : 10,
+      maxReferenceBytes: 10_000_000,
+      maxTotalBytes: (seedream40 ? 14 : 10) * 10_000_000,
+      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+    };
+  }
   if (format === 'openai') {
     const modern = /^gpt-image-2\.[56]-(?:sunburst|flare)$/.test(id);
     const v26 = modern && id.startsWith('gpt-image-2.6');
@@ -110,6 +152,46 @@ export function imageCapabilities(provider, format, model) {
 export function imageOptionFields(caps, settings = {}, hasReferences = false) {
   const {auto, levelOptions, numbers, formats, backgrounds, standardSizes, largerSizes} = commonOptions();
   const out = [];
+  if (caps.format === 'xai') {
+    out.push(fields('aspectRatio', t('画幅'), [
+      auto, ...caps.ratios.map(value => choice(value, value)),
+    ]));
+    out.push(fields('imageSize', t('分辨率'), [
+      choice('1k', t('1K')), choice('2k', t('2K')),
+    ]));
+    if (caps.imagine20) {
+      out.push(fields('quality', t('画质'), [
+        choice('auto', t('自动')), choice('low', t('低')), choice('medium', t('中')),
+      ]));
+    }
+    out.push(fields('n', t('图片数量'), numbers(1, 10)));
+    return out;
+  }
+  if (caps.format === 'minimax') {
+    out.push(fields('aspectRatio', t('画幅'), [
+      ...caps.ratios.map(value => choice(value, value)),
+    ]));
+    out.push(fields('n', t('图片数量'), numbers(1, 9)));
+    out.push(fields('promptOptimizer', t('提示词优化'), [
+      choice('false', t('停用')), choice('true', t('启用')),
+    ]));
+    return out;
+  }
+  if (caps.format === 'seedream') {
+    out.push(fields('aspectRatio', t('画幅'), [
+      ...caps.ratios.map(value => choice(value, value)),
+    ]));
+    out.push(fields('imageSize', t('分辨率'), [
+      ...caps.imageSizes.map(value => choice(value, t(value))),
+    ]));
+    out.push(fields('n', t('图片数量'), numbers(1, 4)));
+    if (caps.seedream5) {
+      out.push(fields('outputFormat', t('输出格式'), [
+        auto, choice('png', 'PNG'), choice('jpeg', 'JPEG'),
+      ]));
+    }
+    return out;
+  }
   if (caps.format === 'openai') {
     const output = settings.output_format;
     const svg = output === 'svg' && caps.v26 && !hasReferences;
@@ -185,11 +267,21 @@ export function prepareImageOptions(caps, settings, hasReferences) {
 export function validateReferenceImages(files, caps) {
   if (files.length > caps.maxReferences) throw new Error(t('当前模型最多可添加 {n} 张参考图。', {n: caps.maxReferences}));
   let total = 0;
+  const allowedTypes = caps.referenceMimeTypes ?? ['image/png', 'image/jpeg', 'image/webp'];
   for (const file of files) {
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size === 0) {
-      throw new Error(t('参考图需为有效的 PNG、JPEG 或 WebP 文件。'));
+    if (!allowedTypes.includes(file.type) || file.size === 0) {
+      throw new Error(caps.format === 'minimax'
+        ? t('参考图需为有效的 PNG 或 JPEG 文件。')
+        : t('参考图需为有效的 PNG、JPEG 或 WebP 文件。'));
     }
-    if (file.size > caps.maxReferenceBytes) throw new Error(t('参考图单张需小于 {n} MB。', {n: Math.ceil(caps.maxReferenceBytes / 1048576)}));
+    if (file.size > caps.maxReferenceBytes) {
+      const maxMegabytes = caps.format === 'seedream'
+        ? Math.ceil(caps.maxReferenceBytes / 1_000_000)
+        : Math.ceil(caps.maxReferenceBytes / 1048576);
+      throw new Error(caps.format === 'seedream'
+        ? t('参考图单张不得超过 {n} MB。', {n: maxMegabytes})
+        : t('参考图单张需小于 {n} MB。', {n: maxMegabytes}));
+    }
     total += file.size;
   }
   if (total > caps.maxTotalBytes) throw new Error(t('参考图总大小需在 {n} MB 以内。', {n: Math.floor(caps.maxTotalBytes / 1048576)}));

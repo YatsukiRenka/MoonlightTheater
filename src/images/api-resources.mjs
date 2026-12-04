@@ -9,6 +9,7 @@ import {throwIfAborted} from './image-stream.mjs';
 
 export const apiProviderNames = Object.freeze({
   openai: 'OpenAI', gemini: 'Gemini', 'gemini-oauth': 'Gemini · Google OAuth', custom: '自定义接口',
+  xai: 'xAI', minimax: 'MiniMax', seedream: '火山方舟',
 });
 
 export const designAPIProviderNames = Object.freeze({
@@ -23,6 +24,9 @@ const providerLabelKeys = Object.freeze({
   gemini: 'Gemini',
   'gemini-oauth': 'Gemini（Google OAuth）',
   custom: '自定义接口',
+  xai: 'xAI（Grok）',
+  minimax: 'MiniMax',
+  seedream: '火山方舟 Seedream（实验性）',
   'custom-openai': '自定义（OpenAI 兼容）',
   'custom-gemini': '自定义（Gemini 格式）',
 });
@@ -63,6 +67,7 @@ export const DESIGN_API_RESOURCES_KEY = 'moonlight-design-resources-v1';
 const imageIdentityFields = {
   openai: ['key'], gemini: ['key'], 'gemini-oauth': ['clientId', 'project'],
   custom: ['format', 'url', 'modelsURL', 'editsURL', 'key'],
+  xai: ['key'], minimax: ['key', 'region'], seedream: ['key'],
 };
 const designIdentityFields = {
   openai: ['key'],
@@ -112,6 +117,9 @@ function savedConfig(kind, provider, raw) {
   const fields = kind.identityFields[provider] || [];
   for (const field of [...fields, 'model']) {
     if (typeof raw[field] === 'string') config[field] = raw[field];
+  }
+  if (kind === imageResourceKind && provider === 'minimax') {
+    config.region = raw.region === 'cn' ? 'cn' : 'intl';
   }
   if (kind === designResourceKind && (provider === 'custom-openai' || provider === 'custom-gemini')) {
     config.format = designResourceFormat(provider);
