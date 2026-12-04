@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {exportDesignLibrary, importDesignLibrary, validateLibraryWeights} from './design-library.mjs';
@@ -15,6 +16,40 @@ const skippedRowsForMerge = (current, incoming) => {
   }).map(row => row.id));
   return rowsFor(incoming).filter(row => !sharedIds.has(row.id)).map(row => row.id);
 };
+
+test('official library 0.2.3 renames single figures and allows the same backgrounds as avatars', () => {
+  const names = {
+    white_fullbody: {zh: '单人全身立绘', en: 'Full-body single figure', ja: '単独全身立ち絵'},
+    white_halfbody: {zh: '单人半身像', en: 'Half-body single figure', ja: '単独半身像'},
+    white_bust: {zh: '单人胸像', en: 'Bust portrait', ja: '単独バストアップ'},
+  };
+  assert.equal(officialProfile.profileVersion, '0.2.3');
+  for (const [id, name] of Object.entries(names)) {
+    assert.deepEqual(officialProfile.presentations.find(entry => entry.id === id)?.name, name, id);
+  }
+
+  const rules = officialProfile.rules.compatibility.filter(rule =>
+    rule.row === 'background' && rule.when.row === 'presentation');
+  const singleFigureRules = rules.filter(rule => rule.when.ids.some(id => Object.hasOwn(names, id)));
+  assert.deepEqual(singleFigureRules, [{
+    when: {row: 'presentation', ids: Object.keys(names)},
+    row: 'background',
+    allow: ['white', 'soft_solid', 'gradient', 'shapes', 'bokeh', 'unspecified'],
+    message: {
+      zh: '立绘使用简洁背景，不使用场景',
+      en: 'A standing illustration uses a plain background, not a scene',
+      ja: '立ち絵は簡素な背景を使い、シーンは使いません',
+    },
+  }]);
+  const avatarRule = rules.find(rule => rule.when.ids.includes('avatar'));
+  assert.deepEqual(singleFigureRules[0].allow, avatarRule.allow);
+});
+
+test('the 0.2.2 release archive matches the previous official build', () => {
+  const archived = readFileSync(new URL('../../library/releases/0.2.2.json', import.meta.url), 'utf8');
+  const digest = createHash('sha256').update(archived.replace(/\r\n/g, '\n')).digest('hex');
+  assert.equal(digest, 'f01b62194e7942cb75344279b8693ade931f03531aff162f98a4edd9b390c2af');
+});
 
 test('schema 2 design library export and replace import preserve its declaration and colors', () => {
   const manualMaterials = {

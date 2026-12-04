@@ -4,8 +4,9 @@ import test from 'node:test';
 import {mergeOfficialRelease} from './library-upgrade.mjs';
 import {validate} from './engine.mjs';
 
-const [oldRelease, newRelease] = await Promise.all([
+const [oldRelease, previousRelease, newRelease] = await Promise.all([
  readFile(new URL('../../library/releases/0.1.0.json', import.meta.url), 'utf8').then(JSON.parse),
+ readFile(new URL('../../library/releases/0.2.2.json', import.meta.url), 'utf8').then(JSON.parse),
  readFile(new URL('../../library/official.json', import.meta.url), 'utf8').then(JSON.parse),
 ]);
 
@@ -41,6 +42,43 @@ test(`untouched 0.1.0 library updates to exact ${newRelease.profileVersion} rele
  assert.equal(report.changed, false);
  assert.deepEqual(report.kept, []);
  assert.deepEqual(report.notCarriedOver, []);
+});
+
+test('untouched 0.2.2 library updates to exact 0.2.3 release', () => {
+ assert.equal(previousRelease.profileVersion, '0.2.2');
+ assert.equal(newRelease.profileVersion, '0.2.3');
+
+ const {profile, report} = mergeOfficialRelease(copy(previousRelease), previousRelease, newRelease);
+
+ assert.deepEqual(profile, newRelease);
+ assert.equal(report.changed, false);
+ assert.deepEqual(report.kept, []);
+ assert.deepEqual(report.notCarriedOver, []);
+});
+
+test('renamed 0.2.2 presentation keeps its name while receiving the new background rule', () => {
+ const userLibrary = copy(previousRelease);
+ const presentation = userLibrary.presentations.find(entry => entry.id === 'white_fullbody');
+ const originalPrompt = presentation.en;
+ presentation.name.en = 'My custom full-body title';
+
+ const {profile, report} = mergeOfficialRelease(userLibrary, previousRelease, newRelease);
+ const updatedPresentation = profile.presentations.find(entry => entry.id === presentation.id);
+ const backgroundRule = profile.rules.compatibility.find(rule => rule.row === 'background'
+  && rule.when?.row === 'presentation' && rule.when.ids.includes(presentation.id));
+
+ assert.equal(updatedPresentation.name.en, presentation.name.en);
+ assert.equal(updatedPresentation.en, originalPrompt);
+ assert.deepEqual(backgroundRule.allow, ['white', 'soft_solid', 'gradient', 'shapes', 'bokeh', 'unspecified']);
+ assert.deepEqual(backgroundRule.message, {
+  zh: '立绘使用简洁背景，不使用场景',
+  en: 'A standing illustration uses a plain background, not a scene',
+  ja: '立ち絵は簡素な背景を使い、シーンは使いません',
+ });
+ assert.equal(profile.profileVersion, '0.2.3');
+ assert.ok(report.kept.some(entry => entry.row === 'presentation' && entry.id === presentation.id
+  && entry.fields.includes('name.en')));
+ validate(profile);
 });
 
 test('official release update carries declared presentation aspects', () => {

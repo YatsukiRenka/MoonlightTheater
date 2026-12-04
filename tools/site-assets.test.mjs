@@ -28,6 +28,10 @@ test('every shipped asset exists and is listed once', () => {
   for (const path of assets) assert.ok(existsSync(new URL(path, root)), `${path} is listed but missing`);
 });
 
+test('the site ships the 0.2.2 baseline for upgrading stored libraries', () => {
+  assert.ok(assets.includes('library/releases/0.2.2.json'));
+});
+
 test('pages load only listed local files', () => {
   for (const page of pages) {
     for (const reference of pageReferences(page)) {

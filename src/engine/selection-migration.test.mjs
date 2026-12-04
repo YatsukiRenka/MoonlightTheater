@@ -58,7 +58,8 @@ test('a full 0.1.0 selection carries into fixed values accepted by schema 2 gene
   assert.equal(Object.hasOwn(carried, 'background'), false);
   assert.deepEqual(Object.fromEntries(Object.keys(carried).map(key => [key, result.selection[key]])), carried);
   assert.equal(result.selection.skinTone, 'unspecified');
-  assert.equal(result.selection.background, 'white');
+  assert.ok(['white', 'soft_solid', 'gradient', 'shapes', 'bokeh'].includes(result.selection.background),
+    `seed should choose a weighted plain background, got ${result.selection.background}`);
 });
 
 test('legacy defaults apply only when their target row value is offered and never carry a lock', () => {
