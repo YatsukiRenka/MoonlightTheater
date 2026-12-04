@@ -451,6 +451,7 @@ export function resolveImagePreference(value, modelKey, caps, hasReferences = fa
     for (const field of fields) {
       if (!Object.hasOwn(merged, field.key) || merged[field.key] === undefined) continue;
       const current = merged[field.key];
+      if (field.key === 'aspectRatio' && current === '' && field.defaultValue !== undefined) continue;
       let next = current;
       if (field.values) next = closestChoice(current, field.values, field.key);
       else if (Number.isFinite(field.min) && Number.isFinite(field.max) && Number.isFinite(field.step)) next = clampRange(current, field);

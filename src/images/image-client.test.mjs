@@ -366,7 +366,7 @@ test('MiniMax verifies region catalogs and sends base64 generation and subject r
       });
     },
   });
-  assert.equal(defaultRatio, '1:1');
+  assert.equal(defaultRatio, '2:3');
 });
 
 test('MiniMax reports partial moderation and maps HTTP-200 provider errors', async () => {
@@ -440,7 +440,7 @@ test('Seedream saves without key verification and fans out base64 requests with 
     },
   });
   const [defaultWidth, defaultHeight] = defaultSize.split('x').map(Number);
-  assert.equal(defaultWidth, defaultHeight);
+  assert.ok(Math.abs(defaultWidth / defaultHeight - 2 / 3) < 0.025);
   assert.ok(defaultWidth * defaultHeight >= 921_600 && defaultWidth * defaultHeight <= 1_048_576);
 
   const references = [referenceFile('one.png'), referenceFile('two.png')];
@@ -550,6 +550,9 @@ test('DashScope catalogs by region and downloads Beijing results without forward
         assert.equal(body.model, model);
         assert.equal(body.parameters.watermark, false);
         assert.equal(body.parameters.n, 1);
+        const [width, height] = body.parameters.size.split('*').map(Number);
+        assert.ok(width * height >= 512 * 512 && width * height <= 2048 * 2048);
+        assert.ok(Math.abs(width / height - 2 / 3) < 0.025);
         assert.deepEqual(body.input.messages[0].content, [{text: 'A character'}]);
         return Response.json({output: {choices: [{message: {content: [{image: generatedURL}]}}]}});
       }

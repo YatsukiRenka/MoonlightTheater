@@ -54,6 +54,26 @@ function aspectOf(ratio) {
   return ratio > 1 ? 'landscape' : 'portrait';
 }
 
+function withPortraitDefault(caps, field) {
+  if (field.key !== 'aspectRatio'
+    || !field.values || field.values.some(([value]) => value === '' || value === 'auto')) return field;
+
+  const portrait = legacyRatios.portrait;
+  const target = imageOptionRatio(caps, {aspectRatio: portrait});
+  let defaultValue;
+  let nearestDistance = Infinity;
+  for (const [value] of field.values) {
+    if (value === portrait) return {...field, defaultValue: value};
+    const ratio = imageOptionRatio(caps, {aspectRatio: value}, NaN);
+    if (aspectOf(ratio) !== 'portrait') continue;
+    const distance = Math.abs(Math.log(ratio / target));
+    if (distance >= nearestDistance) continue;
+    nearestDistance = distance;
+    defaultValue = value;
+  }
+  return defaultValue === undefined ? field : {...field, defaultValue};
+}
+
 export function imageAspectMatch(caps, values, aspect) {
   if (!caps || !Object.hasOwn(legacySizes, aspect)) return null;
   const pixels = pixelSizeFormat(caps.format);
@@ -117,7 +137,8 @@ export function imageOptionFields(caps, settings = {}, hasReferences = false) {
   const {auto, levelOptions, numbers, formats, backgrounds, standardSizes, largerSizes} = commonOptions();
   if (Object.hasOwn(imageProviderAdapters, caps.format)) {
     const helpers = {fields, range, choice, auto, numbers};
-    return imageProviderAdapters[caps.format].optionFields(caps, helpers, hasReferences, settings);
+    return imageProviderAdapters[caps.format].optionFields(caps, helpers, hasReferences, settings)
+      .map(field => withPortraitDefault(caps, field));
   }
   const out = [];
   if (caps.format === 'openai') {
@@ -164,7 +185,9 @@ export function imageOptionFields(caps, settings = {}, hasReferences = false) {
 export function prepareImageOptions(caps, settings, hasReferences) {
   const normalized = {};
   for (const field of imageOptionFields(caps, settings, hasReferences)) {
-    const value = settings[field.key];
+    const selected = settings[field.key];
+    const value = field.key === 'aspectRatio' && (selected === undefined || selected === '')
+      ? field.defaultValue : selected;
     if (value === undefined || value === '') continue;
     if (field.values) {
       if (field.values.some(([option]) => option === String(value))) normalized[field.key] = String(value);
