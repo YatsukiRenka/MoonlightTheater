@@ -79,6 +79,63 @@ test('MiniMax resources normalize old region to intl and require a new key when 
   assert.equal(sent, false);
 });
 
+test('DashScope resources default to Beijing, retain the regional key, and require a new key when switching regions', async () => {
+  const storage = browserStorage();
+  const options = {storage, origin};
+  const model = 'qwen-image-2.0';
+  const verify = (values, extra = {}) => verifyAPIResource('dashscope', values, {
+    ...options,
+    ...extra,
+    send: async (url, request) => {
+      const host = values.region === 'intl' ? 'dashscope-intl.aliyuncs.com' : 'dashscope.aliyuncs.com';
+      assert.equal(url, `https://${host}/compatible-mode/v1/models`);
+      assert.equal(request.headers.Authorization, 'Bearer fixture-dashscope-key');
+      return Response.json({data: [{id: model}, {id: 'qwen-text-1.0'}]});
+    },
+  });
+
+  const proof = await verify({key: 'fixture-dashscope-key', model});
+  const saved = await saveAPIResource({provider: 'dashscope', values: {key: 'fixture-dashscope-key', model}, verification: proof}, options);
+  assert.equal(saved.config.region, 'cn');
+  assert.equal(saved.config.key, 'fixture-dashscope-key');
+  assert.equal(readAPIResources(storage)[0].config.region, 'cn');
+
+  let requested = false;
+  await assert.rejects(verify({region: 'intl'}, {id: saved.id, send: () => {
+    requested = true;
+    return Response.json({data: [{id: model}]});
+  }}), /阿里云百炼/);
+  assert.equal(requested, false);
+
+  const regionalProof = await verify({key: 'fixture-dashscope-key', region: 'intl', model}, {id: saved.id});
+  const regional = await saveAPIResource({id: saved.id, provider: 'dashscope',
+    values: {key: 'fixture-dashscope-key', region: 'intl', model}, verification: regionalProof}, options);
+  assert.equal(regional.config.region, 'intl');
+});
+
+test('NovelAI verification and saving preserve its model and default resource concurrency', async () => {
+  const storage = browserStorage();
+  const options = {storage, origin};
+  const model = 'nai-diffusion-4-5-full';
+  const key = 'fixture-novelai-persistent-token';
+  const proof = await verifyAPIResource('novelai', {key}, {
+    ...options,
+    send: async (url, request) => {
+      assert.equal(url, 'https://image.novelai.net/user/subscription');
+      assert.equal(request.method, 'GET');
+      assert.equal(request.headers.Authorization, 'Bearer ' + key);
+      return Response.json({tier: 'opus'});
+    },
+  });
+  assert.ok(proof.models.includes(model));
+  const saved = await saveAPIResource({provider: 'novelai', values: {key, model}, verification: proof}, options);
+  assert.equal(saved.config.model, model);
+  assert.deepEqual(saved.config.models, proof.models);
+  assert.equal(saved.concurrency, 1);
+  assert.equal(readAPIResources(storage)[0].concurrency, 1);
+  assert.equal(readAPIResources(storage)[0].config.key, key);
+});
+
 test('localized default resource names translate numbered and legacy defaults without changing custom names', () => {
   const translate = (source, params = {}) => {
     const labels = {

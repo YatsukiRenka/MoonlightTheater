@@ -319,7 +319,9 @@ function clampRange(value, field) {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return field.min;
   const steps = Math.round((numeric - field.min) / field.step);
-  return Math.max(field.min, Math.min(field.max, field.min + steps * field.step));
+  const rounded = field.min + steps * field.step;
+  const precision = (String(field.step).split('.')[1] || '').length;
+  return Math.max(field.min, Math.min(field.max, Number(rounded.toFixed(precision))));
 }
 
 function dimensionForRatio(caps, ratio, values, hasReferences) {
@@ -345,10 +347,6 @@ function aliasOptions(values, caps, hasReferences) {
     const format = result.output_format ?? ({'image/png': 'png', 'image/jpeg': 'jpeg', 'image/webp': 'webp'}[result.mimeType]);
     delete result.mimeType;
     if (format !== undefined) result.output_format = format;
-    if (result.aspectRatio && (!Object.hasOwn(result, 'size') || (result.size === 'custom' && !caps.flexible))) {
-      const size = dimensionForRatio(caps, result.aspectRatio, result, hasReferences);
-      if (size) result.size = size;
-    }
   } else {
     const format = result.mimeType ?? ({png: 'image/png', jpeg: 'image/jpeg'}[result.output_format]);
     delete result.output_format;
@@ -356,6 +354,11 @@ function aliasOptions(values, caps, hasReferences) {
     if (!Object.hasOwn(result, 'aspectRatio') && result.size && result.size !== 'custom') {
       result.aspectRatio = ratioText(String(result.size));
     }
+  }
+  if (['openai', 'novelai'].includes(caps.format) && result.aspectRatio
+    && (!Object.hasOwn(result, 'size') || (result.size === 'custom' && !caps.flexible))) {
+    const size = dimensionForRatio(caps, result.aspectRatio, result, hasReferences);
+    if (size) result.size = size;
   }
   return result;
 }
@@ -384,12 +387,13 @@ function isMeaningfulBaseValue(key, value) {
 
 function droppedBaseAdjustments(base, overrides, caps, fields, values, adjusted) {
   const supported = new Map(fields.map(field => [field.key, field]));
+  const sizeKey = ['openai', 'novelai'].includes(caps.format) ? 'size' : 'aspectRatio';
   const aliases = {
-    aspectRatio: caps.format === 'openai' ? 'size' : 'aspectRatio',
+    aspectRatio: sizeKey,
     count: 'n',
     mimeType: caps.format === 'openai' ? 'output_format' : 'mimeType',
     output_format: caps.format === 'openai' ? 'output_format' : 'mimeType',
-    size: caps.format === 'openai' ? 'size' : 'aspectRatio',
+    size: sizeKey,
   };
   const alreadyAdjusted = new Set(adjusted.map(item => item.key));
   const dropped = [];
@@ -418,7 +422,7 @@ export function resolveImagePreference(value, modelKey, caps, hasReferences = fa
   const source = {...state.base, ...modelOverrides};
   const merged = aliasOptions(source, caps, hasReferences);
   const adjusted = [];
-  if (caps.format === 'openai' && source.aspectRatio && merged.size
+  if (['openai', 'novelai'].includes(caps.format) && source.aspectRatio && merged.size
     && (!source.size || (source.size === 'custom' && !caps.flexible))) {
     const requestedRatio = ratioNumber(String(source.aspectRatio));
     const dimensions = sizeDimensions(merged.size);
@@ -451,6 +455,11 @@ export function resolveImagePreference(value, modelKey, caps, hasReferences = fa
   adjusted.push(...droppedBaseAdjustments(state.base, modelOverrides, caps, fields, merged, adjusted));
   const supported = new Set(fields.map(field => field.key));
   const values = Object.fromEntries(Object.entries(merged).filter(([key]) => supported.has(key)));
+  for (const {key, defaultValue} of fields) {
+    if (defaultValue !== undefined && (values[key] === undefined || values[key] === '')) {
+      values[key] = defaultValue;
+    }
+  }
   if (Object.hasOwn(values, 'count') && !Object.hasOwn(values, 'n')) values.n = values.count;
   delete values.count;
   return {values, adjusted};

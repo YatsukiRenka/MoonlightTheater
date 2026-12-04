@@ -6,7 +6,7 @@ import {imageFeedTileAccessibleName} from './image-feed.mjs';
 import {imageOptionRatio} from './image-options.mjs';
 
 export function localizeImageJobError(job, message = job.error) {
-  return imageUpstreamErrorMessage(job.result?.warningStatus) ?? localizeAppError(message);
+  return imageUpstreamErrorMessage(job.result?.warningStatus, job.snapshot?.provider) ?? localizeAppError(message);
 }
 
 const labels = {

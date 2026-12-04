@@ -4,9 +4,9 @@ import test from 'node:test';
 import {castChange, createPromptGeneration, editCastRecord} from '../studio/cast-session.mjs';
 import {generate} from '../engine/engine.mjs';
 import {
-  claimImageJobOwner, imageEndpointIdentity, imageJobDeletionSnapshot, imageJobResultId, ImageJobQueue,
-  IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
-  readImageJobStatus, sameImageEndpoint, staleImageJobIds,
+  claimImageJobOwner, imageEndpointIdentity, imageJobDeletionSnapshot, imageJobEndpointIdentity,
+  imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
+  readImageJobStatus, sameImageEndpoint, sameImageJobEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
 import {dispatchImageJob, imageJobResultRecord} from './images.mjs';
 
@@ -584,6 +584,20 @@ test('stores endpoint digests without secrets and detects query-only destination
   assert.equal(JSON.stringify(identity).includes('route=one'), false);
   assert.equal(JSON.stringify(identity).includes('first-secret'), false);
   assert.equal(JSON.stringify(identity).includes('second-secret'), false);
+});
+
+test('DashScope retry confirmation follows region endpoint and ignores same-region key rotation', () => {
+  const before = {id: 'dashscope-resource', provider: 'dashscope', config: {
+    key: 'beijing-key-before', region: 'cn', model: 'qwen-image-2.0',
+  }};
+  const sameRegionKeyRotation = {...before, config: {...before.config, key: 'beijing-key-after'}};
+  const changedRegion = {...before, config: {...before.config, key: 'singapore-key', region: 'intl'}};
+  const identity = imageJobEndpointIdentity(before);
+
+  assert.equal(sameImageJobEndpoint(identity, sameRegionKeyRotation), true);
+  assert.equal(sameImageJobEndpoint(identity, changedRegion), false);
+  assert.equal(JSON.stringify(identity).includes('beijing-key-before'), false);
+  assert.equal(JSON.stringify(identity).includes('beijing-key-after'), false);
 });
 
 test('expires stored job files at 24 hours and removes records whose owner tab is gone', () => {

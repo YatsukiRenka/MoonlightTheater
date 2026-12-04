@@ -6,7 +6,10 @@ import {imageRatingSync} from './image-rating-sync.mjs';
 import {mountImageFeed} from './image-feed.mjs';
 import {createImageViewer} from './image-viewer.mjs';
 import {downloadImageOriginal} from './image-deck.mjs';
-import {imageEndpointIdentity, ImageJobQueue, migrateImageJobResultId, readImageJobStatuses, sameImageEndpoint} from './image-jobs.mjs';
+import {
+  imageJobEndpointIdentity as imageEndpointIdentity, ImageJobQueue, migrateImageJobResultId, readImageJobStatuses,
+  sameImageJobEndpoint as sameImageEndpoint,
+} from './image-jobs.mjs';
 import {isImagePlateOnScreen, localizeImageJobError, mountImageJobView} from './image-job-view.mjs';
 import {IMAGE_PREFERENCES_KEY, mutateImagePreferences, readImagePreferences, readImageSelection, saveImageSelection,
   selectedImageModel, selectedImageResource} from './image-preferences.mjs';
@@ -121,6 +124,7 @@ export function submitImageJob({context, resource, model}, {controls, jobQueue, 
     const {options, references, ratio, editLayer} = captured;
     return jobQueue.enqueue({
       resourceId: resource.id, resource, model, context: {...context, prompt}, options, references, ratio, editLayer,
+      endpointIdentity: imageEndpointIdentity(resource),
       sessionOnlyEditLayer: controls.hasPaintedMask(),
     });
   } catch (error) {

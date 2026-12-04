@@ -1,4 +1,5 @@
 import {t} from '../ui/i18n.mjs';
+import {dashscopeDimensions} from './providers/dashscope.mjs';
 const million = 1_000_000;
 const currencyCode = value => typeof value === 'string' && /^[A-Z]{3}$/.test(value) ? value : null;
 function number(value) {
@@ -13,6 +14,16 @@ const googleRates = {
   'gemini-3.1-flash-image': {input: 0.5, output: 3, imageOutput: 60},
   'gemini-3.1-flash-lite-image': {input: 0.25, output: 1.5, imageOutput: 30},
   'gemini-3-pro-image': {input: 2, output: 12, imageOutput: 120},
+};
+
+const dashscopeRates = {
+  'qwen-image-3.0': 0.03,
+  'qwen-image-2.0-pro': 0.075,
+  'qwen-image-2.0': 0.035,
+  'qwen-image-max': 0.075,
+  'wan2.7-image-pro': 0.075,
+  'wan2.7-image': 0.03,
+  'z-image-turbo': 0.015,
 };
 
 export function catalogPrice(pricing) {
@@ -31,6 +42,7 @@ export function catalogPrice(pricing) {
 }
 
 export function modelPrice(provider, model, prices, options = {}) {
+  if (provider === 'novelai') return null;
   if (prices && Object.hasOwn(prices, model)) return prices[model];
   let rates;
   if (provider === 'openai') {
@@ -68,6 +80,17 @@ export function modelPrice(provider, model, prices, options = {}) {
     }
   } else if (provider === 'minimax' && model === 'image-01') {
     rates = {perImage: 0.0035};
+  } else if (provider === 'dashscope') {
+    const id = model.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+    if (id === 'qwen-image-3.0-pro') {
+      const {width, height} = dashscopeDimensions(id, options.aspectRatio || '1:1', options.resolution || '1K');
+      rates = {
+        perImage: width * height > 2_250_000 ? 0.075 : 0.04,
+        perReference: 0.003, referenceCount: number(options.referenceCount) ?? 0,
+      };
+    } else if (Object.hasOwn(dashscopeRates, id)) {
+      rates = {perImage: dashscopeRates[id]};
+    }
   }
   return rates ? {...rates, currency: 'USD', source: 'official'} : null;
 }

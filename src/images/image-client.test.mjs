@@ -504,6 +504,139 @@ test('new provider requests stop when caller aborts before transport', async () 
   }
 });
 
+test('DashScope catalogs by region and downloads Beijing results without forwarding API keys', async () => {
+  const model = 'qwen-image-2.0';
+  const regionHosts = [['cn', 'dashscope.aliyuncs.com'], ['intl', 'dashscope-intl.aliyuncs.com']];
+  for (const [region, host] of regionHosts) {
+    const proof = await verifyImageResourceConfig('dashscope', {key: 'fixture-key', region}, {
+      origin,
+      send: async (url, init) => {
+        assert.equal(url, `https://${host}/compatible-mode/v1/models`);
+        assert.equal(init.method, 'GET');
+        assert.equal(init.headers.Authorization, 'Bearer fixture-key');
+        return Response.json({data: [
+          {id: model}, {id: 'qwen-image-edit-plus'}, {id: 'wan2.7-image-pro'},
+          {id: 'z-image-turbo'}, {id: 'qwen-text-1.0'},
+        ]});
+      },
+    });
+    assert.deepEqual(proof.models, [model, 'qwen-image-edit-plus', 'wan2.7-image-pro', 'z-image-turbo']);
+    const config = resolveImageResourceConfig('dashscope', {
+      key: 'fixture-key', region, model,
+    }, {origin, verification: proof});
+    assert.equal(config.region, region);
+  }
+
+  const proof = await verifyImageResourceConfig('dashscope', {key: 'fixture-key'}, {
+    origin,
+    send: async () => Response.json({data: [{id: model}]}),
+  });
+  const resource = resolveImageResourceConfig('dashscope', {key: 'fixture-key', model}, {origin, verification: proof});
+  assert.equal(resource.region, 'cn');
+  const generatedURL = 'https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/generated.png';
+  const imageBytes = Uint8Array.from(atob(fixturePNG), character => character.charCodeAt(0));
+  const requests = [];
+  const result = await generateImage({provider: 'dashscope', model, aspect: 'auto', prompt: 'A character'}, {
+    dashscope: resource,
+  }, null, {
+    origin,
+    send: async (url, init) => {
+      requests.push({url, init});
+      if (url === 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation') {
+        assert.equal(init.method, 'POST');
+        assert.equal(init.headers.Authorization, 'Bearer fixture-key');
+        assert.equal(init.headers['Content-Type'], 'application/json');
+        const body = JSON.parse(init.body);
+        assert.equal(body.model, model);
+        assert.equal(body.parameters.watermark, false);
+        assert.equal(body.parameters.n, 1);
+        assert.deepEqual(body.input.messages[0].content, [{text: 'A character'}]);
+        return Response.json({output: {choices: [{message: {content: [{image: generatedURL}]}}]}});
+      }
+      assert.equal(url, generatedURL);
+      assert.equal(init.headers?.Authorization, undefined);
+      return new Response(imageBytes, {headers: {'Content-Type': 'image/png'}});
+    },
+  });
+
+  assert.deepEqual(requests.map(({url}) => url), [
+    'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation', generatedURL,
+  ]);
+  assert.equal(result.images.length, 1);
+  assert.equal(result.images[0].mime, 'image/png');
+  assert.equal(result.images[0].blob.type, 'image/png');
+});
+
+test('DashScope Singapore result CORS failure explains Beijing result buckets', async () => {
+  const model = 'qwen-image-2.0';
+  const proof = await verifyImageResourceConfig('dashscope', {key: 'fixture-key', region: 'intl'}, {
+    origin,
+    send: async () => Response.json({data: [{id: model}]}),
+  });
+  const resource = resolveImageResourceConfig('dashscope', {key: 'fixture-key', region: 'intl', model}, {
+    origin, verification: proof,
+  });
+
+  await assert.rejects(generateImage({provider: 'dashscope', model, aspect: 'auto', prompt: 'A character'}, {
+    dashscope: resource,
+  }, null, {
+    origin,
+    send: async url => {
+      if (url.includes('dashscope-intl.aliyuncs.com/api/v1/services/')) {
+        return Response.json({output: {choices: [{message: {content: [{
+          image: 'https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/generated.png',
+        }]}}]}});
+      }
+      throw new TypeError('Failed to fetch');
+    },
+  }), error => {
+    assert.equal(error.message, '结果图所在的存储不允许网页读取（多见于新加坡地域）。可改用北京地域的密钥。');
+    return true;
+  });
+});
+
+test('NovelAI key verification unlocks V4.5 generation through bare-image responses', async () => {
+  const model = 'nai-diffusion-4-5-full';
+  const proof = await verifyImageResourceConfig('novelai', {key: 'fixture-persistent-token'}, {
+    origin,
+    send: async (url, init) => {
+      assert.equal(url, 'https://image.novelai.net/user/subscription');
+      assert.equal(init.method, 'GET');
+      assert.equal(init.headers.Authorization, 'Bearer fixture-persistent-token');
+      return Response.json({tier: 'opus'});
+    },
+  });
+  assert.ok(proof.models.includes(model));
+  const resource = resolveImageResourceConfig('novelai', {
+    key: 'fixture-persistent-token', model,
+  }, {origin, verification: proof});
+  const requests = [];
+  const imageBytes = Uint8Array.from(atob(fixturePNG), character => character.charCodeAt(0));
+  const result = await generateImage({provider: 'novelai', model, aspect: 'auto', prompt: 'A character'}, {
+    novelai: resource,
+  }, null, {
+    origin,
+    send: async (url, init) => {
+      requests.push({url, init});
+      assert.equal(url, 'https://image.novelai.net/ai/generate-image');
+      assert.equal(init.headers.Authorization, 'Bearer fixture-persistent-token');
+      assert.equal(init.headers['Content-Type'], 'application/json');
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, model);
+      assert.equal(body.action, 'generate');
+      assert.equal(body.parameters.params_version, 3);
+      assert.equal(body.parameters.width, 832);
+      assert.equal(body.parameters.height, 1216);
+      assert.equal(body.parameters.n_samples, 1);
+      return new Response(imageBytes, {headers: {'Content-Type': 'image/png'}});
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(result.images.length, 1);
+  assert.equal(result.images[0].mime, 'image/png');
+  assert.equal(result.images[0].blob.type, 'image/png');
+});
+
 test('each provider response reports its metadata before images and final output uses same aggregate', async () => {
   const model = 'gemini-nano-banana-2.1';
   const responses = [];

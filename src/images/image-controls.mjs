@@ -525,7 +525,10 @@ export function initializeImageControls(initialPreferences, mutate, {
     const showUploadedLayer = !paintedStrokes && !advanced.open && !layerType.disabled
       && Boolean(layerType.value && layerFile.files[0]);
     const activeMask = hasActiveMask();
-    const text = [message, paintedStrokes || showUploadedLayer || activeMask ? t('已启用局部编辑。') : ''].filter(Boolean).join(' ');
+    const languageNote = caps?.provider === 'novelai' && lang !== 'en'
+      ? t('NovelAI 对英文提示词效果最好，可将页面语言切换为英文后再生成提示词。') : '';
+    const text = [message, languageNote, paintedStrokes || showUploadedLayer || activeMask ? t('已启用局部编辑。') : '']
+      .filter(Boolean).join(' ');
     if (referenceMessage.textContent !== text) referenceMessage.textContent = text;
     if (referenceCharacterPrompt) {
       referenceCharacterPrompt.disabled = activeMask;
@@ -826,13 +829,14 @@ export function initializeImageControls(initialPreferences, mutate, {
     },
     update(provider, format, model, supportsReferences) {
       const next = model ? provider + ':' + format + ':' + model : '';
-      const nextCanAttach = Boolean(next && supportsReferences);
       const selectionChanged = next !== key;
+      const nextCaps = selectionChanged ? (next ? imageCapabilities(provider, format, model) : null) : caps;
+      const nextCanAttach = Boolean(next && supportsReferences && nextCaps?.maxReferences > 0);
       const availabilityChanged = nextCanAttach !== canAttach;
       if (!selectionChanged && !availabilityChanged && size.childElementCount) return;
       if (selectionChanged) {
         key = next;
-        caps = key ? imageCapabilities(provider, format, model) : null;
+        caps = nextCaps;
       }
       if (selectionChanged || !nextCanAttach) clearEditLayer();
       canAttach = nextCanAttach;
@@ -858,11 +862,14 @@ export function initializeImageControls(initialPreferences, mutate, {
     closeMaskContent,
     capture() {
       const references = items.map(item => item.file);
-      if (references.length && !canAttach) throw new Error(t('当前接口未配置参考图编辑地址。请配置地址或移除参考图。'));
+      if (references.length && !canAttach) {
+        throw new Error(caps?.maxReferences === 0 ? t('当前模型不支持参考图。')
+          : t('当前接口未配置参考图编辑地址。请配置地址或移除参考图。'));
+      }
       const type = layerType.value;
       const file = layerFile.files[0];
       if (type && !file) throw new Error(t('请选择要上传的透明 PNG。'));
-      validateReferenceImages(references, caps);
+      validateReferenceImages(references, caps, {requireMinimum: true});
       prepareImageOptions(caps, current, references.length > 0);
       return {options: {...current}, references, ratio: imageOptionRatio(caps, current),
         referenceCharacterPrompt: preferences.referenceCharacterPrompt,

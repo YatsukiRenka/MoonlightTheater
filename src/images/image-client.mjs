@@ -129,14 +129,17 @@ function validateResource(id, values, previous, origin) {
   const enteredKey = field('key');
   const key = enteredKey || (id === 'custom' && values.clearKey === true ? '' : previous?.key || '');
   if (id !== 'gemini-oauth' && (id !== 'custom' || key) && !validKey(key)) {
-    throw new Error(t('请填写有效的 API Key。'));
+    throw new Error(t(id === 'novelai' ? '请填写 NovelAI 持久 API 令牌。' : '请填写有效的 API Key。'));
   }
-  if (id === 'minimax') {
-    const previousRegion = previous?.region || 'intl';
+  if (id === 'minimax' || id === 'dashscope') {
+    const dashscope = id === 'dashscope';
+    const previousRegion = previous?.region || (dashscope ? 'cn' : 'intl');
     const region = field('region') || previousRegion;
-    if (!['intl', 'cn'].includes(region)) throw new Error(t('请选择有效的 MiniMax 站点。'));
+    if (!['intl', 'cn'].includes(region)) {
+      throw new Error(t(dashscope ? '请选择有效的阿里云百炼地域。' : '请选择有效的 MiniMax 站点。'));
+    }
     if (!enteredKey && previous?.key && region !== previousRegion) {
-      throw new Error(t('更换 MiniMax 站点时，请填写该站点的 API Key。'));
+      throw new Error(t(dashscope ? '更换阿里云百炼地域时，请填写该地域的 API Key。' : '更换 MiniMax 站点时，请填写该站点的 API Key。'));
     }
     return {key, region};
   }
@@ -237,6 +240,7 @@ export function describeImageResources(saved, authorization, origin = location.o
   Object.assign(resources['gemini-oauth'], {clientId: oauth.clientId || '', project: oauth.project || ''});
   Object.assign(resources.custom, {url: custom.url || '', format, modelsURL: custom.modelsURL || '', editsURL: custom.editsURL || ''});
   resources.minimax.region = saved.minimax?.region || 'intl';
+  resources.dashscope.region = saved.dashscope?.region || 'cn';
   return {providers, resources, canConfigure: true};
 }
 
@@ -258,9 +262,10 @@ const upstreamMessages = {
   429: '已达到接口速率限制或配额，请稍后再试。',
 };
 
-export function imageUpstreamErrorMessage(status) {
+export function imageUpstreamErrorMessage(status, provider) {
   if (status === undefined || status === null) return undefined;
-  return t(upstreamMessages[status] || '接口返回 HTTP {status}。', {status});
+  const novelaiMessage = provider === 'novelai' ? imageProviderAdapters.novelai.error(undefined, status)?.messageKey : undefined;
+  return t(novelaiMessage || upstreamMessages[status] || '接口返回 HTTP {status}。', {status});
 }
 
 function upstreamError(status) {
@@ -351,6 +356,7 @@ async function readAPIJSON(request, limit) {
 }
 
 function adapterError(failure, httpStatus) {
+  if (failure instanceof Error) return failure;
   const status = failure?.status ?? (failure?.messageKey ? undefined : httpStatus);
   const error = failure?.messageKey ? new Error(t(failure.messageKey))
     : status ? upstreamError(status) : missingImageError();
@@ -360,11 +366,17 @@ function adapterError(failure, httpStatus) {
 }
 
 function providerTransport(adapter, send, signal, timeout, limit = maxResponse) {
-  return async ({url, init, responseType = 'json'}) => {
-    const request = await outbound(url, init, send, timeout, signal, {
+  return async ({url, init, responseType = 'json', detached = false}) => {
+    const parentSignal = detached ? undefined : signal;
+    const request = await outbound(url, init, send, detached ? catalogTimeout : timeout, parentSignal, {
       allowHTTPError: true, networkError: adapter.networkError,
     });
     const {ok, status} = request.response;
+    if (responseType === 'none') {
+      try { await request.response.body?.cancel(); }
+      finally { request.dispose(); }
+      return;
+    }
     if (ok && responseType === 'blob') return boundedBlob(request, limit);
     if (!ok) {
       let result;
@@ -373,11 +385,11 @@ function providerTransport(adapter, send, signal, timeout, limit = maxResponse) 
       } catch (error) {
         if (request.signal.aborted) throw error;
       }
-      throwIfAborted(signal);
+      throwIfAborted(parentSignal);
       throw adapterError(adapter.error?.(result, status), status);
     }
     const result = await readJSON(request, limit);
-    throwIfAborted(signal);
+    throwIfAborted(parentSignal);
     const failure = adapter.error?.(result, status);
     if (failure) throw adapterError(failure);
     return result;
@@ -550,10 +562,16 @@ function inline(data, output) {
   return blob ? {mime: blob.type, blob} : null;
 }
 
-async function linkedImage(value, origin, send, providerOrigin, signal) {
+async function linkedImage(value, origin, send, providerOrigin, signal, networkError) {
   const url = safeReturnedImageURL(value, {origin, providerOrigin});
   if (!url) throw new Error(t('接口返回了无效的外部图片地址。'));
-  const data = await boundedBlob(await outbound(url.href, {}, send, downloadTimeout, signal));
+  const request = await outbound(url.href, {}, send, downloadTimeout, signal, {networkError});
+  const data = await boundedBlob(request).catch(error => {
+    if (networkError && error instanceof TypeError && !request.signal.aborted) {
+      throw new Error(t(networkError), {cause: error});
+    }
+    throw error;
+  });
   const mime = rasterMime(String.fromCharCode(...new Uint8Array(await data.slice(0, 12).arrayBuffer())));
   if (!mime) throw new Error(t('外部图片地址没有返回受支持的图片。'));
   return {mime, blob: data.slice(0, data.size, mime)};
@@ -741,14 +759,13 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
   if (!entry.models.includes(model)) throw new Error(t('请从已验证的模型列表中选择。'));
   if (!prompt.trim() || prompt.length > 16000) throw new Error(t('请输入 1 到 16000 字符的提示词。'));
   const caps = imageCapabilities(provider, format, model);
-  validateReferenceImages(references, caps);
+  validateReferenceImages(references, caps, {requireMinimum: true});
   const hasReferences = references.length > 0;
   const legacy = legacyImageOptions(format, aspect);
   const settings = prepareImageOptions(caps, {...legacy, ...options}, hasReferences);
   const {n, partial_images, ...params} = settings;
   const streaming = Boolean(partial_images);
   const adapter = adapterIds.includes(provider) ? imageProviderAdapters[provider] : undefined;
-  const transport = adapter && providerTransport(adapter, send, signal, generationTimeout);
   const requestedCount = Number(n || 1);
   const requests = format === 'gemini' || streaming || adapter?.singleImageRequests ? requestedCount : 1;
   const legacyRequest = adapter ? null : await legacyImageRequest({
@@ -759,7 +776,7 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
     `data:${file.type};base64,${await base64File(file)}`
   )));
   const rate = modelPrice(provider, model, resource.prices, {
-    resolution: params.imageSize, quality: params.quality, referenceCount: references.length,
+    resolution: params.imageSize, aspectRatio: params.aspectRatio, quality: params.quality, referenceCount: references.length,
   });
   const extraCharges = Boolean(params.search || params.output_format === 'svg');
   const images = [];
@@ -797,6 +814,8 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
   }
   for (let index = 0; index < requests; index++) {
     let request;
+    let adapterTimeout;
+    let adapterSignal;
     let responseRecorded = false;
     let lastResponseAt;
     try {
@@ -807,13 +826,24 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
       onRequestStart(firstImageIndex, requests);
       const initialCount = images.length;
       if (adapter) {
-        const result = await adapter.generate({resource, model, prompt, options: settings, references, referenceDataURLs, signal}, transport);
-        throwIfAborted(signal);
+        if (provider === 'dashscope' || provider === 'novelai') {
+          adapterTimeout = createTimeoutSignal(generationTimeout);
+          adapterSignal = combineAbortSignals([signal, adapterTimeout.signal]);
+        }
+        const requestSignal = adapterSignal?.signal ?? signal;
+        const transport = providerTransport(adapter, send, requestSignal, generationTimeout);
+        const downloadImage = async (url, networkError, providerURL) => (
+          await linkedImage(url, origin, send, new URL(providerURL).origin, requestSignal, networkError)
+        ).blob;
+        const result = await adapter.generate({
+          resource, model, prompt, options: settings, references, referenceDataURLs, downloadImage, signal: requestSignal,
+        }, transport);
+        throwIfAborted(requestSignal);
         const slots = result.images.slice(0, adapter.singleImageRequests ? 1 : requestedCount);
         const batch = [];
         for (const [offset, value] of slots.entries()) {
           const image = await adapterImage(value);
-          throwIfAborted(signal);
+          throwIfAborted(requestSignal);
           if (image) batch.push({image, offset});
         }
         recordResponse(record(result.response), batch.length, performance.now() - lastResponseAt);
@@ -865,10 +895,13 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
         onResponse(fragment);
       }
       if (signal?.aborted) throwIfAborted(signal);
+      if (adapterTimeout?.signal.aborted) throw new Error(t('连接接口超时。'), {cause: error});
       if (!images.length) throw error;
       recordWarning(error);
       break;
     } finally {
+      adapterSignal?.dispose();
+      adapterTimeout?.dispose();
       request?.dispose?.();
     }
   }

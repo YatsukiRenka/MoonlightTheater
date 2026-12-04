@@ -9,7 +9,7 @@ import {throwIfAborted} from './image-stream.mjs';
 
 export const apiProviderNames = Object.freeze({
   openai: 'OpenAI', gemini: 'Gemini', 'gemini-oauth': 'Gemini · Google OAuth', custom: '自定义接口',
-  xai: 'xAI', minimax: 'MiniMax', seedream: '火山方舟',
+  xai: 'xAI', minimax: 'MiniMax', seedream: '火山方舟', dashscope: '阿里云百炼', novelai: 'NovelAI',
 });
 
 export const designAPIProviderNames = Object.freeze({
@@ -27,6 +27,8 @@ const providerLabelKeys = Object.freeze({
   xai: 'xAI（Grok）',
   minimax: 'MiniMax',
   seedream: '火山方舟 Seedream（实验性）',
+  dashscope: '阿里云百炼',
+  novelai: 'NovelAI',
   'custom-openai': '自定义（OpenAI 兼容）',
   'custom-gemini': '自定义（Gemini 格式）',
 });
@@ -67,7 +69,7 @@ export const DESIGN_API_RESOURCES_KEY = 'moonlight-design-resources-v1';
 const imageIdentityFields = {
   openai: ['key'], gemini: ['key'], 'gemini-oauth': ['clientId', 'project'],
   custom: ['format', 'url', 'modelsURL', 'editsURL', 'key'],
-  xai: ['key'], minimax: ['key', 'region'], seedream: ['key'],
+  xai: ['key'], minimax: ['key', 'region'], seedream: ['key'], dashscope: ['key', 'region'], novelai: ['key'],
 };
 const designIdentityFields = {
   openai: ['key'],
@@ -120,6 +122,9 @@ function savedConfig(kind, provider, raw) {
   }
   if (kind === imageResourceKind && provider === 'minimax') {
     config.region = raw.region === 'cn' ? 'cn' : 'intl';
+  }
+  if (kind === imageResourceKind && provider === 'dashscope') {
+    config.region = raw.region === 'intl' ? 'intl' : 'cn';
   }
   if (kind === designResourceKind && (provider === 'custom-openai' || provider === 'custom-gemini')) {
     config.format = designResourceFormat(provider);

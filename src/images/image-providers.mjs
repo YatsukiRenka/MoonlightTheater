@@ -1,4 +1,6 @@
+import {dashscopeImageProvider} from './providers/dashscope.mjs';
 import {minimaxImageProvider} from './providers/minimax.mjs';
+import {novelaiImageProvider} from './providers/novelai.mjs';
 import {seedreamImageProvider} from './providers/seedream.mjs';
 import {xaiImageProvider} from './providers/xai.mjs';
 
@@ -13,4 +15,6 @@ export const imageProviderAdapters = Object.freeze({
   xai: xaiImageProvider,
   minimax: minimaxImageProvider,
   seedream: seedreamImageProvider,
+  dashscope: dashscopeImageProvider,
+  novelai: novelaiImageProvider,
 });

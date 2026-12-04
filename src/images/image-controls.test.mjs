@@ -748,6 +748,30 @@ test('a model without reference support disables adding and explains why', t => 
   assert.deepEqual(controls.referenceAvailability(), {allowed: true, reason: ''});
 });
 
+test('NovelAI shows one language hint in Chinese or Japanese and hides it in English', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
+  setLanguage('zh');
+  const {controls, elements} = createHarness(t, createImagePreferences());
+  const status = elements.get('imageReferenceStatus');
+  const message = elements.get('imageReferenceMessage');
+
+  controls.update('novelai', 'novelai', 'nai-diffusion-5-full', true);
+  assert.equal(status.hidden, false);
+  assert.equal(message.textContent, 'NovelAI 对英文提示词效果最好，可将页面语言切换为英文后再生成提示词。');
+  setLanguage('ja');
+  controls.refreshLanguage();
+  controls.refreshLanguage();
+  assert.equal(message.textContent, 'NovelAI は英語のプロンプトで最も良い結果が得られます。ページの表示言語を英語に切り替えてから、プロンプトを生成し直してください。');
+  setLanguage('en');
+  controls.refreshLanguage();
+  assert.equal(status.hidden, true);
+  assert.equal(message.textContent, '');
+  setLanguage('zh');
+  controls.update('minimax', 'minimax', 'image-01', true);
+  assert.equal(status.hidden, true);
+});
+
 test('references stay attached across models, and final removal works when adding is disabled', t => {
   const {controls, elements, referenceCharacterLabel, document} = createHarness(t, createImagePreferences());
   const list = elements.get('imageReferenceList');

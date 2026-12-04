@@ -10,6 +10,14 @@ test('image generation privacy notice lists each direct provider host in all lan
     'https://api.minimax.io',
     'https://api.minimaxi.com',
     'https://ark.cn-beijing.volces.com',
+    'https://dashscope.aliyuncs.com',
+    'https://dashscope-intl.aliyuncs.com',
+    'https://image.novelai.net',
+    'https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com',
+    'https://dashscope-result-sh.oss-cn-shanghai.aliyuncs.com',
+    'https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com',
+    'https://dashscope-result-wlcb.oss-cn-wulanchabu.aliyuncs.com',
+    'https://dashscope-result-wlcb-acdr-1.oss-cn-wulanchabu-acdr-1.aliyuncs.com',
   ];
 
   for (const language of ['zh', 'en', 'ja']) {
