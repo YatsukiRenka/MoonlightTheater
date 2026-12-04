@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {checkLibraryRelease, createLibraryReleaseLoader} from '../src/engine/library-session.mjs';
 import {addModulePreloads, assets} from './site-assets.mjs';
 
 const root = new URL('../', import.meta.url);
@@ -26,6 +27,30 @@ function pageReferences(page) {
 test('every shipped asset exists and is listed once', () => {
   assert.equal(new Set(assets).size, assets.length);
   for (const path of assets) assert.ok(existsSync(new URL(path, root)), `${path} is listed but missing`);
+});
+
+test('the site ships every archived release for upgrading stored libraries', () => {
+  const directory = 'library/releases/';
+  const releases = readdirSync(new URL(directory, root), {withFileTypes: true})
+    .filter(entry => entry.isFile())
+    .map(entry => `${directory}${entry.name}`);
+  const shipped = assets.filter(path => path.startsWith(directory));
+  assert.deepEqual(shipped.sort(), releases.sort());
+});
+
+test('stored 0.2.0 and 0.2.1 libraries get an upgrade offer from shipped assets', async () => {
+  const official = JSON.parse(read('library/official.json'));
+  const loadRelease = createLibraryReleaseLoader(async url => {
+    const path = url.slice(2);
+    return assets.includes(path) ? new Response(read(path)) : new Response(null, {status: 404});
+  });
+
+  for (const version of ['0.2.0', '0.2.1']) {
+    const stored = JSON.parse(read(`library/releases/${version}.json`));
+    const model = {library: 'stored', profiles: {stored}};
+    const offer = await checkLibraryRelease(model, official, loadRelease);
+    assert.equal(offer?.version, official.profileVersion, version);
+  }
 });
 
 test('pages load only listed local files', () => {

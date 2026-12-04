@@ -108,8 +108,7 @@ async function waitFor(predicate) {
 test('the background sentence appears once in the generated prompt, History, and image job', async () => {
   const profile = JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8'));
   const seed = 'R17-background-prompt';
-  const {selection} = generate(profile, seed, {fixed: {presentation: 'white_fullbody'}});
-  assert.equal(selection.background, 'white');
+  const {selection} = generate(profile, seed, {fixed: {presentation: 'white_fullbody', background: 'white'}});
   const cast = editCastRecord(profile, 'official', selection, {}, {id: 'cast-with-background', seed, language: 'en', time: 1});
   const state = castChange({history: []}, cast);
   await createPromptGeneration({

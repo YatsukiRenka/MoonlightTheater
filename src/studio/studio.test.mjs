@@ -9,7 +9,7 @@ import {importManualMaterials, resolveManualMaterial} from '../engine/manual-mat
 import {catalogPrice, modelPrice, priceLabel, summarizeImageUsage} from '../images/image-usage.mjs';
 import {importDesignLibrary} from '../engine/design-library.mjs';
 import {imageCapabilities, imageOptionFields, prepareImageOptions} from '../images/image-options.mjs';
-import {compactStudioLayout, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections, studioZones, studioZonesAt} from './studio-layout.mjs';
+import {compactStudioLayout, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections, studioSettingSections, studioZones, studioZonesAt} from './studio-layout.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('../../profile.json', import.meta.url), 'utf8')));
 const savedSeed = 'TESTSEED';
@@ -22,6 +22,21 @@ const profiles = {library: profile, archived: profile};
 const history = [original];
 
 const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < .001, `${actual} ≠ ${expected}`);
+
+test('the studio exposes Proportions for a cast whose saved prompt still uses 0.2.2', () => {
+  const stored = validate(JSON.parse(readFileSync(new URL('../../library/releases/0.2.2.json', import.meta.url), 'utf8')));
+  const library = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
+  const selection = generate(stored, 'existing-cast', {fixed: {style: 'clean_cel'}}).selection;
+  const prompt = renderPrompt(stored, selection, 'en');
+
+  assert.ok(!studioSettingSections(stored).flatMap(section => section.rows).some(row => row.id === 'proportion'));
+  const picture = studioSettingSections(library, stored).find(section => section.id === 'picture');
+  const ids = picture.rows.map(row => row.id);
+  assert.equal(ids[ids.indexOf('style') + 1], 'proportion');
+  assert.ok(materialChoices(library, 'proportion', selection).some(entry => entry.id === 'chibi_2'));
+  assert.equal(Object.hasOwn(selection, 'proportion'), false);
+  assert.equal(renderPrompt(stored, selection, 'en'), prompt);
+});
 
 test('studio tracks share the masthead edges and leave a 24px settings-to-prompt gutter', () => {
   for (const [width, edge] of [[1280, 51.2], [1440, 57.6], [1920, 72]]) {

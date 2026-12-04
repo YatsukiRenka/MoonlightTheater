@@ -56,6 +56,7 @@ const presetErrors = {
 export function initializeImageControls(initialPreferences, mutate, {
   openMaskPainterImpl = openMaskPainter,
   getMaskContentRows = () => [],
+  getBackgroundOmission = () => undefined,
 } = {}) {
   const byId = id => document.getElementById(id);
   const advanced = byId('imageAdvanced');
@@ -64,6 +65,8 @@ export function initializeImageControls(initialPreferences, mutate, {
   const adjustments = byId('imageAdjustments');
   const advancedFields = byId('imageAdvancedFields');
   const note = byId('imageAdvancedNote');
+  const backgroundOmissionNote = byId('imageBackgroundOmissionNote');
+  const backgroundOmissionStatus = byId('imageBackgroundOmissionStatus');
   const presentationNote = byId('imagePresentationAspectNote');
   const presentationMessage = byId('imagePresentationAspectMessage');
   const usePresentationAspect = byId('imageUsePresentationAspect');
@@ -242,13 +245,37 @@ export function initializeImageControls(initialPreferences, mutate, {
     } else if (!field.values) {
       input.onchange = () => { input.value = current[field.key] ?? ''; };
     }
+    if (field.key === 'background' && backgroundOmissionNote) {
+      input.setAttribute('aria-describedby', backgroundOmissionNote.id);
+    }
     label.append(input);
     return label;
+  }
+
+  function refreshBackgroundOmission() {
+    if (!backgroundOmissionNote) return;
+    const type = layerType.value;
+    const file = layerFile.files[0];
+    const wording = backgroundOmissionNote.parentElement === advancedFields
+      ? getBackgroundOmission({
+        options: {...current},
+        editLayer: type && file ? {type, file} : undefined,
+      })
+      : undefined;
+    const message = typeof wording === 'string' && wording.trim()
+      ? t('透明背景：发送时会省略提示词中的背景描述「{text}」。', {text: wording})
+      : '';
+    if (backgroundOmissionNote.textContent !== message) backgroundOmissionNote.textContent = message;
+    backgroundOmissionNote.hidden = !message;
+    if (backgroundOmissionStatus && backgroundOmissionStatus.textContent !== message) {
+      backgroundOmissionStatus.textContent = message;
+    }
   }
 
   function refreshValues() {
     const resolved = caps ? resolveImagePreference(preferences, key, caps, items.length > 0) : {values: {}, adjusted: []};
     current = resolved.values;
+    refreshBackgroundOmission();
     const fields = caps ? imageOptionFields(caps, current, items.length > 0) : [];
     const changes = resolved.adjusted.map(({key, label, to}) => {
       const field = fields.find(field => field.key === key);
@@ -342,6 +369,7 @@ export function initializeImageControls(initialPreferences, mutate, {
       size.replaceChildren(control(none('尺寸与方向'), true));
       count.replaceChildren(control(none('数量'), true));
       advancedFields.replaceChildren();
+      backgroundOmissionNote?.removeAttribute('data-column');
       renderEditLayer();
       return;
     }
@@ -349,7 +377,18 @@ export function initializeImageControls(initialPreferences, mutate, {
     const countField = fields.find(field => field.key === 'n');
     size.replaceChildren(control(sizeField));
     count.replaceChildren(countField ? control({...countField, label: t('数量')}) : control(none('数量', '1'), true));
-    advancedFields.replaceChildren(...fields.filter(field => field !== countField).map(field => control(field)));
+    const optionFields = fields.filter(field => field !== countField);
+    const optionControls = optionFields.map(field => control(field));
+    const backgroundIndex = optionFields.findIndex(field => field.key === 'background');
+    if (backgroundIndex >= 0 && backgroundOmissionNote) {
+      const rowEnd = Math.min(optionControls.length, backgroundIndex + 2 - backgroundIndex % 2);
+      optionControls.splice(rowEnd, 0, backgroundOmissionNote);
+      if (backgroundIndex % 2) backgroundOmissionNote.setAttribute('data-column', 'right');
+      else backgroundOmissionNote.removeAttribute('data-column');
+    } else {
+      backgroundOmissionNote?.removeAttribute('data-column');
+    }
+    advancedFields.replaceChildren(...optionControls);
     const modes = ['', 'mask', ...(caps.modern ? ['markup'] : [])];
     const selectedType = layer.hidden || !items.length ? '' : layerType.value;
     const selected = modes.includes(selectedType) ? selectedType : '';
@@ -375,6 +414,7 @@ export function initializeImageControls(initialPreferences, mutate, {
     else layerNote.textContent = t('不需要遮罩也能使用参考图。只在想限定修改区域时才用。');
     if (hasActiveMask()) refreshMaskContent();
     renderReferenceStatus();
+    refreshBackgroundOmission();
   }
 
   function renderNotes() {
@@ -859,6 +899,7 @@ export function initializeImageControls(initialPreferences, mutate, {
     closePainter,
     focusMaskContent() { maskContentLauncher?.focus(); },
     refreshMaskContent,
+    refreshBackgroundOmission,
     closeMaskContent,
     capture() {
       const references = items.map(item => item.file);

@@ -1,3 +1,5 @@
+import {rowsFor} from '../engine/engine.mjs';
+
 const STUDIO_GUTTER = 24;
 export const STUDIO_SETTINGS_INSET = 24;
 export const COMPACT_QUERY = '(max-width: 59.999em)';
@@ -12,6 +14,24 @@ export function studioRowSections(rows, groups) {
     {id: null, label: '', rows: rows.slice(0, firstGroupedRow)},
     {id: '', label: '其余设定', rows: rows.slice(firstGroupedRow)},
   ];
+}
+
+export function studioSettingSections(library, stored = library) {
+  const currentRows = rowsFor(library, 'studio');
+  const sections = studioRowSections(currentRows, library.schemaVersion === 2 ? library.groups : null);
+  if (stored === library) return sections;
+
+  // Saved casts can still have editable legacy rows, including locks the user must release.
+  const currentIds = new Set(currentRows.map(row => row.id));
+  const historical = studioRowSections(rowsFor(stored, 'studio'), stored.schemaVersion === 2 ? stored.groups : null);
+  for (const section of historical) {
+    const rows = section.rows.filter(row => !currentIds.has(row.id));
+    if (!rows.length) continue;
+    const current = sections.find(group => group.id === section.id);
+    if (current) current.rows = [...current.rows, ...rows];
+    else sections.push({...section, rows});
+  }
+  return sections;
 }
 
 // Pixel counterpart to the compact shell and moon seat in the mobile amendment.

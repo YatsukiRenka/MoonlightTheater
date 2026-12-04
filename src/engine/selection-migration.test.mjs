@@ -2,11 +2,38 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {availableSelection, compatible, generate, rowsFor} from './engine.mjs';
-import {carryLocks, carrySelection, carrySelectionWithOrigins} from './selection-migration.mjs';
+import {carryLocks, carrySelection, carrySelectionWithOrigins, migrateChibiSelection} from './selection-migration.mjs';
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const oldRelease = read('../../library/releases/0.1.0.json');
+const previousRelease = read('../../library/releases/0.2.2.json');
 const newRelease = read('../../library/official.json');
+
+test('legacy chibi selections migrate into the default style and two-head proportion', () => {
+  const legacy = {style: 'chibi', silhouette: 'tall'};
+  const migrated = migrateChibiSelection(previousRelease, newRelease, legacy);
+
+  assert.deepEqual(migrated, {
+    style: newRelease.settings.defaultStyle,
+    silhouette: 'tall',
+    proportion: 'chibi_2',
+  });
+  assert.equal(legacy.style, 'chibi');
+  assert.equal(Object.hasOwn(legacy, 'proportion'), false);
+});
+
+test('explicit proportions and profiles without the row keep chibi style selection unchanged', () => {
+  const explicit = {style: 'chibi', proportion: 'normal'};
+  const withoutRow = {style: 'chibi'};
+  const sameVersionLegacy = {style: 'chibi'};
+
+  assert.ok(migrateChibiSelection(newRelease, newRelease, explicit) === explicit);
+  assert.ok(migrateChibiSelection(oldRelease, oldRelease, withoutRow) === withoutRow);
+  assert.deepEqual(migrateChibiSelection(newRelease, newRelease, sameVersionLegacy), {
+    style: newRelease.settings.defaultStyle,
+    proportion: 'chibi_2',
+  });
+});
 
 test('every built-in hair, pose and face entry maps to valid schema 2 entries', () => {
   const replacements = newRelease.legacy['0.1.0'].rows;
@@ -58,7 +85,8 @@ test('a full 0.1.0 selection carries into fixed values accepted by schema 2 gene
   assert.equal(Object.hasOwn(carried, 'background'), false);
   assert.deepEqual(Object.fromEntries(Object.keys(carried).map(key => [key, result.selection[key]])), carried);
   assert.equal(result.selection.skinTone, 'unspecified');
-  assert.equal(result.selection.background, 'white');
+  assert.ok(['white', 'soft_solid', 'gradient', 'shapes', 'bokeh'].includes(result.selection.background),
+    `seed should choose a weighted plain background, got ${result.selection.background}`);
 });
 
 test('legacy defaults apply only when their target row value is offered and never carry a lock', () => {

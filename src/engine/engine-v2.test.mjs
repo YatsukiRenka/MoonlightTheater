@@ -13,6 +13,8 @@ import {
   promptValue,
   replaceColorPlaceholders,
   renderPrompt,
+  renderPromptRow,
+  rowValueCompatible,
   rowShortName,
   rowsFor,
   similarity,
@@ -179,13 +181,19 @@ test('500 schema 2 draws satisfy pools, compatibility, optional rates, defaults,
 test('300 seeded draws under each presentation satisfy its background rule', () => {
   const presentationRow = rowsFor(profile).find(row => row.kind === 'presentation');
   const backgroundRow = rowsFor(profile).find(row => row.id === 'background');
+  const singleFigureIds = new Set(['white_fullbody', 'white_halfbody', 'white_bust']);
+  const plainBackgroundIds = ['white', 'soft_solid', 'gradient', 'shapes', 'bokeh', 'unspecified'];
   const backgroundRules = profile.rules.compatibility.filter(rule =>
     rule.row === backgroundRow.id && rule.when?.row === presentationRow.id);
 
   for (const presentation of profile.presentations) {
     const rule = backgroundRules.find(item => item.when.ids.includes(presentation.id));
     assert.ok(rule, `missing background rule for ${presentation.id}`);
+    if (singleFigureIds.has(presentation.id)) {
+      assert.deepEqual(rule.allow, plainBackgroundIds, `${presentation.id} plain backgrounds`);
+    }
 
+    const drawnBackgrounds = new Set();
     for (let index = 0; index < 300; index++) {
       const seed = `background-${presentation.id}-${index}`;
       const selection = generate(profile, seed, {
@@ -198,6 +206,70 @@ test('300 seeded draws under each presentation satisfy its background rule', () 
       assert.ok(pool(profile, backgroundRow.id, selection).some(entry => entry.id === background), seed);
       assert.ok(rule.allow ? rule.allow.includes(background) : !rule.deny.includes(background),
         `${seed}: ${presentation.id} with ${background}`);
+      if (singleFigureIds.has(presentation.id)) {
+        assert.notEqual(background, 'unspecified', `${seed}: unspecified is selected by hand only`);
+      }
+      drawnBackgrounds.add(background);
+    }
+
+    if (singleFigureIds.has(presentation.id)) {
+      assert.ok([...drawnBackgrounds].some(background => background !== 'white'),
+        `${presentation.id} should draw a non-white background for some seeds`);
+    }
+  }
+});
+
+test('single-figure background choices and prompts preserve explicit selections', () => {
+  const presentationIds = ['white_fullbody', 'white_halfbody', 'white_bust'];
+  const plainBackgroundIds = ['white', 'soft_solid', 'gradient', 'shapes', 'bokeh', 'unspecified'];
+  const backgroundRow = rowsFor(profile).find(row => row.id === 'background');
+  const sceneMessages = {
+    zh: '立绘使用简洁背景，不使用场景',
+    en: 'A standing illustration uses a plain background, not a scene',
+    ja: '立ち絵は簡素な背景を使い、シーンは使いません',
+  };
+
+  for (const presentation of presentationIds) {
+    const drawnSelection = generate(profile, `background-options-${presentation}`, {
+      fixed: {presentation},
+    }).selection;
+    const availableBackgrounds = materialChoices(profile, backgroundRow.id, drawnSelection)
+      .filter(entry => rowValueCompatible(profile, drawnSelection, backgroundRow.id, entry.id))
+      .map(entry => entry.id)
+      .sort();
+    assert.deepEqual(availableBackgrounds, [...plainBackgroundIds].sort(), presentation);
+
+    const whiteSelection = generate(profile, `white-background-${presentation}`, {
+      fixed: {presentation, background: 'white'},
+    }).selection;
+    assert.equal(whiteSelection.presentation, presentation);
+    assert.equal(whiteSelection[backgroundRow.id], 'white');
+    assert.equal(availableSelection(profile, whiteSelection)[backgroundRow.id], 'white');
+
+    const unspecifiedSelection = generate(profile, `unspecified-background-${presentation}`, {
+      fixed: {presentation, background: 'unspecified'},
+    }).selection;
+    assert.equal(unspecifiedSelection[backgroundRow.id], 'unspecified');
+
+    const sceneSelection = {...drawnSelection, [backgroundRow.id]: 'cafe'};
+    assert.ok(materialChoices(profile, backgroundRow.id, drawnSelection)
+      .some(entry => entry.id === 'cafe'), 'cafe is an available scene background');
+    assert.equal(rowValueCompatible(profile, drawnSelection, backgroundRow.id, 'cafe'), false);
+
+    for (const language of ['zh', 'en', 'ja']) {
+      const whitePhrase = promptValue(profile, whiteSelection, backgroundRow.id, language);
+      assert.ok(whitePhrase);
+      assert.ok(renderPrompt(profile, whiteSelection, language).includes(whitePhrase),
+        `${presentation} retains selected white background in ${language} prompt`);
+      assert.equal(compatible(profile, sceneSelection, undefined, language), sceneMessages[language]);
+      assert.equal(renderPromptRow(profile, unspecifiedSelection, backgroundRow.id, language), '',
+        `${presentation} has no background sentence for unspecified in ${language}`);
+
+      const prompt = renderPrompt(profile, unspecifiedSelection, language);
+      const withoutBackground = {...unspecifiedSelection};
+      delete withoutBackground[backgroundRow.id];
+      assert.equal(prompt, renderPrompt(profile, withoutBackground, language),
+        `${presentation} unspecified background adds no prompt text in ${language}`);
     }
   }
 });

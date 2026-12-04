@@ -7,6 +7,11 @@ const baseRatios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16
 const legacySizes = {portrait: '1024x1536', square: '1024x1024', landscape: '1536x1024'};
 const legacyRatios = {portrait: '2:3', square: '1:1', landscape: '3:2'};
 const pixelSizeFormat = format => format === 'openai' || format === 'novelai';
+const transparentBackground = 'transparent';
+
+export function requestsTransparentBackground(options) {
+  return options?.background === transparentBackground;
+}
 
 function commonOptions() {
   const auto = choice('', t('模型默认'));
@@ -156,7 +161,7 @@ export function imageOptionFields(caps, settings = {}, hasReferences = false) {
     if (caps.v26) out.push(fields('complexity', t('复杂度'), levelOptions(['low', 'medium', 'high'])));
     if (!svg) out.push(fields('n', t('图片数量'), numbers(1, 10)));
     out.push(fields('output_format', t('输出格式'), [...formats, ...(caps.v26 ? [choice('gif', t('GIF 动图')), ...(!hasReferences ? [choice('svg', t('SVG 矢量'))] : [])] : [])]));
-    if (!svg) out.push(fields('background', t('背景'), [...backgrounds, ...(raster && output !== 'jpeg' ? [choice('transparent', t('透明'))] : [])]));
+    if (!svg) out.push(fields('background', t('背景'), [...backgrounds, ...(raster && output !== 'jpeg' ? [choice(transparentBackground, t('透明'))] : [])]));
     out.push(fields('moderation', t('内容审核'), [auto, choice('low', t('较宽松'))]));
     if (compressed) out.push(range('output_compression', t('压缩质量（0–100）'), 0, 100));
     if (raster) out.push(fields('partial_images', t('流式预览张数'), [choice('', t('关闭')), ...numbers(1, 3)]));
