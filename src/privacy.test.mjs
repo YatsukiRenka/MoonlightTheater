@@ -117,6 +117,68 @@ test('Drive renewal privacy notice explains token renewal and tab-local account 
   }
 });
 
+test('Google Identity Services load timing is disclosed for sign-in and opted-in Drive renewal in all languages', () => {
+  const notices = [
+    {
+      language: 'zh',
+      heading: '网站托管与 Google 登录',
+      phrases: [
+        '主动点击 Google Drive 登录',
+        'Gemini Google OAuth 授权操作后',
+        '页面载入、Drive 卡片进入视口、悬停或获得焦点本身不会触发加载',
+        '启用「保持登录状态」后',
+        '恢复已过期的 Drive 会话时',
+        '当前访问令牌到期前',
+      ],
+    },
+    {
+      language: 'en',
+      heading: 'Hosting and Google sign-in',
+      phrases: [
+        'after you activate Google Drive sign-in',
+        'Gemini Google OAuth authorization',
+        'Page load, Drive-card visibility, hover, and focus do not trigger the request by themselves',
+        'When Keep me signed in is enabled',
+        'when restoring an expired session',
+        'before the access token expires',
+      ],
+    },
+    {
+      language: 'ja',
+      heading: 'サイトのホスティングと Google ログイン',
+      phrases: [
+        'Google Drive ログイン',
+        'Gemini の Google OAuth 認可を利用者が操作した後',
+        'ページ読み込み、Drive 欄の表示、ホバー、フォーカスだけでは読み込みません',
+        '「ログイン状態を保持」を有効にすると',
+        '期限切れの Drive セッションを復元するとき',
+        'アクセストークンの期限が切れる前',
+      ],
+    },
+  ];
+
+  for (const {language, heading, phrases} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    const headingIndex = section.indexOf(`<h2>${heading}</h2>`);
+    const firstParagraphStart = section.indexOf('<p>', headingIndex);
+    const firstParagraphEnd = section.indexOf('</p>', firstParagraphStart);
+    const paragraphStart = section.indexOf('<p>', firstParagraphEnd);
+    const paragraphEnd = section.indexOf('</p>', paragraphStart);
+    assert.ok(headingIndex >= 0 && firstParagraphStart > headingIndex && firstParagraphEnd > firstParagraphStart &&
+      paragraphStart > firstParagraphEnd && paragraphEnd > paragraphStart,
+      `${language} hosting paragraph exists`);
+    const paragraph = section.slice(paragraphStart, paragraphEnd);
+    for (const phrase of phrases) {
+      assert.ok(paragraph.includes(phrase), `${language} hosting paragraph includes ${phrase}`);
+    }
+    assert.ok(paragraph.includes('https://accounts.google.com/gsi/client'),
+      `${language} hosting paragraph names Google Identity Services script`);
+  }
+});
+
 test('AI Autofill privacy notice distinguishes library entries from per-character manual materials in all languages', () => {
   const notices = [
     {

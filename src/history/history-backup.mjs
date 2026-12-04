@@ -8,7 +8,7 @@ import {mergeImageHistory, pruneImageHistory, readImageHistory} from '../images/
 import {readImageHistoryMarkers, restoreImageHistoryMarkers, withImageHistoryDeletionLock} from '../images/image-storage.mjs';
 import {validatePromptBackup} from './prompt-history.mjs';
 import {isSafeHistoryImage} from '../images/image-file.mjs';
-import {loadGoogleOAuth, validGoogleClientId} from '../cloud/google-oauth.mjs';
+import {canRequestGoogleToken, isGoogleTokenRequestBusy, loadGoogleOAuth, onGoogleTokenIdle, validGoogleClientId} from '../cloud/google-oauth.mjs';
 import {localizeAppError} from '../app-errors.mjs';
 import {setLiveRegionText} from '../ui/live-region.mjs';
 import {t} from '../ui/i18n.mjs';
@@ -123,7 +123,6 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let drivePaused = false;
   let renewalArmed = false;
   let restoreAfterRenewal = false;
-  let oauthPreload;
   const pendingDriveRequests = [];
   let driveIdentity;
   let displayedCapacity;
@@ -166,7 +165,11 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       return ![connect, disconnect, keepDrive, useCustomClient, clientId].some(control =>
         !control.disabled && (control === target || control.contains?.(target) || label?.contains(control)));
     },
-    requestToken: (options, authorization) => authorizeDriveClient(authorization.clientId, options),
+    canRequest: authorization => (driveAvailable() || Boolean(authorization.accountId)) && canRequestGoogleToken(),
+    isTokenRequestBusy: isGoogleTokenRequestBusy,
+    onManualAuthorizationIdle: onGoogleTokenIdle,
+    prepare: () => loadOAuth(),
+    requestToken: (options, authorization) => authorizeDriveClient(authorization.clientId, {...options, renewal: true}),
     onRenewed: useRenewedAuthorization,
     onWaiting() { if (!driveAvailable()) pauseDrive(); },
     onExpired: expireDrive,
@@ -567,7 +570,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   function armDriveExpiry() {
     clearTimeout(expiryTimer);
     expiryTimer = setTimeout(() => {
-      if (renewalArmed || (drivePaused && manualSignIn)) pauseDrive();
+      if (renewalArmed && !auth.accountId) expireUnverifiedDrive();
+      else if (renewalArmed || (drivePaused && manualSignIn)) pauseDrive();
       else expireDrive();
     }, Math.max(0, auth.expires - Date.now()));
   }
@@ -577,39 +581,52 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     renewal.cancel();
   }
 
-  function readOriginalDriveAccount(authorization) {
+  function expireUnverifiedDrive() {
+    chooseAccountOnNextSignIn = true;
+    expireDrive();
+  }
+
+  function recordDriveAccount(authorization) {
+    if (driveIdentity) return driveIdentity;
     const {token, expires} = authorization;
-    return Promise.resolve().then(() => readAccount({token, expires})).catch(() => undefined);
+    const lookup = Promise.resolve().then(() => readAccount({token, expires})).then(accountId => {
+      if (accountId && driveIdentity === lookup && auth === authorization && authorization.token === token && keepSignIn) {
+        authorization.accountId = accountId;
+        saveDriveSession(driveSessionStorage, authorization);
+      }
+      return accountId;
+    }).catch(() => undefined).finally(() => {
+      if (driveIdentity === lookup) driveIdentity = undefined;
+    });
+    driveIdentity = lookup;
+    return lookup;
   }
 
   function armDriveRenewal(authorization) {
+    if (!driveAvailable() && !authorization.accountId) {
+      expireUnverifiedDrive();
+      return;
+    }
     renewalArmed = true;
     authorization.waitForDriveAccess = () => waitForDriveAccess(authorization);
-    if (!authorization.accountId && driveAvailable()) {
-      driveIdentity = readOriginalDriveAccount(authorization).then(accountId => {
-        if (accountId && auth === authorization && renewalArmed && !authorization.accountId) {
-          authorization.accountId = accountId;
-          saveDriveSession(driveSessionStorage, authorization);
-        }
-        return accountId;
-      });
-    }
-    // Restored sessions can receive their first gesture without a manual Google sign-in first.
-    if (!oauthPreload && !globalThis.google?.accounts?.oauth2) {
-      oauthPreload = loadOAuth().catch(() => {}).finally(() => { oauthPreload = undefined; });
-    }
+    if (!authorization.accountId) void recordDriveAccount(authorization);
     renewal.arm(authorization, {expired: !driveAvailable()});
   }
 
   async function useRenewedAuthorization(next, authorization, isCurrent) {
     if (!Number.isFinite(next?.expires) || next.expires <= Math.max(authorization.expires, Date.now())) return false;
+    let expected = authorization.accountId || await driveIdentity;
+    if (!isCurrent()) return;
+    if (!expected && driveAvailable()) expected = await recordDriveAccount(authorization);
+    if (!isCurrent()) return;
+    if (!expected) {
+      if (!driveAvailable()) expireUnverifiedDrive();
+      return false;
+    }
     const accountId = await readAccount(next);
     if (!isCurrent()) return;
-    const expected = authorization.accountId || await driveIdentity
-      || (driveAvailable() && await readOriginalDriveAccount(authorization));
-    if (!isCurrent()) return;
-    if (expected && accountId !== expected) {
-      expireDrive();
+    if (accountId !== expected) {
+      expireUnverifiedDrive();
       return;
     }
 
@@ -619,7 +636,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     if (cloud.ready || remembered) {
       const gallery = await validateGallery(authorization, next, {remembered});
       if (!isCurrent()) return;
-      if (gallery === 'unavailable' || (!expected && gallery === 'no-key')) return false;
+      if (gallery === 'unavailable') return false;
       if (gallery === 'invalid') {
         expireDrive();
         return;
@@ -645,7 +662,9 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   function useDriveAuthorization(authorization) {
     auth = authorization;
+    driveIdentity = undefined;
     if (keepSignIn) armDriveRenewal(authorization);
+    if (auth !== authorization) return;
     if (driveAvailable() || !keepSignIn) armDriveExpiry();
     else pauseDrive();
   }
@@ -720,6 +739,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
         throw error;
       } finally { manualSignIn = false; }
       if (interrupted()) return '';
+      chooseAccountOnNextSignIn = false;
       let forgetRememberedKey;
       if (prompt === 'select_account') {
         // A first sign-in can finish while the saved gallery key is still loading.
@@ -753,14 +773,6 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     const id = selectedClientId();
     if (!id || busy || googleLogin === 'loading') return;
     const switchAccount = chooseAccountOnNextSignIn || driveAvailable() || drivePaused || renewalArmed;
-    if (renewal.isInFlight) {
-      cancelDriveRenewal();
-      if (auth && !driveAvailable()) expireDrive();
-      chooseAccountOnNextSignIn = switchAccount;
-      status(loginStatus, () => t('Google 登录已就绪，请再次点击以继续。'), false, true);
-      return;
-    }
-    chooseAccountOnNextSignIn = false;
     const signInVersion = driveSignInVersion;
     const interrupted = () => signInVersion !== driveSignInVersion || selectedClientId() !== id;
     const previous = renewalArmed && !renewal.isWaiting ? auth : undefined;
@@ -996,7 +1008,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const rememberedGallery = cloud.restoreRememberedKey().then(remembered => {
     if (rememberChoice === initialRememberChoice) galleryRemember.checked = remembered;
   });
-  if (restored && !restoreAfterRenewal) {
+  if (restored && auth === restored && !restoreAfterRenewal) {
     void loadDriveBackups(restored);
     void resumeGallery(restored);
   }

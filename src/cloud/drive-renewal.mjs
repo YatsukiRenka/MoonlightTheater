@@ -1,5 +1,6 @@
 const renewalLeadMs = 5 * 60 * 1000;
 const maximumTimerDelay = 2_147_483_647;
+const requestTimeoutMs = 2 * 60 * 1000;
 
 export function createDriveRenewal({
   requestToken,
@@ -11,7 +12,10 @@ export function createDriveRenewal({
   isManualSignIn = () => false,
   shouldHandleGesture = () => true,
   canRequest = () => true,
+  isTokenRequestBusy = () => false,
+  onManualAuthorizationIdle = () => () => {},
   prepare = () => {},
+  requestTimeout = requestTimeoutMs,
   now = () => Date.now(),
   setTimeout: setTimer = (callback, delay) => globalThis.setTimeout(callback, delay),
   clearTimeout: clearTimer = timer => globalThis.clearTimeout(timer),
@@ -39,6 +43,8 @@ export function createDriveRenewal({
     if (!isCycleActive(cycle)) return;
     clearTimerFor(cycle);
     removeListeners(cycle);
+    removeTokenIdleListener(cycle);
+    if (inFlightAttempt?.cycle === cycle) retireAttempt(inFlightAttempt);
     activeCycle = undefined;
     generation++;
   }
@@ -72,6 +78,81 @@ export function createDriveRenewal({
   function removeListeners(cycle) {
     removeGestureListeners(cycle);
     removeVisibilityListener(cycle);
+  }
+
+  function removeTokenIdleListener(cycle) {
+    if (!cycle.tokenIdleCleanup) return;
+    try {
+      cycle.tokenIdleCleanup();
+    } catch {}
+    cycle.tokenIdleCleanup = undefined;
+  }
+
+  function listenForTokenIdle(cycle) {
+    if (!gate(isTokenRequestBusy) || cycle.tokenIdleCleanup) return;
+    let unsubscribe;
+    let notified = false;
+    try {
+      unsubscribe = onManualAuthorizationIdle(() => {
+        notified = true;
+        if (cycle.tokenIdleCleanup === unsubscribe) cycle.tokenIdleCleanup = undefined;
+        try {
+          unsubscribe?.();
+        } catch {}
+        if (isCycleActive(cycle)) resumeDeferredAttempt();
+      });
+    } catch {
+      return;
+    }
+    if (notified) {
+      try {
+        unsubscribe?.();
+      } catch {}
+      return;
+    }
+    if (typeof unsubscribe === 'function') cycle.tokenIdleCleanup = unsubscribe;
+  }
+
+  function prepareCycle(cycle) {
+    if (cycle.preparation || gate(isTokenRequestBusy) || gate(() => canRequest(cycle.auth))) return;
+    let prepared;
+    try {
+      prepared = prepare(cycle.auth);
+    } catch {
+      return;
+    }
+    const preparation = Promise.resolve(prepared);
+    cycle.preparation = preparation;
+    preparation.then(() => {
+      if (cycle.preparation === preparation) cycle.preparation = undefined;
+      if (!isCycleActive(cycle) || gate(isTokenRequestBusy)
+        || !gate(() => canRequest(cycle.auth))) return;
+      if (cycle.automaticDeferred || cycle.visibilityPending) resumeDeferredAttempt();
+    }, () => {
+      if (cycle.preparation === preparation) cycle.preparation = undefined;
+    }).catch(() => {});
+  }
+
+  function retireAttempt(attempt) {
+    if (attempt.timeout !== undefined) {
+      clearTimer(attempt.timeout);
+      attempt.timeout = undefined;
+    }
+    attempt.retired = true;
+    if (inFlightAttempt === attempt) inFlightAttempt = undefined;
+    try {
+      attempt.controller.abort();
+    } catch {}
+  }
+
+  function onAttemptTimeout(attempt) {
+    if (inFlightAttempt !== attempt || attempt.retired) return;
+    retireAttempt(attempt);
+    if (!isEnabledAndConnected(attempt.cycle)) return;
+    onAttemptFailure(attempt, Object.assign(new Error('Drive renewal request timed out.'), {
+      code: 'drive_renewal_timeout',
+    }));
+    resumeDeferredAttempt();
   }
 
   function isEnabledAndConnected(cycle) {
@@ -110,6 +191,7 @@ export function createDriveRenewal({
     try {
       onWaiting(cycle.auth, {reason, expires: cycle.expires});
     } catch {}
+    prepareCycle(cycle);
   }
 
   function expireCycle(cycle, reason) {
@@ -123,9 +205,10 @@ export function createDriveRenewal({
 
   function canStartRequest(cycle, source) {
     if (!isEnabledAndConnected(cycle)) return false;
-    if (gate(isManualSignIn)) {
+    if (gate(isManualSignIn) || gate(isTokenRequestBusy)) {
       if (source === 'automatic') cycle.automaticDeferred = true;
       if (source === 'visibility') cycle.visibilityPending = true;
+      listenForTokenIdle(cycle);
       if (source !== 'gesture') notifyWaiting(cycle, 'manual-sign-in');
       return false;
     }
@@ -133,6 +216,7 @@ export function createDriveRenewal({
       if (source === 'automatic') cycle.automaticDeferred = true;
       if (source === 'visibility') cycle.visibilityPending = true;
       if (source !== 'gesture') notifyWaiting(cycle, 'oauth-not-ready');
+      else prepareCycle(cycle);
       return false;
     }
     return true;
@@ -141,6 +225,22 @@ export function createDriveRenewal({
   function onAttemptFailure(attempt, error) {
     const {cycle, source} = attempt;
     if (!isEnabledAndConnected(cycle)) return;
+
+    if (error?.code === 'google_token_preempted' || error?.code === 'google_token_busy') {
+      if (source === 'automatic') {
+        cycle.automaticAttempted = false;
+        cycle.automaticDeferred = true;
+      } else if (source === 'visibility') {
+        cycle.visibilityAttempted = false;
+        cycle.visibilityPending = true;
+        cycle.visibilityRetryAvailable = true;
+      } else {
+        cycle.gestureAttempted = false;
+      }
+      listenForTokenIdle(cycle);
+      notifyWaiting(cycle, 'manual-sign-in');
+      return;
+    }
 
     if (source === 'gesture') {
       expireCycle(cycle, 'gesture-renewal-failed');
@@ -155,6 +255,11 @@ export function createDriveRenewal({
 
   async function settleAttempt(attempt, outcome) {
     const {cycle} = attempt;
+    if (attempt.retired || inFlightAttempt !== attempt) return;
+    if (attempt.timeout !== undefined) {
+      clearTimer(attempt.timeout);
+      attempt.timeout = undefined;
+    }
     try {
       if (!outcome.ok) {
         onAttemptFailure(attempt, outcome.error);
@@ -183,6 +288,7 @@ export function createDriveRenewal({
       arm(cycle.auth, {renewed: true});
     } finally {
       if (inFlightAttempt === attempt) inFlightAttempt = undefined;
+      attempt.retired = true;
       resumeDeferredAttempt();
     }
   }
@@ -217,11 +323,13 @@ export function createDriveRenewal({
       removeGestureListeners(cycle);
     }
 
-    const attempt = {cycle, source};
+    const controller = new AbortController();
+    const attempt = {cycle, source, controller, retired: false, timeout: undefined};
     inFlightAttempt = attempt;
     let request;
     try {
-      request = requestToken({prompt: ''}, cycle.auth);
+      attempt.timeout = setTimer(() => onAttemptTimeout(attempt), requestTimeout);
+      request = requestToken({prompt: '', signal: controller.signal}, cycle.auth);
     } catch (error) {
       void settleAttempt(attempt, {ok: false, error});
       return true;
@@ -324,13 +432,13 @@ export function createDriveRenewal({
       visibilityListenerInstalled: false,
       onGesture: event => handleGesture(cycle, event),
       onVisibilityChange: () => handleVisibilityChange(cycle),
+      preparation: undefined,
+      tokenIdleCleanup: undefined,
     };
     activeCycle = cycle;
     installVisibilityListener(cycle);
 
-    try {
-      Promise.resolve(prepare(authorization)).catch(() => {});
-    } catch {}
+    prepareCycle(cycle);
 
     if (expiredRestore) {
       notifyWaiting(cycle, 'expired-session');

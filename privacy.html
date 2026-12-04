@@ -46,7 +46,7 @@
 
       <h2>网站托管与 Google 登录</h2>
       <p>本站由 GitHub Pages 提供静态文件，没有应用服务器或服务端数据库。GitHub 会收到常规网页请求中的信息，例如 IP 地址和浏览器发出的 User-Agent 请求头，并依照其<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">隐私声明</a>处理这些信息。</p>
-      <p>本站代码不设置 Cookie，也不包含广告代码；唯一的统计见下文「匿名访问统计」。主应用页只在你主动点击 Google Drive 登录（用于备份和云图库）或 Gemini Google OAuth 授权操作后，才请求加载 <code>https://accounts.google.com/gsi/client</code>。页面载入、Drive 卡片进入视口、悬停或获得焦点都不会触发加载。隐私政策页和服务条款页只允许同源脚本。</p>
+      <p>本站代码不设置 Cookie，也不包含广告代码；唯一的统计见下文「匿名访问统计」。主应用页会在你主动点击 Google Drive 登录（用于备份和云图库）或 Gemini Google OAuth 授权操作后，请求加载 <code>https://accounts.google.com/gsi/client</code>。页面载入、Drive 卡片进入视口、悬停或获得焦点本身不会触发加载。启用「保持登录状态」后，页面还会在恢复已过期的 Drive 会话时，以及当前访问令牌到期前，加载该脚本以续期授权。隐私政策页和服务条款页只允许同源脚本。</p>
 
       <h2>匿名访问统计</h2>
       <p>月光剧场应用使用 GoatCounter 匿名统计应用内页面访问次数。统计器发送应用页面名称和路径、屏幕宽度。页面载入后首次统计页面访问时，还会发送来源站点和路径；同源访问时来源字段为空。浏览器启用自动化时，还会发送自动化标记。每次请求都会携带 IP 地址和浏览器 User-Agent。页面网址中的片段和查询参数、提示词、图片、API 密钥及分享链接内容都不会发送。</p>
@@ -95,7 +95,7 @@
 
       <h2>Hosting and Google sign-in</h2>
       <p>GitHub Pages serves the site's static files. The site has no application server or server-side database. GitHub receives ordinary web request information, such as IP addresses and any User-Agent headers browsers send, and handles it under its <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>.</p>
-      <p>The site's code sets no cookies and includes no advertising code; its only statistics are described under “Anonymous page statistics” below. The app page requests <code>https://accounts.google.com/gsi/client</code> only after you activate Google Drive sign-in for backups or the cloud gallery, or Gemini Google OAuth authorization. Page load, Drive-card visibility, hover, and focus do not trigger the request. The privacy and terms pages allow same-origin scripts only.</p>
+      <p>The site's code sets no cookies and includes no advertising code; its only statistics are described under “Anonymous page statistics” below. The app page requests <code>https://accounts.google.com/gsi/client</code> after you activate Google Drive sign-in for backups or the cloud gallery, or Gemini Google OAuth authorization. Page load, Drive-card visibility, hover, and focus do not trigger the request by themselves. When Keep me signed in is enabled, the page also loads this script to renew Drive authorization when restoring an expired session and before the access token expires. The privacy and terms pages allow same-origin scripts only.</p>
 
       <h2>Anonymous page statistics</h2>
       <p>The Moonlight Theater app uses GoatCounter to count in-app page views anonymously. The tracker sends the app page name and path and screen width. On the first tracked page view after each page load, it also sends the referring site's origin and path. The referrer field is empty for same-origin visits. It also sends an automation flag when the browser identifies itself as automated. Every request carries the IP address and browser User-Agent. URL fragments and query parameters, prompts, images, API keys, and share-link contents are never sent.</p>
@@ -144,7 +144,7 @@
 
       <h2>サイトのホスティングと Google ログイン</h2>
       <p>このサイトは GitHub Pages で静的ファイルを配信しており、アプリケーションサーバーやサーバー側のデータベースはありません。GitHub は、IP アドレスやブラウザーが送信する User-Agent ヘッダーなど、通常のウェブリクエストに伴う情報を受け取り、同社の<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">プライバシーに関する声明</a>に従って取り扱います。</p>
-      <p>このサイトのコードは Cookie を設定せず、広告のためのコードも含みません。統計は下記「匿名のアクセス統計」に記載したものだけです。アプリ画面は、バックアップやクラウドギャラリー用の Google Drive ログイン、または Gemini の Google OAuth 認可を利用者が操作した後に限り、<code>https://accounts.google.com/gsi/client</code> の読み込みを要求します。ページ読み込み、Drive 欄の表示、ホバー、フォーカスでは読み込みません。プライバシーポリシーと利用規約のページは同一オリジンのスクリプトのみ許可します。</p>
+      <p>このサイトのコードは Cookie を設定せず、広告のためのコードも含みません。統計は下記「匿名のアクセス統計」に記載したものだけです。アプリ画面は、バックアップやクラウドギャラリー用の Google Drive ログイン、または Gemini の Google OAuth 認可を利用者が操作した後に、<code>https://accounts.google.com/gsi/client</code> の読み込みを要求します。ページ読み込み、Drive 欄の表示、ホバー、フォーカスだけでは読み込みません。「ログイン状態を保持」を有効にすると、期限切れの Drive セッションを復元するときと、アクセストークンの期限が切れる前にも、認可を更新するためにこのスクリプトを読み込みます。プライバシーポリシーと利用規約のページは同一オリジンのスクリプトのみ許可します。</p>
 
       <h2>匿名のアクセス統計</h2>
       <p>Moonlight Theater のアプリは GoatCounter を使ってアプリ内のページビューを匿名で集計します。トラッカーはアプリ内のページ名とパス、画面幅を送信します。ページ読み込み後に最初に計測されるページビューでは、参照元サイトのオリジンとパスも送信します。同一オリジンの場合、参照元フィールドは空になります。ブラウザーが自動化を示す場合は、自動化フラグも送信します。すべてのリクエストには IP アドレスとブラウザーの User-Agent が含まれます。URL のフラグメントとクエリ、プロンプト、画像、API キー、共有リンクの内容は送信しません。</p>

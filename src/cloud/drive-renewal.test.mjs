@@ -65,6 +65,8 @@ function createFixture(options = {}) {
   const requests = [];
   const waiting = [];
   const expired = [];
+  const tokenIdleListeners = new Set();
+  let tokenRequestBusy = Boolean(options.tokenRequestBusy);
   let requestIndex = 0;
 
   const renewal = createDriveRenewal({
@@ -85,15 +87,36 @@ function createFixture(options = {}) {
     isConnected: options.isConnected,
     isManualSignIn: options.isManualSignIn,
     shouldHandleGesture: options.shouldHandleGesture,
-    canRequest: options.canRequest,
+    canRequest: auth => !tokenRequestBusy && (options.canRequest?.(auth) ?? true),
+    isTokenRequestBusy: options.isTokenRequestBusy ?? (() => tokenRequestBusy),
+    onManualAuthorizationIdle: options.onManualAuthorizationIdle ?? (listener => {
+      tokenIdleListeners.add(listener);
+      return () => tokenIdleListeners.delete(listener);
+    }),
     prepare: options.prepare,
+    requestTimeout: options.requestTimeout,
     now: () => timers.now,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     document,
   });
 
-  return {authorization, document, expired, requests, renewal, timers, waiting};
+  return {
+    authorization,
+    document,
+    expired,
+    requests,
+    renewal,
+    timers,
+    waiting,
+    setTokenRequestBusy(busy) {
+      tokenRequestBusy = busy;
+      if (!busy) {
+        for (const listener of [...tokenIdleListeners]) listener();
+      }
+    },
+    tokenIdleListeners,
+  };
 }
 
 async function flushPromises() {
@@ -122,7 +145,9 @@ test('renewal requests a token five minutes before expiry and re-arms after inst
   assert.equal(fixture.requests.length, 0);
   fixture.timers.advance(1);
   assert.equal(fixture.requests.length, 1);
-  assert.deepEqual(fixture.requests[0].requestOptions, {prompt: ''});
+  assert.equal(fixture.requests[0].requestOptions.prompt, '');
+  assert.ok(fixture.requests[0].requestOptions.signal instanceof AbortSignal);
+  assert.equal(fixture.requests[0].requestOptions.signal.aborted, false);
   assert.ok(fixture.requests[0].auth === fixture.authorization);
   await flushPromises();
 
@@ -269,9 +294,12 @@ test('cancel removes waiting listeners and invalidates a pending request', async
   await flushPromises();
   fixture.document.dispatch('pointerdown', {pointerType: 'mouse'});
   assert.equal(fixture.renewal.isInFlight, true);
+  assert.equal(fixture.requests[1].requestOptions.signal.aborted, false);
   assert.equal(fixture.document.listenerCount('pointerdown'), 0);
 
   fixture.renewal.cancel();
+  assert.equal(fixture.requests[1].requestOptions.signal.aborted, true);
+  assert.equal(fixture.renewal.isInFlight, false);
   resolveRequest({token: 'stale-token', expires: fixture.timers.now + hour});
   await flushPromises();
 
@@ -284,17 +312,136 @@ test('cancel removes waiting listeners and invalidates a pending request', async
 
 test('a gesture waits for GIS preload instead of spending activation or retry budget', async () => {
   let ready = false;
-  const fixture = createFixture({canRequest: () => ready});
+  let resolvePreparation;
+  let preparationCount = 0;
+  const fixture = createFixture({
+    canRequest: () => ready,
+    prepare: () => {
+      preparationCount++;
+      return new Promise(resolve => { resolvePreparation = resolve; });
+    },
+  });
   fixture.authorization.expires = fixture.timers.now - 1;
   fixture.renewal.arm(fixture.authorization, {expired: true});
+  assert.equal(preparationCount, 1);
   fixture.document.dispatch('pointerdown');
   assert.equal(fixture.requests.length, 0);
+  assert.equal(fixture.document.listenerCount('pointerdown'), 1);
 
   ready = true;
+  resolvePreparation();
+  await flushPromises();
   fixture.document.dispatch('pointerdown');
   assert.equal(fixture.requests.length, 1);
   await flushPromises();
   assert.equal(fixture.authorization.token, 'new-token-0');
+});
+
+test('preparation completion waits while the token request gate remains closed', async () => {
+  let prepareCalls = 0;
+  const fixture = createFixture({
+    canRequest: () => false,
+    prepare: () => {
+      prepareCalls++;
+      return Promise.resolve();
+    },
+  });
+  fixture.authorization.expires = fixture.timers.now - 1;
+  fixture.renewal.arm(fixture.authorization, {expired: true});
+  await flushPromises();
+
+  assert.equal(prepareCalls, 1);
+  assert.equal(fixture.requests.length, 0);
+  assert.equal(fixture.document.listenerCount('pointerdown'), 1);
+});
+
+test('a waiting automatic renewal reloads GIS and resumes after preparation succeeds', async () => {
+  let ready = false;
+  let prepareCalls = 0;
+  let finishPreparation;
+  const fixture = createFixture({
+    canRequest: () => ready,
+    prepare: () => {
+      prepareCalls++;
+      if (prepareCalls === 1) return Promise.reject(new Error('initial preload failed'));
+      return new Promise(resolve => { finishPreparation = resolve; });
+    },
+  });
+  fixture.renewal.arm(fixture.authorization);
+  await flushPromises();
+
+  fixture.timers.advance(55 * minute);
+  assert.equal(fixture.renewal.isWaiting, true);
+  assert.equal(prepareCalls, 2);
+  assert.equal(fixture.requests.length, 0);
+
+  ready = true;
+  finishPreparation();
+  await flushPromises();
+  assert.equal(fixture.requests.length, 1);
+  assert.equal(fixture.authorization.token, 'new-token-0');
+});
+
+test('automatic renewal defers during another Google authorization and retries when idle', async () => {
+  const fixture = createFixture({tokenRequestBusy: true});
+  fixture.renewal.arm(fixture.authorization);
+  fixture.timers.advance(55 * minute);
+
+  assert.equal(fixture.requests.length, 0);
+  assert.equal(fixture.renewal.isWaiting, true);
+  assert.equal(fixture.tokenIdleListeners.size, 1);
+
+  fixture.setTokenRequestBusy(false);
+  assert.equal(fixture.requests.length, 1);
+  await flushPromises();
+
+  assert.equal(fixture.authorization.token, 'new-token-0');
+  assert.equal(fixture.tokenIdleListeners.size, 0);
+});
+
+test('preempted automatic renewal waits for manual authorization, then retries once', async () => {
+  let rejectRenewal;
+  const fixture = createFixture({requestToken: index => index === 0
+    ? new Promise((_resolve, reject) => { rejectRenewal = reject; })
+    : Promise.resolve({token: 'renewed', expires: fixture.timers.now + hour})});
+  fixture.renewal.arm(fixture.authorization);
+  fixture.timers.advance(55 * minute);
+  assert.equal(fixture.requests.length, 1);
+
+  fixture.setTokenRequestBusy(true);
+  rejectRenewal(Object.assign(new Error('preempted by manual authorization'), {
+    code: 'google_token_preempted',
+  }));
+  await flushPromises();
+  assert.equal(fixture.renewal.isWaiting, true);
+  assert.equal(fixture.expired.length, 0);
+  assert.equal(fixture.requests.length, 1);
+
+  fixture.setTokenRequestBusy(false);
+  assert.equal(fixture.requests.length, 2);
+  await flushPromises();
+  assert.equal(fixture.authorization.token, 'renewed');
+});
+
+test('a missing GIS callback times out, releases its request slot and permits gesture retry', async () => {
+  const fixture = createFixture({requestToken: (index, _options, _auth, timers) => index === 0
+    ? new Promise(() => {})
+    : Promise.resolve({token: 'renewed', expires: timers.now + hour})});
+  fixture.renewal.arm(fixture.authorization);
+  fixture.timers.advance(55 * minute);
+  const firstSignal = fixture.requests[0].requestOptions.signal;
+  assert.equal(fixture.renewal.isInFlight, true);
+
+  fixture.timers.advance(2 * minute);
+  assert.equal(firstSignal.aborted, true);
+  assert.equal(fixture.renewal.isInFlight, false);
+  assert.equal(fixture.renewal.isWaiting, true);
+  assert.equal(fixture.expired.length, 0);
+
+  fixture.document.dispatch('pointerdown', {pointerType: 'mouse'});
+  assert.equal(fixture.requests.length, 2);
+  await flushPromises();
+  assert.equal(fixture.authorization.token, 'renewed');
 });
 
 test('validation failure waits for one gesture retry before expiring', async () => {
