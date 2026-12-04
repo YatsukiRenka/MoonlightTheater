@@ -14,7 +14,7 @@ export const assets = [
   'src/studio/cast-editor.mjs', 'src/studio/cast-session.mjs', 'src/studio/shared-cast-dialog.mjs', 'src/studio/studio-layout.mjs', 'src/history/model-persistence.mjs', 'src/history/storage-locks.mjs',
   'src/studio/ai-fill-dialog.mjs', 'src/studio/ai-fill-client.mjs', 'src/studio/ai-fill-cast.mjs', 'src/ui/image-paste.mjs',
   'src/images/image-settings.mjs', 'src/images/image-client.mjs', 'src/images/api-resources.mjs', 'src/images/image-history.mjs', 'src/images/image-storage.mjs', 'src/images/image-usage.mjs', 'src/engine/manual-materials.mjs',
-  'src/images/image-options.mjs', 'src/images/image-controls.mjs', 'src/images/mask-painter.mjs', 'src/images/mask-redraw-content.mjs', 'src/images/image-stream.mjs', 'src/images/image-deck.mjs', 'src/images/image-rating-sync.mjs', 'src/engine/design-library.mjs',
+  'src/images/image-options.mjs', 'src/images/image-providers.mjs', 'src/images/providers/xai.mjs', 'src/images/providers/minimax.mjs', 'src/images/providers/seedream.mjs', 'src/images/providers/dashscope.mjs', 'src/images/providers/novelai.mjs', 'src/images/providers/novelai-response.mjs', 'src/images/image-controls.mjs', 'src/images/mask-painter.mjs', 'src/images/mask-redraw-content.mjs', 'src/images/image-stream.mjs', 'src/images/image-deck.mjs', 'src/images/image-rating-sync.mjs', 'src/engine/design-library.mjs',
   'src/images/image-preferences.mjs', 'src/images/image-reference-prompt.mjs', 'src/images/image-jobs.mjs', 'src/images/image-job-view.mjs', 'src/images/image-drawer.mjs', 'src/sky/sky.mjs', 'src/sky/sky-poses.mjs',
   'src/images/image-feed.mjs', 'src/images/image-viewer.mjs', 'src/images/image-share-dialog.mjs', 'src/images/image-share-link.mjs',
   'src/images/image-processing.mjs',

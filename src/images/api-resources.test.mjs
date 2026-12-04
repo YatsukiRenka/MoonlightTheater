@@ -4,6 +4,7 @@ import {
   canonicalAPIResourceName, localizedAPIProviderName, localizedAPIResourceName,
   normalizeAPIResourceConcurrency, readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
 } from './api-resources.mjs';
+import {t} from '../ui/i18n.mjs';
 
 const origin = 'https://moonlight.example';
 const legacy = 'moonlight-image-resources-v1';
@@ -33,6 +34,118 @@ function proofFor(key, options) {
 const saveOpenai = (name, key, verification, options) => saveAPIResource({
   provider: 'openai', name, values: {key, model}, verification,
 }, options);
+
+test('new image providers keep requested default resource names and translated display labels', () => {
+  const translate = (source, params) => t(source, params, 'en');
+  const storage = browserStorage();
+  const defaults = [
+    ['xai', 'xAI'], ['minimax', 'MiniMax'], ['seedream', '火山方舟'],
+    ['dashscope', '阿里云百炼'], ['novelai', 'NovelAI'],
+  ];
+  storage.setItem(current, JSON.stringify(defaults.map(([provider]) => ({
+    id: provider, provider, name: '', config: {key: 'fixture-' + provider},
+  }))));
+  const rows = readAPIResources(storage);
+  assert.deepEqual(rows.map(row => [row.provider, localizedAPIResourceName(row, (source, params) => t(source, params, 'zh'))]), defaults);
+  assert.deepEqual(rows.map(row => row.config.key), defaults.map(([provider]) => 'fixture-' + provider));
+
+  assert.equal(canonicalAPIResourceName('xAI', 'xai'), 'xAI');
+  assert.equal(canonicalAPIResourceName('MiniMax', 'minimax'), 'MiniMax');
+  assert.equal(canonicalAPIResourceName('火山方舟', 'seedream'), '火山方舟');
+  assert.equal(localizedAPIProviderName('xai', translate), 'xAI (Grok)');
+  assert.equal(localizedAPIProviderName('minimax', translate), 'MiniMax');
+  assert.equal(localizedAPIProviderName('seedream', translate), 'Volcengine Seedream (experimental)');
+  assert.deepEqual(rows.map(row => localizedAPIResourceName(row, translate)), [
+    'xAI', 'MiniMax', 'Volcengine Ark', 'Alibaba Cloud Model Studio', 'NovelAI',
+  ]);
+  assert.equal(localizedAPIResourceName({provider: 'seedream', name: '火山方舟 Seedream（实验性） 2'}, translate), 'Volcengine Ark 2');
+});
+
+test('Seedream resource saves selected preset model without browser key verification', async () => {
+  const storage = browserStorage();
+  const selectedModel = 'doubao-seedream-5-5-261028';
+  const row = await saveAPIResource({
+    provider: 'seedream', values: {key: 'fixture-seedream-key', model: selectedModel},
+  }, {storage, origin});
+
+  assert.equal(row.config.model, selectedModel);
+  assert.ok(row.config.models.includes(selectedModel));
+  assert.equal(readAPIResources(storage)[0].config.model, selectedModel);
+});
+
+test('MiniMax resources normalize old region to intl and require a new key when switching sites', async () => {
+  const storage = browserStorage();
+  storage.setItem(current, JSON.stringify([
+    {id: 'minimax-intl', provider: 'minimax', name: 'MiniMax', config: {key: 'fixture-intl-key', model: 'image-01'}},
+    {id: 'minimax-cn', provider: 'minimax', name: 'MiniMax CN', config: {key: 'fixture-cn-key', model: 'image-01', region: 'cn'}},
+  ]));
+  const rows = readAPIResources(storage);
+  assert.deepEqual(rows.map(row => row.config.region), ['intl', 'cn']);
+
+  let sent = false;
+  await assert.rejects(verifyAPIResource('minimax', {region: 'cn'}, {
+    id: 'minimax-intl', storage, origin,
+    send: () => { sent = true; throw new Error('unexpected request'); },
+  }), /MiniMax/);
+  assert.equal(sent, false);
+});
+
+test('DashScope resources default to Beijing, retain the regional key, and require a new key when switching regions', async () => {
+  const storage = browserStorage();
+  const options = {storage, origin};
+  const model = 'qwen-image-2.0';
+  const verify = (values, extra = {}) => verifyAPIResource('dashscope', values, {
+    ...options,
+    ...extra,
+    send: async (url, request) => {
+      const host = values.region === 'intl' ? 'dashscope-intl.aliyuncs.com' : 'dashscope.aliyuncs.com';
+      assert.equal(url, `https://${host}/compatible-mode/v1/models`);
+      assert.equal(request.headers.Authorization, 'Bearer fixture-dashscope-key');
+      return Response.json({data: [{id: model}, {id: 'qwen-text-1.0'}]});
+    },
+  });
+
+  const proof = await verify({key: 'fixture-dashscope-key', model});
+  const saved = await saveAPIResource({provider: 'dashscope', values: {key: 'fixture-dashscope-key', model}, verification: proof}, options);
+  assert.equal(saved.config.region, 'cn');
+  assert.equal(saved.config.key, 'fixture-dashscope-key');
+  assert.equal(readAPIResources(storage)[0].config.region, 'cn');
+
+  let requested = false;
+  await assert.rejects(verify({region: 'intl'}, {id: saved.id, send: () => {
+    requested = true;
+    return Response.json({data: [{id: model}]});
+  }}), /阿里云百炼/);
+  assert.equal(requested, false);
+
+  const regionalProof = await verify({key: 'fixture-dashscope-key', region: 'intl', model}, {id: saved.id});
+  const regional = await saveAPIResource({id: saved.id, provider: 'dashscope',
+    values: {key: 'fixture-dashscope-key', region: 'intl', model}, verification: regionalProof}, options);
+  assert.equal(regional.config.region, 'intl');
+});
+
+test('NovelAI verification and saving preserve its model and default resource concurrency', async () => {
+  const storage = browserStorage();
+  const options = {storage, origin};
+  const model = 'nai-diffusion-4-5-full';
+  const key = 'fixture-novelai-persistent-token';
+  const proof = await verifyAPIResource('novelai', {key}, {
+    ...options,
+    send: async (url, request) => {
+      assert.equal(url, 'https://image.novelai.net/user/subscription');
+      assert.equal(request.method, 'GET');
+      assert.equal(request.headers.Authorization, 'Bearer ' + key);
+      return Response.json({tier: 'opus'});
+    },
+  });
+  assert.ok(proof.models.includes(model));
+  const saved = await saveAPIResource({provider: 'novelai', values: {key, model}, verification: proof}, options);
+  assert.equal(saved.config.model, model);
+  assert.deepEqual(saved.config.models, proof.models);
+  assert.equal(saved.concurrency, 1);
+  assert.equal(readAPIResources(storage)[0].concurrency, 1);
+  assert.equal(readAPIResources(storage)[0].config.key, key);
+});
 
 test('localized default resource names translate numbered and legacy defaults without changing custom names', () => {
   const translate = (source, params = {}) => {

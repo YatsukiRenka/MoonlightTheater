@@ -4,6 +4,33 @@ import {test} from 'node:test';
 
 const privacyPolicy = await readFile(new URL('../privacy.html', import.meta.url), 'utf8');
 
+test('image generation privacy notice lists each direct provider host in all languages', () => {
+  const hosts = [
+    'https://api.x.ai',
+    'https://api.minimax.io',
+    'https://api.minimaxi.com',
+    'https://ark.cn-beijing.volces.com',
+    'https://dashscope.aliyuncs.com',
+    'https://dashscope-intl.aliyuncs.com',
+    'https://image.novelai.net',
+    'https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com',
+    'https://dashscope-result-sh.oss-cn-shanghai.aliyuncs.com',
+    'https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com',
+    'https://dashscope-result-wlcb.oss-cn-wulanchabu.aliyuncs.com',
+    'https://dashscope-result-wlcb-acdr-1.oss-cn-wulanchabu-acdr-1.aliyuncs.com',
+  ];
+
+  for (const language of ['zh', 'en', 'ja']) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    for (const host of hosts) {
+      assert.ok(section.includes(`<code>${host}</code>`), `${language} privacy section includes ${host}`);
+    }
+  }
+});
+
 test('anonymous statistics privacy notice covers sent data, storage, and opt-out in all languages', () => {
   const notices = [
     {

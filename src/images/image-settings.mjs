@@ -8,6 +8,17 @@ import {
 import {localizeAppError} from '../app-errors.mjs';
 import {t, translateMixedLabel} from '../ui/i18n.mjs';
 import {modelPrice, priceLabel} from './image-usage.mjs';
+import {seedreamModels} from './image-providers.mjs';
+
+const seedreamOtherModel = '__other_model__';
+
+export function seedreamModelOptionRows(ids, placeholder, otherLabel) {
+  return [
+    {value: '', text: placeholder, disabled: Boolean(ids.length)},
+    ...ids.map(id => ({value: id, text: id, disabled: false})),
+    {value: seedreamOtherModel, text: otherLabel, disabled: false},
+  ];
+}
 
 export function setModelOptions(select, ids, value, placeholder) {
   const options = select.options;
@@ -19,6 +30,20 @@ export function setModelOptions(select, ids, value, placeholder) {
     select.replaceChildren(first, ...ids.map(id => new Option(id, id)));
   }
   const choice = ids.includes(value) ? value : '';
+  if (select.value !== choice) select.value = choice;
+}
+
+export function setSeedreamModelOptions(select, ids, value, manual, placeholder, otherLabel) {
+  const options = seedreamModelOptionRows(ids, placeholder, otherLabel).map(({value, text, disabled}) => {
+    const option = new Option(text, value);
+    option.disabled = disabled;
+    return option;
+  });
+  if (select.options.length !== options.length || options.some((option, index) => {
+    const current = select.options[index];
+    return current?.value !== option.value || current.text !== option.text || current.disabled !== option.disabled;
+  })) select.replaceChildren(...options);
+  const choice = manual ? seedreamOtherModel : ids.includes(value) ? value : '';
   if (select.value !== choice) select.value = choice;
 }
 
@@ -128,6 +153,7 @@ export function initializeImageSettings({verify, save, remove, google}) {
   const formFeedback = byId('apiResourceEditorFeedback');
   const nameInput = form.elements.namedItem('name');
   const providerInput = form.elements.namedItem('provider');
+  const providerCompatibilityNote = byId('imageProviderCompatibilityNote');
   const keyInput = form.elements.namedItem('key');
   const clearKey = form.elements.namedItem('clearKey');
   const reuseImageKey = form.elements.namedItem('reuseImageKey');
@@ -137,6 +163,10 @@ export function initializeImageSettings({verify, save, remove, google}) {
   const manualModelField = byId('resourceManualModelField');
   const modelSelectField = byId('resourceModelSelectField');
   const modelListURL = form.elements.namedItem('modelsURL');
+  const regionField = byId('imageRegionField');
+  const regionLabel = byId('imageRegionLabel');
+  const regionInput = form.elements.namedItem('region');
+  const seedreamVerificationNote = byId('seedreamVerificationNote');
   const concurrencyInput = form.elements.namedItem('concurrency');
   const concurrencyField = byId('imageConcurrencyField');
   const price = form.querySelector('[data-price]');
@@ -167,11 +197,13 @@ export function initializeImageSettings({verify, save, remove, google}) {
       add: byId('addApiResource'), feedback: byId('resourceFeedback'),
     },
   };
-  const transportFields = ['clientId', 'project', 'url', 'format', 'modelsURL', 'editsURL'];
+  const transportFields = ['clientId', 'project', 'url', 'format', 'modelsURL', 'editsURL', 'region'];
+  const transportDefault = (field, provider) => ({format: 'openai', region: provider === 'dashscope' ? 'cn' : 'intl'})[field] ?? '';
   let operation;
   let editingKind = 'image';
   let editingId;
   let selectedModel = '';
+  let seedreamManualModel = false;
   let verification;
   let connectionChanged = false;
   let saveFeedback = sections.image.feedback;
@@ -374,13 +406,20 @@ export function initializeImageSettings({verify, save, remove, google}) {
     const kind = editingKind;
     const section = sections[kind];
     const provider = providerInput.value;
+    providerCompatibilityNote.hidden = kind !== 'image';
     const row = editingId && section.rows?.find(item => item.id === editingId);
     const imageCustom = kind === 'image' && provider === 'custom';
     const designCustom = kind === 'design' && provider.startsWith('custom-');
     const custom = imageCustom || designCustom;
     const oauth = kind === 'image' && provider === 'gemini-oauth';
+    const minimax = kind === 'image' && provider === 'minimax';
+    const seedream = kind === 'image' && provider === 'seedream';
+    const dashscope = kind === 'image' && provider === 'dashscope';
+    const novelai = kind === 'image' && provider === 'novelai';
+    const designManualModel = isManualModelMode(kind, provider);
+    const manualModelMode = designManualModel || (seedream && seedreamManualModel);
     const usesKey = kind === 'design' ? Object.hasOwn(designAPIProviderNames, provider)
-      : imageCustom || ['openai', 'gemini'].includes(provider);
+      : Object.hasOwn(apiProviderNames, provider) && !oauth;
     const fieldsDisabled = !Array.isArray(section.rows) || Boolean(editingId && !row) || operation?.kind === 'save';
     const secretAvailable = rowHasSecret(row);
     if (fieldsDisabled && fields.contains(document.activeElement)) close.focus({preventScroll: true});
@@ -389,6 +428,18 @@ export function initializeImageSettings({verify, save, remove, google}) {
     customFields.hidden = customFields.disabled = !custom;
     keyFields.hidden = keyFields.disabled = !usesKey;
     oauthFields.hidden = oauthFields.disabled = !oauth;
+    regionField.hidden = regionInput.disabled = !minimax && !dashscope;
+    if (minimax || dashscope) {
+      regionLabel.textContent = dashscope ? t('地域') : t('站点');
+      const labels = dashscope ? [['cn', t('北京')], ['intl', t('新加坡')]]
+        : [['intl', t('国际站')], ['cn', t('中国站')]];
+      if (labels.some(([id, label], index) => regionInput.options[index]?.value !== id || regionInput.options[index]?.text !== label)) {
+        const selected = regionInput.value || transportDefault('region', provider);
+        regionInput.replaceChildren(...labels.map(([id, label]) => new Option(label, id)));
+        regionInput.value = selected;
+      }
+    }
+    seedreamVerificationNote.hidden = !seedream;
     concurrencyField.hidden = kind === 'design';
     concurrencyInput.disabled = kind === 'design';
     imageFormatField.hidden = imageFormatField.querySelector('select').disabled = !imageCustom;
@@ -406,43 +457,50 @@ export function initializeImageSettings({verify, save, remove, google}) {
     modelsURLHelp.textContent = t(kind === 'design' ? '留空时手动输入模型 ID' : '留空则从生图接口推导');
     byId('apiResourceKeyLabel').textContent = kind === 'design'
       ? `${localizedAPIProviderName(provider)} ${t('API 密钥')}`
-      : imageCustom ? t('网关 API Key（选填）') : `${localizedAPIProviderName(provider)} ${t('API 密钥')}`;
+      : imageCustom ? t('网关 API Key（选填）') : novelai ? t('NovelAI 持久 API 令牌')
+        : `${localizedAPIProviderName(provider)} ${t('API 密钥')}`;
     keyInput.placeholder = secretAvailable ? '******** · ' + t('留空保留') : '';
     keyInput.required = usesKey && (kind === 'design' || !imageCustom) && !secretAvailable;
     clearKey.closest('label').hidden = clearKey.disabled = !imageCustom || !secretAvailable;
     keyInput.disabled = !clearKey.disabled && clearKey.checked;
     syncReusableImageOptions(provider);
 
-    const manualMode = isManualModelMode(kind, provider);
-    manualModelField.hidden = !manualMode;
-    manualModel.disabled = !manualMode;
-    manualModel.required = manualMode;
-    modelSelectField.hidden = manualMode;
+    manualModelField.hidden = !manualModelMode;
+    manualModel.disabled = !manualModelMode;
+    manualModel.required = manualModelMode;
+    modelSelectField.hidden = designManualModel;
     const savedModelList = rowModels(row);
     const modelListReady = kind === 'image' ? row?.ready : rowReady(row, kind);
     const availableModels = verification?.models
       ?? (!connectionChanged && modelListReady ? savedModelList : []);
-    setModelOptions(model, availableModels, selectedModel, t(availableModels.length ? '请选择模型' : '验证后获取模型'));
-    model.disabled = manualMode || !availableModels.length;
+    const modelPlaceholder = t(availableModels.length || seedream ? '请选择模型' : '验证后获取模型');
+    if (seedream) {
+      setSeedreamModelOptions(model, seedreamModels, selectedModel, seedreamManualModel,
+        modelPlaceholder, t('其他模型 ID'));
+    } else {
+      setModelOptions(model, availableModels, selectedModel, modelPlaceholder);
+    }
+    model.disabled = designManualModel || (!seedream && !availableModels.length);
     if (manualModel.value !== selectedModel) manualModel.value = selectedModel;
     for (const select of form.querySelectorAll('select')) syncDrawnSelectDisabled(select);
     const verifyLabel = verifyButton.querySelector('[data-busy-label]');
-    const verifyText = manualMode ? '检查手动模型设置' : oauth ? '授权并获取模型' : '验证并获取模型';
+    const verifyText = designManualModel ? '检查手动模型设置' : oauth ? '授权并获取模型' : '验证并获取模型';
     if (verifyLabel) verifyLabel.textContent = t(verifyText);
     else verifyButton.textContent = t(verifyText);
-    setDisabled(verifyButton, Boolean(operation) || !provider);
+    verifyButton.hidden = seedream;
+    setDisabled(verifyButton, Boolean(operation) || !provider || seedream);
     setBusy(verifyButton, operation?.kind === 'verify');
     if (verifyIndicator) verifyIndicator.hidden = operation?.kind !== 'verify' || !operation.indicatorVisible;
     const saveLabel = saveButton.querySelector('[data-busy-label]');
     if (saveLabel) saveLabel.textContent = t('保存资源');
     else saveButton.textContent = t('保存资源');
-    const chosenModel = manualMode ? manualModel.value.trim() : model.value;
+    const chosenModel = manualModelMode ? manualModel.value.trim() : model.value;
     const needsDesignCheck = kind === 'design' && (!row || connectionChanged);
     setDisabled(saveButton, Boolean(operation) || !chosenModel || (needsDesignCheck && !verification));
     setBusy(saveButton, operation?.kind === 'save');
     setBusy(form, Boolean(operation));
     if (saveIndicator) saveIndicator.hidden = operation?.kind !== 'save' || !operation.indicatorVisible;
-    price.hidden = kind === 'design' || !model.value;
+    price.hidden = kind === 'design' || seedream || novelai || !model.value;
     price.textContent = !price.hidden ? priceLabel(modelPrice(provider, model.value, verification?.prices || row?.prices)) : '';
   }
 
@@ -516,16 +574,19 @@ export function initializeImageSettings({verify, save, remove, google}) {
     saveFeedback = completion || section.feedback;
     afterSave = options.onSaved;
     selectedModel = row ? rowValue(row, 'model') : '';
+    seedreamManualModel = false;
     form.reset();
     providerOptions(kind);
     editingDefaultName = row && canonicalAPIResourceName(row.name, row.provider) ? row.name : undefined;
     nameInput.value = row ? localizedAPIResourceName(row) : '';
     nameInput.dataset.defaultDisplay = editingDefaultName ? nameInput.value : '';
     providerInput.value = resourceProviderChoice(row, options.provider, kind);
+    seedreamManualModel = providerInput.value === 'seedream' && Boolean(selectedModel)
+      && !seedreamModels.includes(selectedModel);
     concurrencyInput.value = String(normalizeAPIResourceConcurrency(row?.concurrency));
     for (const field of transportFields) {
       const value = row ? rowValue(row, field) : '';
-      form.elements.namedItem(field).value = value || (field === 'format' ? 'openai' : '');
+      form.elements.namedItem(field).value = value || transportDefault(field, providerInput.value);
     }
     reuseImageKey.value = '';
     const heading = row ? kind === 'design' ? '编辑设计接口' : '编辑 API 资源'
@@ -547,7 +608,10 @@ export function initializeImageSettings({verify, save, remove, google}) {
     delete draft.manualModel;
     if (draft.clearKey) draft.clearKey = true;
     else delete draft.clearKey;
-    if (isManualModelMode(editingKind, providerInput.value)) draft.model = manualModel.value.trim();
+    if (isManualModelMode(editingKind, providerInput.value)
+      || (editingKind === 'image' && providerInput.value === 'seedream' && seedreamManualModel)) {
+      draft.model = manualModel.value.trim();
+    }
     return draft;
   }
 
@@ -563,18 +627,27 @@ export function initializeImageSettings({verify, save, remove, google}) {
     if (target === nameInput) {
       if (editingDefaultName && nameInput.value !== nameInput.dataset.defaultDisplay) editingDefaultName = undefined;
     } else if (target === providerInput) {
-      for (const field of transportFields) form.elements.namedItem(field).value = field === 'format' ? 'openai' : '';
+      for (const field of transportFields) {
+        form.elements.namedItem(field).value = transportDefault(field, providerInput.value);
+      }
       keyInput.value = '';
       clearKey.checked = false;
       reuseImageKey.value = '';
       selectedModel = '';
+      seedreamManualModel = false;
       invalidateConnection();
     } else if (target === reuseImageKey) {
       if (applyImageResourceKey(keyInput, readReusableImageResources(providerInput.value), reuseImageKey.value, providerInput.value)) {
         invalidateConnection();
       }
     } else if (target === model) {
-      selectedModel = model.value;
+      if (editingKind === 'image' && providerInput.value === 'seedream') {
+        seedreamManualModel = model.value === seedreamOtherModel;
+        selectedModel = seedreamManualModel ? '' : model.value;
+        manualModel.value = '';
+      } else {
+        selectedModel = model.value;
+      }
     } else if (target === manualModel) {
       selectedModel = manualModel.value;
       if (isManualModelMode(editingKind, providerInput.value)) invalidateConnection();

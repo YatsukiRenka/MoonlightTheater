@@ -1,10 +1,12 @@
 import {t} from '../ui/i18n.mjs';
+import {imageProviderAdapters} from './image-providers.mjs';
 const fields = (key, label, values) => ({key, label, values});
 const range = (key, label, min, max, step = 1) => ({key, label, min, max, step});
 const choice = (value, label) => [value, label];
 const baseRatios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9'];
 const legacySizes = {portrait: '1024x1536', square: '1024x1024', landscape: '1536x1024'};
 const legacyRatios = {portrait: '2:3', square: '1:1', landscape: '3:2'};
+const pixelSizeFormat = format => format === 'openai' || format === 'novelai';
 
 function commonOptions() {
   const auto = choice('', t('模型默认'));
@@ -43,7 +45,7 @@ export function imageOptionRatio(caps, values = {}, fallback = 1) {
   const [width, height] = sizeDimensions(values.size) ?? [];
   const sizeRatio = width > 0 && height > 0 ? width / height : undefined;
   const aspectRatio = ratio(values.aspectRatio);
-  return (caps?.format === 'openai' ? sizeRatio ?? aspectRatio : aspectRatio ?? sizeRatio) ?? fallback;
+  return (pixelSizeFormat(caps?.format) ? sizeRatio ?? aspectRatio : aspectRatio ?? sizeRatio) ?? fallback;
 }
 
 function aspectOf(ratio) {
@@ -54,7 +56,7 @@ function aspectOf(ratio) {
 
 export function imageAspectMatch(caps, values, aspect) {
   if (!caps || !Object.hasOwn(legacySizes, aspect)) return null;
-  const pixels = caps.format === 'openai';
+  const pixels = pixelSizeFormat(caps.format);
   const key = pixels ? 'size' : 'aspectRatio';
   const selected = pixels ? {size: values.size, width: values.width, height: values.height} : {aspectRatio: values.aspectRatio};
   const currentAspect = aspectOf(imageOptionRatio(caps, selected, NaN));
@@ -82,6 +84,10 @@ export function imageAspectMatch(caps, values, aspect) {
 
 export function imageCapabilities(provider, format, model) {
   const id = (model || '').split('/').at(-1).replace(/-(?:preview(?:-\d{2}-\d{2})?|\d{4}-\d{2}-\d{2})$/, '');
+  const providerId = Object.hasOwn(imageProviderAdapters, provider) ? provider : format;
+  if (Object.hasOwn(imageProviderAdapters, providerId)) {
+    return {format: providerId, provider: providerId, ...imageProviderAdapters[providerId].capabilities(model, id)};
+  }
   if (format === 'openai') {
     const modern = /^gpt-image-2\.[56]-(?:sunburst|flare)$/.test(id);
     const v26 = modern && id.startsWith('gpt-image-2.6');
@@ -109,6 +115,10 @@ export function imageCapabilities(provider, format, model) {
 
 export function imageOptionFields(caps, settings = {}, hasReferences = false) {
   const {auto, levelOptions, numbers, formats, backgrounds, standardSizes, largerSizes} = commonOptions();
+  if (Object.hasOwn(imageProviderAdapters, caps.format)) {
+    const helpers = {fields, range, choice, auto, numbers};
+    return imageProviderAdapters[caps.format].optionFields(caps, helpers, hasReferences, settings);
+  }
   const out = [];
   if (caps.format === 'openai') {
     const output = settings.output_format;
@@ -160,7 +170,8 @@ export function prepareImageOptions(caps, settings, hasReferences) {
       if (field.values.some(([option]) => option === String(value))) normalized[field.key] = String(value);
     } else {
       const number = Number(value);
-      if (!Number.isInteger(number) || number < field.min || number > field.max || (number - field.min) % field.step) {
+      const steps = (number - field.min) / field.step;
+      if (!Number.isFinite(number) || number < field.min || number > field.max || Math.abs(steps - Math.round(steps)) > 1e-9) {
         throw new Error(t('{label}需在 {min} 到 {max} 之间，步长为 {step}。', {label: field.label, min: field.min, max: field.max, step: field.step}));
       }
       normalized[field.key] = number;
@@ -182,15 +193,31 @@ export function prepareImageOptions(caps, settings, hasReferences) {
   return normalized;
 }
 
-export function validateReferenceImages(files, caps) {
+export function validateReferenceImages(files, caps, {requireMinimum = false} = {}) {
+  const minimum = caps.minReferences ?? 0;
+  if (requireMinimum && files.length < minimum) {
+    throw new Error(t('当前模型至少需要 {n} 张参考图。', {n: minimum}));
+  }
   if (files.length > caps.maxReferences) throw new Error(t('当前模型最多可添加 {n} 张参考图。', {n: caps.maxReferences}));
   let total = 0;
+  const allowedTypes = caps.referenceMimeTypes ?? ['image/png', 'image/jpeg', 'image/webp'];
   for (const file of files) {
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size === 0) {
-      throw new Error(t('参考图需为有效的 PNG、JPEG 或 WebP 文件。'));
+    if (!allowedTypes.includes(file.type) || file.size === 0) {
+      throw new Error(caps.format === 'minimax'
+        ? t('参考图需为有效的 PNG 或 JPEG 文件。')
+        : t('参考图需为有效的 PNG、JPEG 或 WebP 文件。'));
     }
-    if (file.size > caps.maxReferenceBytes) throw new Error(t('参考图单张需小于 {n} MB。', {n: Math.ceil(caps.maxReferenceBytes / 1048576)}));
+    if (file.size > caps.maxReferenceBytes) {
+      const decimal = caps.format === 'seedream' || caps.decimalReferenceLimits;
+      const maxMegabytes = Math.ceil(caps.maxReferenceBytes / (decimal ? 1_000_000 : 1048576));
+      throw new Error(decimal
+        ? t('参考图单张不得超过 {n} MB。', {n: maxMegabytes})
+        : t('参考图单张需小于 {n} MB。', {n: maxMegabytes}));
+    }
     total += file.size;
   }
-  if (total > caps.maxTotalBytes) throw new Error(t('参考图总大小需在 {n} MB 以内。', {n: Math.floor(caps.maxTotalBytes / 1048576)}));
+  if (total > caps.maxTotalBytes) {
+    const unit = caps.decimalReferenceLimits ? 1_000_000 : 1048576;
+    throw new Error(t('参考图总大小需在 {n} MB 以内。', {n: Math.floor(caps.maxTotalBytes / unit)}));
+  }
 }

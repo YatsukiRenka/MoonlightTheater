@@ -68,6 +68,7 @@ export function initializeImageControls(initialPreferences, mutate, {
   const presentationMessage = byId('imagePresentationAspectMessage');
   const usePresentationAspect = byId('imageUsePresentationAspect');
   const picker = byId('imageReferences');
+  const referencePickerDefaultAccept = picker.accept;
   const add = byId('imageAddReference');
   const paint = byId('imagePaintMask');
   const paintAdvanced = byId('imagePaintMaskAdvanced');
@@ -331,8 +332,10 @@ export function initializeImageControls(initialPreferences, mutate, {
 
   function renderSettings() {
     advanced.hidden = !caps;
+    picker.accept = Array.isArray(caps?.referenceMimeTypes) && caps.referenceMimeTypes.length
+      ? caps.referenceMimeTypes.join(',') : referencePickerDefaultAccept;
     if (referenceCharacterLabel) referenceCharacterLabel.hidden = !items.length;
-    layer.hidden = !canAttach || caps?.format !== 'openai';
+    layer.hidden = !canAttach || caps?.supportsMask === false || caps?.format !== 'openai';
     refreshValues();
     const none = (label, value = '—') => ({key: '', label: t(label), values: [['', value]]});
     if (!caps) {
@@ -376,7 +379,8 @@ export function initializeImageControls(initialPreferences, mutate, {
 
   function renderNotes() {
     const notes = [];
-    if (caps.format === 'gemini' || (current.partial_images && !['svg', 'gif'].includes(current.output_format))) {
+    if (caps.provider === 'seedream' || caps.format === 'gemini'
+      || (current.partial_images && !['svg', 'gif'].includes(current.output_format))) {
       if (Number(current.n) > 1) notes.push(t('多张图会分次请求，各次分别计费。'));
     }
     if (current.search && caps.search.includes(current.search)) notes.push(t('Google 搜索可能另外计费。'));
@@ -521,7 +525,10 @@ export function initializeImageControls(initialPreferences, mutate, {
     const showUploadedLayer = !paintedStrokes && !advanced.open && !layerType.disabled
       && Boolean(layerType.value && layerFile.files[0]);
     const activeMask = hasActiveMask();
-    const text = [message, paintedStrokes || showUploadedLayer || activeMask ? t('已启用局部编辑。') : ''].filter(Boolean).join(' ');
+    const languageNote = caps?.provider === 'novelai' && lang !== 'en'
+      ? t('NovelAI 对英文提示词效果最好，可将页面语言切换为英文后再生成提示词。') : '';
+    const text = [message, languageNote, paintedStrokes || showUploadedLayer || activeMask ? t('已启用局部编辑。') : '']
+      .filter(Boolean).join(' ');
     if (referenceMessage.textContent !== text) referenceMessage.textContent = text;
     if (referenceCharacterPrompt) {
       referenceCharacterPrompt.disabled = activeMask;
@@ -822,13 +829,14 @@ export function initializeImageControls(initialPreferences, mutate, {
     },
     update(provider, format, model, supportsReferences) {
       const next = model ? provider + ':' + format + ':' + model : '';
-      const nextCanAttach = Boolean(next && supportsReferences);
       const selectionChanged = next !== key;
+      const nextCaps = selectionChanged ? (next ? imageCapabilities(provider, format, model) : null) : caps;
+      const nextCanAttach = Boolean(next && supportsReferences && nextCaps?.maxReferences > 0);
       const availabilityChanged = nextCanAttach !== canAttach;
       if (!selectionChanged && !availabilityChanged && size.childElementCount) return;
       if (selectionChanged) {
         key = next;
-        caps = key ? imageCapabilities(provider, format, model) : null;
+        caps = nextCaps;
       }
       if (selectionChanged || !nextCanAttach) clearEditLayer();
       canAttach = nextCanAttach;
@@ -854,11 +862,14 @@ export function initializeImageControls(initialPreferences, mutate, {
     closeMaskContent,
     capture() {
       const references = items.map(item => item.file);
-      if (references.length && !canAttach) throw new Error(t('当前接口未配置参考图编辑地址。请配置地址或移除参考图。'));
+      if (references.length && !canAttach) {
+        throw new Error(caps?.maxReferences === 0 ? t('当前模型不支持参考图。')
+          : t('当前接口未配置参考图编辑地址。请配置地址或移除参考图。'));
+      }
       const type = layerType.value;
       const file = layerFile.files[0];
       if (type && !file) throw new Error(t('请选择要上传的透明 PNG。'));
-      validateReferenceImages(references, caps);
+      validateReferenceImages(references, caps, {requireMinimum: true});
       prepareImageOptions(caps, current, references.length > 0);
       return {options: {...current}, references, ratio: imageOptionRatio(caps, current),
         referenceCharacterPrompt: preferences.referenceCharacterPrompt,

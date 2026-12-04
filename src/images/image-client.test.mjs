@@ -200,6 +200,443 @@ test('upstream status errors translate at response time and reverse-localize aft
 const fixturePNG = 'iVBORw0KGgoAAAANSUhEUg==';
 const referenceFile = name => new File([Uint8Array.from(atob(fixturePNG), char => char.charCodeAt(0))], name, {type: 'image/png'});
 
+function readyImageResource(provider, model, extra = {}) {
+  return {[provider]: {key: 'fixture-key', model, models: [model], ...extra}};
+}
+
+function imageRequest(provider, model, extra = {}) {
+  return {provider, model, aspect: 'auto', prompt: 'A character', ...extra};
+}
+
+const base64ImageResponse = count => Response.json({
+  data: Array.from({length: count}, () => ({b64_json: fixturePNG})),
+});
+
+test('xAI generates base64 output and sends JSON data URI edits', async () => {
+  const model = 'grok-imagine-image-2.0';
+  const requests = [];
+  const resources = readyImageResource('xai', model);
+  const result = await generateImage(imageRequest('xai', model, {
+    options: {aspectRatio: '16:9', imageSize: '2k', quality: 'medium', n: 2},
+  }), resources, null, {
+    origin,
+    send: async (url, init) => {
+      requests.push({url, init});
+      return base64ImageResponse(2);
+    },
+  });
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://api.x.ai/v1/images/generations');
+  assert.equal(requests[0].init.method, 'POST');
+  assert.equal(requests[0].init.headers.Authorization, 'Bearer fixture-key');
+  assert.equal(requests[0].init.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(requests[0].init.body), {
+    model, prompt: 'A character', n: 2, aspect_ratio: '16:9', resolution: '2k',
+    quality: 'medium', response_format: 'b64_json',
+  });
+  assert.equal(result.images.length, 2);
+  assert.equal(result.images[0].mime, 'image/png');
+  assert.equal(result.images[0].blob.type, 'image/png');
+
+  const reference = referenceFile('one.png');
+  const editRequests = [];
+  await generateImage(imageRequest('xai', model, {references: [reference]}), resources, null, {
+    origin,
+    send: async (url, init) => {
+      editRequests.push({url, init});
+      return base64ImageResponse(1);
+    },
+  });
+
+  assert.equal(editRequests[0].url, 'https://api.x.ai/v1/images/edits');
+  assert.equal(typeof editRequests[0].init.body, 'string');
+  const edit = JSON.parse(editRequests[0].init.body);
+  assert.deepEqual(edit.image, {url: `data:image/png;base64,${fixturePNG}`, type: 'image_url'});
+  assert.equal(edit.aspect_ratio, 'auto');
+  assert.equal(edit.resolution, '1k');
+  assert.equal(edit.quality, 'auto');
+  assert.equal(edit.response_format, 'b64_json');
+
+  const twoReferences = [referenceFile('one.png'), referenceFile('two.png')];
+  await generateImage(imageRequest('xai', model, {references: twoReferences}), resources, null, {
+    origin,
+    send: async (_url, init) => {
+      editRequests.push({url: _url, init});
+      return base64ImageResponse(1);
+    },
+  });
+  const multipleEdit = JSON.parse(editRequests[1].init.body);
+  assert.deepEqual(multipleEdit.images, twoReferences.map(() => ({
+    url: `data:image/png;base64,${fixturePNG}`, type: 'image_url',
+  })));
+  assert.equal(Object.hasOwn(multipleEdit, 'image'), false);
+});
+
+test('xAI verification lists only image models and rejects its documented bad-key response', async () => {
+  const requested = [];
+  const proof = await verifyImageResourceConfig('xai', {key: 'fixture-key'}, {
+    origin,
+    send: async (url, init) => {
+      requested.push({url, init});
+      return Response.json({data: [
+        {id: 'grok-imagine-image'},
+        {id: 'grok-imagine-image-quality'},
+        {id: 'grok-imagine-image-2.0'},
+        {id: 'grok-2'},
+      ]});
+    },
+  });
+  assert.equal(requested[0].url, 'https://api.x.ai/v1/models');
+  assert.equal(requested[0].init.headers.Authorization, 'Bearer fixture-key');
+  assert.deepEqual(proof.models, ['grok-imagine-image', 'grok-imagine-image-2.0', 'grok-imagine-image-quality']);
+
+  await assert.rejects(verifyImageResourceConfig('xai', {key: 'bad-key'}, {
+    origin,
+    send: async () => Response.json({code: 'invalid-argument', error: 'Incorrect API key provided.'}, {status: 400}),
+  }), error => error.status === 401);
+});
+
+test('MiniMax verifies region catalogs and sends base64 generation and subject references', async () => {
+  for (const [region, host] of [['intl', 'api.minimax.io'], ['cn', 'api.minimaxi.com']]) {
+    const proof = await verifyImageResourceConfig('minimax', {key: 'fixture-key', region}, {
+      origin,
+      send: async (url, init) => {
+        assert.equal(url, `https://${host}/v1/models`);
+        assert.equal(init.headers.Authorization, 'Bearer fixture-key');
+        const models = [{id: 'image-01'}, {id: 'image-01-live'}, {id: 'text-01'}];
+        return region === 'intl' ? Response.json(models) : Response.json({models});
+      },
+    });
+    assert.deepEqual(proof.models, ['image-01', 'image-01-live']);
+  }
+
+  const model = 'image-01';
+  const resources = readyImageResource('minimax', model, {region: 'cn'});
+  const requests = [];
+  const result = await generateImage(imageRequest('minimax', model, {
+    options: {aspectRatio: '21:9', n: 2},
+  }), resources, null, {
+    origin,
+    send: async (url, init) => {
+      requests.push({url, init});
+      return Response.json({
+        base_resp: {status_code: 0, status_msg: 'success'},
+        data: {image_base64: [fixturePNG, fixturePNG]},
+        metadata: {success_count: 2, failed_count: 0},
+      });
+    },
+  });
+
+  assert.equal(requests[0].url, 'https://api.minimaxi.com/v1/image_generation');
+  assert.equal(requests[0].init.method, 'POST');
+  assert.equal(requests[0].init.headers.Authorization, 'Bearer fixture-key');
+  assert.equal(requests[0].init.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(requests[0].init.body), {
+    model, prompt: 'A character', aspect_ratio: '21:9', n: 2,
+    prompt_optimizer: false, response_format: 'base64',
+  });
+  assert.equal(result.images.length, 2);
+  assert.equal(result.images[0].blob.type, 'image/png');
+
+  const referenceRequest = [];
+  await generateImage(imageRequest('minimax', model, {references: [referenceFile('reference.png')]}), resources, null, {
+    origin,
+    send: async (url, init) => {
+      referenceRequest.push({url, init});
+      return Response.json({
+        base_resp: {status_code: 0, status_msg: 'success'},
+        data: {image_base64: [fixturePNG]}, metadata: {success_count: 1, failed_count: 0},
+      });
+    },
+  });
+  assert.equal(referenceRequest[0].url, 'https://api.minimaxi.com/v1/image_generation');
+  assert.deepEqual(JSON.parse(referenceRequest[0].init.body).subject_reference, [{
+    type: 'character', image_file: `data:image/png;base64,${fixturePNG}`,
+  }]);
+
+  let defaultRatio;
+  await generateImage(imageRequest('minimax', model), resources, null, {
+    origin,
+    send: async (_url, init) => {
+      defaultRatio = JSON.parse(init.body).aspect_ratio;
+      return Response.json({
+        base_resp: {status_code: 0, status_msg: 'success'},
+        data: {image_base64: [fixturePNG]}, metadata: {success_count: 1, failed_count: 0},
+      });
+    },
+  });
+  assert.equal(defaultRatio, '1:1');
+});
+
+test('MiniMax reports partial moderation and maps HTTP-200 provider errors', async () => {
+  const model = 'image-01';
+  const resources = readyImageResource('minimax', model, {region: 'intl'});
+  const partial = await generateImage(imageRequest('minimax', model), resources, null, {
+    origin,
+    send: async () => Response.json({
+      base_resp: {status_code: 0, status_msg: 'success'},
+      data: {image_base64: [fixturePNG]}, metadata: {success_count: 1, failed_count: 1},
+    }),
+  });
+  assert.equal(partial.images.length, 1);
+  assert.ok(partial.warning);
+  assert.equal(String(partial.warningCode), '1026');
+  assert.equal(partial.warningStatus, undefined);
+
+  for (const [code, status] of [[1002, 429], [1004, 401], [1008, 402], [1026, undefined], [2013, 400], [2049, 401]]) {
+    await assert.rejects(generateImage(imageRequest('minimax', model), resources, null, {
+      origin,
+      send: async () => Response.json({
+        base_resp: {status_code: code, status_msg: `fixture error ${code}`},
+      }),
+    }), error => {
+      assert.equal(error.status, status);
+      assert.equal(String(error.code), String(code));
+      return true;
+    });
+  }
+});
+
+test('Seedream saves without key verification and fans out base64 requests with JSON references', async () => {
+  const model = 'doubao-seedream-5-5-261028';
+  const saved = resolveImageResourceConfig('seedream', {key: 'fixture-key', model}, {origin});
+  assert.equal(saved.model, model);
+  const resources = {seedream: saved};
+  const requests = [];
+  const result = await generateImage(imageRequest('seedream', model, {
+    options: {aspectRatio: '16:9', imageSize: '1K', n: 2},
+  }), resources, null, {
+    origin,
+    send: async (url, init) => {
+      requests.push({url, init});
+      return base64ImageResponse(1);
+    },
+  });
+
+  assert.equal(requests.length, 2);
+  for (const {url, init} of requests) {
+    assert.equal(url, 'https://ark.cn-beijing.volces.com/api/v3/images/generations');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers.Authorization, 'Bearer fixture-key');
+    assert.equal(init.headers['Content-Type'], 'application/json');
+    const body = JSON.parse(init.body);
+    assert.deepEqual(body, {
+      model, prompt: 'A character', size: body.size,
+      response_format: 'b64_json', watermark: false,
+    });
+    assert.match(body.size, /^\d+x\d+$/);
+  }
+  assert.deepEqual(result.images.map(image => image.index), [0, 1]);
+  assert.equal(result.images[0].mime, 'image/png');
+  assert.equal(result.images[0].blob.type, 'image/png');
+
+  let defaultSize;
+  await generateImage(imageRequest('seedream', model), resources, null, {
+    origin,
+    send: async (_url, init) => {
+      defaultSize = JSON.parse(init.body).size;
+      return base64ImageResponse(1);
+    },
+  });
+  const [defaultWidth, defaultHeight] = defaultSize.split('x').map(Number);
+  assert.equal(defaultWidth, defaultHeight);
+  assert.ok(defaultWidth * defaultHeight >= 921_600 && defaultWidth * defaultHeight <= 1_048_576);
+
+  const references = [referenceFile('one.png'), referenceFile('two.png')];
+  const referenceRequests = [];
+  await generateImage(imageRequest('seedream', model, {references, options: {outputFormat: 'jpeg'}}), resources, null, {
+    origin,
+    send: async (url, init) => {
+      referenceRequests.push({url, init});
+      return base64ImageResponse(1);
+    },
+  });
+  const referenceBody = JSON.parse(referenceRequests[0].init.body);
+  assert.deepEqual(referenceBody.image, references.map(() => `data:image/png;base64,${fixturePNG}`));
+  assert.equal(referenceBody.output_format, 'jpeg');
+});
+
+test('Seedream continues after per-image moderation errors and explains unreadable responses', async () => {
+  const model = 'doubao-seedream-5-5-261028';
+  const resources = {seedream: resolveImageResourceConfig('seedream', {key: 'fixture-key', model}, {origin})};
+  let call = 0;
+  const partial = await generateImage(imageRequest('seedream', model, {
+    options: {n: 2},
+  }), resources, null, {
+    origin,
+    send: async () => {
+      call++;
+      return call === 1
+        ? Response.json({data: [{error: {code: 'InputTextSensitiveContentDetected', message: 'sensitive prompt'}}]})
+        : base64ImageResponse(1);
+    },
+  });
+  assert.equal(call, 2);
+  assert.deepEqual(partial.images.map(image => image.index), [1]);
+  assert.ok(partial.warning);
+  assert.equal(partial.warningCode, 'InputTextSensitiveContentDetected');
+  assert.equal(partial.warningStatus, undefined);
+
+  await assert.rejects(generateImage(imageRequest('seedream', model), resources, null, {
+    origin,
+    send: async () => { throw new TypeError('Failed to fetch'); },
+  }), error => {
+    assert.match(error.message, /火山方舟/);
+    assert.match(error.message, /OpenAI/);
+    return true;
+  });
+});
+
+test('new provider requests stop when caller aborts before transport', async () => {
+  const cases = [
+    ['xai', 'grok-imagine-image-2.0', {}],
+    ['minimax', 'image-01', {region: 'intl'}],
+    ['seedream', 'doubao-seedream-5-5-261028', {}],
+  ];
+  for (const [provider, model, extra] of cases) {
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(generateImage(imageRequest(provider, model), readyImageResource(provider, model, extra), null, {
+      origin, signal: controller.signal,
+      send: () => assert.fail(`${provider} transport ran after abort`),
+    }), error => error.name === 'AbortError');
+  }
+});
+
+test('DashScope catalogs by region and downloads Beijing results without forwarding API keys', async () => {
+  const model = 'qwen-image-2.0';
+  const regionHosts = [['cn', 'dashscope.aliyuncs.com'], ['intl', 'dashscope-intl.aliyuncs.com']];
+  for (const [region, host] of regionHosts) {
+    const proof = await verifyImageResourceConfig('dashscope', {key: 'fixture-key', region}, {
+      origin,
+      send: async (url, init) => {
+        assert.equal(url, `https://${host}/compatible-mode/v1/models`);
+        assert.equal(init.method, 'GET');
+        assert.equal(init.headers.Authorization, 'Bearer fixture-key');
+        return Response.json({data: [
+          {id: model}, {id: 'qwen-image-edit-plus'}, {id: 'wan2.7-image-pro'},
+          {id: 'z-image-turbo'}, {id: 'qwen-text-1.0'},
+        ]});
+      },
+    });
+    assert.deepEqual(proof.models, [model, 'qwen-image-edit-plus', 'wan2.7-image-pro', 'z-image-turbo']);
+    const config = resolveImageResourceConfig('dashscope', {
+      key: 'fixture-key', region, model,
+    }, {origin, verification: proof});
+    assert.equal(config.region, region);
+  }
+
+  const proof = await verifyImageResourceConfig('dashscope', {key: 'fixture-key'}, {
+    origin,
+    send: async () => Response.json({data: [{id: model}]}),
+  });
+  const resource = resolveImageResourceConfig('dashscope', {key: 'fixture-key', model}, {origin, verification: proof});
+  assert.equal(resource.region, 'cn');
+  const generatedURL = 'https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/generated.png';
+  const imageBytes = Uint8Array.from(atob(fixturePNG), character => character.charCodeAt(0));
+  const requests = [];
+  const result = await generateImage({provider: 'dashscope', model, aspect: 'auto', prompt: 'A character'}, {
+    dashscope: resource,
+  }, null, {
+    origin,
+    send: async (url, init) => {
+      requests.push({url, init});
+      if (url === 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation') {
+        assert.equal(init.method, 'POST');
+        assert.equal(init.headers.Authorization, 'Bearer fixture-key');
+        assert.equal(init.headers['Content-Type'], 'application/json');
+        const body = JSON.parse(init.body);
+        assert.equal(body.model, model);
+        assert.equal(body.parameters.watermark, false);
+        assert.equal(body.parameters.n, 1);
+        assert.deepEqual(body.input.messages[0].content, [{text: 'A character'}]);
+        return Response.json({output: {choices: [{message: {content: [{image: generatedURL}]}}]}});
+      }
+      assert.equal(url, generatedURL);
+      assert.equal(init.headers?.Authorization, undefined);
+      return new Response(imageBytes, {headers: {'Content-Type': 'image/png'}});
+    },
+  });
+
+  assert.deepEqual(requests.map(({url}) => url), [
+    'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation', generatedURL,
+  ]);
+  assert.equal(result.images.length, 1);
+  assert.equal(result.images[0].mime, 'image/png');
+  assert.equal(result.images[0].blob.type, 'image/png');
+});
+
+test('DashScope Singapore result CORS failure explains Beijing result buckets', async () => {
+  const model = 'qwen-image-2.0';
+  const proof = await verifyImageResourceConfig('dashscope', {key: 'fixture-key', region: 'intl'}, {
+    origin,
+    send: async () => Response.json({data: [{id: model}]}),
+  });
+  const resource = resolveImageResourceConfig('dashscope', {key: 'fixture-key', region: 'intl', model}, {
+    origin, verification: proof,
+  });
+
+  await assert.rejects(generateImage({provider: 'dashscope', model, aspect: 'auto', prompt: 'A character'}, {
+    dashscope: resource,
+  }, null, {
+    origin,
+    send: async url => {
+      if (url.includes('dashscope-intl.aliyuncs.com/api/v1/services/')) {
+        return Response.json({output: {choices: [{message: {content: [{
+          image: 'https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/generated.png',
+        }]}}]}});
+      }
+      throw new TypeError('Failed to fetch');
+    },
+  }), error => {
+    assert.equal(error.message, '结果图所在的存储不允许网页读取（多见于新加坡地域）。可改用北京地域的密钥。');
+    return true;
+  });
+});
+
+test('NovelAI key verification unlocks V4.5 generation through bare-image responses', async () => {
+  const model = 'nai-diffusion-4-5-full';
+  const proof = await verifyImageResourceConfig('novelai', {key: 'fixture-persistent-token'}, {
+    origin,
+    send: async (url, init) => {
+      assert.equal(url, 'https://image.novelai.net/user/subscription');
+      assert.equal(init.method, 'GET');
+      assert.equal(init.headers.Authorization, 'Bearer fixture-persistent-token');
+      return Response.json({tier: 'opus'});
+    },
+  });
+  assert.ok(proof.models.includes(model));
+  const resource = resolveImageResourceConfig('novelai', {
+    key: 'fixture-persistent-token', model,
+  }, {origin, verification: proof});
+  const requests = [];
+  const imageBytes = Uint8Array.from(atob(fixturePNG), character => character.charCodeAt(0));
+  const result = await generateImage({provider: 'novelai', model, aspect: 'auto', prompt: 'A character'}, {
+    novelai: resource,
+  }, null, {
+    origin,
+    send: async (url, init) => {
+      requests.push({url, init});
+      assert.equal(url, 'https://image.novelai.net/ai/generate-image');
+      assert.equal(init.headers.Authorization, 'Bearer fixture-persistent-token');
+      assert.equal(init.headers['Content-Type'], 'application/json');
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, model);
+      assert.equal(body.action, 'generate');
+      assert.equal(body.parameters.params_version, 3);
+      assert.equal(body.parameters.width, 832);
+      assert.equal(body.parameters.height, 1216);
+      assert.equal(body.parameters.n_samples, 1);
+      return new Response(imageBytes, {headers: {'Content-Type': 'image/png'}});
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(result.images.length, 1);
+  assert.equal(result.images[0].mime, 'image/png');
+  assert.equal(result.images[0].blob.type, 'image/png');
+});
+
 test('each provider response reports its metadata before images and final output uses same aggregate', async () => {
   const model = 'gemini-nano-banana-2.1';
   const responses = [];

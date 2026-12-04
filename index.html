@@ -452,6 +452,7 @@
   <form id="apiResourceForm" class="drawer-body" method="post">
     <fieldset data-resource-fields disabled>
       <label class="settinglabel"><span class="fs-name" data-i18n="接口类型">接口类型</span><select name="provider" required></select></label>
+      <p class="note" id="imageProviderCompatibilityNote" data-i18n="腾讯混元、可灵等接口不支持网页直接调用，可通过 OpenAI 兼容的中转服务以「自定义接口」接入。">腾讯混元、可灵等接口不支持网页直接调用，可通过 OpenAI 兼容的中转服务以「自定义接口」接入。</p>
       <div class="resource-field">
         <label class="settinglabel" for="apiResourceName" data-i18n="资源名称（选填）">资源名称（选填）</label>
         <input id="apiResourceName" name="name" maxlength="80" autocomplete="off" placeholder="选填" aria-describedby="apiResourceNameHelp">
@@ -481,6 +482,14 @@
       <fieldset data-provider-fields="key" hidden disabled>
         <legend class="field-label"><span id="apiResourceKeyLabel">API 密钥</span></legend>
         <input name="key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-labelledby="apiResourceKeyLabel">
+        <label class="settinglabel" id="imageRegionField" hidden>
+          <span class="fs-name" id="imageRegionLabel"></span>
+          <select name="region">
+            <option value="intl" data-i18n="国际站">国际站</option>
+            <option value="cn" data-i18n="中国站">中国站</option>
+          </select>
+          <span class="note" data-i18n="更换 MiniMax 站点时，请填写该站点的 API Key。">更换 MiniMax 站点时，请填写该站点的 API Key。</span>
+        </label>
         <label class="resource-check" data-clear-key hidden><input type="checkbox" name="clearKey"><span data-i18n="清除已保存的网关密钥">清除已保存的网关密钥</span></label>
         <div class="resource-field" id="designKeyReuseField" hidden>
           <label class="settinglabel"><span class="fs-name" data-i18n="沿用生图接口的密钥">沿用生图接口的密钥</span><select name="reuseImageKey"><option value="" data-i18n="选择生图接口">选择生图接口</option></select></label>
@@ -501,6 +510,7 @@
         <p class="note" data-i18n="将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。" data-i18n-latin>将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。</p>
       </fieldset>
       <label class="settinglabel" id="resourceModelSelectField"><span class="fs-name" data-i18n="默认模型">默认模型</span><select name="model" disabled><option value="">验证后获取模型</option></select></label>
+      <p class="note" id="seedreamVerificationNote" hidden data-i18n="火山方舟不支持网页验证密钥，首次生图时才能确认是否可用。">火山方舟不支持网页验证密钥，首次生图时才能确认是否可用。</p>
       <label class="settinglabel" id="resourceManualModelField" hidden><span data-i18n="模型 ID">模型 ID</span><input name="manualModel" maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
       <p class="note resource-price" data-price hidden></p>
       <div class="resource-actions">
