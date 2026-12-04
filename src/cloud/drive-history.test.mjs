@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {authorizeGoogle} from '../images/image-client.mjs';
 import {
   authorizeDrive, discardDriveImageRendition, downloadDriveBackup, downloadDriveImageObject, listDriveBackups,
-  maxDriveBackupBytes, uploadDriveBackup, uploadDriveImageObject,
+  maxDriveBackupBytes, readDriveAccount, uploadDriveBackup, uploadDriveImageObject,
 } from './drive-history.mjs';
 
 const auth = {token: 'drive-fixture-token', expires: 8_640_000_000_000_000};
@@ -110,6 +110,17 @@ test('Drive authorization forwards its prompt options', async t => {
   await authorizeDrive(clientId, {prompt: ''});
 
   assert.equal(requestedPrompt, '');
+});
+
+test('renewal can compare an opaque Drive account ID under the existing authorization', async () => {
+  const account = await readDriveAccount(auth, {send: async (href, request) => {
+    const url = checkRequest(href, request);
+    assert.equal(url.pathname, '/drive/v3/about');
+    assert.equal(url.searchParams.get('fields'), 'user(permissionId)');
+    return Response.json({user: {permissionId: '1234567890'}});
+  }});
+  assert.equal(account, '1234567890');
+  await assert.rejects(readDriveAccount(auth, {send: async () => Response.json({user: {}})}), {status: 502});
 });
 
 test('lists only app-data backups across pages and downloads the selected version', async () => {

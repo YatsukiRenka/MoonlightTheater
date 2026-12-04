@@ -321,6 +321,8 @@
               <button class="copy" type="button" id="connectDrive" aria-describedby="driveLoginHelp"><span class="drive-login-spinner" aria-hidden="true" hidden></span><span data-drive-login-label>使用 Google 登录</span></button>
               <button class="secondary" type="button" id="disconnectDrive" hidden>断开连接</button>
             </div>
+            <label class="cloud-gallery-mode"><input type="checkbox" id="driveKeepSignIn" aria-describedby="driveKeepSignInHelp"><span data-i18n="保持登录状态">保持登录状态</span></label>
+            <p class="note" id="driveKeepSignInHelp" data-i18n="开启后，Drive 授权到期前会自动续期，续期时可能短暂弹出 Google 窗口。退出 Google 账号或撤销授权后需要重新登录。">开启后，Drive 授权到期前会自动续期，续期时可能短暂弹出 Google 窗口。退出 Google 账号或撤销授权后需要重新登录。</p>
             <p id="driveLoginHelp" class="note">授权范围为此应用在 Drive 的数据目录。</p>
             <p id="driveLoginStatus" class="resource-message" role="status"></p>
             <details id="driveAdvanced" class="drive-advanced">

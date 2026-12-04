@@ -1,5 +1,7 @@
 import {archiveIsEncrypted, createHistoryArchive, decryptHistoryArchive, encryptHistoryArchive, readHistoryArchive} from './history-archive.mjs';
-import {authorizeDrive, downloadDriveBackup, listDriveBackups, uploadDriveBackup} from '../cloud/drive-history.mjs';
+import {authorizeDrive, downloadDriveBackup, listDriveBackups, readDriveAccount, uploadDriveBackup} from '../cloud/drive-history.mjs';
+import {createDriveRenewal} from '../cloud/drive-renewal.mjs';
+import {validateCloudGalleryAuthorization} from '../cloud/cloud-image-store.mjs';
 import {clearDriveSession, readDriveSession, saveDriveSession} from '../cloud/drive-session.mjs';
 import {formatImageCapacity, historyLimitRanges, minimumImageCapacity, parseImageCapacityInput, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
 import {mergeImageHistory, pruneImageHistory, readImageHistory} from '../images/image-history.mjs';
@@ -14,6 +16,7 @@ import {t} from '../ui/i18n.mjs';
 const driveClientKey = 'moonlight-history-drive-client';
 const driveModeKey = 'moonlight-history-drive-client-mode';
 const driveConnectedKey = 'moonlight-history-drive-connected';
+const driveKeepKey = 'moonlight-history-drive-keep';
 const extension = '.mlhistory';
 const formatSize = bytes => (Number(bytes) / 1_000_000).toFixed(1) + ' MB';
 
@@ -56,7 +59,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   readDeletionMarkers = readImageHistoryMarkers, clearDeletionMarkers = restoreImageHistoryMarkers,
   mergeImages = mergeImageHistory, readImages = readImageHistory,
   withDeletionLock = withImageHistoryDeletionLock,
-  authorizeDriveClient = authorizeDrive, readDriveBackups = listDriveBackups,
+  authorizeDriveClient = authorizeDrive, readDriveBackups = listDriveBackups, readAccount = readDriveAccount,
+  validateGallery = validateCloudGalleryAuthorization,
   loadOAuth = loadGoogleOAuth}) {
   const byId = id => document.getElementById(id);
   const exportButton = byId('exportHistory');
@@ -75,6 +79,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const connectLabel = connect.querySelector('[data-drive-login-label]');
   const connectSpinner = connect.querySelector('.drive-login-spinner');
   const disconnect = byId('disconnectDrive');
+  const keepDrive = byId('driveKeepSignIn');
   const loginHelp = byId('driveLoginHelp');
   const loginStatus = byId('driveLoginStatus');
   const advanced = byId('driveAdvanced');
@@ -109,7 +114,18 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let auth;
   let expiryTimer;
   let syncTimer;
+  let syncPending = false;
   let googleLogin = 'idle';
+  let manualSignIn = false;
+  let driveSignInVersion = 0;
+  let chooseAccountOnNextSignIn = false;
+  let keepSignIn = false;
+  let drivePaused = false;
+  let renewalArmed = false;
+  let restoreAfterRenewal = false;
+  let oauthPreload;
+  const pendingDriveRequests = [];
+  let driveIdentity;
   let displayedCapacity;
   let importFocusRestorePending = false;
   let busyFocusTarget;
@@ -130,7 +146,9 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   try {
     clientId.value = localStorage.getItem(driveClientKey) || '';
     savedMode = localStorage.getItem(driveModeKey);
+    keepSignIn = localStorage.getItem(driveKeepKey) === '1';
   } catch {}
+  keepDrive.checked = keepSignIn;
   useCustomClient.checked = !hostedClientId || savedMode === 'custom'
     || (!savedMode && validGoogleClientId(clientId.value));
   advanced.open = useCustomClient.checked;
@@ -138,12 +156,36 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     Object.assign(limitsForm.elements.namedItem(key), {min, max});
   }
 
+  const renewal = createDriveRenewal({
+    document,
+    isEnabled: () => keepSignIn,
+    isConnected: () => Boolean(auth),
+    isManualSignIn: () => manualSignIn || googleLogin === 'loading',
+    shouldHandleGesture({target}) {
+      const label = target?.closest?.('label');
+      return ![connect, disconnect, keepDrive, useCustomClient, clientId].some(control =>
+        !control.disabled && (control === target || control.contains?.(target) || label?.contains(control)));
+    },
+    requestToken: (options, authorization) => authorizeDriveClient(authorization.clientId, options),
+    onRenewed: useRenewedAuthorization,
+    onWaiting() { if (!driveAvailable()) pauseDrive(); },
+    onExpired: expireDrive,
+  });
+
   function status(element, message, error = false, repeat = false) {
     const entry = {message, error};
     statusEntries.set(element, entry);
+    paintStatus(element, entry, repeat || error);
+  }
+
+  function paintStatus(element, {message, error} = {message: '', error: false}, repeat = false) {
+    if (element === driveStatus && drivePaused) {
+      message = () => t('Drive 授权待续期，点击页面任意位置后继续。');
+      error = repeat = false;
+    }
     const text = typeof message === 'function' ? message() : message;
     element.setAttribute('aria-live', error ? 'assertive' : 'polite');
-    setLiveRegionText(element, text, {repeat: repeat || error});
+    setLiveRegionText(element, text, {repeat});
     element.classList.toggle('history-backup-error', error);
   }
 
@@ -196,7 +238,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     importDialog.closedBy = busy ? 'none' : 'closerequest';
     // Mark the controls busy so sibling live regions can still announce progress.
     for (const element of busyControls) setBusy(element, busy);
-    const connected = Boolean(auth && auth.expires > Date.now());
+    const canUseDrive = driveAvailable();
+    const connected = canUseDrive || drivePaused;
     byId('driveHistoryState').textContent = connected ? t('已连接') : t('未连接');
     byId('driveHistoryState').classList.toggle('resource-ready', connected);
     const canConnect = Boolean(selectedClientId());
@@ -211,26 +254,28 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       : !canConnect ? t('请填写有效的 Web 应用 Client ID，或切回使用站点的 Google 登录。')
       : googleLogin === 'loading' || connected ? '' : useCustomClient.checked ? t('当前使用你自己的 Google OAuth 客户端。') : '';
     loginHelp.hidden = !loginHelp.textContent;
-    setDisabled(disconnect, busy);
+    setDisabled(disconnect, busy && (!drivePaused || manualSignIn));
     if (!connected && !disconnect.hidden && document.activeElement === disconnect) connect.focus({preventScroll: true});
     disconnect.hidden = !connected;
     setDisabled(useCustomClient, busy || googleLogin === 'loading' || !hostedClientId);
     customFields.hidden = !useCustomClient.checked;
     setDisabled(clientId, busy || googleLogin === 'loading');
-    setDisabled(driveActions, busy || !connected);
+    setDisabled(driveActions, busy || !canUseDrive);
     setDisabled(restore, !backupList.value, backupList);
     setDisabled(cloudEnabled, busy);
     setDisabled(cloudInterval, busy || !cloud.enabled, busy ? undefined : cloudEnabled);
-    cloudSchedule.textContent = cloud.enabled && connected && cloud.interval * 60_000 >= auth.expires - Date.now()
+    cloudSchedule.textContent = keepSignIn
+      ? t('定时同步在 Drive 授权有效时运行。已开启保持登录，授权会自动续期。')
+      : cloud.enabled && connected && cloud.interval * 60_000 >= auth.expires - Date.now()
       ? t('间隔超过当前授权剩余时间。可手动同步，或缩短间隔。授权到期后重新登录即可继续。')
       : t('定时同步在 Drive 授权有效时运行。授权约 1 小时到期，到期后重新登录即可继续。');
-    setDisabled(galleryPassword, busy || !connected || cloud.ready);
-    setDisabled(galleryConfirm, busy || !connected || cloud.ready);
+    setDisabled(galleryPassword, busy || !canUseDrive || cloud.ready);
+    setDisabled(galleryConfirm, busy || !canUseDrive || cloud.ready);
     setDisabled(galleryRemember, busy);
-    setDisabled(cloudUnlock, busy || !connected);
+    setDisabled(cloudUnlock, busy || !connected || (drivePaused && !cloud.ready));
     cloudUnlock.textContent = cloud.ready ? t('锁定云图库') : t('解锁云图库');
-    setDisabled(cloudRestore, busy || !cloud.ready);
-    setDisabled(cloudOptimize, busy || !cloud.ready);
+    setDisabled(cloudRestore, busy || drivePaused || !cloud.ready);
+    setDisabled(cloudOptimize, busy || drivePaused || !cloud.ready);
     if (removedHereCount === 0) moveFocusBeforeDisable(restoreRemovedImages);
     restoreRemovedImages.hidden = removedHereCount === 0;
     restoreRemovedImages.textContent = t('从云端恢复已在本地删除的图像记录（{n} 组）', {n: removedHereCount});
@@ -429,9 +474,13 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   }
 
   function clearDriveConnection() {
+    cancelDriveRenewal();
     auth = undefined;
+    driveIdentity = undefined;
+    restoreAfterRenewal = false;
     manualUnlockAuth = undefined;
     clearTimeout(expiryTimer);
+    finishDrivePause(false);
     clearDriveSession(driveSessionStorage);
     restartSync();
     galleryPassword.value = galleryConfirm.value = '';
@@ -455,6 +504,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   }
 
   function disconnectDrive() {
+    driveSignInVersion++;
+    chooseAccountOnNextSignIn = false;
     const forgotten = lockGallery();
     clearDriveConnection();
     return forgotten;
@@ -466,9 +517,40 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     status(driveStatus, () => t('Drive 授权已过期，请重新登录以继续。'));
   }
 
+  function driveAvailable() {
+    return Boolean(auth && auth.expires > Date.now());
+  }
+
+  function pauseDrive() {
+    if (!auth || drivePaused) return;
+    drivePaused = true;
+    paintStatus(driveStatus, statusEntries.get(driveStatus));
+    render();
+  }
+
+  function finishDrivePause(available) {
+    for (const settle of pendingDriveRequests.splice(0)) settle(available);
+    if (!drivePaused) return;
+    drivePaused = false;
+    if (available) paintStatus(driveStatus, statusEntries.get(driveStatus));
+    else status(driveStatus, '');
+  }
+
+  function waitForDriveAccess(authorization) {
+    if (auth !== authorization) return false;
+    if (driveAvailable()) return true;
+    if (!renewalArmed && !drivePaused) return false;
+    pauseDrive();
+    return new Promise(resolve => pendingDriveRequests.push(resolve));
+  }
+
   function driveIsCurrent(authorization) {
     if (!authorization || auth !== authorization) return false;
-    if (authorization.expires > Date.now()) return true;
+    if (driveAvailable()) return true;
+    if (renewalArmed || drivePaused) {
+      pauseDrive();
+      return true;
+    }
     expireDrive();
     return false;
   }
@@ -482,10 +564,109 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     status(driveStatus, () => error.name === 'AbortError' ? '' : localizeAppError(error), error.name !== 'AbortError');
   }
 
+  function armDriveExpiry() {
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(() => {
+      if (renewalArmed || (drivePaused && manualSignIn)) pauseDrive();
+      else expireDrive();
+    }, Math.max(0, auth.expires - Date.now()));
+  }
+
+  function cancelDriveRenewal() {
+    renewalArmed = false;
+    renewal.cancel();
+  }
+
+  function readOriginalDriveAccount(authorization) {
+    const {token, expires} = authorization;
+    return Promise.resolve().then(() => readAccount({token, expires})).catch(() => undefined);
+  }
+
+  function armDriveRenewal(authorization) {
+    renewalArmed = true;
+    authorization.waitForDriveAccess = () => waitForDriveAccess(authorization);
+    if (!authorization.accountId && driveAvailable()) {
+      driveIdentity = readOriginalDriveAccount(authorization).then(accountId => {
+        if (accountId && auth === authorization && renewalArmed && !authorization.accountId) {
+          authorization.accountId = accountId;
+          saveDriveSession(driveSessionStorage, authorization);
+        }
+        return accountId;
+      });
+    }
+    // Restored sessions can receive their first gesture without a manual Google sign-in first.
+    if (!oauthPreload && !globalThis.google?.accounts?.oauth2) {
+      oauthPreload = loadOAuth().catch(() => {}).finally(() => { oauthPreload = undefined; });
+    }
+    renewal.arm(authorization, {expired: !driveAvailable()});
+  }
+
+  async function useRenewedAuthorization(next, authorization, isCurrent) {
+    if (!Number.isFinite(next?.expires) || next.expires <= Math.max(authorization.expires, Date.now())) return false;
+    const accountId = await readAccount(next);
+    if (!isCurrent()) return;
+    const expected = authorization.accountId || await driveIdentity
+      || (driveAvailable() && await readOriginalDriveAccount(authorization));
+    if (!isCurrent()) return;
+    if (expected && accountId !== expected) {
+      expireDrive();
+      return;
+    }
+
+    await rememberedGallery;
+    if (!isCurrent()) return;
+    const remembered = !cloud.ready && Boolean(cloud.resumable && galleryRemember.checked);
+    if (cloud.ready || remembered) {
+      const gallery = await validateGallery(authorization, next, {remembered});
+      if (!isCurrent()) return;
+      if (gallery === 'unavailable' || (!expected && gallery === 'no-key')) return false;
+      if (gallery === 'invalid') {
+        expireDrive();
+        return;
+      }
+    }
+    if (next.expires <= Date.now()) return false;
+
+    // Both Drive and the unlocked gallery share this connection object.
+    Object.assign(authorization, {token: next.token, expires: next.expires, accountId});
+    saveDriveSession(driveSessionStorage, authorization);
+    armDriveExpiry();
+    finishDrivePause(true);
+    render();
+    if (restoreAfterRenewal) {
+      restoreAfterRenewal = false;
+      void loadDriveBackups(authorization);
+      void resumeGallery(authorization, {renewed: true});
+    } else if (syncPending) {
+      syncPending = false;
+      if (cloud.enabled && cloud.ready) void run(driveStatus, syncCloud);
+    }
+  }
+
   function useDriveAuthorization(authorization) {
     auth = authorization;
-    clearTimeout(expiryTimer);
-    expiryTimer = setTimeout(expireDrive, Math.max(0, auth.expires - Date.now()));
+    if (keepSignIn) armDriveRenewal(authorization);
+    if (driveAvailable() || !keepSignIn) armDriveExpiry();
+    else pauseDrive();
+  }
+
+  function applyKeepDrive(keep) {
+    if (keep === keepSignIn) return;
+    keepDrive.checked = keepSignIn = keep;
+    if (auth) {
+      if (keep) armDriveRenewal(auth);
+      else {
+        cancelDriveRenewal();
+        driveIdentity = undefined;
+        if (!driveAvailable()) {
+          expireDrive();
+          return;
+        }
+        delete auth.accountId;
+        saveDriveSession(driveSessionStorage, auth);
+      }
+    }
+    render();
   }
 
   async function loadDriveBackups(authorization) {
@@ -514,16 +695,36 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   clientId.oninput = () => {
     void disconnectDrive();
   };
+  keepDrive.onchange = () => {
+    try {
+      if (keepDrive.checked) localStorage.setItem(driveKeepKey, '1');
+      else localStorage.removeItem(driveKeepKey);
+    } catch {}
+    applyKeepDrive(keepDrive.checked);
+  };
   backupList.onchange = render;
-  function connectDrive(id, switchAccount) {
+  function connectDrive(id, switchAccount, restoreRenewal, interrupted) {
+    if (busy || interrupted()) {
+      restoreRenewal();
+      return;
+    }
+    manualSignIn = true;
     void run(loginStatus, async () => {
       if (auth) driveIsCurrent(auth);
       const prompt = drivePrompt(id, switchAccount);
-      const authorization = await authorizeDriveClient(id, {prompt});
+      let authorization;
+      try { authorization = {...await authorizeDriveClient(id, {prompt}), clientId: id}; }
+      catch (error) {
+        if (drivePaused) expireDrive();
+        else restoreRenewal();
+        throw error;
+      } finally { manualSignIn = false; }
+      if (interrupted()) return '';
       let forgetRememberedKey;
       if (prompt === 'select_account') {
         // A first sign-in can finish while the saved gallery key is still loading.
         if (!switchAccount) await rememberedGallery;
+        if (interrupted()) return '';
         if (switchAccount || cloud.resumable) {
           const hadRememberedKey = cloud.resumable && galleryRemember.checked;
           const forgotten = disconnectDrive();
@@ -531,7 +732,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
         }
       }
       useDriveAuthorization(authorization);
-      saveDriveSession(driveSessionStorage, {...authorization, clientId: id});
+      saveDriveSession(driveSessionStorage, authorization);
       try { localStorage.setItem(driveConnectedKey, id); } catch {}
       let customClientSaved = true;
       if (useCustomClient.checked) {
@@ -551,10 +752,25 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   connect.onclick = () => {
     const id = selectedClientId();
     if (!id || busy || googleLogin === 'loading') return;
-    const switchAccount = Boolean(auth && auth.expires > Date.now());
+    const switchAccount = chooseAccountOnNextSignIn || driveAvailable() || drivePaused || renewalArmed;
+    if (renewal.isInFlight) {
+      cancelDriveRenewal();
+      if (auth && !driveAvailable()) expireDrive();
+      chooseAccountOnNextSignIn = switchAccount;
+      status(loginStatus, () => t('Google 登录已就绪，请再次点击以继续。'), false, true);
+      return;
+    }
+    chooseAccountOnNextSignIn = false;
+    const signInVersion = driveSignInVersion;
+    const interrupted = () => signInVersion !== driveSignInVersion || selectedClientId() !== id;
+    const previous = renewalArmed && !renewal.isWaiting ? auth : undefined;
+    const restoreRenewal = () => {
+      if (keepSignIn && auth === previous && driveAvailable() && !renewalArmed) armDriveRenewal(auth);
+    };
+    cancelDriveRenewal();
     if (globalThis.google?.accounts?.oauth2) {
       googleLogin = 'ready';
-      connectDrive(id, switchAccount);
+      connectDrive(id, switchAccount, restoreRenewal, interrupted);
       return;
     }
     googleLogin = 'loading';
@@ -562,13 +778,22 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     status(loginStatus, () => t('正在加载 Google 登录…'));
     void loadOAuth().then(() => {
       googleLogin = 'ready';
-      if (selectedClientId() !== id || !globalThis.navigator?.userActivation?.isActive) {
+      if (interrupted()) {
+        status(loginStatus, '');
+        return;
+      }
+      if (!globalThis.navigator?.userActivation?.isActive) {
+        if (drivePaused) expireDrive();
+        else restoreRenewal();
         status(loginStatus, () => t('Google 登录已就绪，请再次点击以继续。'), false, true);
         return;
       }
-      connectDrive(id, switchAccount);
+      connectDrive(id, switchAccount, restoreRenewal, interrupted);
     }).catch(error => {
       googleLogin = 'failed';
+      if (interrupted()) return;
+      if (drivePaused) expireDrive();
+      else restoreRenewal();
       status(loginStatus, () => localizeAppError(error), true);
     }).finally(render);
   };
@@ -647,9 +872,12 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   function restartSync() {
     clearInterval(syncTimer);
+    syncPending = false;
     if (cloud.enabled && cloud.ready) {
       syncTimer = setInterval(() => {
-        if (cloud.enabled) void run(driveStatus, syncCloud);
+        if (!cloud.enabled) return;
+        if (keepSignIn && !driveAvailable()) syncPending = true;
+        else void run(driveStatus, syncCloud);
       }, cloud.interval * 60_000);
     }
   }
@@ -663,7 +891,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     ].filter(Boolean).join(' ');
   }
 
-  async function resumeGallery(authorization) {
+  async function resumeGallery(authorization, {renewed = false} = {}) {
     await rememberedGallery;
     if (!driveIsCurrent(authorization) || !cloud.resumable || cloud.ready || manualUnlockAuth === authorization) return;
     try {
@@ -671,6 +899,10 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       if (!result || !driveIsCurrent(authorization)) return;
       if (result.status === 'invalid') {
         uncheckGalleryRemember();
+        if (renewed) {
+          expireDrive();
+          return;
+        }
         status(driveStatus, () => t('云图库口令与此账号的云图库不符，已锁定。'), true);
         render();
         return;
@@ -756,19 +988,25 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   renderLimits(true);
   showBackups([]);
-  const restored = readDriveSession(driveSessionStorage, selectedClientId());
+  const restored = readDriveSession(driveSessionStorage, selectedClientId(), Date.now(), {allowExpired: keepSignIn});
+  restoreAfterRenewal = Boolean(restored && restored.expires <= Date.now());
   if (restored) useDriveAuthorization(restored);
   render();
   const initialRememberChoice = rememberChoice;
   const rememberedGallery = cloud.restoreRememberedKey().then(remembered => {
     if (rememberChoice === initialRememberChoice) galleryRemember.checked = remembered;
   });
-  if (restored) {
+  if (restored && !restoreAfterRenewal) {
     void loadDriveBackups(restored);
     void resumeGallery(restored);
   }
   void refreshRemovedCount();
-  window.addEventListener('storage', () => renderLimits());
+  window.addEventListener('storage', event => {
+    renderLimits();
+    if (event.key === driveKeepKey || event.key === null) {
+      try { applyKeepDrive(localStorage.getItem(driveKeepKey) === '1'); } catch {}
+    }
+  });
 
   return {
     refreshRemovedCount,
@@ -776,12 +1014,8 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       renderLimits();
       showBackups(displayedBackups);
       render();
-      for (const [element, entry] of statusEntries) {
-        const message = typeof entry.message === 'function' ? entry.message() : entry.message;
-        element.setAttribute('aria-live', entry.error ? 'assertive' : 'polite');
-        element.classList.toggle('history-backup-error', entry.error);
-        setLiveRegionText(element, message);
-      }
+      for (const [element, entry] of statusEntries) paintStatus(element, entry);
+      if (drivePaused && !statusEntries.has(driveStatus)) paintStatus(driveStatus);
     },
   };
 }

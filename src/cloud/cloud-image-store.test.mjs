@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {createCloudImageStore, importCloudGalleryKey} from './cloud-image-store.mjs';
+import {createCloudImageStore, createTrackedCloudImageStore, importCloudGalleryKey,
+  validateCloudGalleryAuthorization} from './cloud-image-store.mjs';
 import {imageJobResultId} from '../images/image-jobs.mjs';
 
 const auth = {token: 'image-token', expires: 8.64e15};
@@ -618,4 +619,71 @@ test('a new store instance starts with an empty rendition cache', async t => {
   await createCloudImageStore(auth, password, {send}).getImage(cloud, 0, 'preview');
 
   assert.equal(mediaReadCount(events, id), 2);
+});
+
+test('authorization validation probes candidate account with the active in-memory gallery key', async t => {
+  const {send} = fakeDrive(t);
+  const previousAuth = {...auth};
+  const nextAuth = {...auth};
+  const key = await importCloudGalleryKey(password);
+  const activeStore = createTrackedCloudImageStore(previousAuth, key, {send});
+  await activeStore.putBatch(record, renditions);
+  let probedAuth;
+  let probedKey;
+
+  const status = await validateCloudGalleryAuthorization(previousAuth, nextAuth, {
+    makeStore(auth, candidateKey) {
+      probedAuth = auth;
+      probedKey = candidateKey;
+      return createCloudImageStore(auth, candidateKey, {send});
+    },
+  });
+
+  assert.equal(status, 'valid');
+  assert.ok(probedAuth === nextAuth, 'candidate probe must use renewed authorization');
+  assert.ok(probedKey === key, 'candidate probe must reuse in-memory gallery key');
+  assert.deepEqual((await activeStore.listBatches({limit: 1})).records.map(item => item.id), [record.id]);
+});
+
+test('authorization validation reads remembered gallery key only when requested', async () => {
+  const previousAuth = {};
+  const nextAuth = {};
+  const key = await importCloudGalleryKey(password);
+  let reads = 0;
+  let probedKey;
+  const keyStorage = {async read() { reads++; return key; }};
+  const makeStore = (_auth, candidateKey) => {
+    probedKey = candidateKey;
+    return {async probePassword() { return 'empty'; }};
+  };
+
+  assert.equal(await validateCloudGalleryAuthorization(previousAuth, nextAuth, {
+    keyStorage,
+    makeStore,
+  }), 'no-key');
+  assert.equal(reads, 0);
+
+  assert.equal(await validateCloudGalleryAuthorization(previousAuth, nextAuth, {
+    remembered: true,
+    keyStorage,
+    makeStore,
+  }), 'valid');
+  assert.equal(reads, 1);
+  assert.ok(probedKey === key, 'candidate probe must use remembered gallery key');
+});
+
+test('authorization validation returns invalid separately and propagates transient probe failures', async () => {
+  const previousAuth = {};
+  const nextAuth = {};
+  const key = await importCloudGalleryKey(password);
+  createTrackedCloudImageStore(previousAuth, key, {send: globalThis.fetch});
+
+  assert.equal(await validateCloudGalleryAuthorization(previousAuth, nextAuth, {
+    makeStore: () => ({async probePassword() { return 'invalid'; }}),
+  }), 'invalid');
+
+  const failure = new Error('temporary network failure');
+  await assert.rejects(validateCloudGalleryAuthorization(previousAuth, nextAuth, {
+    makeStore: () => ({async probePassword() { throw failure; }}),
+  }), error => error === failure);
 });

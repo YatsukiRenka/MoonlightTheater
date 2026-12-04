@@ -19,7 +19,7 @@ export const assets = [
   'src/images/image-feed.mjs', 'src/images/image-viewer.mjs',
   'src/images/image-processing.mjs',
   'src/history/history-limits.mjs', 'src/history/history-archive.mjs', 'src/history/history-backup.mjs', 'src/studio/prompt-drafts.mjs', 'src/history/prompt-history.mjs', 'src/cloud/google-oauth.mjs', 'src/cloud/drive-history.mjs', 'src/images/image-file.mjs',
-  'src/cloud/drive-session.mjs', 'src/cloud/cloud-gallery-key-storage.mjs',
+  'src/cloud/drive-session.mjs', 'src/cloud/drive-renewal.mjs', 'src/cloud/cloud-gallery-key-storage.mjs',
   'src/library/library-page.mjs', 'src/history/history-page.mjs', 'src/history/history-deletion.mjs', 'src/ui/drawer.mjs', 'src/ui/moving-indicator.mjs', 'src/ui/toasts.mjs', 'src/ui/swipe-back.mjs',
   'src/history/history-download.mjs', 'src/history/zip-store.mjs',
   'src/engine/library-session.mjs', 'src/engine/library-upgrade.mjs', 'src/engine/selection-migration.mjs',

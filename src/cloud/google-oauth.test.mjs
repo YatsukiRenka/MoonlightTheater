@@ -101,3 +101,40 @@ test('Google token helper rejects missing token or permission', async t => {
   await assert.rejects(requestGoogleToken('client.apps.googleusercontent.com', 'scope', 'Permission denied.'),
     {message: 'Permission denied.'});
 });
+
+test('Google token helper rejects malformed GIS responses and scope-check failures', async t => {
+  let callback;
+  let scopeCheck = () => true;
+  const oauth = {
+    initTokenClient(options) {
+      callback = options.callback;
+      return {requestAccessToken() {}};
+    },
+    hasGrantedAllScopes: (...args) => scopeCheck(...args),
+  };
+  overrideGlobal(t, 'google', {accounts: {oauth2: oauth}});
+
+  const missingResponse = requestGoogleToken('client.apps.googleusercontent.com', 'scope', 'Permission denied.');
+  callback(undefined);
+  await assert.rejects(missingResponse, {message: 'Permission denied.'});
+
+  scopeCheck = () => { throw new Error('scope check failed'); };
+  const failedScopeCheck = requestGoogleToken('client.apps.googleusercontent.com', 'scope', 'Permission denied.');
+  callback({access_token: 'page-memory-token', expires_in: 60});
+  await assert.rejects(failedScopeCheck, {message: 'Permission denied.'});
+});
+
+test('Google token helper preserves popup failure code for renewal retry handling', async t => {
+  const oauth = {
+    initTokenClient(options) {
+      return {requestAccessToken() { options.error_callback({type: 'popup_failed_to_open'}); }};
+    },
+    hasGrantedAllScopes: () => true,
+  };
+  overrideGlobal(t, 'google', {accounts: {oauth2: oauth}});
+
+  await assert.rejects(
+    requestGoogleToken('client.apps.googleusercontent.com', 'scope', 'Permission denied.'),
+    error => error.code === 'popup_failed_to_open',
+  );
+});

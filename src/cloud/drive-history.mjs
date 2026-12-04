@@ -57,7 +57,30 @@ async function cancelResponseBody(response) {
   try { await response.body?.cancel(); } catch {}
 }
 
-async function driveRequest(auth, url, send, {headers, incomplete = false, timeout = metadataTimeout, ...init} = {}) {
+function withCurrentDriveAuthorization(request) {
+  return async (auth, url, send, options) => {
+    const waitForAccess = auth?.waitForDriveAccess;
+    if (!waitForAccess) return request(auth, url, send, options);
+    let rejectedToken;
+    let unauthorized;
+    for (;;) {
+      const access = waitForAccess();
+      if (access !== true && (!await access || waitForAccess() !== true)) throw unauthorized ?? statusError(401);
+      const tokenUsed = auth.token;
+      if (unauthorized && tokenUsed === rejectedToken) throw unauthorized;
+      try {
+        return await request(auth, url, send, options);
+      } catch (error) {
+        // A 401 confirms Drive did not accept the request. Retry once with a replacement token.
+        if (unauthorized || error.status !== 401) throw error;
+        unauthorized = error;
+        rejectedToken = tokenUsed;
+      }
+    }
+  };
+}
+
+const driveRequest = withCurrentDriveAuthorization(async function driveRequest(auth, url, send, {headers, incomplete = false, timeout = metadataTimeout, ...init} = {}) {
   if (typeof auth?.token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(auth.token)
     || !Number.isFinite(auth.expires) || auth.expires <= Date.now()) throw statusError(401);
   const timeoutRequest = createTimeoutSignal(timeout);
@@ -79,7 +102,7 @@ async function driveRequest(auth, url, send, {headers, incomplete = false, timeo
     throw statusError(response.status);
   }
   return {response, signal, dispose: timeoutRequest.dispose};
-}
+});
 
 async function driveJSON({response, signal, dispose}) {
   try { return await response.json(); }
@@ -87,6 +110,13 @@ async function driveJSON({response, signal, dispose}) {
     if (error instanceof SyntaxError) throw new Error(t('Google Drive 返回的备份信息无效。'), {cause: error});
     throw transferError(error, signal);
   } finally { dispose(); }
+}
+
+export async function readDriveAccount(auth, {send = globalThis.fetch} = {}) {
+  const data = await driveJSON(await driveRequest(auth, driveURL('/drive/v3/about', {fields: 'user(permissionId)'}), send));
+  const id = data?.user?.permissionId;
+  if (typeof id !== 'string' || !id || id.length > 256) throw statusError(502);
+  return id;
 }
 
 function fileRecord(item, kind) {

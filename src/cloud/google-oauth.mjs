@@ -31,23 +31,32 @@ export function loadGoogleOAuth() {
 
 export function requestGoogleToken(clientId, scope, permissionError, {prompt = 'select_account'} = {}) {
   const request = oauth => new Promise((resolve, reject) => {
+    const rejectPermission = () => reject(new Error(permissionError));
     const client = oauth.initTokenClient({
       client_id: clientId,
       scope,
       include_granted_scopes: false,
       callback(response) {
-        const seconds = Number(response.expires_in);
-        if (typeof response.access_token !== 'string' || !response.access_token
-          || !Number.isFinite(seconds) || seconds <= 0 || !oauth.hasGrantedAllScopes(response, scope)) {
-          reject(new Error(permissionError));
-          return;
+        try {
+          const seconds = Number(response?.expires_in);
+          if (typeof response?.access_token !== 'string' || !response.access_token
+            || !Number.isFinite(seconds) || seconds <= 0 || !oauth.hasGrantedAllScopes(response, scope)) {
+            rejectPermission();
+            return;
+          }
+          resolve({token: response.access_token, expires: Date.now() + seconds * 1000});
+        } catch {
+          rejectPermission();
         }
-        resolve({token: response.access_token, expires: Date.now() + seconds * 1000});
       },
       error_callback(error) {
-        reject(new Error(error.type === 'popup_failed_to_open'
+        const type = error?.type;
+        const message = type === 'popup_failed_to_open'
           ? t('浏览器拦截了 Google 登录窗口。请允许弹出窗口，再点击登录。')
-          : t('Google 登录窗口已关闭或授权失败。')));
+          : t('Google 登录窗口已关闭或授权失败。');
+        const failure = new Error(message);
+        failure.code = typeof type === 'string' ? type : 'authorization_failed';
+        reject(failure);
       },
     });
     client.requestAccessToken({prompt});

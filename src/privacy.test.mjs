@@ -88,13 +88,32 @@ test('anonymous statistics privacy notice covers sent data, storage, and opt-out
   }
 });
 
-test('analytics preference storage key and update date are listed in all languages', () => {
+test('analytics and Drive renewal preference storage keys and update date are listed in all languages', () => {
   for (const language of ['zh', 'en', 'ja']) {
     const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
     const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
     const section = privacyPolicy.slice(sectionStart, sectionEnd);
     assert.ok(section.includes('moonlight-analytics-v1'), `${language} lists analytics storage key`);
+    assert.ok(section.includes('moonlight-history-drive-keep'), `${language} lists Drive renewal setting key`);
     assert.ok(section.includes('2026-12-04'), `${language} shows policy update date`);
+  }
+});
+
+test('Drive renewal privacy notice explains token renewal and tab-local account verification in all languages', () => {
+  const notices = [
+    {language: 'zh', phrases: ['当前访问令牌到期前向 Google 请求新令牌', '不透明的 Drive 账户 ID', '等待续期期间继续保存在此标签页', '续期失败后会移除会话', '<code>sessionStorage</code>']},
+    {language: 'en', phrases: ['request a new access token before the current one expires', 'opaque Drive account ID', 'an expired token may remain in this tab while renewal is pending', 'a failed renewal removes the session', '<code>sessionStorage</code>']},
+    {language: 'ja', phrases: ['有効期限前に新しいトークンを要求', '不透明な Drive アカウント ID', '更新待ちの間は期限切れのトークンがこのタブに残る', '更新に失敗するとセッションが削除されます', '<code>sessionStorage</code>']},
+  ];
+
+  for (const {language, phrases} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    for (const phrase of phrases) {
+      assert.ok(section.includes(phrase), `${language} privacy section includes ${phrase}`);
+    }
   }
 });
 

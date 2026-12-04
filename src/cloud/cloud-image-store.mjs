@@ -2,6 +2,7 @@ import {
   discardDriveImageRendition, downloadDriveImageObject, driveImageHeader, listDriveImageManifests, readDriveImageChecksum,
   uploadDriveImageObject,
 } from './drive-history.mjs';
+import {cloudGalleryKeyStorage} from './cloud-gallery-key-storage.mjs';
 import {defaultHistoryLimits, historyLimitRanges} from '../history/history-limits.mjs';
 import {sha256} from '../../vendor/noble-sha256.mjs';
 import {imageProcessingRecord} from '../images/image-processing.mjs';
@@ -387,4 +388,29 @@ export function createCloudImageStore(auth, password, {send = globalThis.fetch, 
   }
 
   return {putBatch, listBatches, getImage, probePassword};
+}
+
+const galleryKeysByAuthorization = new WeakMap();
+
+export function createTrackedCloudImageStore(auth, password, options) {
+  const store = createCloudImageStore(auth, password, options);
+  if (typeof WeakRef === 'function' && ((typeof auth === 'object' && auth !== null) || typeof auth === 'function')) {
+    if (isCloudGalleryBaseKey(password)) galleryKeysByAuthorization.set(auth, new WeakRef(password));
+  }
+  return store;
+}
+
+export async function validateCloudGalleryAuthorization(previousAuth, nextAuth, {
+  remembered = false,
+  keyStorage = cloudGalleryKeyStorage,
+  makeStore = createCloudImageStore,
+} = {}) {
+  let key = galleryKeysByAuthorization.get(previousAuth)?.deref();
+  if (!key && remembered) key = await keyStorage.read();
+  if (!isCloudGalleryBaseKey(key)) return 'no-key';
+
+  const result = await makeStore(nextAuth, key).probePassword();
+  if (result === 'invalid') return 'invalid';
+  if (result === 'verified' || result === 'empty') return 'valid';
+  return 'unavailable';
 }
