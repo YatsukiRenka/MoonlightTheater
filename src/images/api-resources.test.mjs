@@ -4,6 +4,7 @@ import {
   canonicalAPIResourceName, localizedAPIProviderName, localizedAPIResourceName,
   normalizeAPIResourceConcurrency, readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
 } from './api-resources.mjs';
+import {t} from '../ui/i18n.mjs';
 
 const origin = 'https://moonlight.example';
 const legacy = 'moonlight-image-resources-v1';
@@ -35,12 +36,18 @@ const saveOpenai = (name, key, verification, options) => saveAPIResource({
 }, options);
 
 test('new image providers keep requested default resource names and translated display labels', () => {
-  const labels = {
-    'xAI（Grok）': 'xAI (Grok)',
-    MiniMax: 'MiniMax',
-    '火山方舟 Seedream（实验性）': 'Volcengine Seedream (experimental)',
-  };
-  const translate = source => labels[source] ?? source;
+  const translate = (source, params) => t(source, params, 'en');
+  const storage = browserStorage();
+  const defaults = [
+    ['xai', 'xAI'], ['minimax', 'MiniMax'], ['seedream', '火山方舟'],
+    ['dashscope', '阿里云百炼'], ['novelai', 'NovelAI'],
+  ];
+  storage.setItem(current, JSON.stringify(defaults.map(([provider]) => ({
+    id: provider, provider, name: '', config: {key: 'fixture-' + provider},
+  }))));
+  const rows = readAPIResources(storage);
+  assert.deepEqual(rows.map(row => [row.provider, localizedAPIResourceName(row, (source, params) => t(source, params, 'zh'))]), defaults);
+  assert.deepEqual(rows.map(row => row.config.key), defaults.map(([provider]) => 'fixture-' + provider));
 
   assert.equal(canonicalAPIResourceName('xAI', 'xai'), 'xAI');
   assert.equal(canonicalAPIResourceName('MiniMax', 'minimax'), 'MiniMax');
@@ -48,6 +55,10 @@ test('new image providers keep requested default resource names and translated d
   assert.equal(localizedAPIProviderName('xai', translate), 'xAI (Grok)');
   assert.equal(localizedAPIProviderName('minimax', translate), 'MiniMax');
   assert.equal(localizedAPIProviderName('seedream', translate), 'Volcengine Seedream (experimental)');
+  assert.deepEqual(rows.map(row => localizedAPIResourceName(row, translate)), [
+    'xAI', 'MiniMax', 'Volcengine Ark', 'Alibaba Cloud Model Studio', 'NovelAI',
+  ]);
+  assert.equal(localizedAPIResourceName({provider: 'seedream', name: '火山方舟 Seedream（实验性） 2'}, translate), 'Volcengine Ark 2');
 });
 
 test('Seedream resource saves selected preset model without browser key verification', async () => {

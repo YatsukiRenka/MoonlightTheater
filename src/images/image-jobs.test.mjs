@@ -600,6 +600,135 @@ test('DashScope retry confirmation follows region endpoint and ignores same-regi
   assert.equal(JSON.stringify(identity).includes('beijing-key-after'), false);
 });
 
+test('MiniMax and DashScope retry confirmation follows regional destinations in both directions and survives reload', async () => {
+  for (const provider of ['minimax', 'dashscope']) {
+    const makeResource = (region, key) => ({
+      id: `${provider}-resource`,
+      name: provider,
+      provider,
+      config: {key, region, model: provider === 'minimax' ? 'image-01' : 'qwen-image-2.0'},
+    });
+
+    for (const sourceRegion of ['cn', 'intl']) {
+      const destinationRegion = sourceRegion === 'cn' ? 'intl' : 'cn';
+      const source = makeResource(sourceRegion, `${sourceRegion}-key-before`);
+      const rotatedKey = makeResource(sourceRegion, `${sourceRegion}-key-after`);
+      const destination = makeResource(destinationRegion, `${destinationRegion}-key`);
+      const sourceIdentity = imageJobEndpointIdentity(source);
+      const destinationIdentity = imageJobEndpointIdentity(destination);
+
+      assert.equal(sameImageJobEndpoint(sourceIdentity, rotatedKey), true);
+      assert.equal(sameImageJobEndpoint(sourceIdentity, destination), false);
+      assert.equal(sameImageJobEndpoint(destinationIdentity, source), false);
+      assert.equal(JSON.stringify(sourceIdentity).includes(`${sourceRegion}-key-before`), false);
+
+      const storage = memoryStorage();
+      const jobId = `${provider}-${sourceRegion}-reload`;
+      const writerQueue = new ImageJobQueue({
+        storage,
+        ownerId: 'tab-a',
+        id: () => jobId,
+        run(_job, {signal}) {
+          return new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {once: true});
+          });
+        },
+      });
+      writerQueue.enqueue(snapshot(source.id, {}, {
+        provider,
+        resource: source,
+        endpointIdentity: sourceIdentity,
+      }));
+      await waitFor(() => storage.saved.get(jobId)?.status === 'running');
+
+      const persistedIdentity = storage.saved.get(jobId).snapshot.endpointIdentity;
+      assert.equal(persistedIdentity.endpointDigest, sourceIdentity.endpointDigest);
+      assert.equal('resource' in storage.saved.get(jobId).snapshot, false);
+
+      let requests = 0;
+      const reloadQueue = new ImageJobQueue({
+        storage,
+        ownerId: 'tab-a',
+        run(job, callbacks) {
+          return dispatchImageJob(job, {
+            callbacks,
+            getResource: () => destination,
+            request: async () => {
+              requests++;
+              return {images: [image('confirmed retry')]};
+            },
+          });
+        },
+      });
+      const [restored] = await reloadQueue.restore();
+
+      assert.equal(restored.snapshot.endpointIdentity.endpointDigest, sourceIdentity.endpointDigest);
+      assert.equal(sameImageJobEndpoint(restored.snapshot.endpointIdentity, destination), false);
+      assert.equal(reloadQueue.retry(jobId, {
+        resource: destination,
+        endpointIdentity: destinationIdentity,
+      }), true);
+      await waitFor(() => reloadQueue.get(jobId).status === 'completed');
+      assert.equal(requests, 1);
+
+      writerQueue.cancel(jobId);
+      await waitFor(() => writerQueue.get(jobId).settled);
+    }
+  }
+});
+
+test('restored MiniMax jobs with legacy identities require confirmation before retry', async () => {
+  const resource = {
+    id: 'legacy-minimax-resource',
+    name: 'MiniMax',
+    provider: 'minimax',
+    config: {key: 'current-key', region: 'cn', model: 'image-01'},
+  };
+  const legacyIdentity = imageEndpointIdentity(resource);
+  const jobId = 'legacy-minimax-job';
+  const storage = memoryStorage([{
+    id: jobId,
+    ownerId: 'tab-a',
+    status: 'running',
+    snapshot: {
+      ...snapshot(resource.id),
+      provider: 'minimax',
+      resource: null,
+      endpointIdentity: legacyIdentity,
+    },
+    createdAt: Date.now(),
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    elapsedMs: 0,
+    frames: [{index: 0, status: 'running'}],
+  }]);
+  let requests = 0;
+  const queue = new ImageJobQueue({
+    storage,
+    ownerId: 'tab-a',
+    run(job, callbacks) {
+      return dispatchImageJob(job, {
+        callbacks,
+        getResource: () => resource,
+        request: async () => {
+          requests++;
+          return {images: [image('confirmed retry')]};
+        },
+      });
+    },
+  });
+  const [restored] = await queue.restore();
+
+  assert.equal(restored.snapshot.endpointIdentity.endpointDigest, '');
+  assert.equal(sameImageJobEndpoint(restored.snapshot.endpointIdentity, resource), false);
+  assert.equal(queue.retry(jobId, {
+    resource,
+    endpointIdentity: imageJobEndpointIdentity(resource),
+  }), true);
+  await waitFor(() => queue.get(jobId).status === 'completed');
+  assert.equal(requests, 1);
+});
+
 test('expires stored job files at 24 hours and removes records whose owner tab is gone', () => {
   const now = 500_000;
   const records = [

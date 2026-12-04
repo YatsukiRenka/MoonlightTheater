@@ -1,5 +1,6 @@
 import {readNovelAIImages} from './novelai-response.mjs';
 import {t} from '../../ui/i18n.mjs';
+import {throwIfAborted} from '../image-stream.mjs';
 
 const baseURL = 'https://image.novelai.net';
 export const novelaiMaximumReferenceBytes = 10_000_000;
@@ -84,6 +85,10 @@ function isV5Model(model) {
   return modelId(model).startsWith('nai-diffusion-5-');
 }
 
+function isV5MediumModel(model) {
+  return modelId(model) === 'nai-diffusion-5-full-medium';
+}
+
 function isFullModel(model) {
   return modelId(model).includes('-full');
 }
@@ -99,7 +104,7 @@ export function novelaiModelDefaults(model) {
   const common = {
     size: novelaiSizes[0],
     scale: isV5Model(model) ? 7 : 5,
-    steps: 28,
+    steps: isV5MediumModel(model) ? 14 : 28,
     sampler: 'k_euler_ancestral',
     strength: 0.7,
   };
@@ -166,7 +171,9 @@ function categoryIndex(model, value) {
 function selectedPreset(model, options) {
   const defaults = novelaiModelDefaults(model);
   if (isV5Model(model)) {
-    const value = options.ucPresetId ?? options.ucPreset ?? defaults.ucPresetId;
+    const value = isV5MediumModel(model)
+      ? defaults.ucPresetId
+      : options.ucPresetId ?? options.ucPreset ?? defaults.ucPresetId;
     const text = String(value);
     const presets = novelaiUndesiredContentPresets(model);
     const category = /^\d+$/.test(text) ? presets[Number(text)] : text;
@@ -245,6 +252,10 @@ function applyQualitySuffix(prompt, suffix) {
     ? textParts[0] + suffix + '. Text:' + textParts.slice(1).join(' Text:')
     : parts[0] + suffix;
   return parts.join('|');
+}
+
+function composeNovelAIPrompt(prompt, model, options = {}) {
+  return applyQualitySuffix(String(prompt || ''), qualitySuffix(model, options));
 }
 
 function randomUint32() {
@@ -377,9 +388,11 @@ async function imageCacheSecretKey(base64) {
 function commonParameters(model, options, imageSize, prompt) {
   const defaults = novelaiModelDefaults(model);
   const count = integerOption(options, 'n', 1, 1, 4);
-  const steps = integerOption(options, 'steps', defaults.steps, 1, 50);
+  const steps = isV5MediumModel(model)
+    ? defaults.steps
+    : integerOption(options, 'steps', defaults.steps, 1, 50);
   const {width, height} = imageSize;
-  const sampler = samplerOption(options);
+  const sampler = isV5MediumModel(model) ? defaults.sampler : samplerOption(options);
   const negative = negativePrompt(model, options, prompt);
   const schedule = sampler === 'k_dpm_2' ? 'exponential'
     : ['k_dpmpp_2m', 'k_euler_ancestral', 'k_euler', 'k_dpmpp_2s_ancestral', 'k_dpmpp_sde', 'k_dpmpp_2m_sde'].includes(sampler)
@@ -453,6 +466,56 @@ function formDataRequest(body, imageBlob) {
 }
 
 export const novelaiImageProvider = {
+  identityFields: ['key'],
+  resourceName: 'NovelAI',
+
+  composePrompt(prompt, model, options) {
+    return composeNovelAIPrompt(prompt, modelId(model), options);
+  },
+
+  capabilities(model) {
+    return {
+      supportsMask: false,
+      defaults: novelaiModelDefaults(model),
+      v5: isV5Model(model),
+      fixedFields: isV5MediumModel(model) ? ['steps', 'sampler', 'ucPresetId'] : [],
+      undesiredContentPresets: novelaiUndesiredContentPresets(model),
+      maxReferences: 1, maxReferenceBytes: novelaiMaximumReferenceBytes, maxTotalBytes: novelaiMaximumReferenceBytes,
+      decimalReferenceLimits: true,
+      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+    };
+  },
+
+  optionFields(caps, {fields, range, choice, numbers}, hasReferences) {
+    const sizes = novelaiSizes.map(value => {
+      const size = value.replace('x', ' × ');
+      return choice(value, novelaiAnlasSizes.includes(value) ? t('{size}（消耗 Anlas）', {size}) : size);
+    });
+    const presetLabels = {heavy: t('强'), light: t('轻'), furry: t('兽人优先'), human: t('人像优先'), none: t('无')};
+    const presets = caps.undesiredContentPresets.map((name, index) => choice(caps.v5 ? name : String(index), presetLabels[name]));
+    const quality = caps.v5
+      ? fields('qualityPresetId', t('质量标签'), [choice('standard', t('标准')), choice('light', t('轻')), choice('none', t('无'))])
+      : fields('qualityToggle', t('质量标签'), [choice('true', t('启用')), choice('false', t('停用'))]);
+    const withDefault = field => {
+      const value = caps.defaults[field.key];
+      return {...field, defaultValue: field.values && value !== undefined ? String(value) : value};
+    };
+    return [
+      withDefault(fields('size', t('尺寸与方向'), sizes)),
+      ...(!caps.fixedFields?.includes('steps') ? [withDefault(range('steps', t('步数'), 1, 50))] : []),
+      withDefault(range('scale', t('引导强度'), 0, 10, 0.1)),
+      ...(!caps.fixedFields?.includes('sampler')
+        ? [withDefault(fields('sampler', t('采样器'), novelaiSamplers.map(value => choice(value, value))))]
+        : []),
+      fields('n', t('图片数量'), numbers(1, 4)),
+      ...(!caps.fixedFields?.includes(caps.v5 ? 'ucPresetId' : 'ucPreset')
+        ? [withDefault(fields(caps.v5 ? 'ucPresetId' : 'ucPreset', t('负面预设'), presets))]
+        : []),
+      withDefault(quality),
+      ...(hasReferences ? [withDefault(range('strength', t('重绘强度'), 0.01, 0.99, 0.01))] : []),
+    ];
+  },
+
   verificationURL() {
     return baseURL + '/user/subscription';
   },
@@ -481,14 +544,16 @@ export const novelaiImageProvider = {
     return undefined;
   },
 
-  async generate({resource, model, prompt, options = {}, references = [], referenceDataURLs, signal}, request) {
+  async generate({resource, model, prompt, promptComposed = false, options = {}, references = [], referenceDataURLs, signal}, request) {
     const selectedModel = modelId(model || resource.model);
     if (!novelaiModels.includes(selectedModel)) throw new RangeError('Unsupported NovelAI model.');
+    const requestPrompt = promptComposed
+      ? String(prompt || '')
+      : composeNovelAIPrompt(prompt, selectedModel, options);
     const size = imageDimensions(options);
     const dataURLs = references.length ? await referenceDataURLs() : [];
     if (dataURLs.length > 1) throw fail(referenceMessage);
 
-    const requestPrompt = applyQualitySuffix(String(prompt || ''), qualitySuffix(selectedModel, options));
     const parameters = commonParameters(selectedModel, options, size, requestPrompt);
     const action = dataURLs.length ? 'img2img' : 'generate';
     let imageBlob;
@@ -512,6 +577,7 @@ export const novelaiImageProvider = {
 
     const body = jsonRequest(selectedModel, requestPrompt, parameters, action);
     const multipart = isV5Model(selectedModel);
+    throwIfAborted(signal);
     const response = await request({
       url: this.generationURL(resource),
       init: {

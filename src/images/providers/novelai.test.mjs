@@ -11,6 +11,8 @@ import {
   novelaiSizes,
   novelaiUndesiredContentPresets,
 } from './novelai.mjs';
+import {imageCapabilities, imageOptionFields} from '../image-options.mjs';
+import {resolveImagePreference} from '../image-preferences.mjs';
 
 const pngSignature = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -22,6 +24,22 @@ function dataURL(mimeType, bytes) {
 
 function barePngBlob() {
   return new Blob([pngSignature], {type: 'image/png'});
+}
+
+async function generateV5Body(model, options) {
+  let config;
+  await novelaiImageProvider.generate({
+    resource: resource(model),
+    model,
+    prompt: 'a quiet garden',
+    options,
+    references: [],
+  }, async request => {
+    config = request;
+    return barePngBlob();
+  });
+  const requestPart = [...config.init.body.entries()].find(([name]) => name === 'request')[1];
+  return JSON.parse(await requestPart.text());
 }
 
 function resource(model = 'nai-diffusion-4-5-full') {
@@ -89,12 +107,36 @@ test('NovelAI catalogs expose models, sizes, samplers, and model-specific preset
   assert.deepEqual(novelaiModelDefaults('nai-diffusion-5-full-medium'), {
     size: '832x1216',
     scale: 7,
-    steps: 28,
+    steps: 14,
     sampler: 'k_euler_ancestral',
     strength: 0.7,
     ucPresetId: 'heavy',
     qualityPresetId: 'standard',
   });
+});
+
+test('NovelAI V5 Full Medium resolves pinned defaults and hides fixed settings in the drawer', () => {
+  const model = 'nai-diffusion-5-full-medium';
+  const caps = imageCapabilities('novelai', 'novelai', model);
+  const fields = imageOptionFields(caps);
+  const fieldKeys = fields.map(field => field.key);
+  const defaults = resolveImagePreference({}, 'novelai:novelai:' + model, caps, true).values;
+
+  assert.deepEqual(caps.fixedFields, ['steps', 'sampler', 'ucPresetId']);
+  assert.equal(caps.defaults.steps, 14);
+  assert.equal(caps.defaults.sampler, 'k_euler_ancestral');
+  assert.equal(caps.defaults.ucPresetId, 'heavy');
+  assert.ok(!fieldKeys.includes('steps'));
+  assert.ok(!fieldKeys.includes('sampler'));
+  assert.ok(!fieldKeys.includes('ucPresetId'));
+  assert.ok(fieldKeys.includes('scale'));
+  assert.ok(fieldKeys.includes('n'));
+  assert.ok(fieldKeys.includes('qualityPresetId'));
+  assert.equal(defaults.steps, undefined);
+  assert.equal(defaults.sampler, undefined);
+  assert.equal(defaults.ucPresetId, undefined);
+  assert.equal(defaults.scale, 7);
+  assert.equal(defaults.qualityPresetId, 'standard');
 });
 
 test('NovelAI verifies persistent token through subscription and returns built-in models', async () => {
@@ -247,6 +289,7 @@ test('NovelAI V5 sends PNG reference part before request JSON part', async () =>
     assert.equal(parameters.width, 1216);
     assert.equal(parameters.height, 832);
     assert.equal(parameters.n_samples, 3);
+    assert.equal(parameters.steps, 28);
     assert.ok(Number.isInteger(parameters.seed) && parameters.seed >= 1 && parameters.seed <= 0xfffffff8);
     assert.equal(parameters.ucPresetId, 'furry');
     assert.equal(parameters.qualityPresetId, 'light');
@@ -295,6 +338,36 @@ test('NovelAI V5 text-only requests remain multipart', async () => {
   assert.equal(body.parameters.params_version, 4);
   assert.equal(body.parameters.ucPresetId, 'heavy');
   assert.equal(body.parameters.qualityPresetId, 'standard');
+});
+
+test('NovelAI V5 Full Medium sends pinned fixed settings by default', async () => {
+  const body = await generateV5Body('nai-diffusion-5-full-medium', {});
+
+  assert.equal(body.parameters.steps, 14);
+  assert.equal(body.parameters.sampler, 'k_euler_ancestral');
+  assert.equal(body.parameters.ucPresetId, 'heavy');
+  assert.equal(body.parameters.qualityPresetId, 'standard');
+});
+
+test('NovelAI V5 Full Medium ignores unsupported overrides and keeps editable options', async () => {
+  const body = await generateV5Body('nai-diffusion-5-full-medium', {
+    size: '1216x832',
+    steps: 40,
+    scale: 6.3,
+    sampler: 'ddim',
+    n: 3,
+    ucPresetId: 'light',
+    qualityPresetId: 'light',
+  });
+
+  assert.equal(body.parameters.steps, 14);
+  assert.equal(body.parameters.sampler, 'k_euler_ancestral');
+  assert.equal(body.parameters.ucPresetId, 'heavy');
+  assert.equal(body.parameters.width, 1216);
+  assert.equal(body.parameters.height, 832);
+  assert.equal(body.parameters.scale, 6.3);
+  assert.equal(body.parameters.n_samples, 3);
+  assert.equal(body.parameters.qualityPresetId, 'light');
 });
 
 test('NovelAI maps token, subscription, and single-generation errors', () => {

@@ -1,3 +1,6 @@
+import {t} from '../../ui/i18n.mjs';
+import {throwIfAborted} from '../image-stream.mjs';
+
 const BEIJING_ORIGIN = 'https://dashscope.aliyuncs.com';
 const SINGAPORE_ORIGIN = 'https://dashscope-intl.aliyuncs.com';
 const RESULT_NETWORK_MESSAGE = '结果图所在的存储不允许网页读取（多见于新加坡地域）。可改用北京地域的密钥。';
@@ -36,8 +39,12 @@ const MIN_QWEN_PIXELS = 512 * 512;
 const MIN_WAN_PIXELS = 768 * 768;
 const MAX_2K_PIXELS = 2048 * 2048;
 
+function normalizeRegion(region) {
+  return region === 'intl' ? 'intl' : 'cn';
+}
+
 function origin(resource) {
-  return resource?.region === 'intl' ? SINGAPORE_ORIGIN : BEIJING_ORIGIN;
+  return normalizeRegion(resource?.region) === 'intl' ? SINGAPORE_ORIGIN : BEIJING_ORIGIN;
 }
 
 function isAsyncModel(model) {
@@ -238,6 +245,32 @@ export function dashscopeDimensions(model, aspectRatio, tier) {
 }
 
 export const dashscopeImageProvider = {
+  identityFields: ['key', 'region'],
+  resourceName: '阿里云百炼',
+  normalizeRegion,
+  promptLimit: {'z-image-turbo': 800, 'wan2.7-image': 5000, 'wan2.7-image-pro': 5000},
+
+  capabilities(model) {
+    const modelCaps = dashscopeModelCapabilities(model);
+    return {
+      ...modelCaps, supportsMask: false,
+      ratios: Object.keys(ASPECT_RATIOS),
+      imageSizes: ['1K', '2K'],
+      maxReferenceBytes: 10_000_000, maxTotalBytes: modelCaps.maxReferences * 10_000_000,
+      decimalReferenceLimits: true,
+      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+    };
+  },
+
+  optionFields(caps, {fields, choice, numbers}) {
+    return [
+      fields('aspectRatio', t('画幅'), caps.ratios.map(value => choice(value, value))),
+      fields('imageSize', t('分辨率'), caps.imageSizes.map(value => choice(value, t(value)))),
+      fields('n', t('图片数量'), numbers(1, caps.maxImages)),
+      fields('promptExtend', t('提示词扩写'), [choice('false', t('停用')), choice('true', t('启用'))]),
+    ];
+  },
+
   modelListURL(resource) {
     return origin(resource) + '/compatible-mode/v1/models';
   },
@@ -293,6 +326,7 @@ export const dashscopeImageProvider = {
       },
     };
     const asyncModel = isAsyncModel(model);
+    throwIfAborted(signal);
     const generationResponse = await request({
       url: this.generationURL(resource, false, model),
       init: {

@@ -1,3 +1,6 @@
+import {t} from '../../ui/i18n.mjs';
+import {throwIfAborted} from '../image-stream.mjs';
+
 const authMessage = '接口未通过身份验证，请检查 API Key 或重新完成 Google 授权。';
 const moderationMessage = '接口因内容安全规则拒绝了提示词或参考图片。请调整内容后重试。';
 const networkMessage = '浏览器无法读取火山方舟的响应：密钥可能无效，或该接口不允许网页直接调用。可改用 OpenAI 兼容的中转服务。';
@@ -56,8 +59,37 @@ function failedEntry(response) {
 }
 
 export const seedreamImageProvider = {
+  identityFields: ['key'],
+  resourceName: '火山方舟',
+  label: '火山方舟 Seedream（实验性）',
   networkError: networkMessage,
   singleImageRequests: true,
+
+  capabilities(_model, id) {
+    const seedream40 = /^doubao-seedream-4-0(?:$|-)/.test(id);
+    const seedream5 = /^doubao-seedream-5-(?:5|0)(?:$|-)/.test(id);
+    return {
+      seedream40, seedream5, supportsMask: false,
+      outputFormatField: 'outputFormat',
+      ratios: [...supportedRatios],
+      imageSizes: seedream40 ? ['1K', '2K', '4K'] : ['1K', '2K'],
+      maxReferences: seedream40 ? 14 : 10,
+      maxReferenceBytes: 10_000_000,
+      maxTotalBytes: (seedream40 ? 14 : 10) * 10_000_000,
+      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+    };
+  },
+
+  optionFields(caps, {fields, choice, auto, numbers}) {
+    return [
+      fields('aspectRatio', t('画幅'), caps.ratios.map(value => choice(value, value))),
+      fields('imageSize', t('分辨率'), caps.imageSizes.map(value => choice(value, t(value)))),
+      fields('n', t('图片数量'), numbers(1, 4)),
+      ...(caps.seedream5 ? [fields(caps.outputFormatField, t('输出格式'), [
+        auto, choice('png', 'PNG'), choice('jpeg', 'JPEG'),
+      ])] : []),
+    ];
+  },
 
   generationURL() {
     return baseURL + '/images/generations';
@@ -93,6 +125,7 @@ export const seedreamImageProvider = {
     if (isSeedream5(model) && ['png', 'jpeg'].includes(options.outputFormat)) {
       requestBody.output_format = options.outputFormat;
     }
+    throwIfAborted(signal);
     const response = await request({
       url: this.generationURL(resource),
       init: {

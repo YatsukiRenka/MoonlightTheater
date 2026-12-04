@@ -124,10 +124,15 @@ function mergePendingPreferences(base, changed, latest) {
   };
 }
 
+// Older Seedream presets and model overrides use outputFormat.
+const outputFormatKeys = ['output_format', 'mimeType', 'outputFormat'];
 const sharedFields = new Set([
-  'aspectRatio', 'background', 'count', 'height', 'imageSize', 'mimeType', 'n', 'negativePrompt', 'negative_prompt',
-  'output_format', 'quality', 'seed', 'size', 'width',
+  ...outputFormatKeys,
+  'aspectRatio', 'background', 'count', 'height', 'imageSize', 'n', 'negativePrompt', 'negative_prompt',
+  'quality', 'seed', 'size', 'width',
 ]);
+const formatForMime = {'image/png': 'png', 'image/jpeg': 'jpeg', 'image/webp': 'webp', '': ''};
+const mimeForFormat = {png: 'image/png', jpeg: 'image/jpeg', '': ''};
 const qualityOrder = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 function optionRecord(value) {
@@ -338,22 +343,34 @@ function dimensionForRatio(caps, ratio, values, hasReferences) {
   }, {value: choices[0][0], distance: Number.POSITIVE_INFINITY}).value;
 }
 
-function aliasOptions(values, caps, hasReferences) {
+function outputFormatKey(caps) {
+  return caps.outputFormatField ?? (caps.format === 'openai' ? 'output_format' : 'mimeType');
+}
+
+function translateOutputFormat(options, target) {
+  if (Object.hasOwn(options, target)) return options[target];
+  for (const key of outputFormatKeys) {
+    if (!Object.hasOwn(options, key)) continue;
+    const value = options[key];
+    if (target === 'mimeType') return Object.hasOwn(mimeForFormat, value) ? mimeForFormat[value] : undefined;
+    if (key !== 'mimeType') return value;
+    if (Object.hasOwn(formatForMime, value)) return formatForMime[value];
+  }
+  return undefined;
+}
+
+function aliasOptions(values, overrides, caps, hasReferences) {
   const result = {...values};
   if (Object.hasOwn(result, 'count') && !Object.hasOwn(result, 'n')) result.n = result.count;
   if (Object.hasOwn(result, 'aspectRatio')) result.aspectRatio = ratioText(String(result.aspectRatio)) || result.aspectRatio;
 
-  if (caps.format === 'openai') {
-    const format = result.output_format ?? ({'image/png': 'png', 'image/jpeg': 'jpeg', 'image/webp': 'webp'}[result.mimeType]);
-    delete result.mimeType;
-    if (format !== undefined) result.output_format = format;
-  } else {
-    const format = result.mimeType ?? ({png: 'image/png', jpeg: 'image/jpeg'}[result.output_format]);
-    delete result.output_format;
-    if (format !== undefined) result.mimeType = format;
-    if (!Object.hasOwn(result, 'aspectRatio') && result.size && result.size !== 'custom') {
-      result.aspectRatio = ratioText(String(result.size));
-    }
+  const formatKey = outputFormatKey(caps);
+  const formatOptions = outputFormatKeys.some(key => Object.hasOwn(overrides, key)) ? overrides : values;
+  const format = translateOutputFormat(formatOptions, formatKey);
+  for (const key of outputFormatKeys) delete result[key];
+  if (format !== undefined) result[formatKey] = format;
+  if (caps.format !== 'openai' && !Object.hasOwn(result, 'aspectRatio') && result.size && result.size !== 'custom') {
+    result.aspectRatio = ratioText(String(result.size));
   }
   if (['openai', 'novelai'].includes(caps.format) && result.aspectRatio
     && (!Object.hasOwn(result, 'size') || (result.size === 'custom' && !caps.flexible))) {
@@ -375,7 +392,7 @@ function adjustmentLabel(key) {
   const labels = {
     aspectRatio: '画幅', background: '背景', count: '图片数量', height: '尺寸与方向', imageSize: '分辨率',
     mimeType: '输出格式', n: '图片数量', negativePrompt: '负面提示词', negative_prompt: '负面提示词',
-    output_format: '输出格式', quality: '画质', seed: '随机种子', size: '尺寸与方向', width: '尺寸与方向',
+    output_format: '输出格式', outputFormat: '输出格式', quality: '画质', seed: '随机种子', size: '尺寸与方向', width: '尺寸与方向',
   };
   return labels[key] ? t(labels[key]) : '';
 }
@@ -388,22 +405,17 @@ function isMeaningfulBaseValue(key, value) {
 function droppedBaseAdjustments(base, overrides, caps, fields, values, adjusted) {
   const supported = new Map(fields.map(field => [field.key, field]));
   const sizeKey = ['openai', 'novelai'].includes(caps.format) ? 'size' : 'aspectRatio';
-  const aliases = {
-    aspectRatio: sizeKey,
-    count: 'n',
-    mimeType: caps.format === 'openai' ? 'output_format' : 'mimeType',
-    output_format: caps.format === 'openai' ? 'output_format' : 'mimeType',
-    size: sizeKey,
-  };
+  const aliases = {aspectRatio: sizeKey, count: 'n', size: sizeKey};
   const alreadyAdjusted = new Set(adjusted.map(item => item.key));
   const dropped = [];
   for (const [key, value] of Object.entries(base)) {
     if (!sharedFields.has(key) || !isMeaningfulBaseValue(key, value)) continue;
     if ((key === 'width' || key === 'height')
       && (caps.format !== 'openai' || (base.size === 'custom' && alreadyAdjusted.has('size')))) continue;
-    const target = aliases[key] ?? key;
+    const outputFormat = outputFormatKeys.includes(key);
+    const target = outputFormat ? outputFormatKey(caps) : aliases[key] ?? key;
     const aliasKeys = key === 'size' || key === 'aspectRatio' ? ['size', 'aspectRatio']
-      : key === 'mimeType' || key === 'output_format' ? ['mimeType', 'output_format']
+      : outputFormat ? outputFormatKeys
         : key === 'count' || key === 'n' ? ['count', 'n'] : [key];
     const overridden = aliasKeys.some(alias => Object.hasOwn(overrides, alias));
     const applied = supported.has(target) && Object.hasOwn(values, target);
@@ -420,7 +432,7 @@ export function resolveImagePreference(value, modelKey, caps, hasReferences = fa
 
   const modelOverrides = state.overrides[modelKey] ?? {};
   const source = {...state.base, ...modelOverrides};
-  const merged = aliasOptions(source, caps, hasReferences);
+  const merged = aliasOptions(source, modelOverrides, caps, hasReferences);
   const adjusted = [];
   if (['openai', 'novelai'].includes(caps.format) && source.aspectRatio && merged.size
     && (!source.size || (source.size === 'custom' && !caps.flexible))) {
@@ -472,7 +484,13 @@ export function updateImagePreference(value, modelKey, field, option, caps) {
   const overrides = {...state.overrides, [modelKey]: {...(state.overrides[modelKey] ?? {})}};
   const base = {...state.base};
   const shared = sharedFields.has(field);
-  if (shared) {
+  if (outputFormatKeys.includes(field)) {
+    for (const key of outputFormatKeys) {
+      delete base[key];
+      delete overrides[modelKey][key];
+    }
+    base[field === 'outputFormat' ? 'output_format' : field] = option;
+  } else if (shared) {
     base[field] = option;
     delete overrides[modelKey][field];
     if (field === 'count') {
@@ -492,10 +510,6 @@ export function updateImagePreference(value, modelKey, field, option, caps) {
       if ((overrides[modelKey].size ?? base.size) === 'custom' && Number(width) > 0 && Number(height) > 0) {
         base.aspectRatio = ratioText(`${width}x${height}`);
       }
-    } else if (field === 'output_format') {
-      delete base.mimeType;
-    } else if (field === 'mimeType') {
-      delete base.output_format;
     }
   } else {
     overrides[modelKey][field] = option;

@@ -96,13 +96,16 @@ export function modelPrice(provider, model, prices, options = {}) {
 }
 
 function tokenUsage(response, format) {
-  if (format === 'openai') {
+  if (['openai', 'seedream', 'dashscope'].includes(format)) {
     const usage = response.usage || {};
     const input = number(usage.input_tokens ?? usage.prompt_tokens);
     const output = number(usage.output_tokens ?? usage.completion_tokens);
+    const combinedTokens = input !== null && output !== null ? input + output : null;
+    const total = number(usage.total_tokens)
+      ?? (format === 'dashscope' && combinedTokens === 0 ? null : combinedTokens);
     return {
       input, output, thinking: null,
-      total: number(usage.total_tokens) ?? (input !== null && output !== null ? input + output : null),
+      total,
       inputImage: number(usage.input_tokens_details?.image_tokens),
       outputImage: number(usage.output_tokens_details?.image_tokens),
     };
@@ -162,7 +165,9 @@ function estimate(usage, rate, format, imageCount) {
 
 export function summarizeImageUsage(response, format, price, imageCount) {
   const tokens = tokenUsage(response, format);
-  return {tokens, cost: reportedCost(response) ?? estimate(tokens, price, format, imageCount)};
+  const reportedImageCount = format === 'dashscope' ? number(response.usage?.image_count) : null;
+  const billedImageCount = reportedImageCount ?? imageCount;
+  return {tokens, cost: reportedCost(response) ?? estimate(tokens, price, format, billedImageCount)};
 }
 
 export function combineImageUsage(results) {

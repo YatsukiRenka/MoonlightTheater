@@ -616,8 +616,10 @@ async function extractImages(response, format, origin, send, output, providerOri
   return index;
 }
 
-async function base64File(file) {
+async function base64File(file, signal) {
+  throwIfAborted(signal);
   const bytes = new Uint8Array(await file.arrayBuffer());
+  throwIfAborted(signal);
   let raw = '';
   for (let start = 0; start < bytes.length; start += 32768) {
     raw += String.fromCharCode(...bytes.subarray(start, start + 32768));
@@ -625,11 +627,14 @@ async function base64File(file) {
   return btoa(raw);
 }
 
-async function geminiRequest(prompt, references, settings, caps) {
+async function geminiRequest(prompt, references, settings, caps, signal) {
   const {aspectRatio, imageSize, thinkingLevel, modalities, search, mimeType, compressionQuality, personGeneration} = settings;
-  const parts = [{text: prompt}, ...await Promise.all(references.map(async file => ({
-    inlineData: {mimeType: file.type, data: await base64File(file)},
-  })))];
+  const parts = [{text: prompt}];
+  for (const file of references) {
+    throwIfAborted(signal);
+    parts.push({inlineData: {mimeType: file.type, data: await base64File(file, signal)}});
+    throwIfAborted(signal);
+  }
   const imageConfig = {...(aspectRatio && {aspectRatio}), ...(imageSize && {imageSize}), ...(personGeneration && {personGeneration})};
   if (caps.vertex && mimeType) imageConfig.imageOutputOptions = {mimeType, ...(compressionQuality !== undefined && {compressionQuality})};
   const generationConfig = {responseModalities: modalities === 'image' ? ['IMAGE'] : ['TEXT', 'IMAGE']};
@@ -641,6 +646,7 @@ async function geminiRequest(prompt, references, settings, caps) {
     const searchTypes = {...(search !== 'images' && {webSearch: {}}), ...(search !== 'web' && {imageSearch: {}})};
     request.tools = [{googleSearch: search === 'web' ? {} : {searchTypes}}];
   }
+  throwIfAborted(signal);
   return JSON.stringify(request);
 }
 
@@ -706,7 +712,7 @@ function missingImageError() {
   return Object.assign(new Error(t('接口未返回可显示的图片，请检查模型或调整提示词。')), {code: 'missing-image'});
 }
 
-async function legacyImageRequest({provider, resource, authorization, format, model, prompt, settings, caps, references, editLayer, origin}) {
+async function legacyImageRequest({provider, resource, authorization, format, model, prompt, settings, caps, references, editLayer, origin, signal}) {
   const {n, partial_images, ...params} = settings;
   const streaming = Boolean(partial_images);
   const hasReferences = references.length > 0;
@@ -740,8 +746,11 @@ async function legacyImageRequest({provider, resource, authorization, format, mo
         }
         body.set(type, file, file.name || type + '.png');
       }
-    } else body = JSON.stringify(payload);
-  } else body = await geminiRequest(prompt, references, params, caps);
+    } else {
+      throwIfAborted(signal);
+      body = JSON.stringify(payload);
+    }
+  } else body = await geminiRequest(prompt, references, params, caps, signal);
   if (typeof body === 'string') headers['Content-Type'] = 'application/json';
   return {url, headers, body};
 }
@@ -757,24 +766,45 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
   const format = providerFormat(provider, resource);
   const model = requestedModel || entry.model;
   if (!entry.models.includes(model)) throw new Error(t('请从已验证的模型列表中选择。'));
-  if (!prompt.trim() || prompt.length > 16000) throw new Error(t('请输入 1 到 16000 字符的提示词。'));
+  if (!prompt.trim()) throw new Error(t('请输入 1 到 16000 字符的提示词。'));
+  const adapter = adapterIds.includes(provider) ? imageProviderAdapters[provider] : undefined;
   const caps = imageCapabilities(provider, format, model);
-  validateReferenceImages(references, caps, {requireMinimum: true});
   const hasReferences = references.length > 0;
   const legacy = legacyImageOptions(format, aspect);
   const settings = prepareImageOptions(caps, {...legacy, ...options}, hasReferences);
+  const finalPrompt = typeof adapter?.composePrompt === 'function'
+    ? adapter.composePrompt(prompt, model, settings)
+    : prompt;
+  if (finalPrompt.length > 16000) throw new Error(t('请输入 1 到 16000 字符的提示词。'));
+  const promptLimit = typeof adapter?.promptLimit === 'number'
+    ? adapter.promptLimit
+    : adapter?.promptLimit?.[model];
+  if (promptLimit && [...finalPrompt].length > promptLimit) {
+    throw new Error(t('提示词不得超过 {limit} 个字符。', {limit: promptLimit}));
+  }
+  validateReferenceImages(references, caps, {requireMinimum: true});
   const {n, partial_images, ...params} = settings;
   const streaming = Boolean(partial_images);
-  const adapter = adapterIds.includes(provider) ? imageProviderAdapters[provider] : undefined;
   const requestedCount = Number(n || 1);
   const requests = format === 'gemini' || streaming || adapter?.singleImageRequests ? requestedCount : 1;
   const legacyRequest = adapter ? null : await legacyImageRequest({
-    provider, resource, authorization, format, model, prompt, settings, caps, references, editLayer, origin,
+    provider, resource, authorization, format, model, prompt: finalPrompt, settings, caps, references, editLayer, origin, signal,
   });
   let referenceURLs;
-  const referenceDataURLs = () => referenceURLs ??= Promise.all(references.map(async file => (
-    `data:${file.type};base64,${await base64File(file)}`
-  )));
+  const referenceDataURLs = async (requestSignal = signal) => {
+    if (referenceURLs) {
+      throwIfAborted(requestSignal);
+      return referenceURLs;
+    }
+    const dataURLs = [];
+    for (const file of references) {
+      throwIfAborted(requestSignal);
+      dataURLs.push(`data:${file.type};base64,${await base64File(file, requestSignal)}`);
+      throwIfAborted(requestSignal);
+    }
+    referenceURLs = dataURLs;
+    return referenceURLs;
+  };
   const rate = modelPrice(provider, model, resource.prices, {
     resolution: params.imageSize, aspectRatio: params.aspectRatio, quality: params.quality, referenceCount: references.length,
   });
@@ -836,7 +866,9 @@ export async function generateImage({provider, model: requestedModel, aspect, pr
           await linkedImage(url, origin, send, new URL(providerURL).origin, requestSignal, networkError)
         ).blob;
         const result = await adapter.generate({
-          resource, model, prompt, options: settings, references, referenceDataURLs, downloadImage, signal: requestSignal,
+          resource, model, prompt: finalPrompt, promptComposed: Boolean(adapter.composePrompt),
+          options: settings, references, referenceDataURLs: () => referenceDataURLs(requestSignal),
+          downloadImage, signal: requestSignal,
         }, transport);
         throwIfAborted(requestSignal);
         const slots = result.images.slice(0, adapter.singleImageRequests ? 1 : requestedCount);

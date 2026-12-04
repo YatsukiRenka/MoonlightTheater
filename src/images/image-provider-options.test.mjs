@@ -1,12 +1,43 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {imageCapabilities, imageOptionFields, prepareImageOptions, validateReferenceImages} from './image-options.mjs';
-import {resolveImagePreference, updateImagePreference} from './image-preferences.mjs';
+import {applyImagePreset, resolveImagePreference, updateImagePreference} from './image-preferences.mjs';
 import {modelPrice, summarizeImageUsage} from './image-usage.mjs';
 import {localizeImageJobError} from './image-job-view.mjs';
 import {t} from '../ui/i18n.mjs';
 
 const field = (caps, key, hasReferences = false) => imageOptionFields(caps, {}, hasReferences).find(item => item.key === key);
+
+test('PNG and JPEG preferences carry between compatible providers and remain usable after reload', () => {
+  const openai = imageCapabilities('openai', 'openai', 'gpt-image-2');
+  const gemini = imageCapabilities('gemini-oauth', 'gemini', 'gemini-3.1-flash-image');
+  const seedream = imageCapabilities('seedream', 'seedream', 'doubao-seedream-5-0-pro-260628');
+  const seedream4 = imageCapabilities('seedream', 'seedream', 'doubao-seedream-4-0-20260415');
+  const seedreamKey = 'seedream:doubao-seedream-5-0-pro-260628';
+  const fromOpenAI = applyImagePreset({presets: [{name: 'JPEG', base: {output_format: 'jpeg'}}]}, 'JPEG');
+  const fromGemini = {base: {mimeType: 'image/png'}};
+  assert.deepEqual(resolveImagePreference(fromOpenAI, seedreamKey, seedream).adjusted, []);
+  assert.equal(resolveImagePreference(fromOpenAI, seedreamKey, seedream).values.outputFormat, 'jpeg');
+  assert.equal(resolveImagePreference(fromGemini, seedreamKey, seedream).values.outputFormat, 'png');
+  assert.equal(resolveImagePreference(fromOpenAI, 'seedream:v4', seedream4).values.outputFormat, undefined);
+
+  const updated = updateImagePreference(fromGemini, seedreamKey, 'outputFormat', 'jpeg', seedream);
+  const reloaded = JSON.parse(JSON.stringify(updated));
+  assert.equal(resolveImagePreference(reloaded, 'openai:gpt-image-2', openai).values.output_format, 'jpeg');
+  assert.equal(resolveImagePreference(reloaded, 'gemini:flash', gemini).values.mimeType, 'image/jpeg');
+  assert.equal(prepareImageOptions(seedream, resolveImagePreference(reloaded, seedreamKey, seedream).values).outputFormat, 'jpeg');
+});
+
+test('old Seedream model overrides still take priority and can be cleared through the drawer', () => {
+  const seedream = imageCapabilities('seedream', 'seedream', 'doubao-seedream-5-5-261028');
+  const seedreamKey = 'seedream:doubao-seedream-5-5-261028';
+  const old = {version: 1, base: {output_format: 'jpeg'}, overrides: {[seedreamKey]: {outputFormat: 'png'}}};
+  assert.equal(resolveImagePreference(old, seedreamKey, seedream).values.outputFormat, 'png');
+
+  const updated = updateImagePreference(old, seedreamKey, 'outputFormat', '', seedream);
+  assert.equal(resolveImagePreference(updated, seedreamKey, seedream).values.outputFormat, '');
+  assert.equal(updated.overrides[seedreamKey], undefined);
+});
 
 test('DashScope offers six outputs for Qwen 2.0 and checks edit references before generation', () => {
   const generation = imageCapabilities('dashscope', 'dashscope', 'qwen-image-2.0-pro');

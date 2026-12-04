@@ -3,13 +3,16 @@ import {
   resolveImageResourceConfig, validAPIResourceKey, verifyAPIResourceCatalogKey, verifyImageResourceConfig,
 } from './image-client.mjs';
 import {catalogPrice} from './image-usage.mjs';
+import {imageProviderAdapters} from './image-providers.mjs';
 import {t} from '../ui/i18n.mjs';
 import {withWriteLock} from '../history/storage-locks.mjs';
 import {throwIfAborted} from './image-stream.mjs';
 
+const registeredProviders = Object.entries(imageProviderAdapters);
+
 export const apiProviderNames = Object.freeze({
   openai: 'OpenAI', gemini: 'Gemini', 'gemini-oauth': 'Gemini · Google OAuth', custom: '自定义接口',
-  xai: 'xAI', minimax: 'MiniMax', seedream: '火山方舟', dashscope: '阿里云百炼', novelai: 'NovelAI',
+  ...Object.fromEntries(registeredProviders.map(([id, adapter]) => [id, adapter.resourceName])),
 });
 
 export const designAPIProviderNames = Object.freeze({
@@ -24,11 +27,7 @@ const providerLabelKeys = Object.freeze({
   gemini: 'Gemini',
   'gemini-oauth': 'Gemini（Google OAuth）',
   custom: '自定义接口',
-  xai: 'xAI（Grok）',
-  minimax: 'MiniMax',
-  seedream: '火山方舟 Seedream（实验性）',
-  dashscope: '阿里云百炼',
-  novelai: 'NovelAI',
+  ...Object.fromEntries(registeredProviders.map(([id, adapter]) => [id, adapter.label ?? adapter.resourceName])),
   'custom-openai': '自定义（OpenAI 兼容）',
   'custom-gemini': '自定义（Gemini 格式）',
 });
@@ -58,9 +57,11 @@ export function canonicalAPIResourceName(name, provider) {
 export function localizedAPIResourceName(row, translate = t) {
   const canonical = canonicalAPIResourceName(row?.name, row?.provider);
   if (!canonical) return row?.name || '';
-  const provider = localizedAPIProviderName(row.provider, translate);
-  const suffix = canonical.slice(allProviderNames[row.provider].length).trim();
-  return suffix ? translate('{provider} {n}', {provider, n: suffix}) : provider;
+  const defaultName = allProviderNames[row.provider];
+  const name = Object.hasOwn(imageProviderAdapters, row.provider)
+    ? translate(defaultName) : localizedAPIProviderName(row.provider, translate);
+  const suffix = canonical.slice(defaultName.length).trim();
+  return suffix ? translate('{provider} {n}', {provider: name, n: suffix}) : name;
 }
 
 export const API_RESOURCES_KEY = 'moonlight-image-resources-v2';
@@ -69,7 +70,6 @@ export const DESIGN_API_RESOURCES_KEY = 'moonlight-design-resources-v1';
 const imageIdentityFields = {
   openai: ['key'], gemini: ['key'], 'gemini-oauth': ['clientId', 'project'],
   custom: ['format', 'url', 'modelsURL', 'editsURL', 'key'],
-  xai: ['key'], minimax: ['key', 'region'], seedream: ['key'], dashscope: ['key', 'region'], novelai: ['key'],
 };
 const designIdentityFields = {
   openai: ['key'],
@@ -116,16 +116,12 @@ function unusedResourceName(provider, rows, providers) {
 
 function savedConfig(kind, provider, raw) {
   const config = {};
-  const fields = kind.identityFields[provider] || [];
+  const adapter = kind === imageResourceKind ? imageProviderAdapters[provider] : undefined;
+  const fields = adapter?.identityFields ?? kind.identityFields[provider] ?? [];
   for (const field of [...fields, 'model']) {
     if (typeof raw[field] === 'string') config[field] = raw[field];
   }
-  if (kind === imageResourceKind && provider === 'minimax') {
-    config.region = raw.region === 'cn' ? 'cn' : 'intl';
-  }
-  if (kind === imageResourceKind && provider === 'dashscope') {
-    config.region = raw.region === 'intl' ? 'intl' : 'cn';
-  }
+  if (adapter?.normalizeRegion) config.region = adapter.normalizeRegion(raw.region);
   if (kind === designResourceKind && (provider === 'custom-openai' || provider === 'custom-gemini')) {
     config.format = designResourceFormat(provider);
   }

@@ -694,6 +694,7 @@ export const dictionary = {
   'xAI（Grok）': ['xAI (Grok)', 'xAI（Grok）'],
   'xAI': ['xAI', 'xAI'],
   'MiniMax': ['MiniMax', 'MiniMax'],
+  '提示词不得超过 {limit} 个字符。': ['Prompt must be no longer than {limit} characters.', 'プロンプトは {limit} 文字以内にしてください。'],
   '火山方舟 Seedream（实验性）': ['Volcengine Seedream (experimental)', '火山方舟 Seedream（実験的）'],
   '火山方舟': ['Volcengine Ark', '火山方舟'],
   '阿里云百炼': ['Alibaba Cloud Model Studio', 'Alibaba Cloud Model Studio'],

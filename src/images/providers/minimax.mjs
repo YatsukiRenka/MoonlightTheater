@@ -1,11 +1,18 @@
+import {t} from '../../ui/i18n.mjs';
+import {throwIfAborted} from '../image-stream.mjs';
+
 const moderationMessage = '接口因内容安全规则拒绝了提示词或参考图片。请调整内容后重试。';
 const blockedImageMessage = '接口因内容安全规则拦截了生成结果。请调整提示词或参考图片后重试。';
 
 const defaultModels = ['image-01', 'image-01-live'];
 const statusByCode = {1002: 429, 1004: 401, 1008: 402, 2013: 400, 2049: 401};
 
+function normalizeRegion(region) {
+  return region === 'cn' ? 'cn' : 'intl';
+}
+
 function host(resource) {
-  return resource.region === 'cn' ? 'https://api.minimaxi.com' : 'https://api.minimax.io';
+  return normalizeRegion(resource.region) === 'cn' ? 'https://api.minimaxi.com' : 'https://api.minimax.io';
 }
 
 function listedModelIds(response) {
@@ -25,6 +32,30 @@ function failedCount(response) {
 }
 
 export const minimaxImageProvider = {
+  identityFields: ['key', 'region'],
+  resourceName: 'MiniMax',
+  normalizeRegion,
+  promptLimit: 1500,
+
+  capabilities() {
+    return {
+      ratios: ['1:1', '16:9', '4:3', '3:2', '2:3', '3:4', '9:16', '21:9'],
+      supportsMask: false,
+      maxReferences: 1,
+      maxReferenceBytes: 10_000_000 - 1,
+      maxTotalBytes: 10_000_000 - 1,
+      referenceMimeTypes: ['image/png', 'image/jpeg'],
+    };
+  },
+
+  optionFields(caps, {fields, choice, numbers}) {
+    return [
+      fields('aspectRatio', t('画幅'), caps.ratios.map(value => choice(value, value))),
+      fields('n', t('图片数量'), numbers(1, 9)),
+      fields('promptOptimizer', t('提示词优化'), [choice('false', t('停用')), choice('true', t('启用'))]),
+    ];
+  },
+
   modelListURL(resource) {
     return host(resource) + '/v1/models';
   },
@@ -64,6 +95,7 @@ export const minimaxImageProvider = {
     if (dataURLs.length) {
       requestBody.subject_reference = [{type: 'character', image_file: dataURLs[0]}];
     }
+    throwIfAborted(signal);
     const response = await request({
       url: this.generationURL(resource),
       init: {

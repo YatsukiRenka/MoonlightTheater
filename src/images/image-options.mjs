@@ -1,16 +1,11 @@
 import {t} from '../ui/i18n.mjs';
-import {dashscopeModelCapabilities} from './providers/dashscope.mjs';
-import {
-  novelaiAnlasSizes, novelaiMaximumReferenceBytes, novelaiModelDefaults, novelaiSamplers,
-  novelaiSizes, novelaiUndesiredContentPresets,
-} from './providers/novelai.mjs';
+import {imageProviderAdapters} from './image-providers.mjs';
 const fields = (key, label, values) => ({key, label, values});
 const range = (key, label, min, max, step = 1) => ({key, label, min, max, step});
 const choice = (value, label) => [value, label];
 const baseRatios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9'];
 const legacySizes = {portrait: '1024x1536', square: '1024x1024', landscape: '1536x1024'};
 const legacyRatios = {portrait: '2:3', square: '1:1', landscape: '3:2'};
-const nativeImageProviders = ['xai', 'minimax', 'seedream', 'dashscope', 'novelai'];
 const pixelSizeFormat = format => format === 'openai' || format === 'novelai';
 
 function commonOptions() {
@@ -89,68 +84,9 @@ export function imageAspectMatch(caps, values, aspect) {
 
 export function imageCapabilities(provider, format, model) {
   const id = (model || '').split('/').at(-1).replace(/-(?:preview(?:-\d{2}-\d{2})?|\d{4}-\d{2}-\d{2})$/, '');
-  const providerId = nativeImageProviders.includes(provider) ? provider : nativeImageProviders.includes(format) ? format : null;
-  if (providerId === 'xai') {
-    const imagine20 = id.startsWith('grok-imagine-image-2.0');
-    const ratios = [
-      '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3',
-      '2:1', '1:2', '19.5:9', '9:19.5', '20:9', '9:20',
-      ...(imagine20 ? ['21:9', '5:2'] : []),
-    ];
-    return {
-      format: providerId, provider: providerId, ratios, imagine20, supportsMask: false,
-      maxReferences: imagine20 ? 5 : 1,
-      maxReferenceBytes: 49 * 1024 * 1024,
-      maxTotalBytes: 96 * 1024 * 1024,
-      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-    };
-  }
-  if (providerId === 'minimax') {
-    return {
-      format: providerId, provider: providerId,
-      ratios: ['1:1', '16:9', '4:3', '3:2', '2:3', '3:4', '9:16', '21:9'],
-      supportsMask: false,
-      maxReferences: 1,
-      maxReferenceBytes: 10_000_000 - 1,
-      maxTotalBytes: 10_000_000 - 1,
-      referenceMimeTypes: ['image/png', 'image/jpeg'],
-    };
-  }
-  if (providerId === 'seedream') {
-    const seedream40 = /^doubao-seedream-4-0(?:$|-)/.test(id);
-    return {
-      format: providerId, provider: providerId, seedream40,
-      seedream5: /^doubao-seedream-5-(?:5|0)(?:$|-)/.test(id),
-      supportsMask: false,
-      ratios: ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16'],
-      imageSizes: seedream40 ? ['1K', '2K', '4K'] : ['1K', '2K'],
-      maxReferences: seedream40 ? 14 : 10,
-      maxReferenceBytes: 10_000_000,
-      maxTotalBytes: (seedream40 ? 14 : 10) * 10_000_000,
-      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-    };
-  }
-  if (providerId === 'dashscope') {
-    const modelCaps = dashscopeModelCapabilities(model);
-    return {
-      ...modelCaps, format: providerId, provider: providerId, supportsMask: false,
-      ratios: ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16'],
-      imageSizes: ['1K', '2K'],
-      maxReferenceBytes: 10_000_000, maxTotalBytes: modelCaps.maxReferences * 10_000_000,
-      decimalReferenceLimits: true,
-      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-    };
-  }
-  if (providerId === 'novelai') {
-    return {
-      format: providerId, provider: providerId, supportsMask: false,
-      defaults: novelaiModelDefaults(model),
-      v5: id.startsWith('nai-diffusion-5-'),
-      undesiredContentPresets: novelaiUndesiredContentPresets(model),
-      maxReferences: 1, maxReferenceBytes: novelaiMaximumReferenceBytes, maxTotalBytes: novelaiMaximumReferenceBytes,
-      decimalReferenceLimits: true,
-      referenceMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-    };
+  const providerId = Object.hasOwn(imageProviderAdapters, provider) ? provider : format;
+  if (Object.hasOwn(imageProviderAdapters, providerId)) {
+    return {format: providerId, provider: providerId, ...imageProviderAdapters[providerId].capabilities(model, id)};
   }
   if (format === 'openai') {
     const modern = /^gpt-image-2\.[56]-(?:sunburst|flare)$/.test(id);
@@ -179,80 +115,11 @@ export function imageCapabilities(provider, format, model) {
 
 export function imageOptionFields(caps, settings = {}, hasReferences = false) {
   const {auto, levelOptions, numbers, formats, backgrounds, standardSizes, largerSizes} = commonOptions();
+  if (Object.hasOwn(imageProviderAdapters, caps.format)) {
+    const helpers = {fields, range, choice, auto, numbers};
+    return imageProviderAdapters[caps.format].optionFields(caps, helpers, hasReferences, settings);
+  }
   const out = [];
-  if (caps.format === 'xai') {
-    out.push(fields('aspectRatio', t('画幅'), [
-      auto, ...caps.ratios.map(value => choice(value, value)),
-    ]));
-    out.push(fields('imageSize', t('分辨率'), [
-      choice('1k', t('1K')), choice('2k', t('2K')),
-    ]));
-    if (caps.imagine20) {
-      out.push(fields('quality', t('画质'), [
-        choice('auto', t('自动')), choice('low', t('低')), choice('medium', t('中')),
-      ]));
-    }
-    out.push(fields('n', t('图片数量'), numbers(1, 10)));
-    return out;
-  }
-  if (caps.format === 'minimax') {
-    out.push(fields('aspectRatio', t('画幅'), [
-      ...caps.ratios.map(value => choice(value, value)),
-    ]));
-    out.push(fields('n', t('图片数量'), numbers(1, 9)));
-    out.push(fields('promptOptimizer', t('提示词优化'), [
-      choice('false', t('停用')), choice('true', t('启用')),
-    ]));
-    return out;
-  }
-  if (caps.format === 'seedream') {
-    out.push(fields('aspectRatio', t('画幅'), [
-      ...caps.ratios.map(value => choice(value, value)),
-    ]));
-    out.push(fields('imageSize', t('分辨率'), [
-      ...caps.imageSizes.map(value => choice(value, t(value))),
-    ]));
-    out.push(fields('n', t('图片数量'), numbers(1, 4)));
-    if (caps.seedream5) {
-      out.push(fields('outputFormat', t('输出格式'), [
-        auto, choice('png', 'PNG'), choice('jpeg', 'JPEG'),
-      ]));
-    }
-    return out;
-  }
-  if (caps.format === 'dashscope') {
-    return [
-      fields('aspectRatio', t('画幅'), caps.ratios.map(value => choice(value, value))),
-      fields('imageSize', t('分辨率'), caps.imageSizes.map(value => choice(value, t(value)))),
-      fields('n', t('图片数量'), numbers(1, caps.maxImages)),
-      fields('promptExtend', t('提示词扩写'), [choice('false', t('停用')), choice('true', t('启用'))]),
-    ];
-  }
-  if (caps.format === 'novelai') {
-    const sizes = novelaiSizes.map(value => {
-      const size = value.replace('x', ' × ');
-      return choice(value, novelaiAnlasSizes.includes(value) ? t('{size}（消耗 Anlas）', {size}) : size);
-    });
-    const presetLabels = {heavy: t('强'), light: t('轻'), furry: t('兽人优先'), human: t('人像优先'), none: t('无')};
-    const presets = caps.undesiredContentPresets.map((name, index) => choice(caps.v5 ? name : String(index), presetLabels[name]));
-    const quality = caps.v5
-      ? fields('qualityPresetId', t('质量标签'), [choice('standard', t('标准')), choice('light', t('轻')), choice('none', t('无'))])
-      : fields('qualityToggle', t('质量标签'), [choice('true', t('启用')), choice('false', t('停用'))]);
-    const withDefault = field => {
-      const value = caps.defaults[field.key];
-      return {...field, defaultValue: field.values && value !== undefined ? String(value) : value};
-    };
-    return [
-      withDefault(fields('size', t('尺寸与方向'), sizes)),
-      withDefault(range('steps', t('步数'), 1, 50)),
-      withDefault(range('scale', t('引导强度'), 0, 10, 0.1)),
-      withDefault(fields('sampler', t('采样器'), novelaiSamplers.map(value => choice(value, value)))),
-      fields('n', t('图片数量'), numbers(1, 4)),
-      withDefault(fields(caps.v5 ? 'ucPresetId' : 'ucPreset', t('负面预设'), presets)),
-      withDefault(quality),
-      ...(hasReferences ? [withDefault(range('strength', t('重绘强度'), 0.01, 0.99, 0.01))] : []),
-    ];
-  }
   if (caps.format === 'openai') {
     const output = settings.output_format;
     const svg = output === 'svg' && caps.v26 && !hasReferences;
