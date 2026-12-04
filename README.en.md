@@ -54,7 +54,7 @@ See the [Wiki](https://github.com/YatsukiRenka/MoonlightTheater/wiki) for detail
 | Where data is stored and where it is sent | [Privacy and Security](https://github.com/YatsukiRenka/MoonlightTheater/wiki/Privacy-and-Security) |
 | Directory structure, tests, builds, GitHub Pages, and browser support | [Development and Deployment](https://github.com/YatsukiRenka/MoonlightTheater/wiki/Development-and-Deployment) |
 
-The site also has a [Privacy Policy](https://yatsukirenka.github.io/MoonlightTheater/privacy.html) and [Terms of Service](https://yatsukirenka.github.io/MoonlightTheater/terms.html).
+The site also has a [Privacy Policy](https://yatsukirenka.github.io/MoonlightTheater/privacy.html), with details about anonymous GoatCounter page statistics, and [Terms of Service](https://yatsukirenka.github.io/MoonlightTheater/terms.html).
 
 ## Special thanks
 

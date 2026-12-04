@@ -54,7 +54,7 @@ python -c "import http.server as s; s.SimpleHTTPRequestHandler.extensions_map['.
 | 数据存在哪里、发往哪里 | [隐私与安全](https://github.com/YatsukiRenka/MoonlightTheater/wiki/隐私与安全) |
 | 目录结构、测试、构建、GitHub Pages、浏览器支持 | [开发与部署](https://github.com/YatsukiRenka/MoonlightTheater/wiki/开发与部署) |
 
-站点内另有[隐私政策](https://yatsukirenka.github.io/MoonlightTheater/privacy.html)和[服务条款](https://yatsukirenka.github.io/MoonlightTheater/terms.html)。
+站点内另有[隐私政策](https://yatsukirenka.github.io/MoonlightTheater/privacy.html)，其中说明 GoatCounter 匿名访问统计，以及[服务条款](https://yatsukirenka.github.io/MoonlightTheater/terms.html)。
 
 ## 特别鸣谢
 

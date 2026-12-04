@@ -4,6 +4,100 @@ import {test} from 'node:test';
 
 const privacyPolicy = await readFile(new URL('../privacy.html', import.meta.url), 'utf8');
 
+test('anonymous statistics privacy notice covers sent data, storage, and opt-out in all languages', () => {
+  const notices = [
+    {
+      language: 'zh',
+      phrases: [
+        '匿名访问统计',
+        'GoatCounter 匿名统计应用内页面访问次数',
+        '页面名称和路径',
+        '页面载入后首次统计页面访问时，还会发送来源站点和路径；同源访问时来源字段为空',
+        '屏幕宽度',
+        'IP 地址和浏览器 User-Agent',
+        '提示词、图片、API 密钥及分享链接内容都不会发送',
+        'GoatCounter 不保存 IP 地址',
+        '每小时的访问计数按路径、浏览器、系统、国家、语言、屏幕宽度和来源网站汇总保存',
+        '仅在内存中保留站点、IP 地址和 User-Agent，最多八小时',
+        '统计器不设置 Cookie，也不在浏览器中保存访问数据',
+        'GoatCounter 不与第三方共享这些数据',
+        'Hetzner 位于芬兰和德国',
+        '服务在爱尔兰运营',
+        '「设置 → 访问统计」关闭统计',
+        '全局隐私控制（GPC）或请勿追踪（DNT）',
+      ],
+    },
+    {
+      language: 'en',
+      phrases: [
+        'Anonymous page statistics',
+        'uses GoatCounter to count in-app page views anonymously',
+        'app page name and path and screen width',
+        'On the first tracked page view after each page load',
+        "referring site's origin and path",
+        'referrer field is empty for same-origin visits',
+        'screen width',
+        'IP address and browser User-Agent',
+        'prompts, images, API keys, and share-link contents are never sent',
+        'does not store IP addresses',
+        'hourly page-view counts in aggregate by path, browser, system, country, language, screen width, and referrer',
+        'keeps the site, IP address, and User-Agent in memory only for up to eight hours',
+        'sets no cookies and stores no visit data in the browser',
+        'does not share this data with third parties',
+        'Hetzner servers in Finland and Germany',
+        'service is run from Ireland',
+        'turn statistics off in Settings → Visit statistics',
+        'Global Privacy Control (GPC) or Do Not Track (DNT)',
+      ],
+    },
+    {
+      language: 'ja',
+      phrases: [
+        '匿名のアクセス統計',
+        'GoatCounter を使ってアプリ内のページビューを匿名で集計します',
+        'アプリ内のページ名とパス、画面幅',
+        'ページ読み込み後に最初に計測されるページビューでは',
+        '参照元サイトのオリジンとパスも送信します',
+        '同一オリジンの場合、参照元フィールドは空になります',
+        '画面幅',
+        'IP アドレスとブラウザーの User-Agent',
+        'プロンプト、画像、API キー、共有リンクの内容は送信しません',
+        'GoatCounter は IP アドレスを保存せず',
+        'ページビューは毎時、パス、ブラウザー、システム、国、言語、画面幅、参照元別の集計値として保存されます',
+        '最大 8 時間だけメモリ内に保持',
+        'Cookie を設定せず、ブラウザー内に訪問データを保存しません',
+        'GoatCounter はこのデータを第三者と共有しません',
+        'フィンランドとドイツにある Hetzner',
+        'サービスはアイルランドで運営されています',
+        '「設定 → アクセス統計」で統計をオフにできます',
+        'グローバルプライバシーコントロール（GPC）または Do Not Track（DNT）',
+      ],
+    },
+  ];
+
+  for (const {language, phrases} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    for (const phrase of phrases) {
+      assert.ok(section.includes(phrase), `${language} privacy section includes ${phrase}`);
+    }
+    assert.ok(section.includes('https://www.goatcounter.com/help/privacy'),
+      `${language} privacy section links to GoatCounter privacy policy`);
+  }
+});
+
+test('analytics preference storage key and update date are listed in all languages', () => {
+  for (const language of ['zh', 'en', 'ja']) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    assert.ok(section.includes('moonlight-analytics-v1'), `${language} lists analytics storage key`);
+    assert.ok(section.includes('2026-12-04'), `${language} shows policy update date`);
+  }
+});
+
 test('AI Autofill privacy notice distinguishes library entries from per-character manual materials in all languages', () => {
   const notices = [
     {

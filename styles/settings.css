@@ -68,6 +68,26 @@
   .settings-resource-head h2 { margin: 0; font-size: var(--fs-3); }
   .settings-resource-head .note { margin: .125rem 0 0; }
   .settings-resource-head .page-actions { flex: none; }
+
+  /* Same row as the cloud gallery checkboxes in #historyBackup. */
+  .settings-analytics-option {
+    display: flex;
+    align-items: flex-start;
+    gap: .5rem;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    margin-block-start: .75rem;
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+  }
+
+  .settings-analytics-option input[type="checkbox"] { flex: none; margin-block-start: .125rem; }
+
+  .settings-analytics-option:has(input:not(:disabled)) { cursor: pointer; }
+  .settings-analytics-option input:disabled { opacity: .4; }
+  .settings-analytics .note { margin: .5rem 0 0; overflow-wrap: anywhere; }
+  .settings-analytics .note + .note { margin-block-start: .25rem; }
+
   #resourceFeedback:empty,
   #designResourceFeedback:empty { display: none; }
 

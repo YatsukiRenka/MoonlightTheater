@@ -54,7 +54,7 @@ python -c "import http.server as s; s.SimpleHTTPRequestHandler.extensions_map['.
 | データの保存先と送信先 | [プライバシーとセキュリティ](https://github.com/YatsukiRenka/MoonlightTheater/wiki/プライバシーとセキュリティ) |
 | ディレクトリ構成、テスト、ビルド、GitHub Pages、ブラウザー対応 | [開発とデプロイ](https://github.com/YatsukiRenka/MoonlightTheater/wiki/開発とデプロイ) |
 
-サイト内には[プライバシーポリシー](https://yatsukirenka.github.io/MoonlightTheater/privacy.html)と[利用規約](https://yatsukirenka.github.io/MoonlightTheater/terms.html)もあります。
+サイト内には、GoatCounter による匿名アクセス統計の説明を含む[プライバシーポリシー](https://yatsukirenka.github.io/MoonlightTheater/privacy.html)と[利用規約](https://yatsukirenka.github.io/MoonlightTheater/terms.html)もあります。
 
 ## 謝辞
 
