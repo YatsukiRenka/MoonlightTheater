@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {CLOUD_ORIGINAL_LOCKED} from '../history/history-download.mjs';
+import {imageDownloadFilename, imageDownloadTimestamp} from './image-deck.mjs';
 import {imageEndpointIdentity} from './image-jobs.mjs';
 import {cacheImageFrameBlob, canGenerateImage, deleteImageHistorySelection, dispatchImageJob,
-  downloadSelectedImageHistory, readImageHistoryForDisplay, saveProcessedImage} from './images.mjs';
+  loadHistoryDownloadOriginal, readImageHistoryForDisplay, saveProcessedImage, selectedImageHistoryFrames} from './images.mjs';
 
 test('history records remain available when the job store cannot be read', async () => {
   const records = [{id: 'a'}, {id: 'b'}, {id: 'a'}];
@@ -110,17 +112,65 @@ test('image batch deletion submits each captured record and keeps skips and stor
   assert.ok(result.failed[0].error === storageError);
 });
 
-test('batch download requests each selected original in order and continues after a failure', async () => {
+test('history downloads follow visible record order and slot order', () => {
+  const records = [
+    {id: 'new', time: 3_000, images: [new Blob(['new'])]},
+    {id: 'skipped', time: 2_000, images: [new Blob(['skipped'])]},
+    {id: 'old', time: 1_000, images: [new Blob(['first']), new Blob(['second'])], imageIndices: [2, 5]},
+  ];
+  const frames = selectedImageHistoryFrames(['old', 'new'], records);
+  assert.deepEqual(frames.map(({record, slot, date}) => [record.id, slot, date.valueOf()]), [
+    ['new', 0, 3_000], ['old', 0, 1_000], ['old', 1, 1_000],
+  ]);
+});
+
+test('history archive names use local record time, sanitized seed, slot and original MIME', () => {
+  const date = new Date(2026, 0, 2, 3, 4, 5);
+  assert.equal(imageDownloadTimestamp(date), '20260102-030405');
+  const record = {seed: 'A /种_09' + 'Q'.repeat(40)};
+  const seed = 'A---_09' + 'Q'.repeat(33);
+  for (const [mime, extension] of [['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'],
+    ['image/gif', 'gif'], ['image/svg+xml', 'svg']]) {
+    assert.equal(imageDownloadFilename(record, 2, mime, date), `moonlight-20260102-030405-${seed}-3.${extension}`);
+  }
+  assert.equal(imageDownloadFilename(record, 2, 'image/png'), `moonlight-${seed}-3.png`);
+});
+
+test('history uses the cloud original path and skips locked or disconnected frames without reading their previews', async () => {
+  const preview = new Blob(['preview'], {type: 'image/webp'});
+  const original = new Blob(['original'], {type: 'image/png'});
+  const record = {images: [preview, original], cloud: {version: 1, manifestId: 'manifest', renditions: [{}]}};
   const calls = [];
-  const images = ids => ids.map(id => ({id, images: Array.from({length: id === 'b' ? 2 : 1})}));
-  const failed = await downloadSelectedImageHistory(['a', 'b'], images(['a', 'skipped', 'b']), async (record, slot) => {
-    calls.push(`start ${record.id}/${slot}`);
-    await Promise.resolve();
-    if (record.id === 'a') throw new Error('No original');
-    calls.push(`done ${record.id}/${slot}`);
-  });
-  assert.equal(failed, 1);
-  assert.deepEqual(calls, ['start a/0', 'start b/0', 'done b/0', 'start b/1', 'done b/1']);
+  const cloud = {
+    ready: true,
+    image(_record, slot, tier) {
+      calls.push([slot, tier]);
+      return Promise.resolve(original);
+    },
+  };
+  assert.ok(await loadHistoryDownloadOriginal(record, 0, cloud) === original);
+  assert.ok(await loadHistoryDownloadOriginal(record, 1, cloud) === original);
+  assert.deepEqual(calls, [[0, 'original']]);
+  cloud.ready = false;
+  assert.equal(await loadHistoryDownloadOriginal(record, 0, cloud), CLOUD_ORIGINAL_LOCKED);
+  assert.deepEqual(calls, [[0, 'original']]);
+  cloud.ready = true;
+  cloud.image = () => Promise.reject(Object.assign(new Error('Disconnected'), {status: 401}));
+  assert.equal(await loadHistoryDownloadOriginal(record, 0, cloud), CLOUD_ORIGINAL_LOCKED);
+});
+
+test('an already canceled history original read starts no cloud request', async () => {
+  const record = {images: [new Blob(['preview'])], cloud: {version: 1, manifestId: 'manifest', renditions: [{}]}};
+  let calls = 0;
+  const result = loadHistoryDownloadOriginal(record, 0, {
+    ready: true,
+    image() {
+      calls += 1;
+      return new Blob(['original']);
+    },
+  }, {signal: AbortSignal.abort()});
+  await assert.rejects(result, {name: 'AbortError'});
+  assert.equal(calls, 0);
 });
 
 test('image generation requires a generated prompt, a ready resource and a model', () => {

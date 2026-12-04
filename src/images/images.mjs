@@ -5,7 +5,7 @@ import {initializeImageControls} from './image-controls.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 import {mountImageFeed} from './image-feed.mjs';
 import {createImageViewer} from './image-viewer.mjs';
-import {downloadImageOriginal} from './image-deck.mjs';
+import {downloadImageBlob, downloadImageOriginal, imageDownloadFilename, imageDownloadTimestamp, readImageOriginal} from './image-deck.mjs';
 import {imageEndpointIdentity, ImageJobQueue, migrateImageJobResultId, readImageJobStatuses, sameImageEndpoint} from './image-jobs.mjs';
 import {isImagePlateOnScreen, localizeImageJobError, mountImageJobView} from './image-job-view.mjs';
 import {IMAGE_PREFERENCES_KEY, mutateImagePreferences, readImagePreferences, readImageSelection, saveImageSelection,
@@ -17,6 +17,7 @@ import {
 import {imageHistoryByteLimit, onImageHistoryCapacityIncrease, readHistoryLimits} from '../history/history-limits.mjs';
 import {readImageHistoryMarker, withImageHistoryDeletionLock} from './image-storage.mjs';
 import {filterImageHistory} from '../history/history-page.mjs';
+import {CLOUD_ORIGINAL_LOCKED, downloadHistorySelection} from '../history/history-download.mjs';
 import {
   API_RESOURCES_KEY, localizedAPIProviderName, localizedAPIResourceName,
   readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
@@ -355,17 +356,31 @@ export function createImageHistoryDeletion({waitForDeletionJob, hasActiveJob, jo
   return {readHistoryDeletionRequest, deleteHistoryImages};
 }
 
-export async function downloadSelectedImageHistory(ids, records, download) {
+export function selectedImageHistoryFrames(ids, records) {
   const selected = new Set(ids);
-  let failed = 0;
+  const frames = [];
   for (const record of records) {
     if (!selected.has(record.id)) continue;
+    const date = new Date(record.time ?? 0);
+    if (!Number.isFinite(date.getTime())) date.setTime(0);
     for (let slot = 0; slot < record.images.length; slot++) {
-      try { await download(record, slot); }
-      catch { failed++; }
+      frames.push({record, slot, date});
     }
   }
-  return failed;
+  return frames;
+}
+
+export async function loadHistoryDownloadOriginal(record, slot, cloud, {signal} = {}) {
+  signal?.throwIfAborted();
+  const remote = imageHistoryCloudFrame(record, slot);
+  if (remote && !cloud.ready) return CLOUD_ORIGINAL_LOCKED;
+  try {
+    return await readImageOriginal(record, slot, cloud, {signal});
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (remote && (!cloud.ready || error?.status === 401 || error?.code === 'gallery-locked')) return CLOUD_ORIGINAL_LOCKED;
+    throw error;
+  }
 }
 
 export function mountImageHistoryFeed({
@@ -772,10 +787,23 @@ export function initializeImages(getPrompt, cloud, {
     waitForDeletionJob, hasActiveJob, jobQueue, withUploadsHeld, afterDelete: refreshAfterImageDeletion,
   });
 
-  async function downloadHistoryImages(ids) {
-    const failed = await downloadSelectedImageHistory(ids, historyFeed.visible,
-      (record, slot) => downloadImageOriginal(document, record, slot, cloud));
-    if (failed) notify(() => t('有 {n} 张原图未能下载。', {n: failed}), 'error');
+  function downloadHistoryImages(ids, {signal, onProgress} = {}) {
+    const frames = selectedImageHistoryFrames(ids, historyFeed.visible);
+    return downloadHistorySelection(frames, {
+      signal, onProgress,
+      zipFilename: 'moonlight-images-' + imageDownloadTimestamp(new Date()) + '.zip',
+      entryName: ({record, slot, date}, blob) => imageDownloadFilename(record, slot, blob.type, date),
+      downloadZip: (blob, name) => downloadImageBlob(document, blob, name),
+      async downloadSingle({record, slot}, {signal}) {
+        try {
+          await downloadImageOriginal(document, record, slot, cloud, {signal});
+        } catch {
+          if (!signal?.aborted) notify(() => t('有 {n} 张原图未能下载。', {n: 1}), 'error');
+        }
+      },
+      loadOriginal: ({record, slot}, {signal}) => loadHistoryDownloadOriginal(record, slot, cloud, {signal}),
+      notify: (tone, key, params) => notify(() => t(key, params), tone),
+    });
   }
 
   function openFeed() {
