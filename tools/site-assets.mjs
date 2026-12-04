@@ -10,7 +10,7 @@ export const assets = [
   'styles/library.css', 'styles/history.css', 'styles/settings.css', 'styles/backup.css', 'styles/sky.css', 'styles/image-drawer.css',
   'styles/image-feed.css', 'styles/image-job-card.css', 'styles/image-viewer.css',
   'src/app.mjs', 'src/app-errors.mjs', 'src/library/library-update-dialog.mjs', 'src/browser-compat.mjs', 'src/ui/live-region.mjs', 'src/images/image-url.mjs', 'src/studio/instrument.mjs', 'src/engine/ephemeris.mjs', 'src/engine/engine.mjs', 'src/ui/icons.mjs', 'src/images/images.mjs',
-  'src/studio/pointer-reading.mjs', 'src/local-recovery.mjs',
+  'src/studio/pointer-reading.mjs', 'src/local-recovery.mjs', 'src/analytics.mjs', 'src/ui/analytics-settings.mjs',
   'src/studio/cast-editor.mjs', 'src/studio/cast-session.mjs', 'src/studio/studio-layout.mjs', 'src/history/model-persistence.mjs', 'src/history/storage-locks.mjs',
   'src/studio/ai-fill-dialog.mjs', 'src/studio/ai-fill-client.mjs', 'src/studio/ai-fill-cast.mjs', 'src/ui/image-paste.mjs',
   'src/images/image-settings.mjs', 'src/images/image-client.mjs', 'src/images/api-resources.mjs', 'src/images/image-history.mjs', 'src/images/image-storage.mjs', 'src/images/image-usage.mjs', 'src/engine/manual-materials.mjs',

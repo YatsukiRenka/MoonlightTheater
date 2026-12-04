@@ -32,6 +32,8 @@ import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,car
 import {castEntryText, castWeightLabel, mountCastEditor, namedChoicePresentation, paletteChoicePresentation, renderNamedChoice, renderPaletteChoice, swatches} from './studio/cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './ui/i18n.mjs';
 import {dictionary} from './ui/i18n-dict.mjs';
+import {trackPage} from './analytics.mjs';
+import {mountAnalyticsSettings} from './ui/analytics-settings.mjs';
 import {localizeAppError} from './app-errors.mjs';
 import {createLibraryUpdateActions} from './library/library-update-dialog.mjs';
 import {setLiveRegionText} from './ui/live-region.mjs';
@@ -1333,6 +1335,7 @@ function page(key) {
    resolve();
   }));
  }else sky.moveTo(key,$('studio').dataset.prompt==='open','instant');
+ if(!pageShown||key!==currentPage)trackPage(key);
  pageShown=true;
  currentPage=key;
  updateTitle();
@@ -1369,7 +1372,10 @@ function page(key) {
  }
  if(key==='library')libraryPage.refresh();
  if(key==='tools')toolsPage.open();
- if(key==='settings')void backupView.refreshRemovedCount();
+ if(key==='settings'){
+  refreshAnalyticsSettings();
+  void backupView.refreshRemovedCount();
+ }
  if(key==='history'){
   $('historyBanner').loading='eager';
   showHistoryTab(historyIndex);
@@ -2093,6 +2099,9 @@ onLanguageChange(()=>{
  }
  if($('restoreStatus').textContent)setLiveRegionText($('restoreStatus'),t('已恢复角色设定和编辑文本'));
  if(currentPage==='history'&&historyIndex===0)records();
+});
+const refreshAnalyticsSettings=mountAnalyticsSettings({
+ checkbox:$('analyticsEnabled'),description:$('analyticsDescription'),blockedNote:$('analyticsPrivacyBlocked'),
 });
 setupPageNavigation(page,document,window,(anchor,{focus})=>{
  promptDrafts.flush();
