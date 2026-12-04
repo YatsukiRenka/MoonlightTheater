@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {initializeHistoryBackup} from './history-backup.mjs';
 import {createHistoryArchive, encryptHistoryArchive} from './history-archive.mjs';
-import {defaultHistoryLimits, readHistoryLimits} from './history-limits.mjs';
-import {listDriveBackups, uploadDriveImageObject} from '../cloud/drive-history.mjs';
+import {defaultHistoryLimits, readHistoryLimits, saveHistoryLimits} from './history-limits.mjs';
+import {deleteDriveBackup, listDriveBackups, uploadDriveImageObject} from '../cloud/drive-history.mjs';
 import {DRIVE_SESSION_KEY, saveDriveSession} from '../cloud/drive-session.mjs';
 import {authorizeGoogle} from '../images/image-client.mjs';
 import {t} from '../ui/i18n.mjs';
@@ -860,6 +860,78 @@ test('manual sync drains uploads, merges once, and keeps both buttons busy until
   assert.equal(notify.mock.calls[0].arguments[0](), '已同步 · 新增 3 组');
 });
 
+test('manual sync reports failed uploads even when the cloud listing has no changes', async t => {
+  const clientId = 'client.apps.googleusercontent.com';
+  const restore = t.mock.fn(async () => ({added: 0}));
+  const notify = t.mock.fn();
+  const {elements, historySyncButton} = initializeFixture(t, {enabled: true, ready: true, restore}, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    drainCloudUploads: async () => ({failedUploads: [{id: 'first'}, {id: 'second'}]}),
+    notify,
+  });
+
+  await historySyncButton.onclick();
+
+  const expected = '已同步。 有 2 批图片未能上传。';
+  assert.equal(restore.mock.callCount(), 1);
+  assert.equal(elements.get('driveHistoryStatus').textContent, expected);
+  const [message, tone] = notify.mock.calls[0].arguments;
+  assert.equal(message(), expected);
+  assert.equal(tone, 'warning');
+});
+
+test('manual sync releases both buttons and links to settings when renewal starts waiting', async t => {
+  setDriveTestClock(t);
+  const requests = fakeDriveGis(t);
+  const clientId = 'client.apps.googleusercontent.com';
+  const uploads = Promise.withResolvers();
+  const restore = t.mock.fn();
+  const notify = t.mock.fn();
+  const drainCloudUploads = t.mock.fn(() => uploads.promise);
+  const initial = {...driveSession(clientId, Date.now() + 60 * 60_000), accountId: 'saved-account'};
+  const {document, elements, historySyncButton, historySyncLabel, sessionStorage} = initializeFixture(t, {
+    enabled: true, ready: true, restore,
+  }, {
+    storedClientId: clientId, driveSession: initial, keepSignIn: true, readAccount: async () => 'saved-account',
+    drainCloudUploads, notify, validateGallery: async () => 'valid',
+  });
+  await nextTurn();
+
+  const operation = historySyncButton.onclick();
+  assert.equal(historySyncButton.disabled, true);
+  t.mock.timers.tick(55 * 60_000);
+  assert.equal(requests.length, 1);
+  requests[0].error_callback({type: 'popup_failed_to_open'});
+  await nextTurn();
+
+  for (const button of [historySyncButton, elements.get('restoreCloudGallery')]) {
+    assert.equal(button.disabled, false);
+    assert.equal(button.getAttribute('aria-busy'), null);
+  }
+  assert.equal(historySyncLabel.textContent, '立即同步');
+  assert.equal(restore.mock.callCount(), 0);
+  assert.equal(notify.mock.callCount(), 1);
+  const [message, tone, action] = notify.mock.calls[0].arguments;
+  assert.match(message(), /Drive 授权待续期/u);
+  assert.equal(tone, 'warning');
+  assert.equal(action.href, '#historyBackup');
+  assert.equal(action.label(), '保存与备份');
+  await operation;
+
+  document.dispatchEvent(new Event('pointerdown'));
+  assert.equal(requests.length, 2);
+  requests[1].callback({access_token: 'renewed-token', expires_in: 3600});
+  await nextTurn();
+  assert.equal(JSON.parse(sessionStorage.getItem(DRIVE_SESSION_KEY)).token, 'renewed-token');
+  const [canContinue] = drainCloudUploads.mock.calls[0].arguments;
+  assert.equal(canContinue(), false);
+  uploads.resolve({failedUploads: []});
+  await nextTurn();
+  assert.equal(restore.mock.callCount(), 0);
+  assert.equal(notify.mock.callCount(), 1);
+});
+
 test('manual sync reports other busy cloud work and an unchanged merge separately', async t => {
   const clientId = 'client.apps.googleusercontent.com';
   const optimization = Promise.withResolvers();
@@ -968,6 +1040,55 @@ test('retention commits each field and confirms decreases before pruning', async
   assert.equal(applyPromptLimit.mock.calls[0].arguments[0], 25);
 });
 
+test('retention refreshes untouched inputs across tabs without committing a stale value on blur', async t => {
+  const {fields, storage, window} = initializeFixture(t);
+  const writes = t.mock.method(storage, 'setItem');
+  const prompts = fields.get('promptCount');
+  const images = fields.get('imageCount');
+  const capacity = fields.get('imageCapacity');
+  const unit = fields.get('imageUnit');
+
+  saveHistoryLimits({...defaultHistoryLimits, promptCount: 0}, storage);
+  await prompts.onblur();
+  assert.equal(writes.mock.callCount(), 1);
+  assert.equal(readHistoryLimits(storage).promptCount, 0);
+  assert.equal(prompts.classList.contains('setting-saved'), false);
+
+  images.value = '41';
+  saveHistoryLimits({promptCount: 12, imageCount: 17, imageCapacity: 2, imageUnit: 'GB'}, storage);
+  window.dispatchEvent(Object.assign(new Event('storage'), {key: 'moonlight-history-limits-v1'}));
+  assert.equal(prompts.value, '12');
+  assert.equal(images.value, '41');
+  assert.equal(capacity.value, '2');
+  assert.equal(unit.value, 'GB');
+  await prompts.onblur();
+  assert.equal(writes.mock.callCount(), 2);
+
+  await images.onblur();
+  assert.equal(writes.mock.callCount(), 3);
+  assert.deepEqual(readHistoryLimits(storage), {
+    promptCount: 12, imageCount: 41, imageCapacity: 2, imageUnit: 'GB', imageBytes: 2_000_000_000,
+  });
+});
+
+test('confirming a retention decrease keeps limits another tab changed during the confirmation', async t => {
+  const {fields, storage, window} = initializeFixture(t, undefined, {
+    pruneImages: async () => ({removed: 0}), readImages: async () => [],
+  });
+  window.confirm = () => {
+    saveHistoryLimits({...defaultHistoryLimits, promptCount: 0}, storage);
+    return true;
+  };
+  const images = fields.get('imageCount');
+  images.value = '15';
+
+  await images.onblur();
+
+  assert.equal(readHistoryLimits(storage).imageCount, 15);
+  assert.equal(readHistoryLimits(storage).promptCount, 0);
+  assert.equal(fields.get('promptCount').value, '0');
+});
+
 test('capacity unit commits on change and a cancelled lower unit restores the saved unit and minimum', async t => {
   const {fields, storage, window} = initializeFixture(t);
   const capacity = fields.get('imageCapacity');
@@ -1040,6 +1161,35 @@ test('cloud gallery settings save individually and a failed interval keeps the t
   assert.equal(remember.classList.contains('setting-saved'), true);
   await remember.onchange();
   assert.equal(cloud.remember.mock.callCount(), 1);
+});
+
+test('cloud sync interval refreshes across tabs without saving a value the user did not edit', async t => {
+  let settingsChange;
+  const cloud = {
+    enabled: true,
+    interval: 15,
+    onSettingsChange(listener) { settingsChange = listener; },
+    configure: t.mock.fn(async values => Object.assign(cloud, values)),
+  };
+  const {elements} = initializeFixture(t, cloud);
+  const interval = elements.get('cloudGalleryInterval');
+
+  cloud.interval = 60;
+  await interval.onblur();
+  assert.equal(cloud.configure.mock.callCount(), 0);
+  assert.equal(interval.valueAsNumber, 60);
+
+  interval.value = '75';
+  cloud.interval = 90;
+  settingsChange();
+  assert.equal(interval.valueAsNumber, 75);
+  await interval.onblur();
+  assert.equal(cloud.configure.mock.callCount(), 1);
+  assert.equal(cloud.interval, 75);
+
+  cloud.interval = 120;
+  settingsChange();
+  assert.equal(interval.valueAsNumber, 120);
 });
 
 test('dismissing encrypted history import returns focus to its opener', async t => {
@@ -2083,6 +2233,53 @@ test('Drive backup list shows dates, accessible sizes, total size, and newest ma
   assert.match(fixture.elements.get('driveBackupSummary').textContent, /6(?:\.0)? MB/u);
   assert.equal(fixture.elements.get('driveBackupTable').hidden, false);
   assert.equal(fixture.elements.get('driveBackupEmpty').hidden, true);
+});
+
+test('a superseded Drive listing changes neither visible backups nor IDs accepted for deletion', async t => {
+  const clientId = 'history-backup-test.apps.googleusercontent.com';
+  const stale = driveBackup('stale-only', '2026-12-04T10:00:00.000Z', 1_500_000);
+  const latest = driveBackup('latest-only', '2026-12-05T10:00:00.000Z', 1_500_000);
+  let finishStartupListing;
+  const startupListing = new Promise(resolve => { finishStartupListing = resolve; });
+  let listingCount = 0;
+  const deletedIds = [];
+  overrideGlobal(t, 'fetch', async (href, options = {}) => {
+    const path = new URL(href).pathname;
+    if (options.method === 'DELETE') {
+      deletedIds.push(path.split('/').pop());
+      return new Response(null, {status: 204});
+    }
+    assert.equal(path, '/drive/v3/files');
+    if (++listingCount === 1) return startupListing;
+    return Response.json({files: deletedIds.length ? [] : [latest]});
+  });
+  let activeAuthorization;
+  const fixture = initializeFixture(t, undefined, {
+    storedClientId: clientId,
+    driveSession: driveSession(clientId),
+    readDriveBackups: authorization => {
+      activeAuthorization = authorization;
+      return listDriveBackups(authorization);
+    },
+  });
+  await nextTurn();
+  assert.equal(listingCount, 1);
+
+  await fixture.elements.get('refreshDriveBackups').onclick();
+  assert.deepEqual(backupCheckboxes(fixture).map(checkbox => checkbox.value), [latest.id]);
+
+  finishStartupListing(Response.json({files: [stale]}));
+  await settleBackupRefresh();
+  assert.deepEqual(backupCheckboxes(fixture).map(checkbox => checkbox.value), [latest.id]);
+
+  await assert.rejects(deleteDriveBackup(activeAuthorization, stale.id), Error);
+  assert.deepEqual(deletedIds, []);
+
+  selectBackup(backupCheckboxes(fixture)[0]);
+  fixture.elements.get('deleteDriveBackups').onclick();
+  await fixture.elements.get('confirmDriveBackupDeletion').onclick();
+  assert.deepEqual(deletedIds, [latest.id]);
+  assert.equal(backupCheckboxes(fixture).length, 0);
 });
 
 test('Drive backup empty state hides table and keeps both actions disabled', async t => {

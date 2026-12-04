@@ -90,6 +90,9 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   const limitsStatus = byId('historyLimitStatus');
   const imageCapacityInput = limitsForm.elements.namedItem('imageCapacity');
   const imageUnitInput = limitsForm.elements.namedItem('imageUnit');
+  const limitFields = new Map([...Object.keys(historyLimitRanges), 'imageCapacity', 'imageUnit']
+    .map(key => [key, limitsForm.elements.namedItem(key)]));
+  const displayedLimitValues = new Map();
   const saveFeedback = createSaveFeedback();
   const connect = byId('connectDrive');
   const connectLabel = connect.querySelector('[data-drive-login-label]');
@@ -147,6 +150,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let syncTimer;
   let syncPending = false;
   let syncingNow = false;
+  let stopSyncForRenewal;
   let mergingCloud = false;
   let lastCloudSync;
   let googleLogin = 'idle';
@@ -159,12 +163,12 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   let restoreAfterRenewal = false;
   const pendingDriveRequests = [];
   let driveIdentity;
-  let displayedCapacity;
   let retentionCleanup = Promise.resolve();
   let importFocusRestorePending = false;
   let busyFocusTarget;
   let busyFocusLandingTarget;
   let displayedBackups = [];
+  let latestBackupListRequest;
   const selectedBackups = new Set();
   const backupCheckboxes = new Map();
   let backupSelectionAnchor;
@@ -217,7 +221,10 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     prepare: () => loadOAuth(),
     requestToken: (options, authorization) => authorizeDriveClient(authorization.clientId, {...options, renewal: true}),
     onRenewed: useRenewedAuthorization,
-    onWaiting() { if (!driveAvailable()) pauseDrive(); },
+    onWaiting() {
+      stopSyncForRenewal?.();
+      if (!driveAvailable()) pauseDrive();
+    },
     onExpired: expireDrive,
   });
 
@@ -374,16 +381,20 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     return removedHereCount;
   }
 
-  function renderLimits(syncInputs = false) {
+  function readLimitInput(key, field) {
+    return key === 'imageUnit' ? field.value : field.valueAsNumber;
+  }
+
+  function renderLimits(committedKey) {
     const limits = readHistoryLimits();
     const capacity = formatImageCapacity(limits);
-    if (syncInputs) {
-      for (const key of Object.keys(historyLimitRanges)) {
-        limitsForm.elements.namedItem(key).value = limits[key];
-      }
-      imageCapacityInput.value = capacity.imageCapacity;
-      imageUnitInput.value = capacity.imageUnit;
-      displayedCapacity = limits;
+    const values = {...limits, ...capacity};
+    for (const [key, field] of limitFields) {
+      if (key !== committedKey && displayedLimitValues.has(key)
+        && !Object.is(readLimitInput(key, field), displayedLimitValues.get(key))) continue;
+      const value = String(values[key]);
+      if (field.value !== value) field.value = value;
+      displayedLimitValues.set(key, readLimitInput(key, field));
     }
     updateCapacityMinimum();
     byId('promptHistoryLimit').textContent = limits.promptCount ? t('本地最多保留最近 {n} 条提示词', {n: limits.promptCount}) : t('已暂停保存提示词历史');
@@ -507,57 +518,53 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
 
   limitsForm.onsubmit = event => event.preventDefault();
 
-  function savedLimitInput(key) {
-    if (key === 'imageCapacity') return Number(formatImageCapacity(displayedCapacity).imageCapacity);
-    if (key === 'imageUnit') return displayedCapacity.imageUnit;
-    return readHistoryLimits()[key];
-  }
-
   function commitLimit(field, key, value) {
     const capacityField = key === 'imageCapacity' || key === 'imageUnit';
-    const previous = readHistoryLimits();
-    const displayedAmount = savedLimitInput('imageCapacity');
-    const capacity = capacityField ? parseImageCapacityInput({
-      imageCapacity: key === 'imageCapacity' ? value : displayedAmount,
-      imageUnit: key === 'imageUnit' ? value : displayedCapacity.imageUnit,
-    }, displayedCapacity) : null;
+    function editedValues(previous) {
+      if (!capacityField) return {[key]: value};
+      const formatted = formatImageCapacity(previous);
+      const capacity = parseImageCapacityInput({
+        imageCapacity: key === 'imageCapacity' ? value : Number(formatted.imageCapacity),
+        imageUnit: key === 'imageUnit' ? value : formatted.imageUnit,
+      }, previous);
+      return {imageCapacity: NaN, ...capacity};
+    }
     const range = historyLimitRanges[key];
     const validCount = range && Number.isInteger(value) && value >= range.min && value <= range.max;
-    const decreasing = capacityField ? capacity?.imageBytes < previous.imageBytes
+    const decreases = (previous, values) => capacityField ? values.imageBytes < previous.imageBytes
       : validCount && value < previous[key];
-    if (decreasing && !window.confirm(t('调低上限可能清理较旧的本地历史。要保存吗？'))) {
-      if (capacityField) {
-        const formatted = formatImageCapacity(previous);
-        imageUnitInput.value = formatted.imageUnit;
-        if (key === 'imageCapacity' || imageCapacityInput.valueAsNumber === displayedAmount) imageCapacityInput.value = formatted.imageCapacity;
-        displayedCapacity = previous;
-        updateCapacityMinimum();
-      } else field.value = String(previous[key]);
-      saveFeedback.clear(field);
-      status(limitsStatus, '');
+
+    let previous = readHistoryLimits();
+    let values = editedValues(previous);
+    if (decreases(previous, values)) {
+      if (!window.confirm(t('调低上限可能清理较旧的本地历史。要保存吗？'))) {
+        renderLimits(key);
+        saveFeedback.clear(field);
+        status(limitsStatus, '');
+        return;
+      }
+      previous = readHistoryLimits();
+      values = editedValues(previous);
+    }
+    const unchanged = capacityField
+      ? values.imageBytes === previous.imageBytes && values.imageUnit === previous.imageUnit
+      : value === previous[key];
+    if (unchanged) {
+      renderLimits(key);
+      clearSettingError(field, limitsStatus);
       return;
     }
-
-    let saved;
     try {
-      const next = capacityField ? {...previous, imageCapacity: NaN, ...capacity} : {...previous, [key]: value};
-      saved = saveHistoryLimits(next);
+      saveHistoryLimits({...previous, ...values});
     } catch (error) {
       settingError(field, limitsStatus, () => localizeAppError(error));
       return;
     }
 
-    if (capacityField) {
-      const formatted = formatImageCapacity(saved);
-      if (key === 'imageCapacity' || imageCapacityInput.valueAsNumber === displayedAmount) {
-        imageCapacityInput.value = formatted.imageCapacity;
-      }
-      displayedCapacity = saved;
-    }
-    renderLimits();
+    renderLimits(key);
     status(limitsStatus, '');
     saveFeedback.saved(field);
-    if (!decreasing) return;
+    if (!decreases(previous, values)) return;
     retentionCleanup = retentionCleanup.then(async () => {
       const limits = readHistoryLimits();
       let images;
@@ -582,13 +589,15 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     return retentionCleanup;
   }
 
-  for (const key of [...Object.keys(historyLimitRanges), 'imageCapacity', 'imageUnit']) {
-    const field = limitsForm.elements.namedItem(key);
+  for (const [key, field] of limitFields) {
     bindFieldCommit(field, {
-      readValue: () => key === 'imageUnit' ? field.value : field.valueAsNumber,
-      getSavedValue: () => savedLimitInput(key),
+      readValue: () => readLimitInput(key, field),
+      getSavedValue: () => displayedLimitValues.get(key),
       commit: value => commitLimit(field, key, value),
-      onUnchanged: () => clearSettingError(field, limitsStatus),
+      onUnchanged() {
+        renderLimits();
+        clearSettingError(field, limitsStatus);
+      },
     });
   }
 
@@ -758,6 +767,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   function pauseDrive() {
     if (!auth || drivePaused) return;
     drivePaused = true;
+    stopSyncForRenewal?.();
     paintStatus(driveStatus, statusEntries.get(driveStatus));
     render();
   }
@@ -921,8 +931,16 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
   }
 
   async function reloadDriveBackups(authorization) {
-    const backups = await readDriveBackups(authorization);
-    if (!driveIsCurrent(authorization)) return false;
+    const request = latestBackupListRequest = {};
+    const isCurrent = () => latestBackupListRequest === request && driveIsCurrent(authorization);
+    let backups;
+    try {
+      backups = await readDriveBackups(authorization);
+    } catch (error) {
+      if (isCurrent()) throw error;
+      return false;
+    }
+    if (!isCurrent()) return false;
     showBackups(backups);
     return true;
   }
@@ -1081,7 +1099,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     else status(driveStatus, () => t('已断开 Drive 连接，本机不再保留登录状态和云图库密钥。'));
   };
   byId('refreshDriveBackups').onclick = () => run(driveStatus, async () => {
-    await reloadDriveBackups(auth);
+    if (!await reloadDriveBackups(auth)) return;
     return () => t('已刷新备份列表。');
   });
   byId('backupToDrive').onclick = () => run(driveStatus, async () => {
@@ -1177,41 +1195,47 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     return result;
   }
 
-  async function syncCloud(manual = false) {
+  async function syncCloud({manual = false, failedUploads = 0, canContinue = () => true} = {}) {
     if (mergingCloud) return null;
     const authorization = auth;
     mergingCloud = true;
     let result;
     try {
       result = await cloud.restore((completed, total) => {
-        if (auth === authorization && cloud.ready) {
+        if (canContinue() && auth === authorization && cloud.ready) {
           status(driveStatus, () => t('正在同步预览图 · {done} / {total}', {done: completed, total}));
         }
       });
     } finally {
       mergingCloud = false;
     }
-    if (auth === authorization && driveAvailable() && cloud.ready) {
+    if (canContinue() && auth === authorization && driveAvailable() && cloud.ready) {
       lastCloudSync = Date.now();
       renderCloudSync();
     }
     if (result.added || result.upgraded || result.removed) refreshHistory();
     const changedOrIncomplete = result.added || result.upgraded || result.removed || result.limited || result.unavailable;
-    const summary = manual ? (changedOrIncomplete ? '已同步 · 新增 {n} 组' : '已是最新') : '已同步 {n} 批预览图。';
+    const summary = manual ? (changedOrIncomplete ? '已同步 · 新增 {n} 组' : failedUploads ? '已同步。' : '已是最新')
+      : '已同步 {n} 批预览图。';
     return () => [
       t(summary, {n: result.added}),
       result.upgraded && t('已将 {n} 张本地缩略图更新为预览图。', {n: result.upgraded}),
       result.limited && t('已按本机上限保留原图，剩余预览图可待有空间时同步。'),
       result.removed && t('移除了 {n} 批已有云端备份的本地缓存。', {n: result.removed}),
       result.unavailable && t('有 {n} 批暂不可恢复。', {n: result.unavailable}).trim(),
+      failedUploads && uploadFailureMessage(failedUploads),
     ].filter(Boolean).join(' ');
   }
 
-  function notifySyncUnavailable() {
-    const waiting = drivePaused || renewal.isWaiting;
+  function uploadFailureMessage(count) {
+    return t('有 {n} 批图片未能上传。', {n: count});
+  }
+
+  function notifySyncUnavailable({waiting = drivePaused || renewal.isWaiting, failedUploads = 0} = {}) {
     notify(() => [
       waiting && t('Drive 授权待续期，点击页面任意位置后继续。'),
       t('请先在「保存与备份」中连接并解锁云图库。'),
+      failedUploads && uploadFailureMessage(failedUploads),
     ].filter(Boolean).join(' '), 'warning', {href: '#historyBackup', label: () => t('保存与备份')});
   }
 
@@ -1230,17 +1254,39 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
       return;
     }
     const authorization = auth;
-    const canContinue = () => auth === authorization && canSyncNow();
+    let interrupted = false;
+    let failedUploads = 0;
+    const canContinue = () => !interrupted && auth === authorization && canSyncNow();
+    const renewalWait = new Promise(resolve => {
+      stopSyncForRenewal = () => {
+        interrupted = true;
+        resolve();
+      };
+    });
+    async function drainAndMerge() {
+      const uploads = await drainCloudUploads(canContinue);
+      failedUploads = uploads?.failedUploads?.length ?? 0;
+      if (!canContinue()) return;
+      try {
+        return await syncCloud({manual: true, failedUploads, canContinue});
+      } catch (error) {
+        if (failedUploads && !interrupted) notify(() => uploadFailureMessage(failedUploads), 'warning');
+        throw error;
+      }
+    }
     syncingNow = true;
     return run(driveStatus, async () => {
       try {
-        await drainCloudUploads(canContinue);
-        if (canContinue()) return await syncCloud(true);
-        notifySyncUnavailable();
+        const message = await Promise.race([drainAndMerge(), renewalWait]);
+        if (canContinue()) return message;
+        notifySyncUnavailable({waiting: interrupted || drivePaused || renewal.isWaiting, failedUploads});
       } finally {
+        stopSyncForRenewal = undefined;
         syncingNow = false;
       }
-    }, button === historySyncButton ? notify : undefined);
+    }, button === historySyncButton
+      ? (message, tone) => notify(message, failedUploads && tone === 'success' ? 'warning' : tone)
+      : undefined);
   }
 
   restoreRemovedImages.onclick = () => run(driveStatus, async () => {
@@ -1301,32 +1347,36 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     }
   }
 
-  cloudEnabled.checked = cloud.enabled;
-  cloudInterval.value = cloud.interval;
-  let displayedCloudEnabled = cloud.enabled;
-  let displayedCloudInterval = cloud.interval;
-  cloud.onSettingsChange(() => {
-    if (cloudEnabled.checked === displayedCloudEnabled) cloudEnabled.checked = cloud.enabled;
-    if (cloudInterval.valueAsNumber === displayedCloudInterval) cloudInterval.value = cloud.interval;
-    displayedCloudEnabled = cloud.enabled;
-    displayedCloudInterval = cloud.interval;
-    restartSync();
-    render();
-    void refreshRemovedCount();
-  });
-
-  function bindCloudSetting(field, key, readValue) {
+  function bindCloudSetting(field, key, property, readValue) {
+    let displayedValue = cloud[key];
+    field[property] = displayedValue;
     let pending;
+    function refreshInput() {
+      if (!Object.is(readValue(), displayedValue)) return;
+      const value = cloud[key];
+      if (!Object.is(displayedValue, value)) field[property] = value;
+      displayedValue = value;
+    }
     bindFieldCommit(field, {
       readValue,
-      getSavedValue: () => pending ? pending.value : cloud[key],
-      onUnchanged: () => clearSettingError(field, driveStatus),
+      getSavedValue: () => pending ? pending.value : displayedValue,
+      onUnchanged() {
+        refreshInput();
+        clearSettingError(field, driveStatus);
+      },
       async commit(value) {
+        if (!pending && Object.is(value, cloud[key])) {
+          displayedValue = value;
+          clearSettingError(field, driveStatus);
+          return;
+        }
         const setting = {value};
         pending = setting;
         try {
           await cloud.configure({[key]: value});
           if (pending === setting && readValue() === value) {
+            displayedValue = value;
+            refreshInput();
             clearSettingError(field, driveStatus);
             saveFeedback.saved(field);
           }
@@ -1340,9 +1390,17 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
         }
       },
     });
+    return refreshInput;
   }
-  bindCloudSetting(cloudEnabled, 'enabled', () => cloudEnabled.checked);
-  bindCloudSetting(cloudInterval, 'interval', () => cloudInterval.valueAsNumber);
+  const refreshCloudEnabled = bindCloudSetting(cloudEnabled, 'enabled', 'checked', () => cloudEnabled.checked);
+  const refreshCloudInterval = bindCloudSetting(cloudInterval, 'interval', 'value', () => cloudInterval.valueAsNumber);
+  cloud.onSettingsChange(() => {
+    refreshCloudEnabled();
+    refreshCloudInterval();
+    restartSync();
+    render();
+    void refreshRemovedCount();
+  });
   let pendingRemember;
   bindFieldCommit(galleryRemember, {
     getSavedValue: () => pendingRemember?.value ?? (rememberGallery || rememberOnUnlock),
@@ -1423,7 +1481,7 @@ export function initializeHistoryBackup({readPrompts, mergePrompts, applyPromptL
     });
   };
 
-  renderLimits(true);
+  renderLimits();
   showBackups([]);
   const restored = readDriveSession(driveSessionStorage, selectedClientId(), Date.now(), {allowExpired: keepSignIn});
   restoreAfterRenewal = Boolean(restored && restored.expires <= Date.now());

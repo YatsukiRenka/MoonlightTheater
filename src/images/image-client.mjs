@@ -124,55 +124,64 @@ export function validAPIResourceKey(key) {
   return validKey(key);
 }
 
+export class ResourceFieldError extends Error {
+  constructor(field, message) {
+    super(t(message));
+    this.field = field;
+  }
+}
+
 function validateResource(id, values, previous, origin) {
   const field = name => typeof values[name] === 'string' ? values[name].trim() : '';
   const enteredKey = field('key');
   const key = enteredKey || (id === 'custom' && values.clearKey === true ? '' : previous?.key || '');
   if (id !== 'gemini-oauth' && (id !== 'custom' || key) && !validKey(key)) {
-    throw new Error(t(id === 'novelai' ? '请填写 NovelAI 持久 API 令牌。' : '请填写有效的 API Key。'));
+    throw new ResourceFieldError('key', id === 'novelai' ? '请填写 NovelAI 持久 API 令牌。' : '请填写有效的 API Key。');
   }
   if (id === 'minimax' || id === 'dashscope') {
     const dashscope = id === 'dashscope';
     const previousRegion = previous?.region || (dashscope ? 'cn' : 'intl');
     const region = field('region') || previousRegion;
     if (!['intl', 'cn'].includes(region)) {
-      throw new Error(t(dashscope ? '请选择有效的阿里云百炼地域。' : '请选择有效的 MiniMax 站点。'));
+      throw new ResourceFieldError('region', dashscope ? '请选择有效的阿里云百炼地域。' : '请选择有效的 MiniMax 站点。');
     }
     if (!enteredKey && previous?.key && region !== previousRegion) {
-      throw new Error(t(dashscope ? '更换阿里云百炼地域时，请填写该地域的 API Key。' : '更换 MiniMax 站点时，请填写该站点的 API Key。'));
+      throw new ResourceFieldError('key', dashscope ? '更换阿里云百炼地域时，请填写该地域的 API Key。' : '更换 MiniMax 站点时，请填写该站点的 API Key。');
     }
     return {key, region};
   }
   if (id === 'gemini-oauth') {
     const clientId = field('clientId');
     const project = field('project');
-    if (!validGoogleClientId(clientId)) throw new Error(t('请填写 Google Cloud 的 Web 应用 Client ID。'));
-    if (!projectPattern.test(project)) throw new Error(t('请填写有效的 Google Cloud 项目 ID 或项目编号。'));
+    if (!validGoogleClientId(clientId)) throw new ResourceFieldError('clientId', '请填写 Google Cloud 的 Web 应用 Client ID。');
+    if (!projectPattern.test(project)) throw new ResourceFieldError('project', '请填写有效的 Google Cloud 项目 ID 或项目编号。');
     return {clientId, project};
   }
   if (id === 'custom') {
     const url = field('url');
     const format = field('format');
     const modelsURL = field('modelsURL');
-    if (isIPv6LoopbackAddress(url) || isIPv6LoopbackAddress(modelsURL)
-      || (format === 'openai' && isIPv6LoopbackAddress(field('editsURL')))) {
-      throw new Error(t('不支持 IPv6 回环地址，请改用 127.0.0.1。'));
+    const editsURL = format === 'openai' ? field('editsURL') : '';
+    for (const [name, value] of Object.entries({url, modelsURL, editsURL})) {
+      if (isIPv6LoopbackAddress(value)) throw new ResourceFieldError(name, '不支持 IPv6 回环地址，请改用 127.0.0.1。');
+    }
+    if (format !== 'gemini' && format !== 'openai') {
+      throw new ResourceFieldError('format', '请填写外部 HTTPS 接口或本机回环 HTTP 地址。');
     }
     if (url.length > 2048 || !validCustom(url, format, origin)) {
-      throw new Error(format === 'gemini'
-        ? t('请填写包含 /models/{model}:generateContent 的外部 Gemini 接口地址。')
-        : t('请填写外部 HTTPS 接口或本机回环 HTTP 地址。'));
+      throw new ResourceFieldError('url', format === 'gemini'
+        ? '请填写包含 /models/{model}:generateContent 的外部 Gemini 接口地址。'
+        : '请填写外部 HTTPS 接口或本机回环 HTTP 地址。');
     }
     if (key && !enteredKey && (format !== previous?.format || endpoint(url, origin).origin !== endpoint(previous?.url, origin)?.origin)) {
-      throw new Error(t('更换自定义接口域名或协议时，请填写该接口的 API Key，或清除已保存的密钥。'));
+      throw new ResourceFieldError('key', '更换自定义接口域名或协议时，请填写该接口的 API Key，或清除已保存的密钥。');
     }
-    const editsURL = format === 'openai' ? field('editsURL') : '';
     const draft = {url, format, key, modelsURL, editsURL};
     if (modelsURL.length > 2048 || !modelListURL(draft, origin)) {
-      throw new Error(t('请填写与生图接口同源的模型列表地址。'));
+      throw new ResourceFieldError('modelsURL', '请填写与生图接口同源的模型列表地址。');
     }
     if (editsURL && (editsURL.length > 2048 || !editURL(draft, origin))) {
-      throw new Error(t('请填写与生图接口同源的参考图接口地址。'));
+      throw new ResourceFieldError('editsURL', '请填写与生图接口同源的参考图接口地址。');
     }
     return draft;
   }
@@ -185,7 +194,7 @@ export function resolveImageResourceConfig(provider, values, {previous, origin =
   const draft = validateResource(provider, input, previous, origin);
   if (provider === 'seedream') {
     const model = typeof input.model === 'string' ? input.model.trim() : '';
-    if (!validModel(model, provider)) throw new Error(t('请填写有效的模型 ID。'));
+    if (!validModel(model, provider)) throw new ResourceFieldError('model', '请填写有效的模型 ID。');
     return {...draft, models: savedModels(provider, {model}), model, prices: {}};
   }
   const verified = verifications.get(verification);
@@ -200,7 +209,7 @@ export function resolveImageResourceConfig(provider, values, {previous, origin =
     prices = previous.prices || {};
   }
   if (!models?.length) throw new Error(t('请先验证当前接口配置并获取模型。'));
-  if (!models.includes(input.model)) throw new Error(t('请从返回的列表中选择一个模型。'));
+  if (!models.includes(input.model)) throw new ResourceFieldError('model', '请从返回的列表中选择一个模型。');
   return {...draft, models, model: input.model, prices};
 }
 

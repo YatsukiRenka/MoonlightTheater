@@ -541,6 +541,7 @@ export function initializeImages(getPrompt, cloud, {
   let historyCriteria = {rating: '', query: ''};
   let uploadQueue = Promise.resolve();
   const failedCloudUploads = new Map();
+  const cloudUploadListeners = new Set();
   const deletingImages = new Map();
   let cloudUploadRetryVersion = 0;
   const queuedCloudUploads = new Set();
@@ -630,6 +631,7 @@ export function initializeImages(getPrompt, cloud, {
     }),
     async save(draft) {
       const saved = await saveAPIResource(draft);
+      if (!saved) return saved;
       if (saved.provider === 'gemini-oauth' && currentGoogleToken(draft.verification?.authorization, saved.config)) {
         authorizations.set(saved.id, draft.verification.authorization);
       }
@@ -896,6 +898,7 @@ export function initializeImages(getPrompt, cloud, {
       let warning = false;
       let uploaded = false;
       let skipped = false;
+      const hasHistoryRecord = staged?.saved || retry?.fromHistory;
       try {
         if (queued.deletion && await queued.deletion) skipped = true;
         else if (retry && !retry.canContinue()) {
@@ -907,7 +910,10 @@ export function initializeImages(getPrompt, cloud, {
           else {
             uploaded = true;
             failedCloudUploads.delete(record.id);
-            const merged = (staged?.saved || retry) && await withImageHistoryDeletionLock(async () => {
+            if (queued.retryVersion === cloudUploadRetryVersion) {
+              for (const listener of cloudUploadListeners) listener(record.id);
+            }
+            const merged = hasHistoryRecord && await withImageHistoryDeletionLock(async () => {
               if (await readImageHistoryMarker(record.id)) return null;
               return await replaceImageHistoryWithCloud(record, thin) ? null : mergeCloudImageHistory([thin]);
             });
@@ -919,9 +925,11 @@ export function initializeImages(getPrompt, cloud, {
         if (error.code === 'cloud-sync-disabled') {
           messages = [() => t('自动同步已关闭。')];
         } else {
-          if (!uploaded && !record.cloud && (staged?.saved || retry) && cloud.enabled &&
-            queued.retryVersion === cloudUploadRetryVersion) {
-            failedCloudUploads.set(record.id, {upload, signature: cloudUploadSignature(record)});
+          if (!uploaded && queued.retryVersion === cloudUploadRetryVersion) {
+            for (const listener of cloudUploadListeners) listener(record.id, {id: record.id, error});
+            if (!record.cloud && (hasHistoryRecord || jobRecords.has(record.id)) && cloud.enabled) {
+              failedCloudUploads.set(record.id, {upload, signature: cloudUploadSignature(record), error});
+            }
           }
           messages = uploaded
             ? [() => `${t('图片已保存到云图库。')} ${t('暂时无法更新本机历史。')}`]
@@ -936,7 +944,9 @@ export function initializeImages(getPrompt, cloud, {
         const local = await readImageHistory();
         if (failedCloudUploads.size) {
           const retainedIds = new Set(local.map(item => item.id));
-          for (const id of failedCloudUploads.keys()) if (!retainedIds.has(id)) failedCloudUploads.delete(id);
+          for (const id of failedCloudUploads.keys()) {
+            if (!retainedIds.has(id) && !jobRecords.has(id)) failedCloudUploads.delete(id);
+          }
         }
         const limits = readHistoryLimits();
         const entry = local.find(item => item.id === record.id);
@@ -1483,6 +1493,11 @@ export function initializeImages(getPrompt, cloud, {
     deleteHistoryImages, downloadHistoryImages, readHistoryDeletionRequest,
     drainCloudUploads: canContinue => drainCloudUploads({
       waitForUploads: waitForCloudUploads, failedUploads: failedCloudUploads, readRecord: imageJobHistory.read,
+      readJobRecord: id => jobRecords.get(id),
+      watchUploads(listener) {
+        cloudUploadListeners.add(listener);
+        return () => cloudUploadListeners.delete(listener);
+      },
       canContinue: () => cloud.enabled && canContinue(), isDeleting: id => deletingImages.has(id), queueUpload: queueCloudUpload,
     }),
     discardCloudUploadRetries,
@@ -1513,23 +1528,40 @@ export function canGenerateImage(promptContext, resourceReady, modelId) {
   return Boolean(hasGeneratedPrompt(promptContext) && resourceReady && modelId);
 }
 
-export async function drainCloudUploads({waitForUploads, failedUploads, readRecord, canContinue, isDeleting, queueUpload}) {
-  await waitForUploads();
-  // Keep only identifiers and the original account/consent binding between attempts.
-  for (const [id, entry] of [...failedUploads]) {
-    if (!canContinue()) break;
-    let record;
-    try { record = await readRecord(id); }
-    catch { continue; }
-    if (!canContinue()) break;
-    if (isDeleting(id) || failedUploads.get(id) !== entry) continue;
-    if (!record || record.cloud || cloudUploadSignature(record) !== entry.signature) {
-      failedUploads.delete(id);
-      continue;
+export async function drainCloudUploads({waitForUploads, failedUploads, readRecord, readJobRecord = () => null,
+  canContinue, isDeleting, queueUpload, watchUploads = () => () => {}}) {
+  const failures = new Map();
+  const stopWatching = watchUploads((id, failure) => {
+    if (failure) failures.set(id, failure);
+    else failures.delete(id);
+  });
+  try {
+    await waitForUploads();
+    // Keep only the signature and original account/consent binding between attempts.
+    for (const [id, entry] of [...failedUploads]) {
+      if (!canContinue()) break;
+      let stored;
+      let readFailed = false;
+      try { stored = await readRecord(id); }
+      catch { readFailed = true; }
+      if (!canContinue()) break;
+      if (isDeleting(id) || failedUploads.get(id) !== entry) continue;
+      const record = stored ?? readJobRecord(id);
+      if (!record && readFailed) {
+        failures.set(id, {id, error: entry.error});
+        continue;
+      }
+      if (!record || record.cloud || cloudUploadSignature(record) !== entry.signature) {
+        failedUploads.delete(id);
+        continue;
+      }
+      queueUpload(record, null, entry.upload, {entry, canContinue, fromHistory: Boolean(stored)});
     }
-    queueUpload(record, null, entry.upload, {entry, canContinue});
+    await waitForUploads();
+    return {failedUploads: [...failures.values()]};
+  } finally {
+    stopWatching();
   }
-  await waitForUploads();
 }
 
 export function cloudUploadSignature(record) {

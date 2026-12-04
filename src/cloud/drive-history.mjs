@@ -27,6 +27,7 @@ const chunkTimeout = 180_000;
 const fileTimeout = 1_800_000;
 const uploadedRenditions = new WeakMap();
 const driveBackupListings = new WeakMap();
+const driveBackupListRequests = new WeakMap();
 
 export async function authorizeDrive(clientId, options) {
   if (!validGoogleClientId(clientId)) throw new Error(t('请填写 Google Cloud 的 Web 应用 Client ID。'));
@@ -134,11 +135,16 @@ export async function listDriveBackups(auth, {send = globalThis.fetch} = {}) {
   return files.sort((a, b) => Date.parse(b.createdTime) - Date.parse(a.createdTime));
 }
 
-// Register authorized IDs at the public entry point after the frozen reader succeeds.
+// Only the newest listing request for an authorization can replace its deletion IDs.
 const readDriveBackupListing = listDriveBackups;
 listDriveBackups = async function listManagedDriveBackups(auth, options) {
+  if (!auth || (typeof auth !== 'object' && typeof auth !== 'function')) {
+    return readDriveBackupListing(auth, options);
+  }
+  const request = {};
+  driveBackupListRequests.set(auth, request);
   const backups = await readDriveBackupListing(auth, options);
-  if (auth && (typeof auth === 'object' || typeof auth === 'function')) {
+  if (driveBackupListRequests.get(auth) === request) {
     driveBackupListings.set(auth, new Set(backups.map(file => file.id)));
   }
   return backups;

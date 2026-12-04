@@ -202,7 +202,7 @@ test('Studio reuses decoded frame data until a later attempt replaces it', async
   assert.equal(cacheImageFrameBlob(cache, 2, historySource), replacement);
 });
 
-test('manual cloud sync retries unchanged retained originals and waits for the retry before merging', async () => {
+test('manual cloud sync reports failed uploads after waiting for retained originals to retry', async () => {
   const original = new Blob(['original'], {type: 'image/png'});
   const failedRecord = {time: 1000, imageIndices: [0], images: [original]};
   const upload = async () => {};
@@ -216,9 +216,17 @@ test('manual cloud sync retries unchanged retained originals and waits for the r
     cached: {...failedRecord, id: 'cached', cloud: {id: 'cached-preview'}},
   };
   const events = [];
+  const firstError = new Error('Upload failed before retaining an original');
+  const retryError = new Error('Drive rejected the retry');
+  let report;
   let pending = Promise.resolve();
-  await drainCloudUploads({
+  const result = await drainCloudUploads({
+    watchUploads(listener) {
+      report = listener;
+      return () => { report = undefined; };
+    },
     waitForUploads: () => {
+      if (!events.length) report('in-flight', {id: 'in-flight', error: firstError});
       events.push('drain');
       return pending;
     },
@@ -231,12 +239,53 @@ test('manual cloud sync retries unchanged retained originals and waits for the r
       events.push(record.id);
       pending = new Promise(resolve => setImmediate(() => {
         events.push('retry finished');
+        report(record.id, {id: record.id, error: retryError});
         resolve();
       }));
     },
   });
   assert.deepEqual(events, ['drain', 'retained', 'drain', 'retry finished']);
+  assert.deepEqual(result.failedUploads.map(({id, error}) => [id, error.message]), [
+    ['in-flight', firstError.message], ['retained', retryError.message],
+  ]);
+  assert.equal(report, undefined);
   for (const id of ['changed', 'deleted', 'cached']) assert.equal(failedUploads.has(id), false);
+});
+
+test('manual cloud sync retries an original held by the current job when local history is disabled', async () => {
+  const original = new Blob(['original'], {type: 'image/png'});
+  const batch = {id: 'current-job', time: 1000, imageIndices: [0], images: [original]};
+  const upload = async record => {
+    assert.equal(await record.images[0].text(), 'original');
+  };
+  const error = new Error('Network failure before retry');
+  const failedUploads = new Map([[batch.id, {upload, signature: cloudUploadSignature(batch), error}]]);
+  let report;
+  let pending;
+  const retried = [];
+  const result = await drainCloudUploads({
+    watchUploads(listener) {
+      report = listener;
+      return () => { report = undefined; };
+    },
+    async waitForUploads() {
+      if (!pending) report(batch.id, {id: batch.id, error});
+      await pending;
+    },
+    failedUploads,
+    readRecord: async () => null,
+    readJobRecord: id => id === batch.id ? batch : null,
+    canContinue: () => true,
+    isDeleting: () => false,
+    queueUpload(record, _staged, send, retry) {
+      assert.ok(send === upload, 'retry keeps the original account and consent binding');
+      assert.equal(retry.fromHistory, false);
+      retried.push(record.id);
+      pending = send(record).then(() => report(record.id));
+    },
+  });
+  assert.deepEqual(retried, ['current-job']);
+  assert.deepEqual(result.failedUploads, []);
 });
 
 test('retry sends the current key to the captured endpoint with the original request inputs', async () => {
