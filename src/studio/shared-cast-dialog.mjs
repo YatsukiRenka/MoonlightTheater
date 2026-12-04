@@ -60,6 +60,8 @@ export function mountSharedCastDialog({dialog, seed, rows, prompt, image, accept
       }
       refreshLanguage();
       dialog.showModal();
+      // Focus lands on 取消 at the end; keep the heading in view.
+      dialog.scrollTop = 0;
     },
     refreshLanguage,
   };

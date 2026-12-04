@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
+import {generate, validate} from '../engine/engine.mjs';
+import {castPresentation, changedCastPresentationAspect, importSharedCast, restoreCastWithPresentation,
+  restoreHistoryCast} from '../studio/cast-session.mjs';
 import {imagePresentationAspectNoteModel, initializeImageControls} from './image-controls.mjs';
 import {createImagePreferences, setReferenceCharacterPrompt} from './image-preferences.mjs';
 import {lang, setLanguage, t as translate} from '../ui/i18n.mjs';
@@ -520,6 +523,50 @@ test('manual size chosen after correction stays in captured generation options',
 
   assert.equal(controls.capture().options.size, '1024x1536',
     'generation captures later manual choice without applying presentation correction again');
+});
+
+test('importing a landscape cast over a portrait uses the same image size as history restore', async t => {
+  const profile = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
+  const seed = '00000000';
+  const portrait = generate(profile, seed, {fixed: {presentation: 'portrait_poster'}}).selection;
+  const landscape = generate(profile, seed, {fixed: {presentation: 'landscape_poster'}}).selection;
+  const payload = {cast: {seed, selection: landscape, language: 'en', prompt: 'Landscape prompt',
+    profileVersion: profile.profileVersion, algorithmVersion: 1}};
+  const initial = createImagePreferences({base: {size: '1024x1536'}});
+
+  for (const operation of ['share import', 'history restore']) {
+    await t.test(operation, async t => {
+      const {controls, writes} = createHarness(t, initial);
+      controls.update('openai', 'openai', 'gpt-image-1.5', false);
+      const state = {current: {id: 'portrait', profileId: 'library', selection: portrait},
+        library: 'library', active: 'library', profiles: {library: profile}, history: [],
+        prefs: {}, locks: [], manualMaterials: {}};
+      const currentPresentation = () => castPresentation(state, profile);
+      assert.equal(currentPresentation().aspect, 'portrait');
+      assert.equal(controls.capture().options.size, '1024x1536');
+
+      let correction;
+      const matchChangedPresentation = previous => {
+        const aspect = changedCastPresentationAspect(previous, currentPresentation());
+        assert.equal(aspect, 'landscape');
+        correction = controls.matchPresentationAspect(aspect);
+      };
+      restoreCastWithPresentation(currentPresentation, matchChangedPresentation, () => {
+        const result = operation === 'share import'
+          ? importSharedCast(state, payload, profile, {id: 'landscape', now: 1})
+          : restoreHistoryCast(state, {...payload.cast, id: 'landscape', profileId: 'library'}, profile);
+        controls.setPresentationAspect(currentPresentation().aspect);
+        return result;
+      });
+
+      assert.equal(writes.length, 1);
+      const write = writes.shift();
+      const adjusted = write.change(initial);
+      write.resolve({preferences: adjusted, saved: true});
+      assert.equal(await correction, '1536×1024');
+      assert.equal(controls.capture().options.size, '1536x1024');
+    });
+  }
 });
 
 test('generation can use the adjusted size before saving and a newer manual choice wins', async t => {

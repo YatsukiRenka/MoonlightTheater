@@ -9,7 +9,9 @@ import {archiveLockedLibraryValues, canRollCast, captureCast, castChange, castEd
 import {prepareAiFill} from './ai-fill-cast.mjs';
 import {localizeAppError} from '../app-errors.mjs';
 import {availableSelection, compatibilityIssue, generate, hasCastRowReroll, materialChoices, validate} from '../engine/engine.mjs';
+import {initializeLibraryModel} from '../engine/library-session.mjs';
 import {archivedManualMaterialKey, resolveManualMaterial} from '../engine/manual-materials.mjs';
+import {makePromptBackup, mergePromptBackup, trimPromptHistory, validatePromptBackup} from '../history/prompt-history.mjs';
 
 const officialProfile = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
 
@@ -222,7 +224,7 @@ test('importing a shared cast creates history entry, archives missing materials 
     profiles: {library: officialProfile},
     manualMaterials: {hair: [{id: 'manual-local', zh: '本地发型', en: 'Local hair', manual: true}]},
     archivedManualMaterials: {
-      'manual-shared-hair': {id: 'manual-shared-hair', zh: 'Legacy unrelated value',
+      'manual-legacy-hair': {id: 'manual-legacy-hair', zh: 'Legacy unrelated value',
         en: 'Legacy unrelated value', manual: true},
     },
     apiResources: {resourceId: 'keep-local'}};
@@ -256,9 +258,8 @@ test('importing a shared cast creates history entry, archives missing materials 
   assert.equal(state.current.generated, true);
   assert.equal(state.current.selection.face, 'unknown-normal-entry');
   assert.equal(state.history.some(record => record.id === imported.id), true);
-  const sharedMaterialKey = archivedManualMaterialKey('hair', 'manual-shared-hair');
-  assert.equal(state.archivedManualMaterials[sharedMaterialKey].en, 'Shared hair');
-  assert.equal(state.archivedManualMaterials['manual-shared-hair'].en, 'Legacy unrelated value');
+  assert.equal(state.archivedManualMaterials['manual-shared-hair'].en, 'Shared hair');
+  assert.equal(state.archivedManualMaterials['manual-legacy-hair'].en, 'Legacy unrelated value');
   const resolvedManual = withArchivedManualMaterials(state.manualMaterials, state.archivedManualMaterials,
     selection, ['hair'], officialProfile);
   assert.equal(resolvedManual.hair.find(entry => entry.id === 'manual-shared-hair').en, 'Shared hair');
@@ -271,9 +272,90 @@ test('importing a shared cast creates history entry, archives missing materials 
 
   assert.equal(state.current.id, current.id);
   assert.deepEqual(state.manualMaterials.hair.map(entry => entry.id), ['manual-local']);
-  assert.equal(state.archivedManualMaterials[sharedMaterialKey].id, 'manual-shared-hair');
+  assert.equal(state.archivedManualMaterials['manual-shared-hair'].id, 'manual-shared-hair');
   assert.ok(state.apiResources === resources);
   assert.ok(state.prefs === preferences);
+});
+
+test('imported manual materials survive trimming, reload, backup export and restore', () => {
+  const material = {id: 'manual-shared-roundtrip', zh: 'Braids', en: 'Braids', ja: 'Braids', manual: true};
+  const current = {...cast(2), id: 'before-shared-roundtrip', time: 1,
+    selection: generate(officialProfile, 'before-shared-roundtrip').selection};
+  const state = {...model(current), schemaVersion: 1, active: 'library', library: 'library', history: [current],
+    profiles: {library: officialProfile}, manualMaterials: {}, archivedManualMaterials: {}};
+  const selection = {...generate(officialProfile, 'shared-cast-roundtrip').selection, headAccessory: material.id};
+  const payload = {
+    cast: {seed: 'F3B9B0BC', selection, language: 'en', prompt: 'Shared prompt',
+      profileVersion: officialProfile.profileVersion, algorithmVersion: 1},
+    materials: {headAccessory: [material]},
+  };
+
+  const imported = importSharedCast(state, payload, officialProfile, {id: 'shared-roundtrip', now: 123});
+  const trimmed = trimPromptHistory(state, 1);
+  assert.equal(trimmed.history.length, 1);
+  assert.equal(trimmed.history[0].id, imported.id);
+  assert.equal(trimmed.archivedManualMaterials[material.id].en, material.en);
+  assert.equal(Object.hasOwn(trimmed.archivedManualMaterials, archivedManualMaterialKey('headAccessory', material.id)), false);
+
+  const reloaded = initializeLibraryModel(JSON.parse(JSON.stringify({...state, ...trimmed})), officialProfile);
+  assert.equal(reloaded.current.selection.headAccessory, material.id);
+  assert.equal(reloaded.archivedManualMaterials[material.id].en, material.en);
+  assert.equal(reloaded.history[0].id, imported.id);
+
+  const exported = makePromptBackup(reloaded);
+  assert.equal(exported.records.length, 1);
+  assert.equal(exported.records[0].selection.headAccessory, material.id);
+  assert.equal(exported.manualMaterials.headAccessory[0].id, material.id);
+  const backup = validatePromptBackup(exported);
+  const receiver = initializeLibraryModel(null, officialProfile);
+  const restored = mergePromptBackup(receiver, backup, 10).patch;
+  assert.equal(restored.history[0].selection.headAccessory, imported.selection.headAccessory);
+  assert.equal(restored.archivedManualMaterials[material.id].en, material.en);
+});
+
+test('importing a manual ID with different local text remaps only imported cast selection', () => {
+  const localMaterial = {id: 'manual-shared-collision', zh: 'Ponytail', en: 'Ponytail', manual: true};
+  const previous = {...cast(1), profileId: 'library', time: 1,
+    selection: {...generate(officialProfile, 'shared-cast-collision-before').selection, headAccessory: localMaterial.id}};
+  const state = {...model(previous), active: 'library', library: 'library', history: [previous], current: previous,
+    profiles: {library: officialProfile}, manualMaterials: {headAccessory: [localMaterial]}, archivedManualMaterials: {}};
+  const selection = {...generate(officialProfile, 'shared-cast-collision').selection, headAccessory: localMaterial.id};
+  const incoming = {id: localMaterial.id, zh: 'Braids', en: 'Braids', ja: 'Braids', manual: true};
+  const payload = {
+    cast: {seed: 'F3B9B0BC', selection, language: 'en', prompt: 'Shared prompt',
+      profileVersion: officialProfile.profileVersion, algorithmVersion: 1},
+    materials: {headAccessory: [incoming]},
+  };
+
+  const imported = importSharedCast(state, payload, officialProfile, {id: 'shared-collision', now: 123});
+  const remappedId = imported.selection.headAccessory;
+
+  assert.notEqual(remappedId, localMaterial.id);
+  assert.ok(remappedId.startsWith('manual-'));
+  assert.deepEqual({...imported.selection, headAccessory: localMaterial.id}, selection);
+  assert.equal(state.history.find(record => record.id === previous.id).selection.headAccessory, localMaterial.id);
+  assert.equal(state.manualMaterials.headAccessory[0].en, localMaterial.en);
+  assert.equal(state.archivedManualMaterials[remappedId].en, incoming.en);
+  assert.equal(Object.hasOwn(state.archivedManualMaterials, localMaterial.id), false);
+});
+
+test('importing an identical manual material reuses its existing ID', () => {
+  const material = {id: 'manual-shared-identical', zh: 'Ponytail', en: 'Ponytail', manual: true};
+  const current = cast(1);
+  const state = {...model(current), active: 'library', library: 'library', history: [current],
+    profiles: {library: officialProfile}, manualMaterials: {headAccessory: [material]}, archivedManualMaterials: {}};
+  const selection = {...generate(officialProfile, 'shared-cast-identical').selection, headAccessory: material.id};
+  const payload = {
+    cast: {seed: 'F3B9B0BC', selection, language: 'en', prompt: 'Shared prompt',
+      profileVersion: officialProfile.profileVersion, algorithmVersion: 1},
+    materials: {headAccessory: [{...material}]},
+  };
+
+  const imported = importSharedCast(state, payload, officialProfile, {id: 'shared-identical', now: 123});
+
+  assert.equal(imported.selection.headAccessory, material.id);
+  assert.equal(state.archivedManualMaterials[material.id].en, material.en);
+  assert.equal(state.history[0].selection.headAccessory, current.selection.headAccessory);
 });
 
 test('batch design ratings preserve notes, update current, skip deleted rows, and clear design only', () => {

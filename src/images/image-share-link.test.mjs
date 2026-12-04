@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {generate, renderPrompt, validate} from '../engine/engine.mjs';
 import {createImageShareLink, decodeImageShareFragment} from './image-share-link.mjs';
 
 const location = {origin: 'https://moonlight.example', pathname: '/studio/index.html'};
 const rowKeys = new Set(['hair', 'outfit', 'skinTone']);
 const languages = new Set(['zh', 'en', 'ja']);
+const officialProfile = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
+const officialRowKeys = new Set(officialProfile.rows.map(({id}) => id));
 
 function sharePayload(language, prompt, extra = {}) {
   return {
@@ -63,6 +67,32 @@ test('share links round-trip prompts in all page languages and use fragment-only
     assert.deepEqual(payload.cast.selection, {hair: 'braid'});
     assert.deepEqual(payload.image, {model: 'gpt-image-1', size: '1024x1536'});
   }
+});
+
+test('share links preserve empty optional rows from an engine-generated official cast', async () => {
+  const seed = '00000000';
+  const {selection} = generate(officialProfile, seed);
+  assert.ok(Object.values(selection).includes(null), 'official seed includes an empty optional row');
+
+  const payload = {
+    v: 1,
+    cast: {
+      seed,
+      selection,
+      language: 'zh',
+      prompt: renderPrompt(officialProfile, selection, 'zh'),
+      profileVersion: officialProfile.profileVersion,
+      algorithmVersion: 1,
+    },
+  };
+  const link = await createImageShareLink(payload, location);
+  const decoded = await decodeImageShareFragment(new URL(link).hash, {
+    rowKeys: officialRowKeys,
+    languages,
+  });
+
+  assert.deepEqual(decoded.cast.selection, selection);
+  assert.ok(Object.values(decoded.cast.selection).includes(null), 'import retains null values');
 });
 
 test('share links whitelist payload fields and referenced manual material fields', async () => {

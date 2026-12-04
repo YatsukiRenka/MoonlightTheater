@@ -47,7 +47,7 @@ function copySelection(selection, rowKeys) {
   for (const key of keys) {
     const value = selection[key];
     if (!validRowKey.test(key) || (rowKeys && !rowKeys.has(key))
-        || typeof value !== 'string' || value.length > maxSelectionValueLength) fail();
+        || (value !== null && (typeof value !== 'string' || value.length > maxSelectionValueLength))) fail();
     entries.push([key, value]);
   }
   return Object.fromEntries(entries);

@@ -354,6 +354,13 @@ export function changedCastPresentationAspect(previous, next) {
   return next.aspect;
 }
 
+export function restoreCastWithPresentation(currentPresentation, matchChangedPresentation, restore) {
+  const previousPresentation = currentPresentation();
+  const result = restore();
+  if (result !== false) matchChangedPresentation(previousPresentation);
+  return result;
+}
+
 export function restoreHistoryCast(state, record, libraryProfile) {
   if (promptHistoryRecordIsDeleted(state, record.id)) return false;
   const source = Object.hasOwn(state.profiles, record.profileId) ? state.profiles[record.profileId] : undefined;
@@ -369,21 +376,32 @@ export function restoreHistoryCast(state, record, libraryProfile) {
   return true;
 }
 
+function sameManualMaterialText(left, right) {
+  return left?.zh === right?.zh && left?.en === right?.en && left?.ja === right?.ja;
+}
+
 export function importSharedCast(state, payload, libraryProfile, {id = crypto.randomUUID(), now = Date.now()} = {}) {
   const shared = payload.cast;
   const selection = {...shared.selection};
   const archive = {...(state.archivedManualMaterials ?? {})};
+  const knownMaterials = [
+    ...Object.values(archive),
+    ...Object.values(state.manualMaterials ?? {}).flatMap(entries => Array.isArray(entries) ? entries : []),
+  ];
   for (const [row, entries] of Object.entries(payload.materials ?? {})) {
-    const active = Object.hasOwn(state.manualMaterials ?? {}, row) && Array.isArray(state.manualMaterials[row])
-      ? state.manualMaterials[row] : [];
     for (const entry of entries) {
-      if (!Object.hasOwn(selection, row) || selection[row] !== entry.id || active.some(item => item.id === entry.id)) continue;
-      const key = archivedManualMaterialKey(row, entry.id);
-      if (Object.hasOwn(archive, key)) continue;
-      const legacy = Object.hasOwn(archive, entry.id) ? archive[entry.id] : undefined;
-      const sameLegacyText = legacy?.zh === entry.zh && legacy?.en === entry.en && legacy?.ja === entry.ja;
-      if (legacy && (legacy.category === row || (!legacy.category && sameLegacyText))) continue;
-      archive[key] = {...entry};
+      if (!Object.hasOwn(selection, row) || selection[row] !== entry.id) continue;
+      const collisions = knownMaterials.filter(material => material?.id === entry.id);
+      let materialId = entry.id;
+      if (collisions.some(material => !sameManualMaterialText(material, entry))) {
+        do { materialId = 'manual-' + crypto.randomUUID(); }
+        while (knownMaterials.some(material => material?.id === materialId));
+        selection[row] = materialId;
+      }
+      if (Object.hasOwn(archive, materialId)) continue;
+      const imported = {...entry, id: materialId, manual: true};
+      archive[materialId] = imported;
+      knownMaterials.push(imported);
     }
   }
   const manual = withArchivedManualMaterials(state.manualMaterials, archive, selection,

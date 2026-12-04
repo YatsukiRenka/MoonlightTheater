@@ -556,6 +556,8 @@
     border-block: 1px solid var(--line);
     white-space: pre-wrap;
   }
+  /* The excerpt scrolls inside itself so the title and the buttons stay in view. */
+  #sharedCastPrompt { max-block-size: 9em; overflow-y: auto; overscroll-behavior: contain; }
   .shared-cast-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
   @media (max-width: 59.999em) {

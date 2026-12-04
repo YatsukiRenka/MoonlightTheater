@@ -28,7 +28,7 @@ import {tritone} from './sky/moon-surface.mjs';
 import {focusPageHeading, setupAboutDialog, setupPageNavigation, watchShareFragments} from './ui/masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './engine/ephemeris.mjs';
-import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,importSharedCast,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,prepareLockedPrompt,ratePromptHistorySelection,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './studio/cast-session.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,importSharedCast,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,prepareLockedPrompt,ratePromptHistorySelection,restoreCapturedCast,restoreCastWithPresentation,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './studio/cast-session.mjs';
 import {castEntryText, castWeightLabel, mountCastEditor, namedChoicePresentation, paletteChoicePresentation, renderNamedChoice, renderPaletteChoice, swatches} from './studio/cast-editor.mjs';
 import {t, lang, languages, materialText, onLanguageChange} from './ui/i18n.mjs';
 import {dictionary} from './ui/i18n-dict.mjs';
@@ -1692,15 +1692,17 @@ $('records').onclick=event=>{
  const button=event.target.closest('[data-restore]');if(!button)return;
  const record=model.history.find(entry=>entry.id===button.dataset.restore);
  if(!record)return;
- const previousPresentation=currentPresentation();
- if(cur()?.id!==record.id)rememberCast('history-restore');
- else{promptDrafts.flush();clearEditReceipt()}
- if(restoreHistoryCast(model,record,libraryProfile())===false)return;
- promptUndo=null;
- similar=false;
- resetPromptZone();
- const saved=persist();draw('cast');announceCast();
- matchChangedPresentation(previousPresentation);
+ const saved=restoreCastWithPresentation(currentPresentation,matchChangedPresentation,()=>{
+  if(cur()?.id!==record.id)rememberCast('history-restore');
+  else{promptDrafts.flush();clearEditReceipt()}
+  if(restoreHistoryCast(model,record,libraryProfile())===false)return false;
+  promptUndo=null;
+  similar=false;
+  resetPromptZone();
+  const persisted=persist();draw('cast');announceCast();
+  return persisted;
+ });
+ if(saved===false)return;
  location.hash='studio';
  void saved.then(ok=>{
   if(!ok||cur().id!==record.id)return;
@@ -2036,23 +2038,27 @@ const sharedCastImport=mountSharedCastDialog({
  describeSelection(selection){
   const profile=libraryProfile(),manual=manualFor(selection,model.manualMaterials,profile);
   return rowsFor(profile).filter(row=>Object.hasOwn(selection,row.id)).map(({id})=>{
-   const entry=choicesFor(id,selection,profile,manual).find(choice=>choice.id===selection[id]);
-   const value=selection[id]===''?t('无'):entry&&entryText(id,selection,entry,profile,manual,lang,true);
+   const valueId=selection[id];
+   const entry=choicesFor(id,selection,profile,manual).find(choice=>choice.id===valueId);
+   const value=valueId===null||valueId===''?t('无'):entry&&entryText(id,selection,entry,profile,manual,lang,true);
    return {label:label(id,profile),value};
   });
  },
  onAccept(payload){
-  rememberCast('history-restore');
-  castEditor?.close({restoreFocus:false});
-  imageDrawer.close({restoreFocus:false});
-  const record=importSharedCast(model,payload,libraryProfile());
-  promptUndo=null;
-  rateUndo=null;
-  similar=false;
-  resetPromptZone();
-  void persist();
-  draw('cast');
-  announceCast();
+  const record=restoreCastWithPresentation(currentPresentation,matchChangedPresentation,()=>{
+   rememberCast('history-restore');
+   castEditor?.close({restoreFocus:false});
+   imageDrawer.close({restoreFocus:false});
+   const imported=importSharedCast(model,payload,libraryProfile());
+   promptUndo=null;
+   rateUndo=null;
+   similar=false;
+   resetPromptZone();
+   void persist();
+   draw('cast');
+   announceCast();
+   return imported;
+  });
   const message='已导入分享的角色。';
   if(location.hash==='#studio'){
    navigatePage();

@@ -47,18 +47,15 @@ function imageFrameHasCloudPreview(record, slot, image) {
 
 const matchesRendition = (blob, rendition) => rendition?.bytes === blob.size && rendition.mime === blob.type;
 
-export async function getImageShareFile(record, frameIndex, cloud) {
+export function getImageShareFile(record, frameIndex, retainedOriginal) {
   const slot = record.imageIndices?.indexOf(frameIndex) ?? frameIndex;
   const local = record.images[slot];
-  if (!local) return null;
+  if (!local && !retainedOriginal) return null;
 
   const cloudFrame = imageHistoryCloudFrame(record, slot);
   const details = cloudFrame?.cloud.renditions[cloudFrame.slot]?.details;
-  let original = !cloudFrame || matchesRendition(local, details?.original) ? local : null;
-  if (!original && cloud?.ready) {
-    try { original = await cloud.image(record, slot, 'original'); }
-    catch { /* The local preview is still available if the cloud read fails. */ }
-  }
+  const localOriginal = local && (!cloudFrame || matchesRendition(local, details?.original)) ? local : null;
+  const original = localOriginal ?? retainedOriginal ?? null;
   const blob = original ?? local;
   const rendition = original ? details?.original
     : [details?.preview, details?.thumbnail].find(candidate => matchesRendition(local, candidate));
@@ -529,6 +526,9 @@ export function mountImageDeck(container, record, {
     element: deck,
     stage,
     isShowingOriginal,
+    getLoadedOriginal(frameIndex) {
+      return originals.get(frameIndex) ?? null;
+    },
     selectFrame(frameIndex) {
       const index = imageIndices.indexOf(frameIndex);
       if (index < 0) return false;

@@ -550,13 +550,14 @@ export function createImageViewer({
     if (!frame || !onShareImage) return;
     const record = frame.record;
     const frameIndex = frame.frameIndex;
+    const retainedOriginal = deck?.getLoadedOriginal?.(frameIndex);
     const size = imageViewerOriginalSize(frame, activeImage(), deck?.isShowingOriginal?.());
     onShareImage({
       record,
       frameIndex,
       owner: shareOwner,
       imageSize: hasImageSize(size) ? `${size.width}x${size.height}` : undefined,
-      getImage: () => getImageShareFile(record, frameIndex, cloud),
+      getImage: () => getImageShareFile(record, frameIndex, retainedOriginal),
     });
   }
 
