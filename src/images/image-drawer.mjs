@@ -45,6 +45,23 @@ export function swallowImageDrawerOutsideEvent(event) {
   event.stopImmediatePropagation?.();
 }
 
+function isImageDrawerPinEffective(preference, compact) {
+  return preference === true && !compact;
+}
+
+export function normalizeImageDrawerPrefs(prefs = {}, compact = false) {
+  const pinned = isImageDrawerPinEffective(prefs?.imageDrawerPinned, compact);
+  return {
+    pinned,
+    open: pinned && prefs?.imageDrawerOpen === true,
+  };
+}
+
+export function imageDrawerDismissalAllowed(reason, pinned) {
+  if (!pinned) return true;
+  return reason === 'explicit' || reason === 'page';
+}
+
 export function clampImageDrawerWidth(value) {
   const numeric = typeof value === 'number'
     ? value
@@ -107,12 +124,16 @@ export function initializeImageDrawer({
   grip,
   handle,
   closeButton,
+  pinButton,
   stage,
   openers = [],
   storage = browserStorage(),
   translate = key => key,
   initialJobs = [],
+  initialPinned = false,
+  compactQuery,
   subscribeJobEvents = null,
+  onPinChange = () => {},
   onOpen = () => {},
   onClose = () => {},
 }) {
@@ -136,6 +157,8 @@ export function initializeImageDrawer({
   let opener = handle;
   let drag = null;
   let open = !drawer.hidden;
+  let pinned = initialPinned === true;
+  const isPinned = () => isImageDrawerPinEffective(pinned, compactQuery?.matches);
   let visible = open;
   let finishedSinceOpen = false;
   let transitionVersion = 0;
@@ -195,11 +218,14 @@ export function initializeImageDrawer({
     return width;
   };
 
+  const syncPinButton = () => pinButton?.setAttribute('aria-pressed', String(isPinned()));
+
   const setTriggerState = () => {
     updateHandle();
     handle.setAttribute('aria-expanded', String(open));
     for (const trigger of triggers) trigger.setAttribute('aria-expanded', String(open));
     if (stage) stage.dataset.imageDrawer = open ? 'open' : 'closed';
+    syncPinButton();
   };
 
   const refreshLanguage = () => {
@@ -252,7 +278,7 @@ export function initializeImageDrawer({
     }, 0)};
   };
 
-  const openDrawer = (source = handle) => {
+  const openDrawer = (source = handle, {focus = true} = {}) => {
     if (open) return false;
     const reversingClose = visible;
     opener = source || handle;
@@ -267,7 +293,7 @@ export function initializeImageDrawer({
     finishedSinceOpen = false;
     if (!reversingClose) setDrawerState('closed');
     setTriggerState();
-    focusDrawer();
+    if (focus) focusDrawer();
     const version = transitionVersion;
     if (reducedMotion()) setDrawerState('open');
     else if (!reversingClose) scheduleOpenTransition(version);
@@ -276,7 +302,9 @@ export function initializeImageDrawer({
     return true;
   };
 
-  const closeDrawer = ({restoreFocus = true} = {}) => {
+  const closeDrawer = ({restoreFocus = true, reason = 'explicit'} = {}) => {
+    const effectivePin = isPinned();
+    if (!imageDrawerDismissalAllowed(reason, effectivePin)) return false;
     if (!open) return false;
     transitionVersion += 1;
     clearOpenFrame();
@@ -286,7 +314,7 @@ export function initializeImageDrawer({
     drawer.inert = true;
     drawer.setAttribute('aria-hidden', 'true');
     setDrawerState('closing');
-    onClose();
+    onClose({reason, pinned: effectivePin});
     if (restoreFocus) (canReceiveFocus(opener) ? opener : handle)?.focus({preventScroll: true});
     const version = transitionVersion;
     if (reducedMotion()) finishClose(version);
@@ -294,7 +322,19 @@ export function initializeImageDrawer({
     return true;
   };
 
-  const toggle = source => (open ? closeDrawer() : openDrawer(source));
+  const toggle = source => (open ? closeDrawer({reason: 'explicit'}) : openDrawer(source));
+
+  const setPinned = value => {
+    pinned = value === true;
+    syncPinButton();
+    return pinned;
+  };
+
+  const togglePin = () => {
+    if (compactQuery?.matches) return;
+    setPinned(!pinned);
+    onPinChange(pinned);
+  };
 
   const activeOverlays = () => {
     const candidates = doc.querySelectorAll?.('dialog, [popover]') ?? [];
@@ -330,13 +370,14 @@ export function initializeImageDrawer({
       return;
     }
     if (region === 'handle') return;
+    if (!imageDrawerDismissalAllowed('outside', isPinned())) return;
     if (event.type === 'pointerdown' && event.button !== 0) return;
     if (event.type === 'pointerdown') {
       swallowImageDrawerOutsideEvent(event);
       return;
     }
     swallowImageDrawerOutsideEvent(event);
-    if (open) closeDrawer();
+    if (open) closeDrawer({reason: 'outside'});
   };
 
   const trackDrawerKeyboardOverlays = event => {
@@ -390,10 +431,12 @@ export function initializeImageDrawer({
   for (const trigger of triggers) trigger.addEventListener('click', () => toggle(trigger));
   handle.addEventListener('click', () => toggle(handle));
   closeButton?.addEventListener('click', () => closeDrawer());
+  pinButton?.addEventListener('click', togglePin);
+  compactQuery?.addEventListener('change', syncPinButton);
   const unmountSwipeBack = mountSwipeBack({
     element: drawer,
-    isEnabled: () => open,
-    onSwipeBack: () => closeDrawer(),
+    isEnabled: () => open && imageDrawerDismissalAllowed('swipe', isPinned()),
+    onSwipeBack: () => closeDrawer({reason: 'swipe'}),
   });
   doc.addEventListener('click', handleOutsideInteraction, true);
   doc.addEventListener('pointerdown', handleOutsideInteraction, true);
@@ -441,19 +484,22 @@ export function initializeImageDrawer({
   doc.addEventListener('keydown', event => {
     if (!open || event.key !== 'Escape' || event.defaultPrevented || event.isComposing
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-      || doc.querySelector('dialog[open]')) return;
+      || doc.querySelector('dialog[open]')
+      || !imageDrawerDismissalAllowed('escape', isPinned())) return;
     refreshOwnedOverlays();
     if (ownedOverlays.size) return;
     event.preventDefault();
-    closeDrawer();
+    closeDrawer({reason: 'escape'});
   });
 
   return {
     open: openDrawer,
     close: closeDrawer,
+    setPinned,
     refreshLanguage,
     dispose() {
       clearCloseTimer();
+      compactQuery?.removeEventListener('change', syncPinButton);
       clearOpenFrame();
       unsubscribeJobEvents?.();
       unmountSwipeBack();
@@ -462,6 +508,7 @@ export function initializeImageDrawer({
       doc.removeEventListener('keydown', trackDrawerKeyboardOverlays, true);
     },
     get isOpen() { return open; },
+    get isPinned() { return isPinned(); },
     get handleState() { return imageDrawerHandleModel(activeJobs.values(), finishedSinceOpen); },
   };
 }

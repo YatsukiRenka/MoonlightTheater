@@ -20,9 +20,10 @@ import {startBootCurtain} from './boot-controller.mjs';
 import {mountInstrument,phaseLitPath,phaseOf} from './studio/instrument.mjs';
 import {createPointerReadingState} from './studio/pointer-reading.mjs';
 import {mountSwipeBack} from './ui/swipe-back.mjs';
-import {initializeImageDrawer} from './images/image-drawer.mjs';
+import {initializeImageDrawer, normalizeImageDrawerPrefs} from './images/image-drawer.mjs';
 import {mountSky} from './sky/sky.mjs';
-import {COMPACT_QUERY, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections} from './studio/studio-layout.mjs';
+import {COMPACT_QUERY, generatePromptButtonLabel, initialStudioPromptRequest, isPromptLockEffective,
+ promptFocusDestination, restoredStudioPromptRequest, studioPromptState, studioRowSections} from './studio/studio-layout.mjs';
 import {tritone} from './sky/moon-surface.mjs';
 import {focusPageHeading, setupAboutDialog, setupPageNavigation} from './ui/masthead.mjs';
 import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
@@ -66,7 +67,7 @@ function trimStoredHistory(state){
 let modelWriteTail=Promise.resolve(),scheduledWriteVersion=0,writeVersion=0;
 let modelChannel;
 try{if(typeof BroadcastChannel==='function')modelChannel=new BroadcastChannel('moonlight-model:'+storage)}catch{}
-let dialogOpener,dialogRender,dialogError,imageViews,toolsPage,restorePending,restoreTimer,currentPage='studio',pageShown=false;
+let dialogOpener,dialogRender,dialogError,imageViews,imageDrawer,toolsPage,restorePending,restoreTimer,currentPage='studio',pageShown=false;
 const slotIds=(profile=characterProfile())=>rowsFor(profile,'studio').map(row=>row.id);
 const leadSlotIds=(profile=characterProfile())=>rowsFor(profile,'studio').filter(row=>row.lead).map(row=>row.id);
 const slotIdsForState=state=>rowsFor(state.profiles?.[state.current?.profileId]??state.profiles?.[state.library],'studio').map(row=>row.id);
@@ -126,7 +127,7 @@ function refreshMergedModel(previous,{refreshLibrary=true}={}){
   const castChanged=oldCast?.id!==cur()?.id;
   if(castChanged){castEditor?.close({restoreFocus:true});promptUndo=null;rateUndo=null;clearEditReceipt()}
   const libraryEdit=oldCast?.seed===cur()?.seed&&oldCast?.profileId!==cur()?.profileId;
-  if((castChanged&&!libraryEdit)||hasGeneratedPrompt(oldCast)!==hasGeneratedPrompt(cur()))promptGenerated=resetPromptZone();
+  if((castChanged&&!libraryEdit)||hasGeneratedPrompt(oldCast)!==hasGeneratedPrompt(cur()))promptGenerated=resetPromptZone({preserveCompactView:true});
   else if(locked||promptLockChanged)promptGenerated=syncPromptLock();
   draw(castChanged?'restore':'none');
   if(!castChanged&&(castProfileChanged||oldCast.seed!==cur().seed||oldCast.selection.palette!==sel().palette)){
@@ -138,6 +139,11 @@ function refreshMergedModel(previous,{refreshLibrary=true}={}){
    if(promptGenerated)renderCurrentPrompt();
   }
   if(libraryViewChanged||locksChanged)syncLockControls();
+ }
+ if(imageDrawer){
+  const wasPinned=imageDrawer.isPinned;
+  imageDrawer.setPinned(normalizeImageDrawerPrefs(pref).pinned);
+  if(imageDrawer.isPinned!==wasPinned)syncDrawerPresentation();
  }
  if(promptGenerated)void persist();
  if(libraryViewChanged){
@@ -775,7 +781,7 @@ function restoreSessionCast(index){
  );
  restoreCapturedCast(model,snapshot);
  similar=snapshot.similar;promptUndo=snapshot.promptUndo;
- resetPromptZone();
+ resetPromptZone({preserveCompactView:true});
  const profile=characterProfile(),selection=sel();
  const changed=slotIds(profile).filter(key=>!Object.is(previousSelection[key],selection[key])
   ||previousText.get(key)!==short(key,selection,profile));
@@ -1043,7 +1049,9 @@ function setPromptZone(requested){
  const drawerOpen=studio.dataset.imageDrawer==='open';
  const compact=compactStudio.matches;
  const locked=promptLockActive();
- const {open,exposed}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerOpen,locked);
+ const drawerBlocksPrompt=drawerOpen&&!normalizeImageDrawerPrefs(pref,compact).pinned;
+ const {open,exposed}=studioPromptState(hasGeneratedPrompt(cur()),requested,drawerBlocksPrompt,locked);
+ syncGeneratePromptLabel();
  const designZones=studio.querySelectorAll('.moon-zone, .settings-zone');
  const activeElement=document.activeElement;
  const focusInside=zone.contains(activeElement);
@@ -1070,10 +1078,25 @@ function setPromptZone(requested){
  if(!drawerOpen&&(focusDestination==='close'||(compact&&open&&activeElement===lock)))close.focus({preventScroll:true});
  if(!locked&&(!compact||!drawerOpen)&&focusDestination==='generate')button.focus({preventScroll:true});
 }
-function resetPromptZone(){
+function syncGeneratePromptLabel(){
+ const button=$('generatePrompt');
+ const text=button.firstElementChild;
+ const key=generatePromptButtonLabel(hasGeneratedPrompt(cur()),compactStudio.matches);
+ const label=t(key);
+ const accessibleLabel=key==='生成'?t('生成提示词'):label;
+ text.dataset.i18n=key;
+ if(text.textContent!==label)text.textContent=label;
+ button.setAttribute('aria-label',accessibleLabel);
+ button.title=accessibleLabel;
+}
+function resetPromptZone({preserveCompactView=false}={}){
  const generated=generateLockedPrompt();
  showPromptGenerationError(null);
- setPromptZone(hasGeneratedPrompt(cur()));
+ const promptExists=hasGeneratedPrompt(cur());
+ const requested=preserveCompactView
+  ?restoredStudioPromptRequest(promptExists,$('studio').dataset.prompt==='open',compactStudio.matches)
+  :initialStudioPromptRequest(promptExists,compactStudio.matches);
+ setPromptZone(requested);
  return generated;
 }
 function syncPromptLock(){
@@ -1296,7 +1319,9 @@ function updateTitle(){
 }
 function page(key) {
  promptDrafts.flush();
+ const enteringStudio=key==='studio'&&(!pageShown||currentPage!=='studio');
  if(currentPage==='tools'&&key!=='tools')toolsPage.close();
+ if(enteringStudio&&compactStudio.matches)setPromptZone(false);
  const incoming=$(key);
  let entrance;
  if(pageShown){
@@ -1322,7 +1347,7 @@ function page(key) {
  $('studioFooter').hidden=key!=='studio';
  if(key!=='studio'){
   aiFill.close();
-  imageDrawer.close({restoreFocus:false});
+  imageDrawer.close({restoreFocus:false,reason:'page'});
   castEditor?.close();
   closeSeedEditor(false);
   pointerReading.pageChanged();
@@ -1340,6 +1365,7 @@ function page(key) {
   showRestoreStatus(restorePending===cur().id);
   restorePending=undefined;
   syncReading(true);
+  if(enteringStudio)restorePinnedImageDrawer();
  }
  if(key==='library')libraryPage.refresh();
  if(key==='tools')toolsPage.open();
@@ -1373,6 +1399,10 @@ compactStudio.addEventListener('change',()=>{
  if(syncPromptLock()){
   renderCurrentPrompt();
   void persist();
+ }
+ if(pageShown&&currentPage==='studio'&&imageDrawer?.isPinned){
+  if(imageDrawer.isOpen)saveImageDrawerPrefs(true,true);
+  else restorePinnedImageDrawer();
  }
 });
 document.addEventListener('moonlight:themechange',()=>instrument.themeChanged());
@@ -1579,7 +1609,7 @@ async function copyPrompt(){
  try{await navigator.clipboard.writeText(output.value)}
  catch{
   if(cur()?.id!==castId||$('studio').hidden)return;
-  imageDrawer.close({restoreFocus:false});
+  imageDrawer.close({restoreFocus:false,reason:'clipboard'});
   if($('studio').dataset.prompt==='closed'){setPromptZone(true);renderScript()}
   output.focus();output.select();
   let copied=false;
@@ -1991,21 +2021,38 @@ $('historyBackup').addEventListener('focusin',event=>{
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentPage==='settings')void backupView.refreshRemovedCount()});
 
 const studio=$('studio');
+function saveImageDrawerPrefs(pinned,open){
+ if(pref.imageDrawerPinned===pinned&&pref.imageDrawerOpen===open)return;
+ pref.imageDrawerPinned=pinned;
+ pref.imageDrawerOpen=open;
+ void persist();
+}
 function syncDrawerPresentation(){
  const promptOpen=studio.dataset.prompt==='open';
  setPromptZone(promptOpen);
 }
-const imageDrawer=initializeImageDrawer({
+function restorePinnedImageDrawer(){
+ if(normalizeImageDrawerPrefs(pref,compactStudio.matches).open)imageDrawer.open(undefined,{focus:false});
+}
+imageDrawer=initializeImageDrawer({
  stage:studio,drawer:$('imageDrawer'),grip:$('imageDrawerGrip'),handle:$('imageDrawerHandle'),closeButton:$('imageDrawerClose'),
+ pinButton:$('imageDrawerPin'),initialPinned:normalizeImageDrawerPrefs(pref).pinned,compactQuery:compactStudio,
  openers:[$('openImageDrawer')],translate:t,
  initialJobs:imageViews.getJobs(),
  subscribeJobEvents:listener=>imageViews.subscribeJobEvents(listener),
+ onPinChange(pinned){
+  saveImageDrawerPrefs(pinned,pinned&&imageDrawer.isOpen);
+  syncDrawerPresentation();
+  announce(t(pinned?'生图面板已固定':'已取消固定生图面板'));
+ },
  onOpen(){
+  if(imageDrawer.isPinned)saveImageDrawerPrefs(true,true);
   castEditor?.close({restoreFocus:false});
   syncDrawerPresentation();
   imageViews.openFeed();
  },
- onClose(){
+ onClose({reason,pinned}){
+  if(pinned)saveImageDrawerPrefs(true,reason==='page');
   imageViews.closeOverlays();
   syncDrawerPresentation();
   if(location.hash==='#imageStudio')history.replaceState(history.state,'','#studio');
@@ -2023,6 +2070,7 @@ onLanguageChange(()=>{
  promptDrafts.flush();
  updateTitle();
  draw();
+ syncGeneratePromptLabel();
  if(promptGenerationError!==null)showPromptGenerationError(promptGenerationError);
  if(!seedForm.hidden)renderSeedHint();
  $('undoKey').textContent=t(undoShortcut(navigator.platform));

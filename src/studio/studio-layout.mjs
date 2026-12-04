@@ -77,3 +77,15 @@ export function studioPromptState(promptExists, requested, drawerOpen, locked = 
   const open = promptExists && (requested || locked);
   return {open, exposed: open && !drawerOpen};
 }
+
+export function initialStudioPromptRequest(promptExists, compact) {
+  return Boolean(promptExists) && !compact;
+}
+
+export function restoredStudioPromptRequest(promptExists, requested, compact) {
+  return Boolean(promptExists) && (!compact || requested);
+}
+
+export function generatePromptButtonLabel(promptExists, compact) {
+  return compact && promptExists ? '查看提示词' : '生成';
+}
