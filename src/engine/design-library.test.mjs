@@ -45,6 +45,81 @@ test('official library 0.2.3 renames single figures and allows the same backgrou
   assert.deepEqual(singleFigureRules[0].allow, avatarRule.allow);
 });
 
+test('official library 0.2.3 declares sticky proportions after art style', () => {
+  const proportion = rowsFor(officialProfile).find(row => row.id === 'proportion');
+  const expectedEntries = [
+    {
+      id: 'normal',
+      name: {zh: '正常比例', en: 'standard proportions', ja: '通常の頭身'},
+      zh: '正常比例',
+      en: 'standard proportions',
+      ja: '通常の頭身',
+    },
+    {
+      id: 'chibi_2',
+      name: {zh: 'Q版二头身', en: 'Chibi, two heads tall', ja: '二頭身ちびキャラ'},
+      zh: 'Q版二头身比例，大头小身体，造型圆润简化',
+      en: 'chibi proportions about two heads tall, a large head on a small body, rounded simplified shapes',
+      ja: '二頭身のちびキャラ体型、大きな頭と小さな体、丸く簡略化した造形',
+    },
+    {
+      id: 'chibi_3',
+      name: {zh: 'Q版三头身', en: 'Chibi, three heads tall', ja: '三頭身ちびキャラ'},
+      zh: 'Q版三头身比例，头部偏大，身体短小，造型圆润',
+      en: 'chibi proportions about three heads tall, a slightly oversized head, a short small body, rounded shapes',
+      ja: '三頭身のちびキャラ体型、やや大きな頭と短く小さな体、丸みのある造形',
+    },
+  ];
+  const expectedRule = {
+    when: {row: 'proportion', ids: ['chibi_2', 'chibi_3']},
+    row: 'silhouette',
+    allow: ['unspecified', 'petite', 'compact'],
+    message: {
+      zh: 'Q版比例只适合娇小或紧凑的体态',
+      en: 'Chibi proportions only fit a petite or compact build',
+      ja: 'ちびキャラ体型には小柄またはコンパクトな体型だけが合います',
+    },
+  };
+
+  assert.equal(officialProfile.profileVersion, '0.2.3');
+  assert.deepEqual(proportion.label, {zh: '头身比例', en: 'Proportions', ja: '頭身'});
+  assert.equal(proportion.group, 'picture');
+  assert.equal(proportion.kind, 'pool');
+  assert.equal(officialProfile.settings[proportion.defaultSetting], 'normal');
+  assert.equal(proportion.preferenceLock, true);
+  assert.equal(proportion.seeded, false);
+  assert.deepEqual(proportion.omittedIds, ['normal']);
+  for (const order of ['library', 'studio']) {
+    const rowIds = rowsFor(officialProfile, order).map(row => row.id);
+    const index = rowIds.indexOf('style');
+    assert.deepEqual(rowIds.slice(index, index + 3), ['style', 'proportion', 'presentation'], order);
+  }
+  const entries = officialProfile.pools.proportion.map(({id, name, zh, en, ja}) => ({id, name, zh, en, ja}));
+  assert.deepEqual(entries, expectedEntries);
+  assert.equal(officialProfile.styles.some(entry => entry.id === 'chibi'), false);
+  assert.deepEqual(officialProfile.rules.compatibility.find(rule => rule.when?.row === 'proportion'), expectedRule);
+  assert.doesNotThrow(() => validate(officialProfile));
+});
+
+test('custom proportion materials survive a schema 2 library export and replace import', () => {
+  const profile = cloneProfile(officialProfile);
+  const custom = {
+    id: 'custom-proportion',
+    name: {zh: '自定义头身', en: 'Custom proportions', ja: 'カスタム頭身'},
+    zh: '自定义比例描述',
+    en: 'Custom proportions prompt text',
+    ja: 'カスタム比率の説明',
+    weight: 1,
+    tags: [],
+  };
+  profile.pools.proportion.push(custom);
+
+  const exported = exportDesignLibrary(profile, {});
+  const imported = importDesignLibrary(officialProfile, {}, exported, 'replace').profile;
+
+  assert.deepEqual(imported.pools.proportion.at(-1), custom);
+});
+
 test('the 0.2.2 release archive matches the previous official build', () => {
   const archived = readFileSync(new URL('../../library/releases/0.2.2.json', import.meta.url), 'utf8');
   const digest = createHash('sha256').update(archived.replace(/\r\n/g, '\n')).digest('hex');

@@ -6,6 +6,7 @@ import {applyCarriedLocks, archivedMaterialKey, captureCast, carryCastSlots, cas
 import {compatible, generate, renderPrompt, rowsFor, validate} from '../engine/engine.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('../../profile.json', import.meta.url), 'utf8'));
+const previousRelease = JSON.parse(readFileSync(new URL('../../library/releases/0.2.2.json', import.meta.url), 'utf8'));
 const official = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
 
 function legacyCast() {
@@ -36,8 +37,54 @@ test('a restored 17-row cast retains its prompt and converts its selected values
   const {background, ...editedValues} = edited;
   assert.deepEqual(editedValues, {...carried.selection, footwear: replacement});
   assert.ok(['white', 'soft_solid', 'gradient', 'shapes', 'bokeh'].includes(background));
-  assert.deepEqual(new Set(carried.locks), new Set(Object.keys(hair)));
+  assert.deepEqual(new Set(carried.locks), new Set([...Object.keys(hair), 'proportion']));
   assert.deepEqual(carried.redrawn, []);
+});
+
+test('editing a legacy chibi cast switches to default art style and carries two-head proportion', () => {
+  const disallowedSilhouette = previousRelease.pools.silhouette
+    .find(entry => !['unspecified', 'petite', 'compact'].includes(entry.id)).id;
+  const seed = 'chibi-migration-cast';
+  const selection = generate(previousRelease, seed, {
+    fixed: {style: 'chibi', silhouette: disallowedSilhouette},
+  }).selection;
+  const current = {
+    ...legacyCast(),
+    profileId: 'release-0.2.2',
+    profileVersion: previousRelease.profileVersion,
+    seed,
+    selection,
+  };
+  const state = {
+    current,
+    profiles: {'release-0.2.2': previousRelease},
+    library: 'current',
+    locks: [],
+    manualMaterials: {},
+    prefs: {branch: '', style: 'chibi', styleAuto: false, exploration: previousRelease.settings.exploration},
+  };
+  const original = structuredClone(current);
+
+  const carried = carryCastSlots(state, previousRelease, official);
+  assert.equal(carried.selection.proportion, 'chibi_2');
+  assert.ok(carried.locks.includes('proportion'));
+
+  const migrated = migrateCurrentCast(state, previousRelease, official, 'current', {},
+    {id: 'migrated-chibi', language: 'en', time: 2});
+
+  assert.equal(migrated.current.selection.style, official.settings.defaultStyle);
+  assert.equal(migrated.current.selection.proportion, 'chibi_2');
+  assert.ok(['unspecified', 'petite', 'compact'].includes(migrated.current.selection.silhouette));
+  assert.ok(!migrated.locks.includes('proportion'));
+  assert.deepEqual(migrated.redrawn, ['silhouette']);
+  assert.equal(compatible(official, migrated.current.selection), '');
+  assert.equal(migrated.current.prompt.en, renderPrompt(official, migrated.current.selection, 'en'));
+  assert.deepEqual(current, original);
+
+  const updated = {current: migrated.current, profiles: {current: official}, library: 'current', locks: [], prefs: {}};
+  applyCarriedLocks(updated, migrated.locks, migrated.current.selection);
+  assert.equal(updated.prefs.proportion, 'chibi_2');
+  assert.ok(!updated.locks.includes('proportion'));
 });
 
 test('editing a split legacy row keeps all of its mapped values while resolving current library rules', () => {

@@ -2,6 +2,19 @@ import {materialChoices, pool, rowValueCompatible, rowsFor} from './engine.mjs';
 
 const ownValue = (object, key) => object && Object.hasOwn(object, key) ? object[key] : undefined;
 
+export function migrateChibiSelection(sourceProfile, targetProfile, selection) {
+  if (!selection || selection.style !== 'chibi' || Object.hasOwn(selection, 'proportion')
+      || !rowsFor(targetProfile, 'draw').some(row => row.id === 'proportion')) return selection;
+  const sourceHasProportion = sourceProfile
+    && rowsFor(sourceProfile, 'draw').some(row => row.id === 'proportion');
+  if (sourceHasProportion && sourceProfile.profileVersion !== targetProfile.profileVersion) return selection;
+  return {
+    ...selection,
+    style: targetProfile.settings.defaultStyle,
+    proportion: 'chibi_2',
+  };
+}
+
 function valueForSharedRow(sourceValue, sourceRow, targetProfile, targetRow, targetSelection, manual, legacy) {
   if (sourceValue === null) return targetRow.probability ? null : undefined;
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readdir, readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {applyCarriedLocks, castChange, castRowsDiffer, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback} from '../studio/cast-session.mjs';
+import {applyCarriedLocks, castChange, castRowsDiffer, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback, studioCastSelection} from '../studio/cast-session.mjs';
 import {importDesignLibrary} from './design-library.mjs';
 import {drawWithSimilarity, formatSeed, seededPresentation} from './ephemeris.mjs';
 import {mutateModelRevision, readStoredModel, writeModelRevision} from '../history/model-persistence.mjs';
@@ -659,6 +659,53 @@ test('0.2.0 snapshot upgrades through the release chain to 0.2.3', async () => {
 
  assert.equal(sourceRelease.profileVersion, '0.2.3');
  assert.deepEqual(model.profiles[model.library], official);
+});
+
+test('0.2.2 chibi preference moves to default style and two-head proportion while preserving style lock', async () => {
+ const model = storedModel(previousRelease);
+ model.prefs.style = 'chibi';
+ delete model.prefs.styleAuto;
+ const offer = await offerFor(model, previousRelease);
+
+ const result = applyLibraryRelease(model, offer, official, {
+  save: (state, profile) => saveLibrarySnapshot(state, profile, {id: 'chibi-preference-release'}),
+ });
+
+ assert.equal(result.commit, true);
+ assert.equal(model.prefs.style, official.settings.defaultStyle);
+ assert.equal(model.prefs.proportion, 'chibi_2');
+ assert.equal(Object.hasOwn(model.prefs, 'styleAuto'), false);
+});
+
+test('updating library keeps saved cast on its stored release and displays missing proportion as normal', async () => {
+ const model = storedModel(previousRelease);
+ const seed = 'saved-before-proportion';
+ const {selection} = generate(previousRelease, seed);
+ const current = editCastRecord(previousRelease, model.library, selection, {}, {
+  id: 'saved-old-release-cast', seed, language: 'en', time: 1796030834000,
+ });
+ model.current = current;
+ model.history = [copy(current)];
+ const before = copy(current);
+ const offer = await offerFor(model, previousRelease);
+ let preservedCast;
+
+ const result = applyLibraryRelease(model, offer, official, {
+  save: (state, profile, options) => {
+   preservedCast = options.preserveCast;
+   return saveLibrarySnapshot(state, profile, {id: 'saved-cast-release'});
+  },
+ });
+ const displayed = studioCastSelection(model, official);
+
+ assert.equal(result.commit, true);
+ assert.equal(preservedCast, true);
+ assert.deepEqual(model.current, before);
+ assert.deepEqual(model.history, [before]);
+ assert.equal(model.profiles[before.profileId].profileVersion, previousRelease.profileVersion);
+ assert.equal(Object.hasOwn(displayed, 'proportion'), true);
+ assert.equal(displayed.proportion, 'normal');
+ assert.equal(Object.hasOwn(model.current.selection, 'proportion'), false);
 });
 
 test('edited 0.2.0 offers an update, remembers decline across reload, and merges on acceptance', async () => {

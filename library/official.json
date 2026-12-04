@@ -13,6 +13,7 @@
   "candidateCount": 12,
   "similarityThreshold": 0.72,
   "defaultStyle": "clean_cel",
+  "defaultProportion": "normal",
   "defaultPresentation": "white_fullbody"
  },
  "groups": [
@@ -432,6 +433,27 @@
    }
   },
   {
+   "id": "proportion",
+   "label": {
+    "zh": "头身比例",
+    "en": "Proportions",
+    "ja": "頭身"
+   },
+   "group": "picture",
+   "draw": 25,
+   "defaultSetting": "defaultProportion",
+   "seeded": false,
+   "preferenceLock": true,
+   "omittedIds": [
+    "normal"
+   ],
+   "defaultDeleteMessage": {
+    "zh": "这是默认头身比例，无法删除。可以编辑它的名称和内容。",
+    "en": "This is the default proportions entry and cannot be deleted. You can edit its name and text.",
+    "ja": "これは既定の頭身比率のため削除できません。名前と内容は編集できます。"
+   }
+  },
+  {
    "id": "presentation",
    "label": {
     "zh": "展示形式",
@@ -607,6 +629,11 @@
    [
     {
      "row": "style"
+    }
+   ],
+   [
+    {
+     "row": "proportion"
     }
    ],
    [
@@ -7685,17 +7712,6 @@
    "zh": "三渲二风格的3D角色渲染，卡通着色，干净的描边，柔和的全局光照",
    "en": "toon-shaded 3D character render, cartoon shading, clean outlines, soft global illumination",
    "ja": "トゥーンシェーディングの3Dキャラクターレンダリング、アニメ調の陰影、きれいなアウトライン、柔らかな全体照明"
-  },
-  {
-   "id": "chibi",
-   "name": {
-    "zh": "Q版",
-    "en": "Chibi",
-    "ja": "ちびキャラ"
-   },
-   "zh": "Q版二头身画风，圆润简化的造型，大头小身体，线条简洁",
-   "en": "chibi style with two-heads-tall proportions, rounded simplified shapes, a large head on a small body, simple lines",
-   "ja": "二頭身のちびキャラ風、丸く簡略化した造形、大きな頭と小さな体、シンプルな線"
   }
  ],
  "presentations": [
@@ -7792,6 +7808,47 @@
   }
  ],
  "pools": {
+  "proportion": [
+   {
+    "id": "normal",
+    "name": {
+     "zh": "正常比例",
+     "en": "standard proportions",
+     "ja": "通常の頭身"
+    },
+    "zh": "正常比例",
+    "en": "standard proportions",
+    "ja": "通常の頭身",
+    "weight": 1,
+    "tags": []
+   },
+   {
+    "id": "chibi_2",
+    "name": {
+     "zh": "Q版二头身",
+     "en": "Chibi, two heads tall",
+     "ja": "二頭身ちびキャラ"
+    },
+    "zh": "Q版二头身比例，大头小身体，造型圆润简化",
+    "en": "chibi proportions about two heads tall, a large head on a small body, rounded simplified shapes",
+    "ja": "二頭身のちびキャラ体型、大きな頭と小さな体、丸く簡略化した造形",
+    "weight": 1,
+    "tags": []
+   },
+   {
+    "id": "chibi_3",
+    "name": {
+     "zh": "Q版三头身",
+     "en": "Chibi, three heads tall",
+     "ja": "三頭身ちびキャラ"
+    },
+    "zh": "Q版三头身比例，头部偏大，身体短小，造型圆润",
+    "en": "chibi proportions about three heads tall, a slightly oversized head, a short small body, rounded shapes",
+    "ja": "三頭身のちびキャラ体型、やや大きな頭と短く小さな体、丸みのある造形",
+    "weight": 1,
+    "tags": []
+   }
+  ],
   "silhouette": [
    {
     "id": "unspecified",
@@ -12600,6 +12657,26 @@
      "zh": "海报不使用纯白背景",
      "en": "A poster does not use a pure white background",
      "ja": "ポスターは純白の背景を使いません"
+    }
+   },
+   {
+    "when": {
+     "row": "proportion",
+     "ids": [
+      "chibi_2",
+      "chibi_3"
+     ]
+    },
+    "row": "silhouette",
+    "allow": [
+     "unspecified",
+     "petite",
+     "compact"
+    ],
+    "message": {
+     "zh": "Q版比例只适合娇小或紧凑的体态",
+     "en": "Chibi proportions only fit a petite or compact build",
+     "ja": "ちびキャラ体型には小柄またはコンパクトな体型だけが合います"
     }
    }
   ],

@@ -25,9 +25,9 @@ import {mountSky} from './sky/sky.mjs';
 import {COMPACT_QUERY, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections} from './studio/studio-layout.mjs';
 import {tritone} from './sky/moon-surface.mjs';
 import {focusPageHeading, setupAboutDialog, setupPageNavigation} from './ui/masthead.mjs';
-import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, phraseRange, releaseCastLocks, replaySavedCast,
+import {describeRecentCast, drawWithSimilarity, formatSeed, formatShare, isFixedCastPreset, phraseRange, releaseCastLocks, replaySavedCast,
  seedRollBlock, seedRollState, seededPreset, supersededPromptEdit, weightShare} from './engine/ephemeris.mjs';
-import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,prepareLockedPrompt,ratePromptHistorySelection,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials} from './studio/cast-session.mjs';
+import {applyCarriedLocks,archiveLockedLibraryValues,canRollCast,captureCast,carryCastSlots,castChange,castEditAdjustment,castLocksChanged,castPresentation,castRowsDiffer,changedCastPresentationAspect,createCastSession,createPromptGeneration,editCastRecord,isArchivedLockedValue,isCastSlotLocked,migrateCurrentCast,missingLockedValues,prepareCastRowEdit,prepareLockedPrompt,ratePromptHistorySelection,restoreCapturedCast,restoreHistoryCast,saveCastDesignFeedback,setCastLock,studioCastSelection,undoShortcut,withArchivedManualMaterials,withFixedCastPresets} from './studio/cast-session.mjs';
 import {castEntryText, castWeightLabel, mountCastEditor, namedChoicePresentation, paletteChoicePresentation, renderNamedChoice, renderPaletteChoice, swatches} from './studio/cast-editor.mjs';
 import {t, lang, materialText, onLanguageChange} from './ui/i18n.mjs';
 import {dictionary} from './ui/i18n-dict.mjs';
@@ -73,9 +73,12 @@ const slotIdsForState=state=>rowsFor(state.profiles?.[state.current?.profileId]?
 const changedSlotIds=(previous,next)=>[...new Set([...slotIdsForState(previous),...slotIdsForState(next)])];
 const newSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase().padStart(8,'0');
 const cur=()=>model.current,sel=()=>studioCastSelection(model,characterProfile());
-const isLocked=k=>isCastSlotLocked(model,k);
-const lockedKeys=()=>slotIds().filter(isLocked);
-const castLockedKeys=()=>lockedKeys().filter(key=>describeRow(characterProfile(),key)?.kind!=='style');
+const isLocked=(key,profile=characterProfile())=>isCastSlotLocked(model,key,profile);
+const lockedKeys=()=>slotIds().filter(key=>isLocked(key));
+const castLockedKeys=()=>lockedKeys().filter(key=>{
+ const row=describeRow(characterProfile(),key);
+ return row?.kind!=='style'&&!isFixedCastPreset(row);
+});
 const setLock=(key,locked)=>setCastLock(model,key,locked,sel());
 const castSession=createCastSession();
 function manualFor(selection, manual=model.manualMaterials, profile=characterProfile()) {
@@ -484,7 +487,7 @@ function fixed(context=editContext()){
   if(pref.branch&&describeRow(profile,'branch'))f.branch=pref.branch;
   if(!pref.styleAuto&&pref.style&&describeRow(profile,'style'))f.style=pref.style;
  }
- return f;
+ return withFixedCastPresets(model,context?.target??characterProfile(),f);
 }
 // kind: 'cast' for a new cast, 'edit' for a changed slot.
 function commit(seed,result,kind='cast',key,{lock=false,locks=[],changed=[]}={}){
@@ -497,6 +500,7 @@ function commit(seed,result,kind='cast',key,{lock=false,locks=[],changed=[]}={})
  promptUndo=undo===null?null:{language:lang,value:undo};
  model.active=profileId;
  Object.assign(model,castChange(model,record,editing));
+ for(const row of rowsFor(profile).filter(isFixedCastPreset))setCastLock(model,row.id,true,s);
  if(lock)setLock(key,true);
  for(const row of locks)setLock(row,true);
  const locked=promptLockActive();
@@ -528,7 +532,8 @@ function make(kind){
  if(!seed)throw Error(t('请先输入随机种子'));
  const previousPresentation=currentPresentation();
  if(replaying){
-  const restored=replaySavedCast(seed,cur(),model.history,model.profiles,fixed({selection:sel(),locks:lockedKeys()}));
+  const restored=replaySavedCast(seed,cur(),model.history,model.profiles,
+   fixed({selection:sel(),locks:lockedKeys()}),undefined,libraryProfile());
   if(restored){
    rememberCast('roll');
    model.current=restored;model.active=restored.profileId;
@@ -992,10 +997,11 @@ function updateRows(motion='none',changed=[],profile=characterProfile()){
   archivedNote.hidden=!archivedLocked||availableInLibrary;
   if(!archivedNote.hidden)archivedNote.textContent=t('素材已从设计库删除');
   const lock=row.querySelector('[data-lock]'),roll=row.querySelector('[data-roll]');
+  const fixedPreset=isFixedCastPreset(describeRow(profile,k));
   lock.setAttribute('aria-pressed',locked);
-  if(!locked&&!Object.hasOwn(model.profiles,cur().profileId)&&!Object.hasOwn(s,k))lock.setAttribute('aria-disabled','true');
+  if(fixedPreset||!locked&&!Object.hasOwn(model.profiles,cur().profileId)&&!Object.hasOwn(s,k))lock.setAttribute('aria-disabled','true');
   else lock.removeAttribute('aria-disabled');
-  lock.setAttribute('aria-label',t('锁定{label}',{label:name}));lock.title=lock.getAttribute('aria-label');
+  lock.setAttribute('aria-label',t('锁定{label}',{label:name}));lock.title=fixedPreset?t('固定'):lock.getAttribute('aria-label');
   roll.setAttribute('aria-label',t('重抽{label}',{label:name}));
   const edit=slotEditContext(k,context),target=edit.target;
   const historicalOnly=edit!==context;
@@ -1004,7 +1010,7 @@ function updateRows(motion='none',changed=[],profile=characterProfile()){
   const candidates=historicalOnly?legacyChoices(k,context,edit.selection,rerollManual):pool(target,k,available,rerollManual)??[];
   const canReroll=!locked&&hasCastRowReroll(target,available,{rowId:k,lockedRows:edit.locks,manual:rerollManual,
    choices:historicalOnly?candidates.map(entry=>entry.id):undefined});
-  const reason=locked?t('请先解锁{label}',{label:name}):canReroll?''
+  const reason=fixedPreset?t('固定'):locked?t('请先解锁{label}',{label:name}):canReroll?''
    :t(candidates.length===1?'{label}只有一个候选。':'没有其他可用候选',{label:name});
   roll.setAttribute('aria-disabled',Boolean(reason));
   if(reason)roll.setAttribute('aria-description',reason);
@@ -1426,7 +1432,8 @@ const seedForm=$('seedForm'),seedHint=$('seedHint');
 let seedError,seedRollAttempted=false;
 const seedReplayHint='已保存的种子在符合当前锁定值时重现原始角色，否则按当前设计库、设置和锁定值抽取。';
 function currentRollState(){
- return seedRollState(!seedForm.hidden,canRollCast(slotIds(libraryProfile()),isLocked),seedRollAttempted);
+ const profile=libraryProfile();
+ return seedRollState(!seedForm.hidden,canRollCast(slotIds(profile),key=>isLocked(key,profile)),seedRollAttempted);
 }
 function renderSeedHint(){
  seedHint.classList.toggle('is-error',Boolean(seedError));

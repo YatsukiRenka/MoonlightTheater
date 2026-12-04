@@ -56,6 +56,23 @@ test('untouched 0.2.2 library updates to exact 0.2.3 release', () => {
  assert.deepEqual(report.notCarriedOver, []);
 });
 
+test('an edited retired chibi style stays as a user entry while the untouched entry disappears', () => {
+ const userLibrary = copy(previousRelease);
+ const oldChibi = userLibrary.styles.find(entry => entry.id === 'chibi');
+ assert.ok(oldChibi);
+ oldChibi.en += ' with my edits';
+
+ const {profile, report} = mergeOfficialRelease(userLibrary, previousRelease, newRelease);
+ const preserved = profile.styles.find(entry => entry.id === 'chibi');
+ const untouched = mergeOfficialRelease(copy(previousRelease), previousRelease, newRelease).profile;
+
+ assert.equal(preserved.en, oldChibi.en);
+ assert.ok(report.kept.some(entry => entry.row === 'style' && entry.id === 'chibi'
+  && entry.action === 'preserved-retired'));
+ assert.ok(!untouched.styles.some(entry => entry.id === 'chibi'));
+ validate(profile);
+});
+
 test('renamed 0.2.2 presentation keeps its name while receiving the new background rule', () => {
  const userLibrary = copy(previousRelease);
  const presentation = userLibrary.presentations.find(entry => entry.id === 'white_fullbody');

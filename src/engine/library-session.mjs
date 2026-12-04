@@ -42,6 +42,7 @@ export function normalizeLibraryModel(model) {
  model.locks ??= [];
  // Early models kept branch locks in the same array as ordinary slots.
  if (model.locks.includes('branch') && !model.prefs.branch && model.current) model.prefs.branch = model.current.selection.branch;
+ migrateChibiPreference(model.prefs, model.profiles[model.library]);
  const profile = model.profiles[model.active];
  model.locks = model.locks.filter(key => !rowFor(profile, key)?.preferenceLock);
  return model;
@@ -111,6 +112,18 @@ function carryPreferencesToProfile(prefs, profile) {
  if (!Number.isFinite(prefs.exploration) || prefs.exploration < 0 || prefs.exploration > 1) {
   prefs.exploration = profile.settings.exploration;
  }
+}
+
+function chibiPreferenceNeedsMigration(prefs, profile) {
+ return prefs?.style === 'chibi' && !Object.hasOwn(prefs, 'proportion')
+  && rowsFor(profile, 'draw').some(row => row.id === 'proportion');
+}
+
+function migrateChibiPreference(prefs, profile) {
+ if (!chibiPreferenceNeedsMigration(prefs, profile)) return false;
+ prefs.style = profile.settings.defaultStyle;
+ prefs.proportion = 'chibi_2';
+ return true;
 }
 
 function createUnavailableProfileIdAllocator(model) {
@@ -366,7 +379,17 @@ export function applyLibrarySave(state, sourceId, profile, {save, replace = fals
  }
  validate(profile);
  const checkpoint = replace && state.current ? captureCast(state) : null;
+ const migrateStylePreference = chibiPreferenceNeedsMigration(state.prefs, profile);
+ const hadStyleAuto = Boolean(state.prefs && Object.hasOwn(state.prefs, 'styleAuto'));
+ const styleAuto = state.prefs?.styleAuto;
  const saveResult = save(state, profile);
+ state.prefs ??= {};
+ if (migrateStylePreference) {
+  state.prefs.style = profile.settings.defaultStyle;
+  state.prefs.proportion = 'chibi_2';
+  if (hadStyleAuto) state.prefs.styleAuto = styleAuto;
+  else delete state.prefs.styleAuto;
+ } else migrateChibiPreference(state.prefs, profile);
  if (importedFor && profile.profileVersion !== importedFor) {
   state.prefs.declinedLibraryVersion = importedFor;
  }
@@ -383,7 +406,8 @@ export function applyLibraryRelease(state, offer, official, {accept = false, sav
  // Keep a same-layout cast tied to its saved snapshot, including prompt and rating ownership.
  const currentProfileId = state.current?.profileId;
  const currentProfile = Object.hasOwn(state.profiles, currentProfileId) && state.profiles[currentProfileId];
- const preserveCast = Boolean(currentProfile && !castRowsDiffer(currentProfile, profile));
+ const preserveCast = Boolean(currentProfile && !castRowsDiffer(currentProfile, profile,
+  {ignoreNewFixedPresets: true}));
  const saved = applyLibrarySave(state, offer.sourceId, profile, {
   save: (state, profile) => save(state, profile, {preserveCast}),
   replace: !preserveCast,

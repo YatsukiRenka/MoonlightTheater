@@ -1,6 +1,7 @@
 // Pure helpers for the ephemeris: the seed set as a catalogue number, the odds column, and where an
 // attribute's phrase sits in the written prompt.
 import {generate, pool, rngFor, rowFor} from './engine.mjs';
+import {migrateChibiSelection} from './selection-migration.mjs';
 import {hasGeneratedPrompt} from '../history/prompt-history.mjs';
 
 // The catalogue uses the exact engine seed, with a separate suffix for derived casts.
@@ -73,10 +74,16 @@ export function findParentCast(seed, current, history = []) {
   return legacy ? castSnapshot(legacy) : null;
 }
 
-export function replaySavedCast(seed, current, history, profiles, fixed, now = Date.now) {
+export function replaySavedCast(seed, current, history, profiles, fixed, now = Date.now, profile = profiles[current?.profileId]) {
   const parent = findParentCast(seed, current, history);
-  if (!parent || !Object.hasOwn(profiles, parent.profileId)
-    || Object.entries(fixed).some(([key, value]) => parent.selection[key] !== value)) return null;
+  if (!parent || !Object.hasOwn(profiles, parent.profileId)) return null;
+  const selection = migrateChibiSelection(profiles[parent.profileId], profile, parent.selection);
+  if (Object.entries(fixed).some(([key, value]) => {
+    const row = profile && rowFor(profile, key);
+    const fallback = isFixedCastPreset(row) ? profile.settings[row.defaultSetting] : undefined;
+    const saved = Object.hasOwn(selection, key) ? selection[key] : fallback;
+    return saved !== value;
+  })) return null;
   const stored = history.find(record => record.id === parent.id)
     ?? (current?.id === parent.id ? current : null);
   const variantCount = lastVariantNumber(seed, current, history);
@@ -108,6 +115,7 @@ export function supersededPromptEdit(previous, nextPrompt, language, pending = n
 // chance that an optional attribute appears at all. Manual values have no share (null, shown 固定).
 export function weightShare(profile, key, selection, manual) {
   const row = rowFor(profile, key);
+  if (isFixedCastPreset(row)) return null;
   const id = selection?.[key];
   if (manual?.[key]?.some(entry => entry.id === id)) return null;
   const chance = row?.probability ? profile.settings[row.probability] : 1;
@@ -142,6 +150,10 @@ export function seededPreset(profile, key, seed) {
   const entries = pool(profile, row.id, {});
   if (!Array.isArray(entries) || !entries.length) return undefined;
   return entries[Math.floor(rngFor(`${seed}|${key}`)() * entries.length)].id;
+}
+
+export function isFixedCastPreset(row) {
+  return Boolean(row?.preferenceLock && row.defaultSetting && row.seeded === false);
 }
 
 // The engine treats style as a preset: unless fixed it uses the default style. An unlocked style
