@@ -540,6 +540,149 @@ test('prompt and image batch toolbars dispatch rating, clearing, delete, and dow
   assert.ok(manager.focus() === manager.buttons.done, 'active mode has stable focus target');
 });
 
+test('single image download keeps existing button state and does not offer batch cancellation', async () => {
+  const document = historyDomDocument();
+  const host = document.createElement('section');
+  const toolbar = document.createElement('div');
+  host.append(toolbar);
+  let options;
+  let finishDownload;
+  const manager = mountHistoryManagement({
+    container: host,
+    toolbar,
+    document,
+    onDownload: (_request, nextOptions) => {
+      options = nextOptions;
+      return new Promise(resolve => { finishDownload = resolve; });
+    },
+  });
+
+  manager.updateVisible(['image-a'], 'image:all', 'image');
+  manager.enter('image');
+  manager.toggle('image-a', true);
+  manager.buttons.download.dispatch('click');
+
+  assert.equal(manager.buttons.download.textContent, t('下载所选'));
+  assert.equal(manager.buttons.cancelDownload.hidden, true);
+  assert.equal(manager.buttons.clearSelection.disabled, false);
+  assert.equal(manager.buttons.done.disabled, false);
+  options.onProgress({done: 0, total: 1});
+  assert.equal(manager.buttons.download.textContent, t('下载所选'));
+  assert.equal(manager.buttons.cancelDownload.hidden, true);
+  assert.equal(manager.cancelDownload(), false, 'single downloads do not expose the batch cancel path');
+  assert.equal(options.signal.aborted, false);
+
+  finishDownload();
+  await Promise.resolve();
+  assert.equal(manager.buttons.download.disabled, false);
+});
+
+test('image batch progress exposes polite status and cancel aborts without clearing selection', async () => {
+  const document = historyDomDocument();
+  const host = document.createElement('section');
+  const toolbar = document.createElement('div');
+  host.append(toolbar);
+  let options;
+  let finishDownload;
+  const manager = mountHistoryManagement({
+    container: host,
+    toolbar,
+    document,
+    onDownload: (_request, nextOptions) => {
+      options = nextOptions;
+      return new Promise(resolve => { finishDownload = resolve; });
+    },
+  });
+
+  manager.updateVisible(['image-a', 'image-b'], 'image:all', 'image');
+  manager.enter('image');
+  manager.toggle('image-a', true);
+  manager.toggle('image-b', true);
+  manager.buttons.download.dispatch('click');
+
+  const actions = manager.bar.children.find(element => element.className === 'history-batch-download-actions');
+  const status = actions.children.find(element => element.className === 'history-batch-download-status');
+  const progress = actions.children.find(element => element.className === 'history-batch-download-progress');
+  assert.equal(status.attributes.role, 'status');
+  assert.equal(status.attributes['aria-live'], 'polite');
+  assert.equal(manager.buttons.cancelDownload.hidden, true, 'batch controls wait for the actual selected frame count');
+
+  options.onProgress({done: 0, total: 2});
+  assert.equal(manager.buttons.download.textContent, t('正在打包 {done} / {total}', {done: 0, total: 2}));
+  assert.equal(manager.buttons.download.attributes['aria-busy'], 'true');
+  assert.equal(status.textContent, t('正在打包 {done} / {total}', {done: 0, total: 2}));
+  assert.equal(progress.hidden, false);
+  assert.equal(progress.max, 2);
+  assert.equal(progress.value, 0);
+  assert.equal(manager.buttons.cancelDownload.hidden, false);
+  assert.equal(manager.buttons.clearSelection.disabled, true);
+  assert.equal(manager.buttons.done.disabled, true);
+
+  options.onProgress({done: 1, total: 2});
+  assert.equal(manager.buttons.download.textContent, t('正在打包 {done} / {total}', {done: 1, total: 2}));
+  assert.equal(progress.value, 1);
+  manager.toggle('image-a', false);
+  manager.clearSelection();
+  assert.deepEqual([...manager.selectedIds], ['image-a', 'image-b'], 'row and direct selection changes stay blocked while packing');
+  manager.buttons.cancelDownload.dispatch('click');
+  assert.equal(options.signal.aborted, true);
+  assert.equal(manager.buttons.cancelDownload.hidden, true);
+  assert.equal(manager.buttons.clearSelection.disabled, false);
+  assert.deepEqual([...manager.selectedIds], ['image-a', 'image-b']);
+
+  finishDownload();
+  await Promise.resolve();
+  assert.equal(manager.buttons.download.disabled, false);
+  assert.deepEqual([...manager.selectedIds], ['image-a', 'image-b']);
+});
+
+test('leaving image management aborts and restores its selection after placeholder refresh', async () => {
+  const document = historyDomDocument();
+  const host = document.createElement('section');
+  const toolbar = document.createElement('div');
+  host.append(toolbar);
+  const changes = [];
+  let options;
+  let finishDownload;
+  const manager = mountHistoryManagement({
+    container: host,
+    toolbar,
+    document,
+    onChange: change => changes.push(change),
+    onDownload: (_request, nextOptions) => {
+      options = nextOptions;
+      return new Promise(resolve => { finishDownload = resolve; });
+    },
+  });
+
+  manager.updateVisible(['image-a', 'image-b'], 'image:all', 'image');
+  manager.enter('image');
+  manager.toggle('image-a', true);
+  manager.toggle('image-b', true);
+  manager.buttons.download.dispatch('click');
+  options.onProgress({done: 0, total: 2});
+
+  manager.exit({focus: false});
+  assert.equal(options.signal.aborted, true);
+  manager.setKind('prompt');
+  manager.updateVisible(['prompt-a'], 'prompt:all', 'prompt');
+  assert.equal(manager.selectedIds.size, 0, 'image selection stays out of prompt management');
+  manager.setKind('image');
+  manager.updateVisible([], 'image:all', 'image');
+  assert.equal(manager.selectedIds.size, 0, 'empty refresh placeholder does not discard saved image selection');
+  manager.updateVisible(['image-a', 'image-b'], 'image:all', 'image');
+  assert.deepEqual([...manager.selectedIds], ['image-a', 'image-b']);
+  assert.equal(manager.active, true);
+  assert.equal(changes.at(-1).reason, 'context');
+  assert.equal(changes.at(-1).active, true);
+  assert.deepEqual(changes.at(-1).selectedIds, ['image-a', 'image-b']);
+
+  finishDownload();
+  await Promise.resolve();
+  assert.equal(manager.buttons.download.disabled, false);
+  assert.deepEqual([...manager.selectedIds], ['image-a', 'image-b']);
+});
+
 test('prompt rows expose named selection checkboxes, row toggles, delete, and localized selection patches', () => {
   const previousDocument = globalThis.document;
   const previousNode = globalThis.Node;

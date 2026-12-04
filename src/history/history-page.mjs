@@ -254,7 +254,22 @@ export function mountHistoryManagement({
   ratingGroup.prepend(ratingLabel);
 
   const downloadButton = managementButton(doc, 'secondary', '下载所选');
-  bar.append(count, selectAllButton, clearSelectionButton, deleteButton, ratingGroup, clearRatingButton, downloadButton, doneButton);
+  downloadButton.setAttribute('aria-busy', 'false');
+  const cancelDownloadButton = managementButton(doc, 'secondary', '取消');
+  cancelDownloadButton.hidden = true;
+  const downloadStatus = doc.createElement('span');
+  downloadStatus.className = 'history-batch-download-status';
+  downloadStatus.setAttribute('role', 'status');
+  downloadStatus.setAttribute('aria-live', 'polite');
+  downloadStatus.setAttribute('aria-atomic', 'true');
+  const downloadProgressBar = doc.createElement('progress');
+  downloadProgressBar.className = 'history-batch-download-progress';
+  downloadProgressBar.setAttribute('aria-hidden', 'true');
+  downloadProgressBar.hidden = true;
+  const downloadActions = doc.createElement('div');
+  downloadActions.className = 'history-batch-download-actions';
+  downloadActions.append(downloadButton, cancelDownloadButton, downloadStatus, downloadProgressBar);
+  bar.append(count, selectAllButton, clearSelectionButton, deleteButton, ratingGroup, clearRatingButton, downloadActions, doneButton);
   toolbar.parentElement.insertBefore(bar, toolbar.nextSibling);
 
   let active = false;
@@ -265,19 +280,46 @@ export function mountHistoryManagement({
   let selectedIds = new Set();
   let anchorId = '';
   let escapeListening = false;
+  let downloadController;
+  let downloadCancelled = false;
+  let downloadProgress;
+  let preservedImageSelection;
+  let restoreDownloadFocusOnFinish = false;
+  let downloadSelectionCount = 0;
+
+  function isBatchDownload() {
+    return Boolean(downloadController) && (downloadSelectionCount >= 2 || downloadProgress?.total >= 2);
+  }
+
+  function isPacking() {
+    return Boolean(downloadController) && !downloadCancelled && downloadProgress?.total >= 2;
+  }
 
   function updateToolbar() {
     const selected = [...selectedIds];
+    const downloadPending = Boolean(downloadController);
+    const packing = isPacking();
     count.textContent = t('已选 {n} 项', {n: selected.length});
-    selectAllButton.disabled = !visibleIds.length || visibleIds.every(id => selectedIds.has(id));
-    clearSelectionButton.disabled = !selected.length;
-    deleteButton.disabled = !selected.length;
-    for (const button of rateButtons.values()) button.disabled = !selected.length;
-    clearRatingButton.disabled = !selected.length;
-    downloadButton.disabled = !selected.length;
+    selectAllButton.disabled = packing || !visibleIds.length || visibleIds.every(id => selectedIds.has(id));
+    clearSelectionButton.disabled = packing || !selected.length;
+    deleteButton.disabled = packing || !selected.length;
+    for (const button of rateButtons.values()) button.disabled = packing || !selected.length;
+    clearRatingButton.disabled = packing || !selected.length;
+    downloadButton.disabled = downloadPending || !selected.length;
+    doneButton.disabled = packing;
+    downloadButton.textContent = packing
+      ? t('正在打包 {done} / {total}', downloadProgress)
+      : t(downloadButton.dataset.label);
+    downloadButton.setAttribute('aria-busy', String(packing));
+    downloadStatus.textContent = packing ? t('正在打包 {done} / {total}', downloadProgress) : '';
+    downloadProgressBar.max = packing ? downloadProgress.total : 1;
+    downloadProgressBar.value = packing ? downloadProgress.done : 0;
+    downloadProgressBar.hidden = !packing;
+    cancelDownloadButton.hidden = !packing;
     ratingGroup.hidden = kind !== 'prompt';
     clearRatingButton.hidden = kind !== 'prompt';
     downloadButton.hidden = kind !== 'image';
+    downloadActions.hidden = kind !== 'image';
     deleteButton.hidden = kind === 'image' && !imageDeleteAvailable;
     manageButton.hidden = active;
     manageButton.setAttribute('aria-expanded', String(active));
@@ -299,6 +341,16 @@ export function mountHistoryManagement({
     emit(reason, addedIds, removedIds);
   }
 
+  function restorePreservedImageSelection() {
+    if (kind !== 'image' || !preservedImageSelection) return false;
+    selectedIds = new Set(preservedImageSelection.ids);
+    active = preservedImageSelection.active;
+    preservedImageSelection = undefined;
+    anchorId = '';
+    setEscapeListening(active);
+    return true;
+  }
+
   function setKind(nextKind) {
     if (!['prompt', 'image'].includes(nextKind)) throw new TypeError('Unknown history management kind.');
     if (nextKind === kind) return;
@@ -315,19 +367,39 @@ export function mountHistoryManagement({
   }
 
   function updateVisible(recordsOrIds, contextKey, nextKind = kind) {
-    setKind(nextKind);
     const nextIds = historyIds(recordsOrIds || []);
-    const contextChanged = visibleContext !== undefined && contextKey !== undefined && visibleContext !== contextKey;
+    const preservedContext = nextKind === 'image' ? preservedImageSelection?.context : undefined;
+    const previousContext = preservedContext === undefined ? visibleContext : preservedContext;
+    const contextChanged = previousContext !== undefined && contextKey !== undefined && previousContext !== contextKey;
+    setKind(nextKind);
+    let restoredImageSelection = false;
+    if (nextKind === 'image' && preservedImageSelection) {
+      if (contextChanged) preservedImageSelection = undefined;
+      else if (nextIds.length) restoredImageSelection = restorePreservedImageSelection();
+    }
     visibleContext = contextKey ?? nextIds.join('\u0000');
     visibleIds = nextIds;
     if (contextChanged) {
       anchorId = '';
+      if (downloadController && kind === 'image') {
+        updateToolbar();
+        return;
+      }
       replaceSelection(new Set(), 'context');
+      return;
+    }
+    if (nextKind === 'image' && preservedImageSelection) {
+      updateToolbar();
       return;
     }
     const allowed = new Set(visibleIds);
     const nextSelected = new Set([...selectedIds].filter(id => allowed.has(id)));
+    if (downloadController && kind === 'image' && !nextIds.length) {
+      updateToolbar();
+      return;
+    }
     if (nextSelected.size !== selectedIds.size) replaceSelection(nextSelected, 'context');
+    else if (restoredImageSelection) emit('context');
     else updateToolbar();
   }
 
@@ -342,6 +414,14 @@ export function mountHistoryManagement({
   }
 
   function exit({focus: restoreFocus = true} = {}) {
+    restoreDownloadFocusOnFinish = false;
+    if (isBatchDownload() && kind === 'image' && active) {
+      preservedImageSelection = {ids: new Set(selectedIds), active, context: visibleContext};
+      if (!downloadController.signal.aborted) {
+        downloadCancelled = true;
+        downloadController.abort();
+      }
+    }
     if (!active && !selectedIds.size) {
       setEscapeListening(false);
       if (restoreFocus) focus();
@@ -356,6 +436,10 @@ export function mountHistoryManagement({
 
   function toggle(idValue, checked, {shiftKey = false} = {}) {
     if (!active) return;
+    if (isPacking()) {
+      emit('selection');
+      return;
+    }
     const id = asHistoryId(idValue);
     const index = visibleIds.indexOf(id);
     if (!id || index < 0) return;
@@ -376,11 +460,25 @@ export function mountHistoryManagement({
   }
 
   function selectAll() {
+    if (isPacking()) {
+      emit('selection');
+      return;
+    }
     replaceSelection(new Set(visibleIds));
   }
 
   function clearSelection() {
+    if (isPacking()) {
+      emit('selection');
+      return;
+    }
     replaceSelection(new Set());
+  }
+
+  function blockImageSelectionDuringPacking(event) {
+    if (!isPacking() || !event.target?.closest?.('#imageHistory input[type="checkbox"]')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation?.();
   }
 
   manageButton.addEventListener('click', () => enter());
@@ -390,11 +488,66 @@ export function mountHistoryManagement({
     if (deleteButton.hidden || deleteButton.disabled) return;
     onDelete({kind, ids: [...selectedIds]});
   });
-  downloadButton.addEventListener('click', () => onDownload({kind: 'image', ids: [...selectedIds]}));
+  function cancelDownload({restoreFocus = false} = {}) {
+    if (!isBatchDownload() || downloadController.signal.aborted) return false;
+    restoreDownloadFocusOnFinish = restoreFocus && doc.activeElement === cancelDownloadButton;
+    downloadCancelled = true;
+    downloadController.abort();
+    updateToolbar();
+    return true;
+  }
+
+  async function downloadSelected() {
+    if (downloadController || kind !== 'image' || !selectedIds.size) return;
+    const controller = new AbortController();
+    const ids = [...selectedIds];
+    const contextAtStart = visibleContext;
+    downloadController = controller;
+    downloadSelectionCount = ids.length;
+    downloadCancelled = false;
+    downloadProgress = undefined;
+    restoreDownloadFocusOnFinish = false;
+    updateToolbar();
+    let completed = false;
+    try {
+      await onDownload({kind: 'image', ids}, {
+        signal: controller.signal,
+        onProgress(progress) {
+          if (controller.signal.aborted || downloadController !== controller) return;
+          downloadProgress = {
+            done: Number.isFinite(progress?.done) ? progress.done : 0,
+            total: Number.isFinite(progress?.total) ? progress.total : 0,
+          };
+          updateToolbar();
+        },
+      });
+      completed = true;
+    } catch {
+      // The download callback owns user-facing errors. Abort is a normal cancellation path.
+    } finally {
+      if (downloadController === controller) {
+        const clearChangedContext = completed && !controller.signal.aborted && active && kind === 'image'
+          && contextAtStart !== visibleContext;
+        const restoreFocus = restoreDownloadFocusOnFinish && active && kind === 'image';
+        downloadController = undefined;
+        downloadSelectionCount = 0;
+        downloadCancelled = false;
+        downloadProgress = undefined;
+        restoreDownloadFocusOnFinish = false;
+        if (clearChangedContext) replaceSelection(new Set(), 'context');
+        else updateToolbar();
+        if (restoreFocus) downloadButton.focus?.({preventScroll: true});
+      }
+    }
+  }
+
+  downloadButton.addEventListener('click', () => { void downloadSelected(); });
+  cancelDownloadButton.addEventListener('click', () => { cancelDownload({restoreFocus: true}); });
   doneButton.addEventListener('click', () => exit());
+  container.addEventListener?.('click', blockImageSelectionDuringPacking, true);
 
   function refreshLanguage() {
-    for (const button of [manageButton, selectAllButton, clearSelectionButton, deleteButton, doneButton, ...rateButtons.values(), clearRatingButton, downloadButton]) {
+    for (const button of [manageButton, selectAllButton, clearSelectionButton, deleteButton, doneButton, ...rateButtons.values(), clearRatingButton, downloadButton, cancelDownloadButton]) {
       button.textContent = t(button.dataset.label);
     }
     bar.setAttribute('aria-label', t('批量管理'));
@@ -430,7 +583,7 @@ export function mountHistoryManagement({
     manageButton,
     bar,
     count,
-    buttons: {selectAll: selectAllButton, clearSelection: clearSelectionButton, delete: deleteButton, done: doneButton, rate: rateButtons, clearRating: clearRatingButton, download: downloadButton},
+    buttons: {selectAll: selectAllButton, clearSelection: clearSelectionButton, delete: deleteButton, done: doneButton, rate: rateButtons, clearRating: clearRatingButton, download: downloadButton, cancelDownload: cancelDownloadButton},
     get active() { return active; },
     get kind() { return kind; },
     get selectedIds() { return new Set(selectedIds); },
@@ -443,9 +596,13 @@ export function mountHistoryManagement({
     toggle,
     selectAll,
     clearSelection,
+    cancelDownload,
     refreshLanguage,
     focus,
-    dispose() { setEscapeListening(false); },
+    dispose() {
+      setEscapeListening(false);
+      container.removeEventListener?.('click', blockImageSelectionDuringPacking, true);
+    },
   };
 }
 

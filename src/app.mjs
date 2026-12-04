@@ -1860,8 +1860,9 @@ const historyManagement=mountHistoryManagement({
   confirmHistoryDeletion({kind,records:candidates.filter(record=>selected.has(record.id)),batch:true,opener:document.activeElement});
  },
  onRate({ids,rating}){void rateSelectedPrompts(ids,rating)},
- onDownload({ids}){void imageViews.downloadHistoryImages(ids)},
+ onDownload({ids},options){return imageViews.downloadHistoryImages(ids,options)},
 });
+window.addEventListener('pagehide',()=>historyManagement.cancelDownload());
 function refreshHistory(){
  if($('history').hidden)return;
  const context=historyContext();

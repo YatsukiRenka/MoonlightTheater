@@ -663,13 +663,47 @@ export function mountImageDeck(container, record, {
   return deckView;
 }
 
-export async function downloadImageOriginal(document, record, slot, cloud) {
-  const blob = imageHistoryCloudFrame(record, slot) ? await cloud.image(record, slot, 'original') : record.images[slot];
+export function imageDownloadTimestamp(date) {
+  const pad = value => String(value).padStart(2, '0');
+  const year = String(date.getFullYear()).padStart(4, '0');
+  return year + pad(date.getMonth() + 1) + pad(date.getDate()) + '-'
+    + pad(date.getHours()) + pad(date.getMinutes()) + pad(date.getSeconds());
+}
+
+export function imageDownloadFilename(record, slot, mime, date) {
   const seed = String(record.seed ?? '').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40);
+  const prefix = date ? 'moonlight-' + imageDownloadTimestamp(date) + '-' : 'moonlight-';
+  return prefix + seed + '-' + (slot + 1) + '.' + extensions[mime];
+}
+
+export async function readImageOriginal(record, slot, cloud, {signal} = {}) {
+  signal?.throwIfAborted();
+  if (!imageHistoryCloudFrame(record, slot)) return record.images[slot];
+  if (!signal) return cloud.image(record, slot, 'original');
+  let onAbort;
+  try {
+    return await new Promise((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, {once: true});
+      Promise.resolve(cloud.image(record, slot, 'original')).then(resolve, reject);
+    });
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+export async function downloadImageOriginal(document, record, slot, cloud, {signal} = {}) {
+  signal?.throwIfAborted();
+  const blob = imageHistoryCloudFrame(record, slot) ? await cloud.image(record, slot, 'original') : record.images[slot];
+  signal?.throwIfAborted();
+  downloadImageBlob(document, blob, imageDownloadFilename(record, slot, blob.type));
+}
+
+export function downloadImageBlob(document, blob, name) {
   const url = URL.createObjectURL(blob);
   const file = document.createElement('a');
   file.href = url;
-  file.download = 'moonlight-' + seed + '-' + (slot + 1) + '.' + extensions[blob.type];
+  file.download = name;
   document.body.append(file);
   try {
     file.click();
