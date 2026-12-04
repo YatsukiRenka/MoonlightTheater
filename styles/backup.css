@@ -167,6 +167,163 @@
     overflow-wrap: anywhere;
   }
 
+  #historyBackup .drive-backup-manager {
+    min-width: 0;
+    margin-block-start: 1rem;
+  }
+
+  #historyBackup .drive-backup-summary {
+    margin: 0 0 .5rem;
+    color: var(--ink-2);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+  }
+
+  #historyBackup .drive-backup-list-region {
+    min-inline-size: 0;
+  }
+
+  #historyBackup .drive-backup-list-scroller {
+    max-block-size: 23rem;
+    min-inline-size: 0;
+    overflow: auto;
+    border-block: 1px solid var(--line-2);
+    scrollbar-gutter: stable;
+  }
+
+  #historyBackup .drive-backup-list-region:focus-visible {
+    outline: var(--focus-w) solid var(--accent);
+    outline-offset: var(--focus-gap);
+  }
+
+  #historyBackup .drive-backup-table {
+    inline-size: 100%;
+    min-inline-size: 0;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  #historyBackup .drive-backup-table th,
+  #historyBackup .drive-backup-table td {
+    min-inline-size: 0;
+    padding: .125rem .5rem;
+    border-block-end: 1px solid var(--line);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+    text-align: start;
+    vertical-align: middle;
+  }
+
+  #historyBackup .drive-backup-table thead th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background: var(--paper);
+    color: var(--ink-3);
+    font-size: var(--fs-1);
+    font-weight: 600;
+  }
+
+  #historyBackup .drive-backup-table :is(th, td):first-child {
+    inline-size: 3rem;
+    padding-inline: .125rem;
+    text-align: center;
+  }
+
+  #historyBackup .drive-backup-table :is(th, td):last-child {
+    inline-size: 7rem;
+    text-align: end;
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+
+  #historyBackup .drive-backup-table time {
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+
+  #historyBackup .drive-backup-table tbody tr:has(.drive-backup-checkbox:checked) {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+
+  #historyBackup .drive-backup-latest {
+    margin-inline-start: .375rem;
+    color: var(--accent);
+    font-size: var(--fs-1);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  #historyBackup .drive-backup-checkbox-target {
+    display: grid;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    margin-inline: auto;
+    place-items: center;
+    cursor: pointer;
+  }
+
+  #historyBackup .drive-backup-checkbox {
+    appearance: none;
+    display: grid;
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    margin: 0;
+    place-items: center;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-tick);
+    background: var(--paper);
+    cursor: pointer;
+  }
+
+  #historyBackup .drive-backup-checkbox::before {
+    inline-size: .375rem;
+    block-size: .625rem;
+    border: solid var(--paper);
+    border-width: 0 .125rem .125rem 0;
+    content: "";
+    opacity: 0;
+    rotate: 45deg;
+    scale: .5;
+    transition: opacity var(--t1) var(--ease), scale var(--t1) var(--ease);
+  }
+
+  #historyBackup .drive-backup-checkbox:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  #historyBackup .drive-backup-checkbox:checked::before { opacity: 1; scale: 1; }
+
+  #historyBackup .drive-backup-checkbox:focus-visible {
+    outline: var(--focus-w) solid var(--accent);
+    outline-offset: var(--focus-gap);
+  }
+
+  #historyBackup .drive-backup-checkbox:disabled,
+  #historyBackup .drive-backup-checkbox-target:has(.drive-backup-checkbox:disabled) {
+    cursor: not-allowed;
+  }
+
+  #historyBackup .drive-backup-empty {
+    margin: 0;
+    padding: .75rem;
+    color: var(--ink-2);
+    line-height: var(--lh-body);
+  }
+
+  #driveBackupDeletionDialog .drive-backup-deletion-list {
+    display: grid;
+    gap: .25rem;
+    max-block-size: 12rem;
+    margin: 0;
+    padding-inline-start: 1.25rem;
+    overflow-y: auto;
+  }
+
+  #driveBackupDeletionDialog .drive-backup-deletion-list li {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
   #historyBackup :is(.drive-advanced, .cloud-gallery-options) {
     min-width: 0;
     margin-block-start: 1rem;
@@ -277,7 +434,7 @@
 
   #historyBackup .history-backup-error { color: var(--error); }
 
-  #connectDrive .drive-login-spinner {
+  .drive-login-spinner {
     position: relative;
     display: none;
     flex: none;
@@ -288,12 +445,12 @@
     overflow: hidden;
   }
 
-  #connectDrive[aria-busy="true"] .drive-login-spinner:not([hidden]) {
+  button[aria-busy="true"] .drive-login-spinner:not([hidden]) {
     display: inline-block;
     animation: drive-login-turn var(--t4) steps(4, end) infinite;
   }
 
-  #connectDrive .drive-login-spinner::before {
+  .drive-login-spinner::before {
     position: absolute;
     inset: 0;
     border-radius: inherit;
@@ -301,8 +458,6 @@
     clip-path: inset(0 0 0 50%);
     content: "";
   }
-
-  #connectDrive[aria-busy="true"] .drive-login-spinner[hidden] { display: none; }
 
   @keyframes drive-login-turn { to { rotate: 1turn; } }
 
@@ -317,16 +472,31 @@
       padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
     }
 
+    #historyBackup .drive-backup-actions > :is(button, a) { min-block-size: 2.75rem; }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    #connectDrive[aria-busy="true"] .drive-login-spinner { animation: none; }
+    button[aria-busy="true"] .drive-login-spinner { animation: none; }
     #historyBackup details > summary > svg { transition: none; }
+    #historyBackup .drive-backup-checkbox::before { transition: none; }
   }
 
   @media (forced-colors: active) {
     #historyBackup .fs-trigger { border-block-end-color: ButtonText; }
     #historyBackup .fs-trigger:focus-visible { outline-color: Highlight; }
-    #connectDrive .drive-login-spinner { border-color: ButtonText; }
+    .drive-login-spinner { border-color: ButtonText; }
+    #historyBackup .drive-backup-checkbox {
+      forced-color-adjust: none;
+      border-color: ButtonText;
+      background: Canvas;
+    }
+    #historyBackup .drive-backup-checkbox::before { border-color: Canvas; }
+    #historyBackup .drive-backup-checkbox:checked {
+      border-color: Highlight;
+      background: Highlight;
+    }
+    #historyBackup .drive-backup-checkbox:checked::before { border-color: HighlightText; }
+    #historyBackup .drive-backup-checkbox:focus-visible { outline-color: Highlight; }
+    #historyBackup .drive-backup-latest { color: Highlight; }
   }
 }

@@ -68,6 +68,109 @@
   .settings-resource-head h2 { margin: 0; font-size: var(--fs-3); }
   .settings-resource-head .note { margin: .125rem 0 0; }
   .settings-resource-head .page-actions { flex: none; }
+
+  /* Same row as the cloud gallery checkboxes in #historyBackup. */
+  .settings-analytics-option {
+    display: flex;
+    align-items: flex-start;
+    gap: .5rem;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    margin-block-start: .75rem;
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+  }
+
+  .settings-analytics-option input[type="checkbox"] { flex: none; margin-block-start: .125rem; }
+
+  .settings-analytics-option:has(input:not(:disabled)) { cursor: pointer; }
+  .settings-analytics-option input:disabled { opacity: .4; }
+  .settings-analytics .note { margin: .5rem 0 0; overflow-wrap: anywhere; }
+  .settings-analytics .note + .note { margin-block-start: .25rem; }
+
+  #analyticsSettingsStatus {
+    margin-block-start: .5rem;
+    color: var(--error);
+    overflow-wrap: anywhere;
+  }
+
+  .setting-save-row { position: relative; }
+
+  .settinglabel.setting-save-row {
+    grid-template-columns: fit-content(calc(100% - 4.75rem)) minmax(0, 1fr);
+    column-gap: 0;
+  }
+
+  .settinglabel.setting-save-row > :not(:first-child, .setting-save-marker) { grid-column: 1 / -1; }
+
+  .setting-save-marker {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    color: var(--accent);
+    font-size: var(--fs-1);
+    line-height: inherit;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .setting-save-marker::before {
+    display: inline-block;
+    inline-size: .3em;
+    block-size: .57em;
+    margin-inline-end: .35em;
+    border: solid currentColor;
+    border-width: 0 .11em .11em 0;
+    rotate: 45deg;
+    content: "";
+  }
+
+  .setting-save-marker.setting-save-visible { opacity: 1; visibility: visible; }
+
+  .settinglabel.setting-save-row > .setting-save-marker {
+    grid-area: 1 / 2;
+    inset-inline-start: .5rem;
+    inset-inline-end: auto;
+  }
+
+  /* A legend spans the fieldset, so the marker follows the label text in the line. */
+  legend.setting-save-row > .setting-save-marker {
+    position: static;
+    display: inline-block;
+    margin-inline-start: .5rem;
+  }
+
+  .setting-save-toggle > .setting-save-marker {
+    position: static;
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  :is(#historyBackup, #apiResourceForm, .settings-analytics)
+  :is(.setting-save-row, .resource-field, [data-provider-fields])
+  :is(input, select, .fs-trigger):not(.fs-native):is(.setting-saved, [aria-invalid="true"]) {
+    border-block-end-color: var(--setting-field-feedback, var(--accent));
+  }
+
+  :is(input, select, .fs-trigger)[aria-invalid="true"] { --setting-field-feedback: var(--error); }
+
+  .setting-save-toggle > input.setting-saved { box-shadow: 0 1px var(--accent); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .setting-save-marker { transition: opacity var(--t2) var(--ease), visibility var(--t2); }
+  }
+
+  @media (forced-colors: active) {
+    .setting-save-marker { color: Highlight; }
+    .setting-saved { --setting-field-feedback: Highlight; }
+    :is(#historyBackup, #apiResourceForm, .settings-analytics) :is(input, select, .fs-trigger)[aria-invalid="true"] {
+      --setting-field-feedback: Mark;
+      outline: 1px solid Mark;
+    }
+  }
+
   #resourceFeedback:empty,
   #designResourceFeedback:empty { display: none; }
 
@@ -134,7 +237,7 @@
   }
 
   #apiResourceForm [data-verify],
-  #apiResourceForm [type="submit"] {
+  #apiResourceForm #doneApiResource {
     position: relative;
     min-height: var(--h-m);
     max-inline-size: 100%;

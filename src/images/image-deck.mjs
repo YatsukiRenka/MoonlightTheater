@@ -5,6 +5,11 @@ import {imageHistoryCloudFrame} from './image-history.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 
 const extensions = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg'};
+function imageDownloadName(record, index, blob) {
+  const seed = String(record.seed ?? '').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40);
+  return `moonlight-${seed}-${index + 1}.${extensions[blob.type]}`;
+}
+
 function cloudFrameSourceKey(record, frameIndex) {
   if (!record.cloud) return null;
   const slot = record.imageIndices?.indexOf(frameIndex) ?? frameIndex;
@@ -38,6 +43,26 @@ function imageFrameHasCloudPreview(record, slot, image) {
   const cloudFrame = imageHistoryCloudFrame(record, slot);
   const preview = cloudFrame?.cloud.renditions[cloudFrame.slot]?.details?.preview;
   return preview?.bytes === image.size && preview.mime === image.type;
+}
+
+const matchesRendition = (blob, rendition) => rendition?.bytes === blob.size && rendition.mime === blob.type;
+
+export function getImageShareFile(record, frameIndex, retainedOriginal) {
+  const slot = record.imageIndices?.indexOf(frameIndex) ?? frameIndex;
+  const local = record.images[slot];
+  if (!local && !retainedOriginal) return null;
+
+  const cloudFrame = imageHistoryCloudFrame(record, slot);
+  const details = cloudFrame?.cloud.renditions[cloudFrame.slot]?.details;
+  const localOriginal = local && (!cloudFrame || matchesRendition(local, details?.original)) ? local : null;
+  const original = localOriginal ?? retainedOriginal ?? null;
+  const blob = original ?? local;
+  const rendition = original ? details?.original
+    : [details?.preview, details?.thumbnail].find(candidate => matchesRendition(local, candidate));
+  return {
+    blob, name: imageDownloadName(record, slot, blob), isPreview: !original,
+    width: rendition?.width, height: rendition?.height,
+  };
 }
 
 export function nextImageRating(previous, rating, time = Date.now()) {
@@ -501,6 +526,9 @@ export function mountImageDeck(container, record, {
     element: deck,
     stage,
     isShowingOriginal,
+    getLoadedOriginal(frameIndex) {
+      return originals.get(frameIndex) ?? null;
+    },
     selectFrame(frameIndex) {
       const index = imageIndices.indexOf(frameIndex);
       if (index < 0) return false;
@@ -663,13 +691,47 @@ export function mountImageDeck(container, record, {
   return deckView;
 }
 
-export async function downloadImageOriginal(document, record, slot, cloud) {
-  const blob = imageHistoryCloudFrame(record, slot) ? await cloud.image(record, slot, 'original') : record.images[slot];
+export function imageDownloadTimestamp(date) {
+  const pad = value => String(value).padStart(2, '0');
+  const year = String(date.getFullYear()).padStart(4, '0');
+  return year + pad(date.getMonth() + 1) + pad(date.getDate()) + '-'
+    + pad(date.getHours()) + pad(date.getMinutes()) + pad(date.getSeconds());
+}
+
+export function imageDownloadFilename(record, slot, mime, date) {
   const seed = String(record.seed ?? '').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40);
+  const prefix = date ? 'moonlight-' + imageDownloadTimestamp(date) + '-' : 'moonlight-';
+  return prefix + seed + '-' + (slot + 1) + '.' + extensions[mime];
+}
+
+export async function readImageOriginal(record, slot, cloud, {signal} = {}) {
+  signal?.throwIfAborted();
+  if (!imageHistoryCloudFrame(record, slot)) return record.images[slot];
+  if (!signal) return cloud.image(record, slot, 'original');
+  let onAbort;
+  try {
+    return await new Promise((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, {once: true});
+      Promise.resolve(cloud.image(record, slot, 'original')).then(resolve, reject);
+    });
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+export async function downloadImageOriginal(document, record, slot, cloud, {signal} = {}) {
+  signal?.throwIfAborted();
+  const blob = imageHistoryCloudFrame(record, slot) ? await cloud.image(record, slot, 'original') : record.images[slot];
+  signal?.throwIfAborted();
+  downloadImageBlob(document, blob, imageDownloadFilename(record, slot, blob.type));
+}
+
+export function downloadImageBlob(document, blob, name) {
   const url = URL.createObjectURL(blob);
   const file = document.createElement('a');
   file.href = url;
-  file.download = 'moonlight-' + seed + '-' + (slot + 1) + '.' + extensions[blob.type];
+  file.download = name;
   document.body.append(file);
   try {
     file.click();

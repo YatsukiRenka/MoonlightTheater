@@ -3,6 +3,7 @@
 @import "./image-feed.css";
 @import "./image-job-card.css";
 @import "./image-viewer.css";
+@import "./image-share.css";
 
 /* Image settings and shared image controls. Shared controls live in components.css. */
 @layer legacy {
@@ -41,6 +42,15 @@
 }
 
 .image-advanced .note { margin: 0; }
+.image-background-omission-note {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.image-background-omission-note[data-column="right"] { padding-inline-start: calc(50% + .375rem); }
+@media (max-width: 59.999em) {
+  .image-background-omission-note[data-column="right"] { padding-inline-start: 0; }
+}
 .image-presets {
   margin-block-start: .5rem;
   padding-block-start: .75rem;

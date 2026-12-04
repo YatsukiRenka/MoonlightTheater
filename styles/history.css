@@ -126,7 +126,14 @@
   .history-ratings button { min-block-size: var(--h-m); }
   .history-ratings .indicator { inset-block-end: 0; }
 
-  .history-manage-button { grid-column: 3; }
+  .history-control-actions {
+    grid-column: 3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    min-inline-size: 0;
+  }
 
   .history-batch-toolbar {
     z-index: 8;
@@ -170,6 +177,39 @@
   .history-batch-ratings > span { color: var(--ink-3); font-size: var(--fs-1); }
 
   .history-batch-toolbar button { min-block-size: var(--h-m); }
+
+  .history-batch-download-actions:not([hidden]) {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+  }
+
+  .history-batch-download-progress {
+    appearance: none;
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    inline-size: 100%;
+    block-size: 1px;
+    border: 0;
+    color: var(--accent);
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .history-batch-download-progress::-webkit-progress-bar { background: transparent; }
+  .history-batch-download-progress::-webkit-progress-value { background: currentColor; }
+  .history-batch-download-progress::-moz-progress-bar { background: currentColor; }
+
+  .history-batch-download-status {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 
   .history-batch-toolbar .history-batch-delete { border-color: var(--ink); }
 
@@ -422,7 +462,8 @@
     .history-frontispiece::before { inline-size: 70%; }
     .history-controls { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
     .history-search { max-inline-size: none; }
-    .history-manage-button { grid-column: auto; justify-self: start; }
+    .history-control-actions { grid-column: auto; justify-self: start; }
+    .history-cloud-sync-button { min-block-size: 2.75rem; }
 
     .history-batch-toolbar {
       position: fixed;

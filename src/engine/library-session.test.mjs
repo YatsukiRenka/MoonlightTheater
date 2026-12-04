@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readdir, readFile} from 'node:fs/promises';
 import {test} from 'node:test';
-import {applyCarriedLocks, castChange, castRowsDiffer, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback} from '../studio/cast-session.mjs';
+import {applyCarriedLocks, castChange, castRowsDiffer, editCastRecord, migrateCurrentCast, restoreCapturedCast, saveCastDesignFeedback, studioCastSelection} from '../studio/cast-session.mjs';
 import {importDesignLibrary} from './design-library.mjs';
 import {drawWithSimilarity, formatSeed, seededPresentation} from './ephemeris.mjs';
 import {mutateModelRevision, readStoredModel, writeModelRevision} from '../history/model-persistence.mjs';
@@ -30,6 +30,8 @@ const releases = new Map(await Promise.all(releaseFiles.filter(file => file.ends
  .map(async file => [file, JSON.parse(await readFile(new URL(file, releaseDirectory), 'utf8'))])));
 const oldRelease = releases.get('0.1.0.json');
 const previewRelease = releases.get('0.2.0.json');
+const previousRelease = releases.get('0.2.2.json');
+const singleFigureBackgrounds = ['white', 'soft_solid', 'gradient', 'shapes', 'bokeh', 'unspecified'];
 
 function copy(value) {
  return structuredClone(value);
@@ -442,7 +444,8 @@ test('live 0.1.0 model applies untouched release and keeps history and old snaps
  assert.equal(model.current.selection.hairTexture, 'straight');
  assert.equal(model.current.selection.streak, null);
  assert.equal(model.current.selection.skinTone, 'unspecified');
- assert.equal(model.current.selection.background, 'white');
+ assert.ok(singleFigureBackgrounds.includes(model.current.selection.background));
+ assert.equal(compatibilityIssue(model.profiles[model.current.profileId], model.current.selection), undefined);
  assert.equal(model.current.seed, live.current.seed);
  assert.equal(formatSeed(model.current.seed, model.current.variant), 'DDC745DF');
  assert.equal(model.current.profileId, model.library);
@@ -580,6 +583,131 @@ for (const [file, release] of releases) {
  });
 }
 
+test('renamed 0.2.2 presentation updates through release offer without losing white-background cast', async () => {
+ const edited = copy(previousRelease);
+ const sourcePresentation = edited.presentations.find(entry => entry.id === 'white_fullbody');
+ const originalPrompt = sourcePresentation.en;
+ sourcePresentation.name.en = 'My custom full-body title';
+ const model = storedModel(edited);
+ const seed = 'A13DF29B';
+ const {selection} = generate(previousRelease, seed, {
+  fixed: {presentation: 'white_fullbody', background: 'white'},
+ });
+ const current = editCastRecord(previousRelease, model.library, selection, {}, {
+  id: 'saved-white-background-cast', seed, language: 'zh', time: 1796030834000,
+ });
+ current.generated = true;
+ model.current = current;
+ model.history = [copy(current)];
+
+ const offer = await offerFor(model, previousRelease);
+ assert.equal(offer.version, official.profileVersion);
+ assert.equal(offer.report.changed, true);
+
+ const applied = applyLibraryRelease(model, offer, official, {
+  accept: true,
+  save: saveWithCarriedCast,
+ });
+ const updated = model.profiles[model.library];
+ const presentation = updated.presentations.find(entry => entry.id === 'white_fullbody');
+ const backgroundRule = updated.rules.compatibility.find(rule => rule.row === 'background'
+  && rule.when?.row === 'presentation' && rule.when.ids.includes('white_fullbody'));
+
+ assert.equal(applied.commit, true);
+ assert.equal(updated.profileVersion, '0.2.3');
+ assert.equal(presentation.name.en, 'My custom full-body title');
+ assert.equal(presentation.en, originalPrompt);
+ assert.deepEqual(backgroundRule.allow, ['white', 'soft_solid', 'gradient', 'shapes', 'bokeh', 'unspecified']);
+ assert.ok(offer.report.kept.some(entry => entry.row === 'presentation' && entry.id === presentation.id
+  && entry.fields.includes('name.en')));
+ assert.equal(model.profiles[model.current.profileId].profileVersion, '0.2.2');
+ assert.equal(model.current.selection.presentation, 'white_fullbody');
+ assert.equal(model.current.selection.background, 'white');
+ assert.equal(compatibilityIssue(updated, model.current.selection), undefined);
+ assert.ok(model.current.prompt.zh.includes('纯白背景'));
+ assert.equal(model.history.length, 1);
+ assert.equal(model.history[0].selection.background, 'white');
+ assert.ok(model.history[0].prompt.zh.includes('纯白背景'));
+
+ const nextDraw = drawWithSimilarity(updated, 'r31-next-draw', {
+  fixed: {presentation: 'white_fullbody'},
+ }, [], []);
+ assert.ok(backgroundRule.allow.includes(nextDraw.selection.background));
+});
+
+test('0.2.0 snapshot upgrades through the release chain to 0.2.3', async () => {
+ const versionChain = [releases.get('0.2.1.json'), previousRelease, official];
+ let sourceRelease = previewRelease;
+ const model = storedModel(sourceRelease);
+
+ for (const targetRelease of versionChain) {
+  const offer = await checkLibraryRelease(model, targetRelease, async version => {
+   assert.equal(version, sourceRelease.profileVersion);
+   return copy(sourceRelease);
+  });
+  assert.equal(offer.version, targetRelease.profileVersion);
+  assert.equal(offer.report.changed, false);
+
+  const applied = applyLibraryRelease(model, offer, targetRelease, {
+   save: (state, profile) => saveLibrarySnapshot(state, profile, {id: `step-${profile.profileVersion}`}),
+  });
+
+  assert.equal(applied.commit, true);
+  assert.equal(model.profiles[model.library].profileVersion, targetRelease.profileVersion);
+  sourceRelease = targetRelease;
+ }
+
+ assert.equal(sourceRelease.profileVersion, '0.2.3');
+ assert.deepEqual(model.profiles[model.library], official);
+});
+
+test('0.2.2 chibi preference moves to default style and two-head proportion while preserving style lock', async () => {
+ const model = storedModel(previousRelease);
+ model.prefs.style = 'chibi';
+ delete model.prefs.styleAuto;
+ const offer = await offerFor(model, previousRelease);
+
+ const result = applyLibraryRelease(model, offer, official, {
+  save: (state, profile) => saveLibrarySnapshot(state, profile, {id: 'chibi-preference-release'}),
+ });
+
+ assert.equal(result.commit, true);
+ assert.equal(model.prefs.style, official.settings.defaultStyle);
+ assert.equal(model.prefs.proportion, 'chibi_2');
+ assert.equal(Object.hasOwn(model.prefs, 'styleAuto'), false);
+});
+
+test('updating library keeps saved cast on its stored release and displays missing proportion as normal', async () => {
+ const model = storedModel(previousRelease);
+ const seed = 'saved-before-proportion';
+ const {selection} = generate(previousRelease, seed);
+ const current = editCastRecord(previousRelease, model.library, selection, {}, {
+  id: 'saved-old-release-cast', seed, language: 'en', time: 1796030834000,
+ });
+ model.current = current;
+ model.history = [copy(current)];
+ const before = copy(current);
+ const offer = await offerFor(model, previousRelease);
+ let preservedCast;
+
+ const result = applyLibraryRelease(model, offer, official, {
+  save: (state, profile, options) => {
+   preservedCast = options.preserveCast;
+   return saveLibrarySnapshot(state, profile, {id: 'saved-cast-release'});
+  },
+ });
+ const displayed = studioCastSelection(model, official);
+
+ assert.equal(result.commit, true);
+ assert.equal(preservedCast, true);
+ assert.deepEqual(model.current, before);
+ assert.deepEqual(model.history, [before]);
+ assert.equal(model.profiles[before.profileId].profileVersion, previousRelease.profileVersion);
+ assert.equal(Object.hasOwn(displayed, 'proportion'), true);
+ assert.equal(displayed.proportion, 'normal');
+ assert.equal(Object.hasOwn(model.current.selection, 'proportion'), false);
+});
+
 test('edited 0.2.0 offers an update, remembers decline across reload, and merges on acceptance', async () => {
  const edited = copy(previewRelease);
  delete edited.presentations.find(entry => entry.id === 'avatar').aspect;
@@ -641,7 +769,7 @@ test('replacing default presentation carries a valid current cast and checks the
  const replacement = replaceWithCarriedCast(model, imported);
  assert.equal(replacement.commit, true);
  assert.equal(model.current.selection.presentation, 'white_fullbody');
- assert.equal(model.current.selection.background, 'white');
+ assert.ok(singleFigureBackgrounds.includes(model.current.selection.background));
  assert.equal(compatibilityIssue(imported, model.current.selection), undefined);
 
  const defaultPresentation = seededPresentation(imported, 'presentation', 'changed-default-presentation');
@@ -650,7 +778,7 @@ test('replacing default presentation carries a valid current cast and checks the
   fixed: {presentation: defaultPresentation},
  }, [], []);
  assert.equal(next.selection.presentation, 'scene_fullbody');
- assert.ok(!['white', 'soft_solid', 'gradient', 'shapes', 'bokeh'].includes(next.selection.background));
+ assert.ok(!singleFigureBackgrounds.includes(next.selection.background));
  assert.equal(compatibilityIssue(imported, next.selection), undefined);
 
  const backgroundRule = imported.rules.compatibility.find(rule => rule.row === 'background'
@@ -744,7 +872,8 @@ test('edited library waits for acceptance and reports old-only edits after merge
  assert.equal(model.current.selection.hairLength, 'long');
  assert.equal(model.current.selection.hairTexture, 'straight');
  assert.equal(model.current.selection.skinTone, 'unspecified');
- assert.equal(model.current.selection.background, 'white');
+ assert.ok(singleFigureBackgrounds.includes(model.current.selection.background));
+ assert.equal(compatibilityIssue(model.profiles[model.current.profileId], model.current.selection), undefined);
  const outfit = edited.pools.outfit[0];
  assert.equal(model.profiles[model.library].pools.outfit.find(entry => entry.id === outfit.id).weight, outfit.weight);
 });

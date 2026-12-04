@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import {cloudUploadSignature, drainCloudUploads} from './images.mjs';
 import test from 'node:test';
+import {CLOUD_ORIGINAL_LOCKED} from '../history/history-download.mjs';
+import {imageDownloadFilename, imageDownloadTimestamp} from './image-deck.mjs';
 import {imageEndpointIdentity} from './image-jobs.mjs';
 import {cacheImageFrameBlob, canGenerateImage, deleteImageHistorySelection, dispatchImageJob,
-  downloadSelectedImageHistory, readImageHistoryForDisplay, saveProcessedImage} from './images.mjs';
+  loadHistoryDownloadOriginal, readImageHistoryForDisplay, saveProcessedImage, selectedImageHistoryFrames} from './images.mjs';
 
 test('history records remain available when the job store cannot be read', async () => {
   const records = [{id: 'a'}, {id: 'b'}, {id: 'a'}];
@@ -110,17 +113,65 @@ test('image batch deletion submits each captured record and keeps skips and stor
   assert.ok(result.failed[0].error === storageError);
 });
 
-test('batch download requests each selected original in order and continues after a failure', async () => {
+test('history downloads follow visible record order and slot order', () => {
+  const records = [
+    {id: 'new', time: 3_000, images: [new Blob(['new'])]},
+    {id: 'skipped', time: 2_000, images: [new Blob(['skipped'])]},
+    {id: 'old', time: 1_000, images: [new Blob(['first']), new Blob(['second'])], imageIndices: [2, 5]},
+  ];
+  const frames = selectedImageHistoryFrames(['old', 'new'], records);
+  assert.deepEqual(frames.map(({record, slot, date}) => [record.id, slot, date.valueOf()]), [
+    ['new', 0, 3_000], ['old', 0, 1_000], ['old', 1, 1_000],
+  ]);
+});
+
+test('history archive names use local record time, sanitized seed, slot and original MIME', () => {
+  const date = new Date(2026, 0, 2, 3, 4, 5);
+  assert.equal(imageDownloadTimestamp(date), '20260102-030405');
+  const record = {seed: 'A /种_09' + 'Q'.repeat(40)};
+  const seed = 'A---_09' + 'Q'.repeat(33);
+  for (const [mime, extension] of [['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'],
+    ['image/gif', 'gif'], ['image/svg+xml', 'svg']]) {
+    assert.equal(imageDownloadFilename(record, 2, mime, date), `moonlight-20260102-030405-${seed}-3.${extension}`);
+  }
+  assert.equal(imageDownloadFilename(record, 2, 'image/png'), `moonlight-${seed}-3.png`);
+});
+
+test('history uses the cloud original path and skips locked or disconnected frames without reading their previews', async () => {
+  const preview = new Blob(['preview'], {type: 'image/webp'});
+  const original = new Blob(['original'], {type: 'image/png'});
+  const record = {images: [preview, original], cloud: {version: 1, manifestId: 'manifest', renditions: [{}]}};
   const calls = [];
-  const images = ids => ids.map(id => ({id, images: Array.from({length: id === 'b' ? 2 : 1})}));
-  const failed = await downloadSelectedImageHistory(['a', 'b'], images(['a', 'skipped', 'b']), async (record, slot) => {
-    calls.push(`start ${record.id}/${slot}`);
-    await Promise.resolve();
-    if (record.id === 'a') throw new Error('No original');
-    calls.push(`done ${record.id}/${slot}`);
-  });
-  assert.equal(failed, 1);
-  assert.deepEqual(calls, ['start a/0', 'start b/0', 'done b/0', 'start b/1', 'done b/1']);
+  const cloud = {
+    ready: true,
+    image(_record, slot, tier) {
+      calls.push([slot, tier]);
+      return Promise.resolve(original);
+    },
+  };
+  assert.ok(await loadHistoryDownloadOriginal(record, 0, cloud) === original);
+  assert.ok(await loadHistoryDownloadOriginal(record, 1, cloud) === original);
+  assert.deepEqual(calls, [[0, 'original']]);
+  cloud.ready = false;
+  assert.equal(await loadHistoryDownloadOriginal(record, 0, cloud), CLOUD_ORIGINAL_LOCKED);
+  assert.deepEqual(calls, [[0, 'original']]);
+  cloud.ready = true;
+  cloud.image = () => Promise.reject(Object.assign(new Error('Disconnected'), {status: 401}));
+  assert.equal(await loadHistoryDownloadOriginal(record, 0, cloud), CLOUD_ORIGINAL_LOCKED);
+});
+
+test('an already canceled history original read starts no cloud request', async () => {
+  const record = {images: [new Blob(['preview'])], cloud: {version: 1, manifestId: 'manifest', renditions: [{}]}};
+  let calls = 0;
+  const result = loadHistoryDownloadOriginal(record, 0, {
+    ready: true,
+    image() {
+      calls += 1;
+      return new Blob(['original']);
+    },
+  }, {signal: AbortSignal.abort()});
+  await assert.rejects(result, {name: 'AbortError'});
+  assert.equal(calls, 0);
 });
 
 test('image generation requires a generated prompt, a ready resource and a model', () => {
@@ -149,6 +200,92 @@ test('Studio reuses decoded frame data until a later attempt replaces it', async
   assert.equal(await replacement.text(), 'retried frame');
   const historySource = {base64: Buffer.from('history thumbnail').toString('base64'), mime: 'image/png'};
   assert.equal(cacheImageFrameBlob(cache, 2, historySource), replacement);
+});
+
+test('manual cloud sync reports failed uploads after waiting for retained originals to retry', async () => {
+  const original = new Blob(['original'], {type: 'image/png'});
+  const failedRecord = {time: 1000, imageIndices: [0], images: [original]};
+  const upload = async () => {};
+  const failedUploads = new Map(['retained', 'changed', 'deleted', 'deleting', 'cached'].map(id => [id, {
+    upload, signature: cloudUploadSignature(failedRecord),
+  }]));
+  const retained = {
+    retained: {...failedRecord, id: 'retained', images: [original.slice(0, original.size, original.type)]},
+    changed: {...failedRecord, id: 'changed', images: [new Blob(['different original'], {type: 'image/png'})]},
+    deleting: {...failedRecord, id: 'deleting'},
+    cached: {...failedRecord, id: 'cached', cloud: {id: 'cached-preview'}},
+  };
+  const events = [];
+  const firstError = new Error('Upload failed before retaining an original');
+  const retryError = new Error('Drive rejected the retry');
+  let report;
+  let pending = Promise.resolve();
+  const result = await drainCloudUploads({
+    watchUploads(listener) {
+      report = listener;
+      return () => { report = undefined; };
+    },
+    waitForUploads: () => {
+      if (!events.length) report('in-flight', {id: 'in-flight', error: firstError});
+      events.push('drain');
+      return pending;
+    },
+    failedUploads,
+    readRecord: async id => retained[id],
+    canContinue: () => true,
+    isDeleting: id => id === 'deleting',
+    queueUpload(record, _staged, send) {
+      assert.ok(send === upload, 'retry keeps the original account and consent binding');
+      events.push(record.id);
+      pending = new Promise(resolve => setImmediate(() => {
+        events.push('retry finished');
+        report(record.id, {id: record.id, error: retryError});
+        resolve();
+      }));
+    },
+  });
+  assert.deepEqual(events, ['drain', 'retained', 'drain', 'retry finished']);
+  assert.deepEqual(result.failedUploads.map(({id, error}) => [id, error.message]), [
+    ['in-flight', firstError.message], ['retained', retryError.message],
+  ]);
+  assert.equal(report, undefined);
+  for (const id of ['changed', 'deleted', 'cached']) assert.equal(failedUploads.has(id), false);
+});
+
+test('manual cloud sync retries an original held by the current job when local history is disabled', async () => {
+  const original = new Blob(['original'], {type: 'image/png'});
+  const batch = {id: 'current-job', time: 1000, imageIndices: [0], images: [original]};
+  const upload = async record => {
+    assert.equal(await record.images[0].text(), 'original');
+  };
+  const error = new Error('Network failure before retry');
+  const failedUploads = new Map([[batch.id, {upload, signature: cloudUploadSignature(batch), error}]]);
+  let report;
+  let pending;
+  const retried = [];
+  const result = await drainCloudUploads({
+    watchUploads(listener) {
+      report = listener;
+      return () => { report = undefined; };
+    },
+    async waitForUploads() {
+      if (!pending) report(batch.id, {id: batch.id, error});
+      await pending;
+    },
+    failedUploads,
+    readRecord: async () => null,
+    readJobRecord: id => id === batch.id ? batch : null,
+    canContinue: () => true,
+    isDeleting: () => false,
+    queueUpload(record, _staged, send, retry) {
+      assert.ok(send === upload, 'retry keeps the original account and consent binding');
+      assert.equal(retry.fromHistory, false);
+      retried.push(record.id);
+      pending = send(record).then(() => report(record.id));
+    },
+  });
+  assert.deepEqual(retried, ['current-job']);
+  assert.deepEqual(result.failedUploads, []);
 });
 
 test('retry sends the current key to the captured endpoint with the original request inputs', async () => {

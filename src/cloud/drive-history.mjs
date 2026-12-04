@@ -26,6 +26,8 @@ const metadataTimeout = 30_000;
 const chunkTimeout = 180_000;
 const fileTimeout = 1_800_000;
 const uploadedRenditions = new WeakMap();
+const driveBackupListings = new WeakMap();
+const driveBackupListRequests = new WeakMap();
 
 export async function authorizeDrive(clientId, options) {
   if (!validGoogleClientId(clientId)) throw new Error(t('请填写 Google Cloud 的 Web 应用 Client ID。'));
@@ -57,7 +59,30 @@ async function cancelResponseBody(response) {
   try { await response.body?.cancel(); } catch {}
 }
 
-async function driveRequest(auth, url, send, {headers, incomplete = false, timeout = metadataTimeout, ...init} = {}) {
+function withCurrentDriveAuthorization(request) {
+  return async (auth, url, send, options) => {
+    const waitForAccess = auth?.waitForDriveAccess;
+    if (!waitForAccess) return request(auth, url, send, options);
+    let rejectedToken;
+    let unauthorized;
+    for (;;) {
+      const access = waitForAccess();
+      if (access !== true && (!await access || waitForAccess() !== true)) throw unauthorized ?? statusError(401);
+      const tokenUsed = auth.token;
+      if (unauthorized && tokenUsed === rejectedToken) throw unauthorized;
+      try {
+        return await request(auth, url, send, options);
+      } catch (error) {
+        // A 401 confirms Drive did not accept the request. Retry once with a replacement token.
+        if (unauthorized || error.status !== 401) throw error;
+        unauthorized = error;
+        rejectedToken = tokenUsed;
+      }
+    }
+  };
+}
+
+const driveRequest = withCurrentDriveAuthorization(async function driveRequest(auth, url, send, {headers, incomplete = false, timeout = metadataTimeout, ...init} = {}) {
   if (typeof auth?.token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(auth.token)
     || !Number.isFinite(auth.expires) || auth.expires <= Date.now()) throw statusError(401);
   const timeoutRequest = createTimeoutSignal(timeout);
@@ -79,7 +104,7 @@ async function driveRequest(auth, url, send, {headers, incomplete = false, timeo
     throw statusError(response.status);
   }
   return {response, signal, dispose: timeoutRequest.dispose};
-}
+});
 
 async function driveJSON({response, signal, dispose}) {
   try { return await response.json(); }
@@ -87,6 +112,13 @@ async function driveJSON({response, signal, dispose}) {
     if (error instanceof SyntaxError) throw new Error(t('Google Drive 返回的备份信息无效。'), {cause: error});
     throw transferError(error, signal);
   } finally { dispose(); }
+}
+
+export async function readDriveAccount(auth, {send = globalThis.fetch} = {}) {
+  const data = await driveJSON(await driveRequest(auth, driveURL('/drive/v3/about', {fields: 'user(permissionId)'}), send));
+  const id = data?.user?.permissionId;
+  if (typeof id !== 'string' || !id || id.length > 256) throw statusError(502);
+  return id;
 }
 
 function fileRecord(item, kind) {
@@ -101,6 +133,44 @@ function fileRecord(item, kind) {
 export async function listDriveBackups(auth, {send = globalThis.fetch} = {}) {
   const {files} = await listAppDataFiles(auth, fileKinds.backup, send);
   return files.sort((a, b) => Date.parse(b.createdTime) - Date.parse(a.createdTime));
+}
+
+// Only the newest listing request for an authorization can replace its deletion IDs.
+const readDriveBackupListing = listDriveBackups;
+listDriveBackups = async function listManagedDriveBackups(auth, options) {
+  if (!auth || (typeof auth !== 'object' && typeof auth !== 'function')) {
+    return readDriveBackupListing(auth, options);
+  }
+  const request = {};
+  driveBackupListRequests.set(auth, request);
+  const backups = await readDriveBackupListing(auth, options);
+  if (driveBackupListRequests.get(auth) === request) {
+    driveBackupListings.set(auth, new Set(backups.map(file => file.id)));
+  }
+  return backups;
+};
+
+export async function deleteDriveBackup(auth, id, {send = globalThis.fetch} = {}) {
+  if (typeof id !== 'string' || !fileIdPattern.test(id) || !driveBackupListings.get(auth)?.has(id)) {
+    throw new Error(t('Google Drive 备份编号无效。'));
+  }
+
+  const waitForAccess = auth.waitForDriveAccess;
+  if (waitForAccess) {
+    const access = waitForAccess();
+    if (access !== true && (!await access || waitForAccess() !== true)) throw statusError(401);
+  }
+  if (!driveBackupListings.get(auth)?.has(id)) throw new Error(t('Google Drive 备份编号无效。'));
+
+  try {
+    const requestAuth = {token: auth.token, expires: auth.expires};
+    const reply = await driveRequest(requestAuth, driveURL(`${filesPath}/${id}`), send, {method: 'DELETE'});
+    try { await cancelResponseBody(reply.response); }
+    finally { reply.dispose(); }
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  driveBackupListings.get(auth)?.delete(id);
 }
 
 export async function listDriveImageManifests(auth, {limit, send = globalThis.fetch} = {}) {

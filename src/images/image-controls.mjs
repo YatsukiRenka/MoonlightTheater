@@ -56,6 +56,7 @@ const presetErrors = {
 export function initializeImageControls(initialPreferences, mutate, {
   openMaskPainterImpl = openMaskPainter,
   getMaskContentRows = () => [],
+  getBackgroundOmission = () => undefined,
 } = {}) {
   const byId = id => document.getElementById(id);
   const advanced = byId('imageAdvanced');
@@ -64,10 +65,13 @@ export function initializeImageControls(initialPreferences, mutate, {
   const adjustments = byId('imageAdjustments');
   const advancedFields = byId('imageAdvancedFields');
   const note = byId('imageAdvancedNote');
+  const backgroundOmissionNote = byId('imageBackgroundOmissionNote');
+  const backgroundOmissionStatus = byId('imageBackgroundOmissionStatus');
   const presentationNote = byId('imagePresentationAspectNote');
   const presentationMessage = byId('imagePresentationAspectMessage');
   const usePresentationAspect = byId('imageUsePresentationAspect');
   const picker = byId('imageReferences');
+  const referencePickerDefaultAccept = picker.accept;
   const add = byId('imageAddReference');
   const paint = byId('imagePaintMask');
   const paintAdvanced = byId('imagePaintMaskAdvanced');
@@ -241,13 +245,37 @@ export function initializeImageControls(initialPreferences, mutate, {
     } else if (!field.values) {
       input.onchange = () => { input.value = current[field.key] ?? ''; };
     }
+    if (field.key === 'background' && backgroundOmissionNote) {
+      input.setAttribute('aria-describedby', backgroundOmissionNote.id);
+    }
     label.append(input);
     return label;
+  }
+
+  function refreshBackgroundOmission() {
+    if (!backgroundOmissionNote) return;
+    const type = layerType.value;
+    const file = layerFile.files[0];
+    const wording = backgroundOmissionNote.parentElement === advancedFields
+      ? getBackgroundOmission({
+        options: {...current},
+        editLayer: type && file ? {type, file} : undefined,
+      })
+      : undefined;
+    const message = typeof wording === 'string' && wording.trim()
+      ? t('透明背景：发送时会省略提示词中的背景描述「{text}」。', {text: wording})
+      : '';
+    if (backgroundOmissionNote.textContent !== message) backgroundOmissionNote.textContent = message;
+    backgroundOmissionNote.hidden = !message;
+    if (backgroundOmissionStatus && backgroundOmissionStatus.textContent !== message) {
+      backgroundOmissionStatus.textContent = message;
+    }
   }
 
   function refreshValues() {
     const resolved = caps ? resolveImagePreference(preferences, key, caps, items.length > 0) : {values: {}, adjusted: []};
     current = resolved.values;
+    refreshBackgroundOmission();
     const fields = caps ? imageOptionFields(caps, current, items.length > 0) : [];
     const changes = resolved.adjusted.map(({key, label, to}) => {
       const field = fields.find(field => field.key === key);
@@ -331,14 +359,17 @@ export function initializeImageControls(initialPreferences, mutate, {
 
   function renderSettings() {
     advanced.hidden = !caps;
+    picker.accept = Array.isArray(caps?.referenceMimeTypes) && caps.referenceMimeTypes.length
+      ? caps.referenceMimeTypes.join(',') : referencePickerDefaultAccept;
     if (referenceCharacterLabel) referenceCharacterLabel.hidden = !items.length;
-    layer.hidden = !canAttach || caps?.format !== 'openai';
+    layer.hidden = !canAttach || caps?.supportsMask === false || caps?.format !== 'openai';
     refreshValues();
     const none = (label, value = '—') => ({key: '', label: t(label), values: [['', value]]});
     if (!caps) {
       size.replaceChildren(control(none('尺寸与方向'), true));
       count.replaceChildren(control(none('数量'), true));
       advancedFields.replaceChildren();
+      backgroundOmissionNote?.removeAttribute('data-column');
       renderEditLayer();
       return;
     }
@@ -346,7 +377,18 @@ export function initializeImageControls(initialPreferences, mutate, {
     const countField = fields.find(field => field.key === 'n');
     size.replaceChildren(control(sizeField));
     count.replaceChildren(countField ? control({...countField, label: t('数量')}) : control(none('数量', '1'), true));
-    advancedFields.replaceChildren(...fields.filter(field => field !== countField).map(field => control(field)));
+    const optionFields = fields.filter(field => field !== countField);
+    const optionControls = optionFields.map(field => control(field));
+    const backgroundIndex = optionFields.findIndex(field => field.key === 'background');
+    if (backgroundIndex >= 0 && backgroundOmissionNote) {
+      const rowEnd = Math.min(optionControls.length, backgroundIndex + 2 - backgroundIndex % 2);
+      optionControls.splice(rowEnd, 0, backgroundOmissionNote);
+      if (backgroundIndex % 2) backgroundOmissionNote.setAttribute('data-column', 'right');
+      else backgroundOmissionNote.removeAttribute('data-column');
+    } else {
+      backgroundOmissionNote?.removeAttribute('data-column');
+    }
+    advancedFields.replaceChildren(...optionControls);
     const modes = ['', 'mask', ...(caps.modern ? ['markup'] : [])];
     const selectedType = layer.hidden || !items.length ? '' : layerType.value;
     const selected = modes.includes(selectedType) ? selectedType : '';
@@ -372,11 +414,13 @@ export function initializeImageControls(initialPreferences, mutate, {
     else layerNote.textContent = t('不需要遮罩也能使用参考图。只在想限定修改区域时才用。');
     if (hasActiveMask()) refreshMaskContent();
     renderReferenceStatus();
+    refreshBackgroundOmission();
   }
 
   function renderNotes() {
     const notes = [];
-    if (caps.format === 'gemini' || (current.partial_images && !['svg', 'gif'].includes(current.output_format))) {
+    if (caps.provider === 'seedream' || caps.format === 'gemini'
+      || (current.partial_images && !['svg', 'gif'].includes(current.output_format))) {
       if (Number(current.n) > 1) notes.push(t('多张图会分次请求，各次分别计费。'));
     }
     if (current.search && caps.search.includes(current.search)) notes.push(t('Google 搜索可能另外计费。'));
@@ -521,7 +565,10 @@ export function initializeImageControls(initialPreferences, mutate, {
     const showUploadedLayer = !paintedStrokes && !advanced.open && !layerType.disabled
       && Boolean(layerType.value && layerFile.files[0]);
     const activeMask = hasActiveMask();
-    const text = [message, paintedStrokes || showUploadedLayer || activeMask ? t('已启用局部编辑。') : ''].filter(Boolean).join(' ');
+    const languageNote = caps?.provider === 'novelai' && lang !== 'en'
+      ? t('NovelAI 对英文提示词效果最好，可将页面语言切换为英文后再生成提示词。') : '';
+    const text = [message, languageNote, paintedStrokes || showUploadedLayer || activeMask ? t('已启用局部编辑。') : '']
+      .filter(Boolean).join(' ');
     if (referenceMessage.textContent !== text) referenceMessage.textContent = text;
     if (referenceCharacterPrompt) {
       referenceCharacterPrompt.disabled = activeMask;
@@ -822,13 +869,14 @@ export function initializeImageControls(initialPreferences, mutate, {
     },
     update(provider, format, model, supportsReferences) {
       const next = model ? provider + ':' + format + ':' + model : '';
-      const nextCanAttach = Boolean(next && supportsReferences);
       const selectionChanged = next !== key;
+      const nextCaps = selectionChanged ? (next ? imageCapabilities(provider, format, model) : null) : caps;
+      const nextCanAttach = Boolean(next && supportsReferences && nextCaps?.maxReferences > 0);
       const availabilityChanged = nextCanAttach !== canAttach;
       if (!selectionChanged && !availabilityChanged && size.childElementCount) return;
       if (selectionChanged) {
         key = next;
-        caps = key ? imageCapabilities(provider, format, model) : null;
+        caps = nextCaps;
       }
       if (selectionChanged || !nextCanAttach) clearEditLayer();
       canAttach = nextCanAttach;
@@ -851,14 +899,18 @@ export function initializeImageControls(initialPreferences, mutate, {
     closePainter,
     focusMaskContent() { maskContentLauncher?.focus(); },
     refreshMaskContent,
+    refreshBackgroundOmission,
     closeMaskContent,
     capture() {
       const references = items.map(item => item.file);
-      if (references.length && !canAttach) throw new Error(t('当前接口未配置参考图编辑地址。请配置地址或移除参考图。'));
+      if (references.length && !canAttach) {
+        throw new Error(caps?.maxReferences === 0 ? t('当前模型不支持参考图。')
+          : t('当前接口未配置参考图编辑地址。请配置地址或移除参考图。'));
+      }
       const type = layerType.value;
       const file = layerFile.files[0];
       if (type && !file) throw new Error(t('请选择要上传的透明 PNG。'));
-      validateReferenceImages(references, caps);
+      validateReferenceImages(references, caps, {requireMinimum: true});
       prepareImageOptions(caps, current, references.length > 0);
       return {options: {...current}, references, ratio: imageOptionRatio(caps, current),
         referenceCharacterPrompt: preferences.referenceCharacterPrompt,

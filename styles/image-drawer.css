@@ -836,7 +836,39 @@
     to { transform: rotate(1turn); }
   }
 
-  .image-drawer-bar { display: none; }
+  .image-drawer-bar,
+  #imageDrawerPin { display: none; }
+
+  @media (min-width: 60em) {
+    .image-control-row { position: relative; }
+
+    #imageDrawerPin {
+      position: absolute;
+      z-index: 2;
+      grid-area: model;
+      /* Center on the label line unless the button would overlap the select. */
+      inset-block-start: min(
+        calc((var(--fs-1) - 24px) / 2),
+        calc(var(--fs-1) + .5rem - 24px)
+      );
+      inset-inline-end: 0;
+      display: grid;
+      place-items: center;
+      inline-size: 24px;
+      block-size: 24px;
+      min-inline-size: 24px;
+      min-block-size: 24px;
+      outline-offset: -3px;
+      padding: 0;
+    }
+
+    #imageDrawerPin svg {
+      inline-size: 16px;
+      block-size: 16px;
+    }
+
+    #imageDrawerPin[aria-pressed="true"] .pin-head { fill: currentColor; }
+  }
 
   /* Compact: the drawer is the whole window, with a bar of its own to close it. */
   @media (max-width: 59.999em) {

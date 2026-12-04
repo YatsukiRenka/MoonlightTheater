@@ -6,10 +6,10 @@ import {availableSelection, generate, materialChoices, promptValue, renderPrompt
 import {drawWithSimilarity, replaySavedCast, seededPresentation, seededStyle} from '../engine/ephemeris.mjs';
 import {hasGeneratedPrompt} from '../history/prompt-history.mjs';
 import {importManualMaterials, resolveManualMaterial} from '../engine/manual-materials.mjs';
-import {catalogPrice, modelPrice, summarizeImageUsage} from '../images/image-usage.mjs';
+import {catalogPrice, modelPrice, priceLabel, summarizeImageUsage} from '../images/image-usage.mjs';
 import {importDesignLibrary} from '../engine/design-library.mjs';
 import {imageCapabilities, imageOptionFields, prepareImageOptions} from '../images/image-options.mjs';
-import {compactStudioLayout, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections, studioZones, studioZonesAt} from './studio-layout.mjs';
+import {compactStudioLayout, isPromptLockEffective, promptFocusDestination, studioPromptState, studioRowSections, studioSettingSections, studioZones, studioZonesAt} from './studio-layout.mjs';
 
 const profile = validate(JSON.parse(readFileSync(new URL('../../profile.json', import.meta.url), 'utf8')));
 const savedSeed = 'TESTSEED';
@@ -22,6 +22,21 @@ const profiles = {library: profile, archived: profile};
 const history = [original];
 
 const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < .001, `${actual} ≠ ${expected}`);
+
+test('the studio exposes Proportions for a cast whose saved prompt still uses 0.2.2', () => {
+  const stored = validate(JSON.parse(readFileSync(new URL('../../library/releases/0.2.2.json', import.meta.url), 'utf8')));
+  const library = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
+  const selection = generate(stored, 'existing-cast', {fixed: {style: 'clean_cel'}}).selection;
+  const prompt = renderPrompt(stored, selection, 'en');
+
+  assert.ok(!studioSettingSections(stored).flatMap(section => section.rows).some(row => row.id === 'proportion'));
+  const picture = studioSettingSections(library, stored).find(section => section.id === 'picture');
+  const ids = picture.rows.map(row => row.id);
+  assert.equal(ids[ids.indexOf('style') + 1], 'proportion');
+  assert.ok(materialChoices(library, 'proportion', selection).some(entry => entry.id === 'chibi_2'));
+  assert.equal(Object.hasOwn(selection, 'proportion'), false);
+  assert.equal(renderPrompt(stored, selection, 'en'), prompt);
+});
 
 test('studio tracks share the masthead edges and leave a 24px settings-to-prompt gutter', () => {
   for (const [width, edge] of [[1280, 51.2], [1440, 57.6], [1920, 72]]) {
@@ -308,6 +323,33 @@ test('Google image estimates honor modality and thinking charges and report miss
   assert.equal(catalogPrice({currency: 'USD', input: 3, output: 4}), null);
   assert.deepEqual(catalogPrice({currency: 'USD', unit: 'per_token', input: 0.000003, output: 0.000004}),
     {currency: 'USD', input: 3, output: 4, source: 'catalog'});
+});
+
+test('xAI and MiniMax image prices include model and reference-image charges', () => {
+  assert.deepEqual(modelPrice('xai', 'grok-imagine-image'), {
+    perImage: 0.02, currency: 'USD', source: 'official',
+  });
+  assert.deepEqual(modelPrice('xai', 'grok-imagine-image-quality'), {
+    perImage: 0.05, currency: 'USD', source: 'official',
+  });
+
+  const xaiTextRate = modelPrice('xai', 'grok-imagine-image-2.0', undefined, {quality: 'auto'});
+  assert.equal(xaiTextRate.perImage, 0.04);
+  assert.equal(summarizeImageUsage({}, 'xai', xaiTextRate, 2).cost.value, 0.08);
+  assert.ok(!priceLabel(xaiTextRate).includes('0.01'));
+
+  const xaiEditRate = modelPrice('xai', 'grok-imagine-image-2.0', undefined, {
+    resolution: '2k', referenceCount: 2,
+  });
+  assert.equal(xaiEditRate.perImage, 0.08);
+  assert.equal(summarizeImageUsage({}, 'xai', xaiEditRate, 3).cost.value, 0.26);
+  const xaiEditLabel = priceLabel(xaiEditRate);
+  assert.ok(xaiEditLabel.includes('0.08'));
+  assert.ok(xaiEditLabel.includes('0.01'));
+
+  const minimaxRate = modelPrice('minimax', 'image-01');
+  assert.equal(summarizeImageUsage({}, 'minimax', minimaxRate, 2).cost.value, 0.007);
+  assert.equal(modelPrice('minimax', 'image-01-live'), null);
 });
 
 test('merge keeps local weights and adds designs, and replace uses the incoming library', () => {

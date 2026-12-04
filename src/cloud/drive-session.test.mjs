@@ -25,6 +25,34 @@ test('Drive session round-trips through injected storage', () => {
   assert.deepEqual(readDriveSession(storage, session.clientId, now), session);
 });
 
+test('Drive session preserves an optional account id and keeps legacy record shape', () => {
+  const storage = memoryStorage();
+  const withAccount = {...session, accountId: 'permission-id'};
+
+  saveDriveSession(storage, withAccount);
+  assert.deepEqual(readDriveSession(storage, session.clientId, now), withAccount);
+
+  saveDriveSession(storage, session);
+  assert.deepEqual(JSON.parse(storage.values.get(DRIVE_SESSION_KEY)), session);
+  assert.deepEqual(readDriveSession(storage, session.clientId, now), session);
+});
+
+test('Drive session can restore expired and near-expiry credentials only when explicitly allowed', () => {
+  for (const expires of [now - 1, now + 59_999]) {
+    const value = JSON.stringify({...session, expires, accountId: 'permission-id'});
+    const defaultStorage = memoryStorage(value);
+    const allowedStorage = memoryStorage(value);
+
+    assert.equal(readDriveSession(defaultStorage, session.clientId, now), undefined);
+    assert.deepEqual(readDriveSession(allowedStorage, session.clientId, now, {allowExpired: true}), {
+      token: session.token,
+      expires,
+      clientId: session.clientId,
+      accountId: 'permission-id',
+    });
+  }
+});
+
 test('Drive session requires a selected client and accepts exactly one minute remaining', () => {
   const storage = memoryStorage();
   const expiring = {...session, expires: now + 60_000};
@@ -45,6 +73,8 @@ test('Drive session read removes expired, nearly expired, wrong-client, malforme
     JSON.stringify({...session, token: 'token with spaces'}),
     JSON.stringify({...session, token: 'token\n'}),
     JSON.stringify({...session, token: 't'.repeat(4097)}),
+    JSON.stringify({...session, accountId: ''}),
+    JSON.stringify({...session, accountId: 'permission\nid'}),
   ];
 
   for (const value of invalidValues) {

@@ -5,8 +5,12 @@ import {initializeImageControls} from './image-controls.mjs';
 import {imageRatingSync} from './image-rating-sync.mjs';
 import {mountImageFeed} from './image-feed.mjs';
 import {createImageViewer} from './image-viewer.mjs';
-import {downloadImageOriginal} from './image-deck.mjs';
-import {imageEndpointIdentity, ImageJobQueue, migrateImageJobResultId, readImageJobStatuses, sameImageEndpoint} from './image-jobs.mjs';
+import {createImageShareDialog} from './image-share-dialog.mjs';
+import {downloadImageBlob, downloadImageOriginal, imageDownloadFilename, imageDownloadTimestamp, readImageOriginal} from './image-deck.mjs';
+import {
+  imageJobEndpointIdentity as imageEndpointIdentity, ImageJobQueue, migrateImageJobResultId, readImageJobStatuses,
+  sameImageJobEndpoint as sameImageEndpoint,
+} from './image-jobs.mjs';
 import {isImagePlateOnScreen, localizeImageJobError, mountImageJobView} from './image-job-view.mjs';
 import {IMAGE_PREFERENCES_KEY, mutateImagePreferences, readImagePreferences, readImageSelection, saveImageSelection,
   selectedImageModel, selectedImageResource} from './image-preferences.mjs';
@@ -17,6 +21,7 @@ import {
 import {imageHistoryByteLimit, onImageHistoryCapacityIncrease, readHistoryLimits} from '../history/history-limits.mjs';
 import {readImageHistoryMarker, withImageHistoryDeletionLock} from './image-storage.mjs';
 import {filterImageHistory} from '../history/history-page.mjs';
+import {CLOUD_ORIGINAL_LOCKED, downloadHistorySelection} from '../history/history-download.mjs';
 import {
   API_RESOURCES_KEY, localizedAPIProviderName, localizedAPIResourceName,
   readAPIResources, removeAPIResource, saveAPIResource, verifyAPIResource,
@@ -24,6 +29,8 @@ import {
 import {authorizeGoogle, currentGoogleToken, describeImageResources, generateImage} from './image-client.mjs';
 import {hasGeneratedPrompt} from '../history/prompt-history.mjs';
 import {imagePromptForJob} from './image-reference-prompt.mjs';
+import {requestsTransparentBackground} from './image-options.mjs';
+import {omitPromptBackground} from './prompt-background.mjs';
 
 function imageBlob(image) {
   if (image instanceof Blob) return image;
@@ -101,7 +108,14 @@ export async function dispatchImageJob(job, {getResource, getAuthorization = () 
   }
 }
 
-export function submitImageJob({context, resource, model}, {controls, jobQueue, showStatus, getMaskContentRows}) {
+function studioPromptForImage({prompt, language}, captured, getPromptSource) {
+  const source = captured.editLayer?.type !== 'mask' && requestsTransparentBackground(captured.options)
+    ? getPromptSource?.()
+    : undefined;
+  return source ? omitPromptBackground({...source, prompt, language}) : {prompt};
+}
+
+export function submitImageJob({context, resource, model}, {controls, jobQueue, showStatus, getMaskContentRows, getPromptSource}) {
   if (!hasGeneratedPrompt(context)) return;
   if (!controls.hasActiveMask() && !context.prompt.trim()) {
     showStatus(() => t('请先填写完整提示词。'), true);
@@ -111,16 +125,22 @@ export function submitImageJob({context, resource, model}, {controls, jobQueue, 
 
   try {
     const captured = controls.capture();
-    const prompt = imagePromptForJob(context.prompt, context.language, captured, getMaskContentRows);
+    const {prompt: studioPrompt} = studioPromptForImage(context, captured, getPromptSource);
+    const prompt = imagePromptForJob(studioPrompt, context.language, captured, getMaskContentRows);
     if (prompt === null) {
       showStatus(() => t('请先选择要在涂抹区域里重画的内容。'), true);
       controls.focusMaskContent();
+      return;
+    }
+    if (!prompt.trim()) {
+      showStatus(() => t('请先填写完整提示词。'), true);
       return;
     }
     showStatus('');
     const {options, references, ratio, editLayer} = captured;
     return jobQueue.enqueue({
       resourceId: resource.id, resource, model, context: {...context, prompt}, options, references, ratio, editLayer,
+      endpointIdentity: imageEndpointIdentity(resource),
       sessionOnlyEditLayer: controls.hasPaintedMask(),
     });
   } catch (error) {
@@ -355,17 +375,31 @@ export function createImageHistoryDeletion({waitForDeletionJob, hasActiveJob, jo
   return {readHistoryDeletionRequest, deleteHistoryImages};
 }
 
-export async function downloadSelectedImageHistory(ids, records, download) {
+export function selectedImageHistoryFrames(ids, records) {
   const selected = new Set(ids);
-  let failed = 0;
+  const frames = [];
   for (const record of records) {
     if (!selected.has(record.id)) continue;
+    const date = new Date(record.time ?? 0);
+    if (!Number.isFinite(date.getTime())) date.setTime(0);
     for (let slot = 0; slot < record.images.length; slot++) {
-      try { await download(record, slot); }
-      catch { failed++; }
+      frames.push({record, slot, date});
     }
   }
-  return failed;
+  return frames;
+}
+
+export async function loadHistoryDownloadOriginal(record, slot, cloud, {signal} = {}) {
+  signal?.throwIfAborted();
+  const remote = imageHistoryCloudFrame(record, slot);
+  if (remote && !cloud.ready) return CLOUD_ORIGINAL_LOCKED;
+  try {
+    return await readImageOriginal(record, slot, cloud, {signal});
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (remote && (!cloud.ready || error?.status === 401 || error?.code === 'gallery-locked')) return CLOUD_ORIGINAL_LOCKED;
+    throw error;
+  }
 }
 
 export function mountImageHistoryFeed({
@@ -439,8 +473,9 @@ export function mountImageHistoryFeed({
 }
 
 export function initializeImages(getPrompt, cloud, {
-  notify = () => {}, getPresentationAspect = () => undefined, getMaskContentRows = () => [],
+  notify = () => {}, getPresentationAspect = () => undefined, getMaskContentRows = () => [], getPromptSource,
   imageRatings = () => null, ratingForImage, onRateImage, canRate,
+  shareContext,
   onDeleteRecord, onHistoryVisible, onHistorySelect,
   onRemoteHistoryChange = () => {}, onReferenceAvailabilityChange = () => {},
 } = {}) {
@@ -464,7 +499,14 @@ export function initializeImages(getPrompt, cloud, {
 
   const selection = readImageSelection();
   const controls = initializeImageControls(readImagePreferences(selection),
-    change => mutateImagePreferences(change, selection), {getMaskContentRows});
+    change => mutateImagePreferences(change, selection), {getMaskContentRows, getBackgroundOmission});
+
+  function getBackgroundOmission(captured) {
+    const context = getPrompt();
+    if (!hasGeneratedPrompt(context)) return;
+    return studioPromptForImage(context, captured, getPromptSource).backgroundText;
+  }
+
   const ratingOptions = {ratingForImage, canRate, onRateImage: onRateImage && ((record, index, feedback) => {
     const previousRatings = historyFeed.viewer.isOpen ? imageRatings(record) : undefined;
     const changed = onRateImage(record, index, feedback);
@@ -498,6 +540,10 @@ export function initializeImages(getPrompt, cloud, {
   let historyRead = 0;
   let historyCriteria = {rating: '', query: ''};
   let uploadQueue = Promise.resolve();
+  const failedCloudUploads = new Map();
+  const cloudUploadListeners = new Set();
+  const deletingImages = new Map();
+  let cloudUploadRetryVersion = 0;
   const queuedCloudUploads = new Set();
   let activeCloudUpload;
   const cloudUploadCounts = new Map();
@@ -532,8 +578,17 @@ export function initializeImages(getPrompt, cloud, {
     onDeleteRecord,
     canDeleteRecord: (record, job) => canDeleteImage(record?.id ?? job.resultId, feedJobStatuses),
   });
+  const imageShareDialog = shareContext && createImageShareDialog({
+    document,
+    getContext: shareContext,
+    getLocation: () => document.defaultView?.location ?? globalThis.location,
+  });
   const viewerOptions = {
     document, ...ratingOptions, cloud, onDeleteRecord,
+    ...(imageShareDialog && {
+      onShareImage: options => imageShareDialog.open(options),
+      closeShareImage: owner => imageShareDialog.close(owner),
+    }),
     isUploading: record => cloudUploadCounts.has(record?.id),
   };
   const viewer = createImageViewer({
@@ -571,9 +626,12 @@ export function initializeImages(getPrompt, cloud, {
   });
 
   const imageSettings = initializeImageSettings({
-    verify: (provider, values, id) => verifyAPIResource(provider, values, {id, authorization: authorizations.get(id)}),
+    verify: (provider, values, id, signal) => verifyAPIResource(provider, values, {
+      id, signal, authorization: authorizations.get(id),
+    }),
     async save(draft) {
       const saved = await saveAPIResource(draft);
+      if (!saved) return saved;
       if (saved.provider === 'gemini-oauth' && currentGoogleToken(draft.verification?.authorization, saved.config)) {
         authorizations.set(saved.id, draft.verification.authorization);
       }
@@ -593,7 +651,7 @@ export function initializeImages(getPrompt, cloud, {
   studioResource.onclick = () => {
     if (!availability) return;
     showStatus('');
-    imageSettings.openAdd(studioResource, (message, error) => showStatus(message, error), {
+    imageSettings.openAdd(studioResource, {
       provider: availability.get(resourceSelect.value)?.provider ?? 'custom',
       onSaved({id, model: savedModel}) {
         selection.resourceId = id;
@@ -743,11 +801,15 @@ export function initializeImages(getPrompt, cloud, {
       for (const upload of uploads) upload.deletion = decision;
     }
     let removed = false;
+    deletingImages.set(id, (deletingImages.get(id) ?? 0) + 1);
     try {
       const outcome = await remove();
       removed = outcome.deleted === true;
       return outcome;
     } finally {
+      const remaining = deletingImages.get(id) - 1;
+      if (remaining) deletingImages.set(id, remaining);
+      else deletingImages.delete(id);
       settle?.(removed);
     }
   }
@@ -772,10 +834,23 @@ export function initializeImages(getPrompt, cloud, {
     waitForDeletionJob, hasActiveJob, jobQueue, withUploadsHeld, afterDelete: refreshAfterImageDeletion,
   });
 
-  async function downloadHistoryImages(ids) {
-    const failed = await downloadSelectedImageHistory(ids, historyFeed.visible,
-      (record, slot) => downloadImageOriginal(document, record, slot, cloud));
-    if (failed) notify(() => t('有 {n} 张原图未能下载。', {n: failed}), 'error');
+  function downloadHistoryImages(ids, {signal, onProgress} = {}) {
+    const frames = selectedImageHistoryFrames(ids, historyFeed.visible);
+    return downloadHistorySelection(frames, {
+      signal, onProgress,
+      zipFilename: 'moonlight-images-' + imageDownloadTimestamp(new Date()) + '.zip',
+      entryName: ({record, slot, date}, blob) => imageDownloadFilename(record, slot, blob.type, date),
+      downloadZip: (blob, name) => downloadImageBlob(document, blob, name),
+      async downloadSingle({record, slot}, {signal}) {
+        try {
+          await downloadImageOriginal(document, record, slot, cloud, {signal});
+        } catch {
+          if (!signal?.aborted) notify(() => t('有 {n} 张原图未能下载。', {n: 1}), 'error');
+        }
+      },
+      loadOriginal: ({record, slot}, {signal}) => loadHistoryDownloadOriginal(record, slot, cloud, {signal}),
+      notify: (tone, key, params) => notify(() => t(key, params), tone),
+    });
   }
 
   function openFeed() {
@@ -802,13 +877,14 @@ export function initializeImages(getPrompt, cloud, {
     return job.status === 'partial' || (job.status === 'completed' && !job.result?.warning) ? '' : jobMessage(job);
   }
 
-  function queueCloudUpload(record, staged, upload) {
+  function queueCloudUpload(record, staged, upload, retry) {
     if (!cloud.enabled) {
       if (staged?.saved) void releaseStagedCloudImageHistory(record.id).catch(() => {});
       showCloudStatus(() => [t('自动同步已关闭。'), staged?.saved && t('本机已保留原图。')].filter(Boolean).join(' '));
       return;
     }
-    const queued = {record, staged, upload};
+    const queued = {record, staged, upload, retryVersion: cloudUploadRetryVersion};
+    failedCloudUploads.delete(record.id);
     queuedCloudUploads.add(queued);
     cloudUploadCounts.set(record.id, (cloudUploadCounts.get(record.id) ?? 0) + 1);
     uploadsPending++;
@@ -821,23 +897,40 @@ export function initializeImages(getPrompt, cloud, {
       let messages = [];
       let warning = false;
       let uploaded = false;
-      let skippedDeleted = false;
+      let skipped = false;
+      const hasHistoryRecord = staged?.saved || retry?.fromHistory;
       try {
-        const thin = queued.deletion && await queued.deletion ? null : await upload(record);
-        if (!thin || queued.deletion && await queued.deletion) skippedDeleted = true;
-        else {
-          uploaded = true;
-          const merged = staged?.saved && await withImageHistoryDeletionLock(async () => {
-            if (await readImageHistoryMarker(record.id)) return null;
-            return await replaceImageHistoryWithCloud(record, thin) ? null : mergeCloudImageHistory([thin]);
-          });
-          messages.push(() => t('图片已保存到云图库。'));
-          if (merged?.removed) messages.push(() => t('移除了 {n} 批已有云端备份的本地缓存。', {n: merged.removed}));
+        if (queued.deletion && await queued.deletion) skipped = true;
+        else if (retry && !retry.canContinue()) {
+          if (queued.retryVersion === cloudUploadRetryVersion) failedCloudUploads.set(record.id, retry.entry);
+          skipped = true;
+        } else {
+          const thin = await upload(record);
+          if (!thin || queued.deletion && await queued.deletion) skipped = true;
+          else {
+            uploaded = true;
+            failedCloudUploads.delete(record.id);
+            if (queued.retryVersion === cloudUploadRetryVersion) {
+              for (const listener of cloudUploadListeners) listener(record.id);
+            }
+            const merged = hasHistoryRecord && await withImageHistoryDeletionLock(async () => {
+              if (await readImageHistoryMarker(record.id)) return null;
+              return await replaceImageHistoryWithCloud(record, thin) ? null : mergeCloudImageHistory([thin]);
+            });
+            messages.push(() => t('图片已保存到云图库。'));
+            if (merged?.removed) messages.push(() => t('移除了 {n} 批已有云端备份的本地缓存。', {n: merged.removed}));
+          }
         }
       } catch (error) {
         if (error.code === 'cloud-sync-disabled') {
           messages = [() => t('自动同步已关闭。')];
         } else {
+          if (!uploaded && queued.retryVersion === cloudUploadRetryVersion) {
+            for (const listener of cloudUploadListeners) listener(record.id, {id: record.id, error});
+            if (!record.cloud && (hasHistoryRecord || jobRecords.has(record.id)) && cloud.enabled) {
+              failedCloudUploads.set(record.id, {upload, signature: cloudUploadSignature(record), error});
+            }
+          }
           messages = uploaded
             ? [() => `${t('图片已保存到云图库。')} ${t('暂时无法更新本机历史。')}`]
             : [() => `${t('云图库同步失败。')} ${localizeAppError(error)}`];
@@ -847,8 +940,14 @@ export function initializeImages(getPrompt, cloud, {
         activeCloudUpload = undefined;
         if (staged?.saved) await releaseStagedCloudImageHistory(record.id).catch(() => {});
       }
-      if (!skippedDeleted) try {
+      if (!skipped) try {
         const local = await readImageHistory();
+        if (failedCloudUploads.size) {
+          const retainedIds = new Set(local.map(item => item.id));
+          for (const id of failedCloudUploads.keys()) {
+            if (!retainedIds.has(id) && !jobRecords.has(id)) failedCloudUploads.delete(id);
+          }
+        }
         const limits = readHistoryLimits();
         const entry = local.find(item => item.id === record.id);
         if (entry) {
@@ -879,7 +978,21 @@ export function initializeImages(getPrompt, cloud, {
     });
   }
 
+  async function waitForCloudUploads() {
+    let observed;
+    do {
+      observed = uploadQueue;
+      await observed;
+    } while (observed !== uploadQueue);
+  }
+
+  function discardCloudUploadRetries() {
+    cloudUploadRetryVersion++;
+    failedCloudUploads.clear();
+  }
+
   function cancelQueuedCloudUpload(recordId, {includeStaged = false} = {}) {
+    if (includeStaged) failedCloudUploads.delete(recordId);
     for (const queued of queuedCloudUploads) {
       if (queued.record.id !== recordId || (!includeStaged && queued.staged?.saved)) continue;
       queuedCloudUploads.delete(queued);
@@ -893,7 +1006,9 @@ export function initializeImages(getPrompt, cloud, {
   }
 
   cloud.onSettingsChange(() => {
-    if (cloud.enabled || !queuedCloudUploads.size) return;
+    if (cloud.enabled) return;
+    discardCloudUploadRetries();
+    if (!queuedCloudUploads.size) return;
     for (const queued of queuedCloudUploads) {
       const {record, staged} = queued;
       if (staged?.saved) void releaseStagedCloudImageHistory(record.id).catch(() => {});
@@ -1319,6 +1434,7 @@ export function initializeImages(getPrompt, cloud, {
     jobsView.refreshLanguage(jobCardMessage);
     feed.refreshLanguage();
     viewer.refreshLanguage();
+    imageShareDialog?.refreshLanguage();
     if (feedStatus.textContent) feedStatus.textContent = t('无法读取此浏览器的生图记录。');
     historyFeed.refreshLanguage();
     showStatus(statusMessage, statusError);
@@ -1351,7 +1467,7 @@ export function initializeImages(getPrompt, cloud, {
     event.preventDefault();
     if (generate.disabled) return;
     submitImageJob({context: getPrompt(), resource: resources.get(resourceSelect.value), model: model.value},
-      {controls, jobQueue, showStatus, getMaskContentRows});
+      {controls, jobQueue, showStatus, getMaskContentRows, getPromptSource});
   };
 
   refreshAvailability();
@@ -1375,6 +1491,17 @@ export function initializeImages(getPrompt, cloud, {
   });
   return {showHistory, hideHistory, refreshLanguage, updatePromptAvailability, matchPresentationAspect,
     deleteHistoryImages, downloadHistoryImages, readHistoryDeletionRequest,
+    drainCloudUploads: canContinue => drainCloudUploads({
+      waitForUploads: waitForCloudUploads, failedUploads: failedCloudUploads, readRecord: imageJobHistory.read,
+      readJobRecord: id => jobRecords.get(id),
+      watchUploads(listener) {
+        cloudUploadListeners.add(listener);
+        return () => cloudUploadListeners.delete(listener);
+      },
+      canContinue: () => cloud.enabled && canContinue(), isDeleting: id => deletingImages.has(id), queueUpload: queueCloudUpload,
+    }),
+    discardCloudUploadRetries,
+    refreshBackgroundOmission: controls.refreshBackgroundOmission,
     historyRecords: () => historyFeed.visible,
     setHistorySelection: selection => historyFeed.setSelection(selection),
     getJobs: () => jobQueue.jobs,
@@ -1399,4 +1526,45 @@ export function initializeImages(getPrompt, cloud, {
 
 export function canGenerateImage(promptContext, resourceReady, modelId) {
   return Boolean(hasGeneratedPrompt(promptContext) && resourceReady && modelId);
+}
+
+export async function drainCloudUploads({waitForUploads, failedUploads, readRecord, readJobRecord = () => null,
+  canContinue, isDeleting, queueUpload, watchUploads = () => () => {}}) {
+  const failures = new Map();
+  const stopWatching = watchUploads((id, failure) => {
+    if (failure) failures.set(id, failure);
+    else failures.delete(id);
+  });
+  try {
+    await waitForUploads();
+    // Keep only the signature and original account/consent binding between attempts.
+    for (const [id, entry] of [...failedUploads]) {
+      if (!canContinue()) break;
+      let stored;
+      let readFailed = false;
+      try { stored = await readRecord(id); }
+      catch { readFailed = true; }
+      if (!canContinue()) break;
+      if (isDeleting(id) || failedUploads.get(id) !== entry) continue;
+      const record = stored ?? readJobRecord(id);
+      if (!record && readFailed) {
+        failures.set(id, {id, error: entry.error});
+        continue;
+      }
+      if (!record || record.cloud || cloudUploadSignature(record) !== entry.signature) {
+        failedUploads.delete(id);
+        continue;
+      }
+      queueUpload(record, null, entry.upload, {entry, canContinue, fromHistory: Boolean(stored)});
+    }
+    await waitForUploads();
+    return {failedUploads: [...failures.values()]};
+  } finally {
+    stopWatching();
+  }
+}
+
+export function cloudUploadSignature(record) {
+  const frames = record.images.map((image, index) => [record.imageIndices?.[index] ?? index, image.type, image.size]);
+  return JSON.stringify([record.time, frames]);
 }

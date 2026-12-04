@@ -828,6 +828,8 @@
 
   .toast > :first-child { color: var(--ink-2); }
   .toast > :first-child svg { display: block; inline-size: 1rem; block-size: 1rem; }
+  .toast-action-content { display: grid; justify-items: start; gap: .25rem; }
+  .toast-action-content > a { min-block-size: var(--h-m); white-space: normal; }
   .toast[data-tone="success"] > :first-child { color: var(--accent); }
   .toast[data-tone="error"] { border-color: var(--error); }
   .toast[data-tone="error"] > :first-child { color: var(--error); }
@@ -837,6 +839,8 @@
   @keyframes toast-out { to { translate: 0 -.375rem; opacity: 0; } }
 
   @media (max-width: 59.999em) {
+    .toast-action-content > a { min-block-size: 44px; }
+
     :root[data-boot-page] {
       --page-moon-gutter: 0px;
       --page-moon-inset: 0px;

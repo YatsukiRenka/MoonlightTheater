@@ -5,9 +5,13 @@ import {renderPrompt, validate} from './engine.mjs';
 
 const readJson = filename => JSON.parse(readFileSync(new URL(filename, import.meta.url), 'utf8'));
 const profile = validate(readJson('../../library/official.json'));
-const {cases} = readJson('./engine-golden-v2.json');
+const golden = readJson('./engine-golden-v2.json');
+const {cases} = golden;
 
 test('schema 2 prompt renderer matches every golden selection in all languages', async t => {
+  assert.equal(typeof golden.note, 'string');
+  assert.ok(golden.note.includes(`library/official.json ${profile.profileVersion}`),
+    `golden fixture should name library version ${profile.profileVersion}`);
   assert.equal(cases.length, 42);
   for (const {name, selection, manual, prompts} of cases) {
     await t.test(name, () => {

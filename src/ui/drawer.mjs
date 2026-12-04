@@ -27,7 +27,7 @@ function inside(rect, {clientX, clientY}) {
   return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
 }
 
-export function setupDrawer(dialog) {
+export function setupDrawer(dialog, {onDismiss} = {}) {
   const doc = dialog.ownerDocument;
   const heading = doc.getElementById(dialog.getAttribute('aria-labelledby'));
   let returnFocus;
@@ -78,6 +78,11 @@ export function setupDrawer(dialog) {
     else finish();
   }
 
+  function dismiss() {
+    if (onDismiss) onDismiss();
+    else close();
+  }
+
   dialog.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.key !== 'Tab') return;
     const stops = tabStops();
@@ -87,12 +92,12 @@ export function setupDrawer(dialog) {
     (next ?? heading)?.focus();
   });
   dialog.addEventListener('click', event => {
-    if (event.target.closest('[data-drawer-close]')) close();
+    if (event.target.closest('[data-drawer-close]')) dismiss();
   });
   dialog.addEventListener('cancel', event => {
     if (event.defaultPrevented) return;
     event.preventDefault();
-    close();
+    dismiss();
   });
   dialog.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;
@@ -101,7 +106,7 @@ export function setupDrawer(dialog) {
   dialog.addEventListener('pointerup', event => {
     if (event.pointerId !== backdropPointer) return;
     backdropPointer = undefined;
-    if (event.target === dialog && !inside(dialog.getBoundingClientRect(), event)) close();
+    if (event.target === dialog && !inside(dialog.getBoundingClientRect(), event)) dismiss();
   });
   dialog.addEventListener('pointercancel', () => { backdropPointer = undefined; });
   dialog.addEventListener('close', () => {

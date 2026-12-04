@@ -104,7 +104,7 @@
   }
 
   /* The prompt stays painted under the open drawer, so the frosted sheet has something to blur. */
-  #studio[data-image-drawer="open"] #promptZone { pointer-events: none; }
+  #studio[data-image-drawer="open"] #promptZone[inert] { pointer-events: none; }
 
   .recent-casts {
     position: relative;

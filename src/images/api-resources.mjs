@@ -1,14 +1,19 @@
 import {
   apiResourceEndpoint, clearLegacyImageResources, readImageResources, requestImageResourceJSON,
-  resolveImageResourceConfig, validAPIResourceKey, verifyAPIResourceCatalogKey, verifyImageResourceConfig,
+  resolveImageResourceConfig, ResourceFieldError, validAPIResourceKey,
+  verifyAPIResourceCatalogKey, verifyImageResourceConfig,
 } from './image-client.mjs';
 import {catalogPrice} from './image-usage.mjs';
+import {imageProviderAdapters} from './image-providers.mjs';
 import {t} from '../ui/i18n.mjs';
 import {withWriteLock} from '../history/storage-locks.mjs';
 import {throwIfAborted} from './image-stream.mjs';
 
+const registeredProviders = Object.entries(imageProviderAdapters);
+
 export const apiProviderNames = Object.freeze({
   openai: 'OpenAI', gemini: 'Gemini', 'gemini-oauth': 'Gemini · Google OAuth', custom: '自定义接口',
+  ...Object.fromEntries(registeredProviders.map(([id, adapter]) => [id, adapter.resourceName])),
 });
 
 export const designAPIProviderNames = Object.freeze({
@@ -23,6 +28,7 @@ const providerLabelKeys = Object.freeze({
   gemini: 'Gemini',
   'gemini-oauth': 'Gemini（Google OAuth）',
   custom: '自定义接口',
+  ...Object.fromEntries(registeredProviders.map(([id, adapter]) => [id, adapter.label ?? adapter.resourceName])),
   'custom-openai': '自定义（OpenAI 兼容）',
   'custom-gemini': '自定义（Gemini 格式）',
 });
@@ -52,9 +58,11 @@ export function canonicalAPIResourceName(name, provider) {
 export function localizedAPIResourceName(row, translate = t) {
   const canonical = canonicalAPIResourceName(row?.name, row?.provider);
   if (!canonical) return row?.name || '';
-  const provider = localizedAPIProviderName(row.provider, translate);
-  const suffix = canonical.slice(allProviderNames[row.provider].length).trim();
-  return suffix ? translate('{provider} {n}', {provider, n: suffix}) : provider;
+  const defaultName = allProviderNames[row.provider];
+  const name = Object.hasOwn(imageProviderAdapters, row.provider)
+    ? translate(defaultName) : localizedAPIProviderName(row.provider, translate);
+  const suffix = canonical.slice(defaultName.length).trim();
+  return suffix ? translate('{provider} {n}', {provider: name, n: suffix}) : name;
 }
 
 export const API_RESOURCES_KEY = 'moonlight-image-resources-v2';
@@ -109,10 +117,12 @@ function unusedResourceName(provider, rows, providers) {
 
 function savedConfig(kind, provider, raw) {
   const config = {};
-  const fields = kind.identityFields[provider] || [];
+  const adapter = kind === imageResourceKind ? imageProviderAdapters[provider] : undefined;
+  const fields = adapter?.identityFields ?? kind.identityFields[provider] ?? [];
   for (const field of [...fields, 'model']) {
     if (typeof raw[field] === 'string') config[field] = raw[field];
   }
+  if (adapter?.normalizeRegion) config.region = adapter.normalizeRegion(raw.region);
   if (kind === designResourceKind && (provider === 'custom-openai' || provider === 'custom-gemini')) {
     config.format = designResourceFormat(provider);
   }
@@ -182,7 +192,7 @@ function persistResourceRows(kind, storage, rows) {
 function validateResourceName(name, previous, provider, rows, providers) {
   const label = (typeof name === 'string' ? name.trim() : '') || previous?.name || unusedResourceName(provider, rows, providers);
   if (label.length > 80 || /[\x00-\x1f\x7f]/.test(label)) {
-    throw new Error(t('接口名称最多可填写 80 个字符。'));
+    throw new ResourceFieldError('name', '接口名称最多可填写 80 个字符。');
   }
   return label;
 }
@@ -212,11 +222,14 @@ async function verifyResource(kind, provider, values, options = {}) {
   return makeVerificationProof(kind, provider, verified, {id: row?.id, origin, storage});
 }
 
-async function saveResource(kind, {id, provider, name, values, verification, concurrency} = {}, options = {}) {
+async function saveResource(kind, {
+  id, provider, name, values, verification, concurrency, metadataOnly, retainModel, shouldWrite,
+} = {}, options = {}) {
   validatedProvider(kind, provider);
   const storage = options.storage ?? globalThis.localStorage;
   const origin = options.origin ?? defaultOrigin();
   return withWriteLock(kind.key, () => {
+    if (shouldWrite && !shouldWrite()) return;
     const all = readResourceRows(kind, storage);
     const previous = findTarget(all, id, provider);
     const match = savedProofs.get(verification);
@@ -224,8 +237,16 @@ async function saveResource(kind, {id, provider, name, values, verification, con
       || match.provider !== provider || match.id !== previous?.id)) {
       throw new Error(t('请先验证当前接口配置并获取模型。'));
     }
+    if (retainModel && previous) {
+      const model = previous.config.model;
+      const manualDesign = kind === designResourceKind && provider.startsWith('custom-') && !match?.verified.draft.modelsURL
+        && Boolean(match);
+      if (verification && !manualDesign && !verification.models.includes(model)) return;
+      values = {...values, model};
+    }
     const label = validateResourceName(name, previous, provider, all, kind.providers);
-    const config = kind.resolve(provider, values, {previous: previous?.config, origin, verification: match?.verified});
+    const config = metadataOnly && previous ? previous.config
+      : kind.resolve(provider, values, {previous: previous?.config, origin, verification: match?.verified, retainModel});
     const row = {id: previous?.id ?? kind.newId(), provider, name: label};
     if (kind === imageResourceKind) {
       row.concurrency = normalizeAPIResourceConcurrency(concurrency, previous?.concurrency ?? 1);
@@ -327,7 +348,7 @@ function validateDesignResource(provider, values, previous, origin) {
   const field = name => typeof input[name] === 'string' ? input[name].trim() : '';
   const enteredKey = field('key');
   const key = enteredKey || previous?.key || '';
-  if (!validAPIResourceKey(key)) throw new Error(t('请填写有效的 API Key。'));
+  if (!validAPIResourceKey(key)) throw new ResourceFieldError('key', '请填写有效的 API Key。');
 
   const format = designResourceFormat(provider);
   if (provider === 'openai' || provider === 'gemini') return {key};
@@ -339,17 +360,17 @@ function validateDesignResource(provider, values, previous, origin) {
     const message = format === 'gemini'
       ? '请填写包含 models/{model}:generateContent 的外部 Gemini 对话接口地址。'
       : '请填写外部 HTTPS chat/completions 接口或本机回环 HTTP 地址。';
-    throw new Error(t(message));
+    throw new ResourceFieldError('url', message);
   }
   const oldEndpoint = validTextEndpoint(previous?.url, previous?.format, origin);
   if (!enteredKey && previous?.key
     && (format !== previous.format || endpoint.origin !== oldEndpoint?.origin)) {
-    throw new Error(t('更换自定义接口域名或协议时，请填写该接口的 API Key。'));
+    throw new ResourceFieldError('key', '更换自定义接口域名或协议时，请填写该接口的 API Key。');
   }
   if (modelsURL) {
     const catalog = modelsURL.length <= 2048 ? apiResourceEndpoint(modelsURL, origin) : null;
     if (!catalog || catalog.origin !== endpoint.origin) {
-      throw new Error(t('请填写与对话接口同源的模型列表地址。'));
+      throw new ResourceFieldError('modelsURL', '请填写与对话接口同源的模型列表地址。');
     }
   }
   return {key, format, url, modelsURL};
@@ -360,19 +381,22 @@ function isDesignIdentityUnchanged(draft, previous, provider) {
   return designIdentityFields[provider].every(field => draft[field] === (field === 'modelsURL' ? previous[field] || '' : previous[field]));
 }
 
-function resolveDesignResourceConfig(provider, values, {previous, origin = defaultOrigin(), verification} = {}) {
+function resolveDesignResourceConfig(provider, values, {previous, origin = defaultOrigin(), verification, retainModel} = {}) {
   const input = isObject(values) ? values : {};
   const draft = validateDesignResource(provider, input, previous, origin);
   const match = verification?.provider === provider && verification.origin === origin
     && JSON.stringify(verification.draft) === JSON.stringify(draft);
+  const model = typeof input.model === 'string' ? input.model.trim() : '';
   let models;
-  if (match) models = verification.models;
+  if (match) {
+    models = retainModel && provider.startsWith('custom-') && !draft.modelsURL && validDesignModel(model, draft.format)
+      ? [model] : verification.models;
+  }
   else if (!verification && isDesignIdentityUnchanged(draft, previous, provider)) models = previous.models;
   if (!Array.isArray(models) || !models.length) {
     throw new Error(t('请先验证当前接口配置并获取模型。'));
   }
-  const model = typeof input.model === 'string' ? input.model.trim() : '';
-  if (!models.includes(model)) throw new Error(t('请从返回的列表中选择一个模型。'));
+  if (!models.includes(model)) throw new ResourceFieldError('model', '请从返回的列表中选择一个模型。');
   return {...draft, models: [...new Set(models)], model};
 }
 
@@ -493,7 +517,7 @@ async function verifyDesignResourceConfig(provider, values, {
   let models;
   if (provider.startsWith('custom-') && !draft.modelsURL) {
     const model = typeof input.model === 'string' ? input.model.trim() : '';
-    if (!validDesignModel(model, draft.format)) throw new Error(t('请先输入有效的模型名称。'));
+    if (!validDesignModel(model, draft.format)) throw new ResourceFieldError('model', '请先输入有效的模型名称。');
     models = [model];
   } else {
     models = await fetchDesignCatalog({provider, config: draft}, {origin, send, signal});

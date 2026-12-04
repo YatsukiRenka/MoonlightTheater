@@ -122,6 +122,22 @@ test('a background success toast keeps its full delay until the tab returns', ()
   });
 });
 
+test('a toast can take the user to Storage & Backup with a translated link', () => {
+  withFakeTimers(() => {
+    const {stack, liveRegions} = toastFixture();
+    const notify = mountToasts(stack, liveRegions);
+    let label = '保存与备份';
+    notify('Connect to Drive first.', 'warning', {href: '#historyBackup', label: () => label});
+    const link = stack.children[0].children[1].children[1];
+    assert.equal(link.href, '#historyBackup');
+    assert.equal(link.textContent, '保存与备份');
+
+    label = 'Storage & Backup';
+    notify.refreshLanguage();
+    assert.equal(link.textContent, 'Storage & Backup');
+  });
+});
+
 test('identical live notifications reuse their toast and restart its delay', () => {
   withFakeTimers(timers => {
     const {stack, liveRegions} = toastFixture();

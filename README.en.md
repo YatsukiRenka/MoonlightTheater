@@ -18,14 +18,15 @@ The entire app runs as a static website with no backend. Generating prompts requ
 
 ## Features
 
-- **Character settings** cover 25 rows, including palette, face, hair, outfit, accessories, and scene. For each row, you can lock or reroll the value, choose it from the list, or enter it yourself.
-- **Library** comes with 384 entries, 105 palettes, 17 art styles, and 8 presentation formats. You can add, delete, or edit items, adjust weights, and import or export the library.
+- **Character settings** cover 26 rows, including palette, face, hair, outfit, accessories, scene, and a separate proportions row. You can lock or reroll settings, choose values from a list, or enter them by hand.
+- **Library** comes with 387 entries, 105 palettes, 16 art styles, and 8 presentation formats. You can add, delete, or edit items, adjust weights, and import or export the library.
 - **Three languages** are available (中文, English, and 日本語). Prompts follow the page language.
-- **Images** lets you connect OpenAI, Gemini, or a compatible API to generate images on the page.
+- **Images** lets you generate images on the page with OpenAI, Gemini, xAI (Grok Imagine), MiniMax, Volcengine Ark (Seedream, experimental), Alibaba Cloud Model Studio (DashScope), NovelAI, or a custom endpoint.
 - **Reference Images and Inpainting** lets you draw the same character from reference images and repaint only the area you brush over.
 - **AI Autofill** lets a model fill in your character settings from an image or a one-sentence description.
-- **History** stores prompts and images separately. You can search, rate, manage in bulk, export, and import them.
-- **Cloud gallery** is optional. It encrypts images and stores them in your own Google Drive.
+- **Sharing** lets you share an image from the viewer or send a link to its character settings.
+- **History** stores prompts and images separately. You can search, rate, manage in bulk, export, and import them, and download multiple images as a ZIP.
+- **Cloud gallery and backups** are optional. You can store encrypted images in your own Google Drive and list, restore, or permanently delete Drive backups.
 - **Tools · Denoise** removes the fish-scale texture and fragmented shading GPT image models leave in anime-style pictures, without redrawing them. It runs on your own GPU in the browser (WebGPU required), and images are not uploaded.
 
 ## Run locally
@@ -40,7 +41,7 @@ Then open <http://127.0.0.1:8000>. Windows may treat `.mjs` files as plain text.
 
 ## Documentation
 
-See the [Wiki](https://github.com/YatsukiRenka/MoonlightTheater/wiki) for details.
+See the [Wiki](https://github.com/YatsukiRenka/MoonlightTheater/wiki/English) for details.
 
 | Topic | Page |
 | --- | --- |
@@ -54,7 +55,7 @@ See the [Wiki](https://github.com/YatsukiRenka/MoonlightTheater/wiki) for detail
 | Where data is stored and where it is sent | [Privacy and Security](https://github.com/YatsukiRenka/MoonlightTheater/wiki/Privacy-and-Security) |
 | Directory structure, tests, builds, GitHub Pages, and browser support | [Development and Deployment](https://github.com/YatsukiRenka/MoonlightTheater/wiki/Development-and-Deployment) |
 
-The site also has a [Privacy Policy](https://yatsukirenka.github.io/MoonlightTheater/privacy.html) and [Terms of Service](https://yatsukirenka.github.io/MoonlightTheater/terms.html).
+The site also has a [Privacy Policy](https://yatsukirenka.github.io/MoonlightTheater/privacy.html), with details about anonymous GoatCounter page statistics, and [Terms of Service](https://yatsukirenka.github.io/MoonlightTheater/terms.html).
 
 ## Special thanks
 

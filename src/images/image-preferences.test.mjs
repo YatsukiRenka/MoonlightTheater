@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {imageCapabilities, imageOptionRatio} from './image-options.mjs';
+import {imageAspectMatch, imageCapabilities, imageOptionFields, imageOptionRatio} from './image-options.mjs';
 import {
   IMAGE_PREFERENCES_KEY, applyImagePreset, createImagePreferences, deleteImagePreset,
   migrateImagePreferences, mutateImagePreferences, readImagePreferences, readImageSelection, renameImagePreset,
@@ -197,6 +197,84 @@ test('base ratio and size cross provider aliases while model overrides remain au
   }, openAIKey, openAI());
   assert.equal(withOverride.values.quality, 'low');
   assert.equal(withOverride.values.output_format, 'jpeg');
+});
+
+test('providers without automatic aspect choices default to portrait from their adapter fields', () => {
+  const providers = [
+    ['seedream', 'doubao-seedream-5-5-261028'],
+    ['dashscope', 'qwen-image-2.0-pro'],
+    ['minimax', 'image-01'],
+  ];
+
+  for (const [provider, model] of providers) {
+    const caps = imageCapabilities(provider, provider, model);
+    const aspectField = imageOptionFields(caps).find(field => field.key === 'aspectRatio');
+    assert.ok(aspectField, `${provider} exposes aspect ratio`);
+    assert.equal(aspectField.values.some(([value]) => value === '' || value === 'auto'), false);
+    assert.equal(resolveImagePreference({}, `${provider}:${provider}:${model}`, caps).values.aspectRatio, '2:3');
+  }
+
+  const minimax = imageCapabilities('minimax', 'minimax', 'image-01');
+  const limitedRatios = {...minimax, ratios: ['9:16', '1:1', '3:4']};
+  const field = imageOptionFields(limitedRatios).find(option => option.key === 'aspectRatio');
+  assert.equal(field.defaultValue, '3:4');
+  assert.equal(resolveImagePreference({}, 'minimax:limited-ratios', limitedRatios).values.aspectRatio, '3:4');
+});
+
+test('automatic aspect options and NovelAI’s pixel default remain available without saved choices', () => {
+  const models = [
+    ['openai', 'gpt-image-1', 'size', undefined],
+    ['gemini', 'gemini-2.5-flash-image', 'aspectRatio', undefined],
+    ['xai', 'grok-imagine-image', 'aspectRatio', undefined],
+    ['novelai', 'nai-diffusion-4-5-full', 'size', '832x1216'],
+  ];
+
+  for (const [provider, model, field, expected] of models) {
+    const caps = imageCapabilities(provider, provider, model);
+    const {values} = resolveImagePreference({}, `${provider}:${provider}:${model}`, caps);
+    assert.equal(values[field], expected, provider);
+  }
+});
+
+test('stored aspect choices win, while stored automatic values fall back for fixed providers', () => {
+  const provider = 'seedream';
+  const model = 'doubao-seedream-5-5-261028';
+  const modelKey = `${provider}:${provider}:${model}`;
+  const caps = imageCapabilities(provider, provider, model);
+  const automaticStorage = memoryStorage([[IMAGE_PREFERENCES_KEY, JSON.stringify({
+    version: 1,
+    base: {aspectRatio: ''},
+  })]]);
+  const automatic = readImagePreferences({settings: {}}, automaticStorage);
+  assert.equal(resolveImagePreference(automatic, modelKey, caps).values.aspectRatio, '2:3');
+
+  const savedStorage = memoryStorage([[IMAGE_PREFERENCES_KEY, JSON.stringify({
+    version: 1,
+    base: {aspectRatio: '3:2'},
+  })]]);
+  const saved = readImagePreferences({settings: {}}, savedStorage);
+  assert.equal(resolveImagePreference(saved, modelKey, caps).values.aspectRatio, '3:2');
+
+  const modelOverride = createImagePreferences({
+    base: {aspectRatio: '3:2'},
+    overrides: {[modelKey]: {aspectRatio: '3:4'}},
+  });
+  assert.equal(resolveImagePreference(modelOverride, modelKey, caps).values.aspectRatio, '3:4');
+});
+
+test('presentation aspect matching can override the no-choice portrait default', () => {
+  const modelKey = 'minimax:minimax:image-01';
+  const caps = imageCapabilities('minimax', 'minimax', 'image-01');
+  let preferences = createImagePreferences();
+  assert.equal(resolveImagePreference(preferences, modelKey, caps).values.aspectRatio, '2:3');
+
+  for (const [aspect, expected] of [['square', '1:1'], ['landscape', '3:2'], ['portrait', '2:3']]) {
+    const current = resolveImagePreference(preferences, modelKey, caps).values;
+    const match = imageAspectMatch(caps, current, aspect);
+    assert.deepEqual(match?.option, {key: 'aspectRatio', value: expected});
+    preferences = updateImagePreference(preferences, modelKey, match.option.key, match.option.value, caps);
+    assert.equal(resolveImagePreference(preferences, modelKey, caps).values.aspectRatio, expected);
+  }
 });
 
 test('editing a shared value moves it into the base and clears that model legacy override', () => {

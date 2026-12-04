@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
+import {generate, validate} from '../engine/engine.mjs';
+import {castPresentation, changedCastPresentationAspect, importSharedCast, restoreCastWithPresentation,
+  restoreHistoryCast} from '../studio/cast-session.mjs';
 import {imagePresentationAspectNoteModel, initializeImageControls} from './image-controls.mjs';
 import {createImagePreferences, setReferenceCharacterPrompt} from './image-preferences.mjs';
 import {lang, setLanguage, t as translate} from '../ui/i18n.mjs';
@@ -140,7 +143,8 @@ function createHarness(t, initial, options = {}) {
   const ids = [
     'imageAdvanced', 'imageShapeField', 'imageCountField', 'imageAdjustments', 'imageAdvancedFields',
     'imagePresentationAspectNote', 'imagePresentationAspectMessage', 'imageUsePresentationAspect',
-    'imageAdvancedNote', 'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
+    'imageAdvancedNote', 'imageBackgroundOmissionNote', 'imageBackgroundOmissionStatus',
+    'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
     'imageReferenceCharacterMaskNote', 'imageMaskRedrawContent', 'imageMaskContentDialog',
     'imageMaskContentClose', 'imageMaskContentPainter', 'imageMaskContentReference', 'imageMaskContentDetails',
     'imageMaskContentSummary', 'imageMaskContentValidation', 'imageMaskContentFinish',
@@ -163,7 +167,7 @@ function createHarness(t, initial, options = {}) {
         : ['dialog', 'imageMaskPainter', 'imageMaskContentDialog'].includes(id) ? 'dialog'
           : id === 'imageMaskContentDetails' ? 'details'
             : id === 'imageMaskContentSummary' ? 'summary'
-              : id === 'imageMaskContentValidation' ? 'p'
+          : ['imageMaskContentValidation', 'imageBackgroundOmissionNote'].includes(id) ? 'p'
         : id === 'imageReferenceStatus' ? 'p'
           : id === 'imageReferenceMessage' ? 'span'
             : buttonIds.has(id) || id === 'imageEditLayerShortcut' ? 'button' : 'div')]));
@@ -186,7 +190,10 @@ function createHarness(t, initial, options = {}) {
       return element;
     },
   };
-  for (const element of elements.values()) element.ownerDocument = doc;
+  for (const [id, element] of elements) {
+    element.id = id;
+    element.ownerDocument = doc;
+  }
   elements.get('imageReferences').type = 'file';
   elements.get('imageReferenceCharacter').type = 'checkbox';
   elements.get('imageLayerFile').type = 'file';
@@ -201,6 +208,7 @@ function createHarness(t, initial, options = {}) {
   elements.get('imageMaskContentDialog').close = function() { this.open = false; };
   elements.get('imageMaskContentDetails').open = false;
   elements.get('imageMaskContentValidation').hidden = true;
+  elements.get('imageBackgroundOmissionNote').hidden = true;
   elements.get('imageMaskRedrawContent').hidden = true;
   elements.get('imageReferenceStatus').append(
     elements.get('imageReferenceMessage'), elements.get('imageEditLayerShortcut'), elements.get('imageMaskRedrawContent'));
@@ -522,6 +530,50 @@ test('manual size chosen after correction stays in captured generation options',
     'generation captures later manual choice without applying presentation correction again');
 });
 
+test('importing a landscape cast over a portrait uses the same image size as history restore', async t => {
+  const profile = validate(JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8')));
+  const seed = '00000000';
+  const portrait = generate(profile, seed, {fixed: {presentation: 'portrait_poster'}}).selection;
+  const landscape = generate(profile, seed, {fixed: {presentation: 'landscape_poster'}}).selection;
+  const payload = {cast: {seed, selection: landscape, language: 'en', prompt: 'Landscape prompt',
+    profileVersion: profile.profileVersion, algorithmVersion: 1}};
+  const initial = createImagePreferences({base: {size: '1024x1536'}});
+
+  for (const operation of ['share import', 'history restore']) {
+    await t.test(operation, async t => {
+      const {controls, writes} = createHarness(t, initial);
+      controls.update('openai', 'openai', 'gpt-image-1.5', false);
+      const state = {current: {id: 'portrait', profileId: 'library', selection: portrait},
+        library: 'library', active: 'library', profiles: {library: profile}, history: [],
+        prefs: {}, locks: [], manualMaterials: {}};
+      const currentPresentation = () => castPresentation(state, profile);
+      assert.equal(currentPresentation().aspect, 'portrait');
+      assert.equal(controls.capture().options.size, '1024x1536');
+
+      let correction;
+      const matchChangedPresentation = previous => {
+        const aspect = changedCastPresentationAspect(previous, currentPresentation());
+        assert.equal(aspect, 'landscape');
+        correction = controls.matchPresentationAspect(aspect);
+      };
+      restoreCastWithPresentation(currentPresentation, matchChangedPresentation, () => {
+        const result = operation === 'share import'
+          ? importSharedCast(state, payload, profile, {id: 'landscape', now: 1})
+          : restoreHistoryCast(state, {...payload.cast, id: 'landscape', profileId: 'library'}, profile);
+        controls.setPresentationAspect(currentPresentation().aspect);
+        return result;
+      });
+
+      assert.equal(writes.length, 1);
+      const write = writes.shift();
+      const adjusted = write.change(initial);
+      write.resolve({preferences: adjusted, saved: true});
+      assert.equal(await correction, '1536×1024');
+      assert.equal(controls.capture().options.size, '1536x1024');
+    });
+  }
+});
+
 test('generation can use the adjusted size before saving and a newer manual choice wins', async t => {
   const initial = createImagePreferences({base: {size: '1024x1024'}});
   const {controls, elements, writes} = createHarness(t, initial);
@@ -748,6 +800,30 @@ test('a model without reference support disables adding and explains why', t => 
   assert.deepEqual(controls.referenceAvailability(), {allowed: true, reason: ''});
 });
 
+test('NovelAI shows one language hint in Chinese or Japanese and hides it in English', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
+  setLanguage('zh');
+  const {controls, elements} = createHarness(t, createImagePreferences());
+  const status = elements.get('imageReferenceStatus');
+  const message = elements.get('imageReferenceMessage');
+
+  controls.update('novelai', 'novelai', 'nai-diffusion-5-full', true);
+  assert.equal(status.hidden, false);
+  assert.equal(message.textContent, 'NovelAI 对英文提示词效果最好，可将页面语言切换为英文后再生成提示词。');
+  setLanguage('ja');
+  controls.refreshLanguage();
+  controls.refreshLanguage();
+  assert.equal(message.textContent, 'NovelAI は英語のプロンプトで最も良い結果が得られます。ページの表示言語を英語に切り替えてから、プロンプトを生成し直してください。');
+  setLanguage('en');
+  controls.refreshLanguage();
+  assert.equal(status.hidden, true);
+  assert.equal(message.textContent, '');
+  setLanguage('zh');
+  controls.update('minimax', 'minimax', 'image-01', true);
+  assert.equal(status.hidden, true);
+});
+
 test('references stay attached across models, and final removal works when adding is disabled', t => {
   const {controls, elements, referenceCharacterLabel, document} = createHarness(t, createImagePreferences());
   const list = elements.get('imageReferenceList');
@@ -822,6 +898,94 @@ test('captured generation inputs retain options, references, character prompt, a
   assert.equal(advanced.open, true, 'shortcut opens advanced settings');
   assert.equal(shortcut.hidden, true, 'shortcut hides after opening advanced settings');
   assert.deepEqual(inputs(controls.capture()), beforeShortcut, 'opening edit settings leaves captured job inputs unchanged');
+});
+
+test('transparent background omission note follows option eligibility, prompt edits, and page language', t => {
+  const originalLanguage = lang;
+  t.after(() => setLanguage(originalLanguage));
+  const wording = {
+    zh: '暮色中的庭院',
+    en: 'a courtyard at dusk',
+    ja: '夕暮れの中庭',
+  };
+  const expectedNote = {
+    zh: '透明背景：发送时会省略提示词中的背景描述「暮色中的庭院」。',
+    en: 'Transparent background: the prompt background description “a courtyard at dusk” will be omitted when sent.',
+    ja: '透明背景：送信時にプロンプトの背景描写「夕暮れの中庭」を省略します。',
+  };
+  const callbackInputs = [];
+  let removable = true;
+  const {controls, elements} = createHarness(t, createImagePreferences(), {
+    getBackgroundOmission({options, editLayer}) {
+      callbackInputs.push({background: options.background, editLayerType: editLayer?.type});
+      if (!removable || options.background !== 'transparent' || editLayer?.type === 'mask') return undefined;
+      return wording[lang];
+    },
+  });
+  const note = elements.get('imageBackgroundOmissionNote');
+  const status = elements.get('imageBackgroundOmissionStatus');
+  const advancedFields = elements.get('imageAdvancedFields');
+  controls.update('custom', 'openai', 'gpt-image-1.5', true);
+
+  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const statusMarkup = html.match(/<[^>]+\bid="imageBackgroundOmissionStatus"[^>]*>/u)?.[0] ?? '';
+  assert.match(statusMarkup, /\baria-live="polite"/u);
+  assert.doesNotMatch(statusMarkup, /\shidden(?=[\s=>])/u, 'the live region exists before its first message');
+
+  const backgroundControl = () => advancedFields.children
+    .filter(child => child.tagName === 'LABEL')
+    .flatMap(label => label.children)
+    .find(child => child.name === 'background');
+  let background = backgroundControl();
+  assert.ok(background, 'background option renders for the selected image model');
+  assert.equal(background.attributes.get('aria-describedby'), note.id);
+  assert.equal(note.hidden, true, 'no omission note appears before transparent background is selected');
+  assert.equal(status.textContent, '');
+
+  background.value = 'transparent';
+  background.oninput();
+  assert.equal(note.hidden, false, 'note appears when background sentence is removable');
+  assert.equal(status.textContent, expectedNote[lang], 'first appearance updates the live region');
+  const optionLabels = advancedFields.children.filter(child => child.tagName === 'LABEL');
+  const backgroundIndex = optionLabels.findIndex(label => label.children.includes(background));
+  const insertionIndex = Math.min(optionLabels.length, backgroundIndex + 2 - backgroundIndex % 2);
+  assert.equal(advancedFields.children.indexOf(note), insertionIndex,
+    'note occupies row after background field pair');
+  assert.equal(note.attributes.get('data-column'), backgroundIndex % 2 ? 'right' : undefined,
+    'note aligns to background column when it is in the right column');
+
+  for (const language of ['zh', 'en', 'ja']) {
+    setLanguage(language);
+    controls.refreshLanguage();
+    assert.equal(note.textContent, expectedNote[language],
+      `note and wording follow page language for ${language}`);
+    assert.equal(status.textContent, expectedNote[language], `live region follows ${language}`);
+  }
+
+  removable = false;
+  controls.refreshBackgroundOmission();
+  assert.equal(note.hidden, true, 'note hides when current prompt has no removable background sentence');
+  assert.equal(note.textContent, '', 'hidden note leaves no stale wording');
+  assert.equal(status.textContent, '', 'live region clears when there is no omission');
+
+  removable = true;
+  background = backgroundControl();
+  background.value = 'opaque';
+  background.oninput();
+  assert.equal(note.hidden, true, 'opaque background never shows omission note');
+  background.value = 'transparent';
+  background.oninput();
+  assert.equal(note.hidden, false, 'transparent background restores note when sentence becomes removable');
+
+  controls.addReference(new File(['reference'], 'reference.png', {type: 'image/png'}));
+  const layerType = elements.get('imageEditType');
+  const layerFile = elements.get('imageLayerFile');
+  layerType.value = 'mask';
+  layerType.onchange();
+  layerFile.files = [new File(['mask'], 'mask.png', {type: 'image/png'})];
+  layerFile.onchange();
+  assert.equal(note.hidden, true, 'mask redraw does not show a note for cast prompt text');
+  assert.equal(callbackInputs.at(-1).editLayerType, 'mask', 'callback receives active mask layer state');
 });
 
 test('active local editing appears in reference status and shortcut opens and focuses advanced select', t => {

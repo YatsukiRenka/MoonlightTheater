@@ -503,7 +503,10 @@
 
   #dialog,
   #historyImportDialog,
-  #bootError {
+  #imageShareDialog,
+  #sharedCastDialog,
+  #bootError,
+  #driveBackupDeletionDialog {
     position: fixed;
     width: min(32rem, calc(100vw - 1.5rem));
     max-height: min(90dvh, calc(100dvh - 1.5rem));
@@ -534,9 +537,37 @@
   #bootError .pill { max-inline-size: 100%; white-space: normal; }
   .boot-error-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
-  :is(#dialog, #historyImportDialog, #bootError)::backdrop { background: var(--scrim); }
-  #dialog:modal:has(.history-deletion-form) { overscroll-behavior: contain; }
-  #dialog:has(.history-deletion-form)::backdrop { overflow: hidden; overscroll-behavior: contain; }
+  :is(#dialog, #historyImportDialog, #imageShareDialog, #sharedCastDialog, #bootError, #driveBackupDeletionDialog)::backdrop { background: var(--scrim); }
+  :is(#imageShareDialog, #sharedCastDialog) {
+    width: min(26rem, calc(100vw - 2rem));
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(#imageShareDialog, #sharedCastDialog)[open] { transition: opacity var(--t2) var(--ease); }
+    @starting-style {
+      :is(#imageShareDialog, #sharedCastDialog)[open] { opacity: 0; }
+    }
+  }
+
+  #sharedCastDialog :is(p, ul, blockquote) { margin: 0 0 .75rem; }
+  #sharedCastRows { list-style: none; padding: 0; }
+  #sharedCastPrompt {
+    padding: .5rem 0;
+    border-block: 1px solid var(--line);
+    white-space: pre-wrap;
+  }
+  /* The excerpt scrolls inside itself so the title and the buttons stay in view. */
+  #sharedCastPrompt { max-block-size: 9em; overflow-y: auto; overscroll-behavior: contain; }
+  .shared-cast-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+  @media (max-width: 59.999em) {
+    :is(#imageShareDialog, #sharedCastDialog) { padding: 1rem; }
+    .shared-cast-actions > button { width: 100%; min-block-size: var(--h-m); }
+  }
+
+  :is(#dialog, #driveBackupDeletionDialog):modal:has(.history-deletion-form) { overscroll-behavior: contain; }
+  :is(#dialog, #driveBackupDeletionDialog):has(.history-deletion-form)::backdrop { overflow: hidden; overscroll-behavior: contain; }
 
   .history-deletion-status { margin: 0; }
   .history-deletion-status:not(:empty) { margin-block-end: .75rem; }
@@ -1328,7 +1359,8 @@
   @media (max-width: 24.9999em) {
     #dialog,
     #historyImportDialog,
-    #bootError { padding: 1rem; }
+    #bootError,
+    #driveBackupDeletionDialog { padding: 1rem; }
 
     .dialoghead { flex-wrap: wrap; }
   }
@@ -1336,7 +1368,8 @@
   @media (max-width: 15.9999em) {
     #dialog,
     #historyImportDialog,
-    #bootError { padding: .875rem; }
+    #bootError,
+    #driveBackupDeletionDialog { padding: .875rem; }
 
     .import-modes > div { padding: .5rem 0; }
   }

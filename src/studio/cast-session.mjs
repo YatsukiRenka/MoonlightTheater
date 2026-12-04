@@ -1,10 +1,10 @@
 import {appendGeneratedCast, feedbackForTarget, hasGeneratedPrompt, hasPromptHistoryDeletionMarkers,
   promptHistoryRecordIsDeleted, withFeedbackForTarget} from '../history/prompt-history.mjs';
 import {compatible, generate, localizedText, materialChoices, pool, reconcileRowEdit, renderPrompt, rerollCastRow, rowFor, rowsFor} from '../engine/engine.mjs';
-import {deriveCast} from '../engine/ephemeris.mjs';
+import {deriveCast, isFixedCastPreset} from '../engine/ephemeris.mjs';
 import {lang, t} from '../ui/i18n.mjs';
 import {archivedManualMaterialKey} from '../engine/manual-materials.mjs';
-import {carrySelectionWithOrigins} from '../engine/selection-migration.mjs';
+import {carrySelectionWithOrigins, migrateChibiSelection} from '../engine/selection-migration.mjs';
 
 const castChanges = new Set(['roll', 'reroll', 'edit', 'ai-fill', 'unlock-all', 'history-restore']);
 export const castUndoLimit = 32;
@@ -69,9 +69,12 @@ export function ratePromptHistorySelection(state, ids, rating, now = Date.now())
   return changed;
 }
 
-export function castRowsDiffer(source, target) {
+export function castRowsDiffer(source, target, {ignoreNewFixedPresets = false} = {}) {
   const sourceRows = rowsFor(source, 'studio');
-  const targetRows = rowsFor(target, 'studio');
+  let targetRows = rowsFor(target, 'studio');
+  if (ignoreNewFixedPresets) {
+    targetRows = targetRows.filter(row => !isFixedCastPreset(row) || sourceRows.some(previous => previous.id === row.id));
+  }
   return sourceRows.length !== targetRows.length || sourceRows.some((row, index) => {
     const other = targetRows[index];
     return row.id !== other.id || row.kind !== other.kind || row.source !== other.source;
@@ -112,10 +115,23 @@ export function carryCastSlots(state, source, target, manual = state.manualMater
   const keys = rowsFor(target, 'draw').map(row => row.id).filter(key => isCastSlotLocked(state, key)
     || !findArchivedMaterial(archive, key, selection[key])?.archivedFromLibrary);
   const effectiveManual = withArchivedManualMaterials(manual, archive, selection, keys, target);
-  let {selection: carried, origins} = carrySelectionWithOrigins(selection, source, target, effectiveManual);
-  const isCarriedLock = id => origins.has(id) && isCastSlotLocked(state, origins.get(id));
+  const migratedSelection = migrateChibiSelection(source, target, selection);
+  let {selection: carried, origins} = carrySelectionWithOrigins(migratedSelection, source, target, effectiveManual);
+  if (migratedSelection !== selection) {
+    carried.style = migratedSelection.style;
+    carried.proportion = migratedSelection.proportion;
+    origins.set('proportion', 'style');
+  } else if (!Object.hasOwn(selection, 'proportion')) {
+    const proportion = availableStandardProportion(target, carried);
+    if (proportion !== undefined) carried.proportion = proportion;
+  }
+  // When editing Proportions, check the requested value against the existing locks.
+  if (typeof edit?.proportion === 'string') carried.proportion = edit.proportion;
+  carried = withFixedCastPresets(state, target, carried);
+  const isCarriedLock = id => isFixedCastPreset(rowFor(target, id))
+    || (origins.has(id) && isCastSlotLocked(state, origins.get(id)));
   let adjusted = [];
-  if (edit) {
+  if (edit?.origin !== undefined) {
     const editedRows = [...origins].filter(([, origin]) => origin === edit.origin).map(([id]) => id);
     const [rowId, ...otherEditedRows] = editedRows;
     if (rowId !== undefined) {
@@ -131,10 +147,12 @@ export function carryCastSlots(state, source, target, manual = state.manualMater
   const locks = [];
   const kept = new Set();
   const rejected = new Set();
+  const carryPriority = id => isFixedCastPreset(rowFor(target, id)) ? 2
+    : origins.has(id) && isCastSlotLocked(state, origins.get(id)) ? 1 : 0;
   // A newer rule may reject a combination that was valid in the old library. Keep locks first,
   // then the other compatible values in draw order, so only the rejected rows are redrawn.
   const ordered = rowsFor(target, 'draw').filter(row => Object.hasOwn(carried, row.id));
-  ordered.sort((a, b) => Number(isCarriedLock(b.id)) - Number(isCarriedLock(a.id)));
+  ordered.sort((a, b) => carryPriority(b.id) - carryPriority(a.id));
   for (const {id} of ordered) {
     const origin = origins.get(id);
     if (compatible(target, {...selectionForTarget, [id]: carried[id]}, effectiveManual)) {
@@ -148,15 +166,20 @@ export function carryCastSlots(state, source, target, manual = state.manualMater
   }
   const redrawn = rowsFor(source, 'studio')
     .filter(({id}) => Object.hasOwn(selection, id) && (!kept.has(id) || rejected.has(id))).map(({id}) => id);
-  return {selection: {...selectionForTarget}, origins, locks, redrawn, adjusted, manual: effectiveManual};
+  const conflictingLocks = [...rejected].filter(id => isCastSlotLocked(state, id, source));
+  return {selection: {...selectionForTarget}, origins, locks, conflictingLocks, redrawn, adjusted, manual: effectiveManual};
 }
 
-export function applyCarriedLocks(state, locks, selection) {
-  state.locks = locks.filter(key => key !== 'branch' && key !== 'style');
+export function applyCarriedLocks(state, locks, selection, profile = state.profiles?.[state.library]) {
+  const presetIds = new Set(profile ? rowsFor(profile, 'draw').filter(isFixedCastPreset).map(row => row.id) : []);
+  state.locks = locks.filter(key => key !== 'branch' && key !== 'style' && !presetIds.has(key));
   state.prefs.branch = locks.includes('branch') ? selection.branch : '';
   if (Object.hasOwn(selection, 'style')) state.prefs.style = selection.style;
   if (locks.includes('style')) delete state.prefs.styleAuto;
   else state.prefs.styleAuto = true;
+  for (const id of presetIds) {
+    if (Object.hasOwn(selection, id)) state.prefs[id] = selection[id];
+  }
 }
 
 export function editCastRecord(profile, profileId, selection, manual, {id, seed, language, time}) {
@@ -165,9 +188,11 @@ export function editCastRecord(profile, profileId, selection, manual, {id, seed,
     selection: {...selection}, prompt, edits: {}, language};
 }
 
-export function migrateCurrentCast(state, source, target, profileId, manual, metadata) {
+export function migrateCurrentCast(state, source, target, profileId, manual, {preserveChibiLocks = false, ...metadata}) {
   const previous = state.current;
   const carried = carryCastSlots(state, source, target, manual);
+  if (preserveChibiLocks && carried.conflictingLocks.length
+      && migrateChibiSelection(source, target, previous.selection) !== previous.selection) return null;
   const {selection} = generate(target, previous.seed, {fixed: carried.selection, manual: carried.manual, exploration: state.prefs.exploration});
   const current = editCastRecord(target, profileId, selection, carried.manual, {...metadata, seed: previous.seed});
   // A library-only change gets its own record ID but does not advance the catalogue number.
@@ -175,7 +200,8 @@ export function migrateCurrentCast(state, source, target, profileId, manual, met
   for (const key of ['variant', 'variantCount', 'parentCast']) {
     if (Object.hasOwn(previous, key)) current[key] = previous[key];
   }
-  return {current, locks: carried.locks, redrawn: carried.redrawn};
+  const locks = carried.locks.filter(key => !isFixedCastPreset(rowFor(target, key)));
+  return {current, locks, redrawn: carried.redrawn};
 }
 
 export function createPromptGeneration({getState, generate, onGenerated, onOpen, onBusy, onError, now = Date.now}) {
@@ -216,9 +242,14 @@ export function canRollCast(keys, isLocked) {
   return keys.some(key => !isLocked(key));
 }
 
-export function isCastSlotLocked(state, key) {
+function castProfile(state) {
+  return state.profiles?.[state.current?.profileId] ?? state.profiles?.[state.library];
+}
+
+export function isCastSlotLocked(state, key, profile = castProfile(state)) {
   if (key === 'branch') return Boolean(state.prefs.branch);
   if (key === 'style') return !state.prefs.styleAuto;
+  if (profile && isFixedCastPreset(rowFor(profile, key))) return true;
   return state.locks.includes(key);
 }
 
@@ -235,6 +266,11 @@ export function setCastLock(state, key, locked, selection = state.current?.selec
       delete state.prefs.styleAuto;
     } else state.prefs.styleAuto = true;
   } else {
+    const profile = castProfile(state);
+    if (profile && isFixedCastPreset(rowFor(profile, key))) {
+      if (locked && selection && Object.hasOwn(selection, key)) state.prefs[key] = selection[key];
+      return;
+    }
     state.locks = locked ? [...new Set([...state.locks, key])] : state.locks.filter(item => item !== key);
   }
 }
@@ -256,13 +292,20 @@ export function withArchivedManualMaterials(manual, archive, selection, keys, pr
   if (!archive) return manual;
   const selected = {...manual};
   for (const key of keys) {
+    if (!Object.hasOwn(selection ?? {}, key)) continue;
     const id = selection[key];
     if (id == null) continue;
+    const entries = Object.hasOwn(manual ?? {}, key) && Array.isArray(manual[key]) ? manual[key] : [];
+    if (!Object.hasOwn(selected, key) && key in selected) {
+      Object.defineProperty(selected, key, {value: entries, enumerable: true, writable: true, configurable: true});
+    }
     const entry = findArchivedMaterial(archive, key, id);
     if (entry?.archivedFromLibrary && profile
       && pool(profile, key, selection, selected)?.some(item => item.id === id)) continue;
-    if (entry && !manual[key]?.some(item => item.id === entry.id)) {
-      selected[key] = [...(manual[key] ?? []), entry];
+    if (entry && !entries.some(item => item.id === entry.id)) {
+      Object.defineProperty(selected, key, {
+        value: [...entries, entry], enumerable: true, writable: true, configurable: true,
+      });
     }
   }
   return selected;
@@ -300,6 +343,14 @@ export function restoreHistoricalStyle(state, record, sourceProfile, libraryProf
   const id = selection?.style;
   if (id == null) return false;
 
+  const migrated = migrateChibiSelection(sourceProfile, libraryProfile, selection);
+  if (migrated !== selection) {
+    state.prefs.style = migrated.style;
+    state.prefs.proportion = migrated.proportion;
+    delete state.prefs.styleAuto;
+    return false;
+  }
+
   state.prefs.style = id;
   if (materialChoices(libraryProfile, 'style', selection, state.manualMaterials)
     .some(entry => entry.id === id)) return false;
@@ -316,18 +367,46 @@ export function restoreHistoricalStyle(state, record, sourceProfile, libraryProf
   return true;
 }
 
+export function withFixedCastPresets(state, profile, selection) {
+  const defaults = Object.fromEntries(rowsFor(profile, 'draw')
+    .filter(row => isFixedCastPreset(row) && !Object.hasOwn(selection, row.id))
+    .map(row => {
+      const preference = state.prefs?.[row.id];
+      const available = materialChoices(profile, row.id, selection, state.manualMaterials)
+        .some(entry => entry.id === preference);
+      return [row.id, available ? preference : profile.settings[row.defaultSetting]];
+    }));
+  return Object.keys(defaults).length ? {...selection, ...defaults} : selection;
+}
+
+function availableStandardProportion(profile, selection) {
+  const row = rowFor(profile, 'proportion');
+  if (!isFixedCastPreset(row)) return undefined;
+  const hasNormal = materialChoices(profile, row.id, selection).some(entry => entry.id === 'normal');
+  return hasNormal ? 'normal' : profile.settings[row.defaultSetting];
+}
+
 export function studioCastSelection(state, profile) {
   const {current} = state;
-  if (Object.hasOwn(state.profiles, current.profileId)) return current.selection;
+  const stored = Object.hasOwn(state.profiles, current.profileId) ? state.profiles[current.profileId] : undefined;
+  const original = current.selection;
+  const chibi = migrateChibiSelection(stored, profile, original) !== original;
+  const historicalStandard = !chibi && !Object.hasOwn(original, 'proportion')
+    && isFixedCastPreset(rowFor(profile, 'proportion'));
+  if (stored && !chibi) {
+    return withFixedCastPresets(state, profile, historicalStandard ? {...original, proportion: 'normal'} : original);
+  }
 
   // Keep the original record for its prompt, rating, and backup. Only the studio view
-  // carries IDs that can still be used with the available library.
-  const {selection} = carryCastSlots(state, profile, profile);
+  // uses migrated IDs from the available library.
+  let {selection} = carryCastSlots(state, stored ?? profile, profile);
   const defaults = Object.fromEntries(rowsFor(profile, 'draw')
     .filter(row => row.defaultSetting && !Object.hasOwn(selection, row.id))
     .map(row => [row.id, profile.settings[row.defaultSetting]]));
-  if (!Object.keys(defaults).length) return selection;
-  return carryCastSlots(state, profile, profile, state.manualMaterials, {...selection, ...defaults}).selection;
+  if (Object.keys(defaults).length) {
+    selection = carryCastSlots(state, profile, profile, state.manualMaterials, {...selection, ...defaults}).selection;
+  }
+  return historicalStandard ? {...selection, proportion: 'normal'} : selection;
 }
 
 export function castPresentation(state, profile) {
@@ -347,6 +426,13 @@ export function changedCastPresentationAspect(previous, next) {
   return next.aspect;
 }
 
+export function restoreCastWithPresentation(currentPresentation, matchChangedPresentation, restore) {
+  const previousPresentation = currentPresentation();
+  const result = restore();
+  if (result !== false) matchChangedPresentation(previousPresentation);
+  return result;
+}
+
 export function restoreHistoryCast(state, record, libraryProfile) {
   if (promptHistoryRecordIsDeleted(state, record.id)) return false;
   const source = Object.hasOwn(state.profiles, record.profileId) ? state.profiles[record.profileId] : undefined;
@@ -354,12 +440,83 @@ export function restoreHistoryCast(state, record, libraryProfile) {
   state.active = source ? record.profileId : state.library;
   state.prefs.branch = '';
   state.locks = [];
+  const selection = source ? record.selection : studioCastSelection(state, libraryProfile);
   if (source) restoreHistoricalStyle(state, record, source, libraryProfile);
-  else {
-    const {style} = studioCastSelection(state, libraryProfile);
-    if (style !== undefined) state.prefs.style = style;
+  else if (selection.style !== undefined) state.prefs.style = selection.style;
+  for (const row of rowsFor(source ?? libraryProfile).filter(isFixedCastPreset)) {
+    setCastLock(state, row.id, true, selection);
+  }
+  if (source && !Object.hasOwn(selection, 'proportion')) {
+    const {proportion} = studioCastSelection(state, libraryProfile);
+    if (proportion !== undefined) state.prefs.proportion = proportion;
   }
   return true;
+}
+
+function sameManualMaterialText(left, right) {
+  return left?.zh === right?.zh && left?.en === right?.en && left?.ja === right?.ja;
+}
+
+export function importSharedCast(state, payload, libraryProfile, {id = crypto.randomUUID(), now = Date.now()} = {}) {
+  const shared = payload.cast;
+  const selection = {...shared.selection};
+  const archive = {...(state.archivedManualMaterials ?? {})};
+  const knownMaterials = [
+    ...Object.values(archive),
+    ...Object.values(state.manualMaterials ?? {}).flatMap(entries => Array.isArray(entries) ? entries : []),
+  ];
+  for (const [row, entries] of Object.entries(payload.materials ?? {})) {
+    for (const entry of entries) {
+      if (!Object.hasOwn(selection, row) || selection[row] !== entry.id) continue;
+      const collisions = knownMaterials.filter(material => material?.id === entry.id);
+      let materialId = entry.id;
+      if (collisions.some(material => !sameManualMaterialText(material, entry))) {
+        do { materialId = 'manual-' + crypto.randomUUID(); }
+        while (knownMaterials.some(material => material?.id === materialId));
+        selection[row] = materialId;
+      }
+      if (Object.hasOwn(archive, materialId)) continue;
+      const imported = {...entry, id: materialId, manual: true};
+      archive[materialId] = imported;
+      knownMaterials.push(imported);
+    }
+  }
+  const manual = withArchivedManualMaterials(state.manualMaterials, archive, selection,
+    Object.keys(selection), libraryProfile);
+  const existingIds = new Set([
+    state.current?.id,
+    ...(state.history ?? []).map(record => record?.id),
+    ...Object.keys(state.promptHistoryDeletions ?? {}),
+  ]);
+  let recordId = id;
+  while (existingIds.has(recordId)) recordId = crypto.randomUUID();
+  const record = editCastRecord(libraryProfile, state.library, selection, manual, {
+    id: recordId,
+    seed: shared.seed,
+    language: shared.language,
+    time: now,
+  });
+  record.algorithmVersion = shared.algorithmVersion;
+  record.profileVersion = shared.profileVersion;
+  record.generated = true;
+  record.prompt[shared.language] = shared.prompt;
+
+  const next = {...state, archivedManualMaterials: archive,
+    prefs: {...state.prefs}, locks: [...state.locks]};
+  restoreHistoryCast(next, record, libraryProfile);
+  next.history = appendGeneratedCast(next.history, record, next.promptHistoryDeletions);
+  state.archivedManualMaterials = next.archivedManualMaterials;
+  state.current = next.current;
+  state.active = next.active;
+  for (const key of Object.keys(state.prefs)) {
+    if (!Object.hasOwn(next.prefs, key)) delete state.prefs[key];
+  }
+  for (const [key, value] of Object.entries(next.prefs)) {
+    Object.defineProperty(state.prefs, key, {value, enumerable: true, writable: true, configurable: true});
+  }
+  state.locks.splice(0, state.locks.length, ...next.locks);
+  state.history = next.history;
+  return record;
 }
 
 export function isArchivedLockedValue(state, key) {
@@ -368,13 +525,18 @@ export function isArchivedLockedValue(state, key) {
     && Boolean(findArchivedMaterial(state.archivedManualMaterials, key, id));
 }
 
-export function missingLockedValues(state, selected, available, profile) {
+export function missingLockedValues(state, selected, available, profile, migration) {
+  if (migration) {
+    return [...new Set([...migration.conflictingLocks,
+      ...migration.locks.filter(key => !Object.hasOwn(available ?? {}, key))])];
+  }
   return Object.keys(selected ?? {}).filter(key => (!profile || rowFor(profile, key))
     && isCastSlotLocked(state, key) && !Object.hasOwn(available ?? {}, key));
 }
 
-function lockPreferenceFields(profile) {
-  return [...rowsFor(profile).filter(row => row.preferenceLock).map(row => row.id), 'styleAuto'];
+function lockPreferenceFields(...profiles) {
+  const rows = profiles.flatMap(profile => rowsFor(profile));
+  return new Set([...rows.filter(row => row.preferenceLock).map(row => row.id), 'styleAuto']);
 }
 
 export function captureCast(state) {
@@ -391,15 +553,17 @@ export function captureCast(state) {
     if (hasStoredProfile) profiles[profileId] = stored;
     for (const [key, id] of Object.entries(selection ?? {})) {
       if (!rowFor(profile, key)) continue;
-      const entry = state.manualMaterials[key]?.find(item => item.id === id)
+      const manual = Object.hasOwn(state.manualMaterials ?? {}, key) && Array.isArray(state.manualMaterials[key])
+        ? state.manualMaterials[key] : [];
+      const entry = manual.find(item => item.id === id)
         ?? findArchivedMaterial(state.archivedManualMaterials, key, id);
       if (entry) (materials[key] ??= new Map()).set(id, {...entry});
     }
   }
-  const profile = profiles[record.profileId] ?? state.profiles[state.library];
-  const preferences = Object.fromEntries(lockPreferenceFields(profile).filter(key => Object.hasOwn(state.prefs, key))
+  const preferenceFields = [...lockPreferenceFields(profiles[record.profileId], state.profiles[state.library])];
+  const preferences = Object.fromEntries(preferenceFields.filter(key => Object.hasOwn(state.prefs, key))
     .map(key => [key, state.prefs[key]]));
-  return {record, profiles, materials, preferences, locks: [...state.locks]};
+  return {record, profiles, materials, preferenceFields, preferences, locks: [...state.locks]};
 }
 
 export function restoreCapturedCast(state, snapshot) {
@@ -430,13 +594,13 @@ export function restoreCapturedCast(state, snapshot) {
   state.profiles = {...snapshot.profiles, ...state.profiles};
   state.active = Object.hasOwn(state.profiles, record.profileId) ? record.profileId : state.library;
   state.locks = [...snapshot.locks];
-  const profile = state.profiles[state.active];
-  for (const key of lockPreferenceFields(profile)) {
+  for (const key of snapshot.preferenceFields) {
     if (Object.hasOwn(snapshot.preferences, key)) state.prefs[key] = snapshot.preferences[key];
     else delete state.prefs[key];
   }
   for (const [key, entries] of Object.entries(snapshot.materials)) {
-    const library = state.manualMaterials[key] ?? [];
+    const library = Object.hasOwn(state.manualMaterials ?? {}, key) && Array.isArray(state.manualMaterials[key])
+      ? state.manualMaterials[key] : [];
     for (const [id, entry] of entries) {
       if (!library.some(item => item.id === id)) {
         const archived = state.archivedManualMaterials ??= Object.create(null);

@@ -109,6 +109,7 @@
             </label>
             <button class="link" id="openStudioResource" type="button" aria-haspopup="dialog" aria-controls="apiResourceEditor" disabled>添加接口</button>
           </div>
+          <button type="button" class="icon-btn tool image-drawer-pin" id="imageDrawerPin" aria-pressed="false" aria-label="固定生图面板" title="固定后，生图面板保持展开，点击页面其他位置不会收起" data-glyph="pin"></button>
           <label class="settinglabel" id="imageModelField">模型
             <select id="imageModel" disabled><option value="">请先验证接口</option></select>
           </label>
@@ -153,8 +154,10 @@
         </div>
         <details id="imageAdvanced" class="image-advanced" hidden>
           <summary>高级图像设置<i data-icon="down" aria-hidden="true"></i></summary>
+          <div class="vh" id="imageBackgroundOmissionStatus" aria-live="polite" aria-atomic="true"></div>
           <div class="image-advanced-scroll">
             <fieldset id="imageAdvancedFields"></fieldset>
+            <p class="note image-background-omission-note" id="imageBackgroundOmissionNote" hidden></p>
             <p class="note" id="imageAdvancedNote" hidden></p>
             <div id="imageEditLayer" class="image-edit-layer" hidden>
               <label class="settinglabel"><span class="fs-name" data-i18n="局部编辑（可选）">局部编辑（可选）</span><select id="imageEditType" aria-describedby="imageLayerNote" disabled></select></label>
@@ -303,14 +306,13 @@
           <form class="resource-card" id="historyLimits" method="post" aria-labelledby="historyLimitsHeading">
             <div class="section-heading"><h3 id="historyLimitsHeading">本地保留上限</h3></div>
             <div class="history-limit-fields">
-              <label class="settinglabel">提示词（条）<input name="promptCount" type="number" step="1" required></label>
-              <label class="settinglabel">生图（批）<input name="imageCount" type="number" step="1" required></label>
-              <label class="settinglabel">本地图片容量<input name="imageCapacity" type="number" min="0.000001" step="any" required></label>
-              <label class="settinglabel">容量单位<select name="imageUnit"><option>MB</option><option>GB</option></select></label>
+              <label class="settinglabel setting-save-row"><span data-i18n="提示词（条）">提示词（条）</span><input id="historyLimitPrompts" name="promptCount" type="number" step="1" required><span class="setting-save-marker" id="historyLimitPromptsSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
+              <label class="settinglabel setting-save-row"><span data-i18n="生图（批）">生图（批）</span><input id="historyLimitImages" name="imageCount" type="number" step="1" required><span class="setting-save-marker" id="historyLimitImagesSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
+              <label class="settinglabel setting-save-row"><span data-i18n="本地图片容量">本地图片容量</span><input id="historyImageCapacity" name="imageCapacity" type="number" min="0.000001" step="any" required><span class="setting-save-marker" id="historyImageCapacitySaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
+              <label class="settinglabel setting-save-row"><span class="fs-name" data-i18n="容量单位">容量单位</span><select id="historyImageUnit" name="imageUnit"><option>MB</option><option>GB</option></select><span class="setting-save-marker" id="historyImageUnitSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
             </div>
             <p class="note">条数或批数设为 0 可停用对应历史。调低上限会清理较旧的本地记录。</p>
             <p class="note">开启云图库自动上传时，新图会先保存原图。排队或上传时可能超过设置的上限，上传失败后按本机规则保留和轮换。</p>
-            <div class="resource-actions"><button type="submit" class="copy">保存保留设置</button></div>
             <p class="resource-message" id="historyLimitStatus" role="status"></p>
             <p class="note">浏览器管理历史数据库的位置。导出时可选择备份位置。图像文件取自本机，包括已缓存的云图库预览图。</p>
           </form>
@@ -320,14 +322,16 @@
               <button class="copy" type="button" id="connectDrive" aria-describedby="driveLoginHelp"><span class="drive-login-spinner" aria-hidden="true" hidden></span><span data-drive-login-label>使用 Google 登录</span></button>
               <button class="secondary" type="button" id="disconnectDrive" hidden>断开连接</button>
             </div>
+            <label class="cloud-gallery-mode setting-save-row setting-save-toggle"><input type="checkbox" id="driveKeepSignIn" aria-describedby="driveKeepSignInHelp"><span data-i18n="保持登录状态">保持登录状态</span><span class="setting-save-marker" id="driveKeepSignInSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
+            <p class="note" id="driveKeepSignInHelp" data-i18n="开启后，Drive 授权到期前会自动续期，续期时可能短暂弹出 Google 窗口。退出 Google 账号或撤销授权后需要重新登录。">开启后，Drive 授权到期前会自动续期，续期时可能短暂弹出 Google 窗口。退出 Google 账号或撤销授权后需要重新登录。</p>
             <p id="driveLoginHelp" class="note">授权范围为此应用在 Drive 的数据目录。</p>
             <p id="driveLoginStatus" class="resource-message" role="status"></p>
             <details id="driveAdvanced" class="drive-advanced">
               <summary>高级登录设置<i data-icon="down" aria-hidden="true"></i></summary>
-              <label class="drive-client-mode"><input type="checkbox" id="driveUseCustomClient">使用自己的 OAuth 客户端</label>
+              <label class="drive-client-mode setting-save-row setting-save-toggle"><input type="checkbox" id="driveUseCustomClient"><span data-i18n="使用自己的 OAuth 客户端">使用自己的 OAuth 客户端</span><span class="setting-save-marker" id="driveUseCustomClientSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
               <p class="note">自建站点或恢复旧备份时，可选用原来的 OAuth 客户端。</p>
               <div id="driveCustomClientFields" hidden>
-                <label class="settinglabel"><span class="mixed-label" data-i18n="Drive OAuth Client ID" data-i18n-latin>Drive OAuth Client ID</span><input id="driveClientId" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+                <label class="settinglabel setting-save-row"><span class="mixed-label" data-i18n="Drive OAuth Client ID" data-i18n-latin>Drive OAuth Client ID</span><input id="driveClientId" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="setting-save-marker" id="driveClientIdSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
                 <label class="settinglabel"><span class="mixed-label" data-i18n="已获授权的 JavaScript 来源" data-i18n-latin>已获授权的 JavaScript 来源</span><input id="driveOAuthOrigin" readonly></label>
                 <p class="note">在 Google Cloud 启用 Drive API，并将此来源添加到 Web 应用的 OAuth 客户端。</p>
               </div>
@@ -336,33 +340,57 @@
               <label class="settinglabel">备份口令<input id="drivePassphrase" type="password" maxlength="256" autocomplete="off"></label>
               <p class="note">在浏览器内加密后上传。恢复时输入该备份的口令。</p>
               <div class="resource-actions"><button class="copy" type="button" id="backupToDrive">加密备份到 Drive</button></div>
-              <label class="settinglabel"><span class="mixed-label" data-i18n="Drive 备份" data-i18n-latin>Drive 备份</span><select id="driveBackupList"></select></label>
-              <div class="resource-actions">
+              <div class="drive-backup-manager">
+                <h4 class="vh" id="driveBackupListHeading" data-i18n="Drive 备份列表">Drive 备份列表</h4>
+                <p class="drive-backup-summary" id="driveBackupSummary"></p>
+                <div class="drive-backup-list-region" id="driveBackupListRegion" role="region" aria-labelledby="driveBackupListHeading" tabindex="-1">
+                  <div class="drive-backup-list-scroller">
+                    <table class="drive-backup-table" id="driveBackupTable" hidden>
+                      <thead><tr><th scope="col"><span class="vh">选择</span></th><th scope="col">时间</th><th scope="col">大小</th></tr></thead>
+                      <tbody id="driveBackupList"></tbody>
+                    </table>
+                    <p class="drive-backup-empty" id="driveBackupEmpty" hidden>暂无备份</p>
+                  </div>
+                </div>
+              </div>
+              <div class="resource-actions drive-backup-actions">
                 <button class="secondary" type="button" id="refreshDriveBackups">刷新列表</button>
                 <button class="secondary" type="button" id="restoreFromDrive" disabled>合并恢复</button>
+                <button class="secondary history-batch-delete" type="button" id="deleteDriveBackups" aria-haspopup="dialog" aria-controls="driveBackupDeletionDialog" disabled>删除所选</button>
               </div>
             </fieldset>
             <div class="cloud-gallery-options">
               <h4>云端图库</h4>
-              <label class="cloud-gallery-mode"><input type="checkbox" id="cloudGalleryEnabled">自动同步云图库，新图上传后本机只存预览图</label>
-              <label class="settinglabel">同步间隔（分钟）<input id="cloudGalleryInterval" type="number" min="1" max="1440" step="1" required></label>
+              <label class="cloud-gallery-mode setting-save-row setting-save-toggle"><input type="checkbox" id="cloudGalleryEnabled"><span data-i18n="自动同步云图库，新图上传后本机只存预览图">自动同步云图库，新图上传后本机只存预览图</span><span class="setting-save-marker" id="cloudGalleryEnabledSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
+              <label class="settinglabel setting-save-row"><span data-i18n="同步间隔（分钟）">同步间隔（分钟）</span><input id="cloudGalleryInterval" type="number" min="1" max="1440" step="1" required><span class="setting-save-marker" id="cloudGalleryIntervalSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
               <p class="note" id="cloudGallerySchedule">定时同步在 Drive 授权有效时运行。授权约 1 小时到期，到期后重新登录即可继续。</p>
               <label class="settinglabel">云图库口令<input id="cloudGalleryPassword" type="password" maxlength="256" autocomplete="off"></label>
               <label class="settinglabel">重复云图库口令（首次使用）<input id="cloudGalleryConfirm" type="password" maxlength="256" autocomplete="off"></label>
-              <label class="cloud-gallery-mode"><input type="checkbox" id="cloudGalleryRemember">在此设备上记住云图库口令</label>
+              <label class="cloud-gallery-mode setting-save-row setting-save-toggle"><input type="checkbox" id="cloudGalleryRemember"><span data-i18n="在此设备上记住云图库口令">在此设备上记住云图库口令</span><span class="setting-save-marker" id="cloudGalleryRememberSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
               <p class="note" data-i18n="记住后，本机保存由口令生成、不可导出的密钥，不保存口令本身。锁定云图库或断开连接时删除。">记住后，本机保存由口令生成、不可导出的密钥，不保存口令本身。锁定云图库或断开连接时删除。</p>
               <p class="note">各设备使用同一个云图库口令。同步下载预览图，点开原图时再下载原文件。</p>
               <div class="resource-actions">
                 <button class="secondary" type="button" id="unlockCloudGallery" disabled>解锁云图库</button>
-                <button class="secondary" type="button" id="restoreCloudGallery" disabled>合并云端生图</button>
+                <button class="secondary" type="button" id="restoreCloudGallery"><span class="drive-login-spinner" aria-hidden="true" data-cloud-sync-spinner hidden></span><span data-cloud-sync-label data-i18n="立即同步">立即同步</span></button>
                 <button class="secondary" type="button" id="optimizeCloudGallery" disabled>用预览图替换本地原图</button>
                 <button class="secondary" type="button" id="restoreRemovedCloudImages" hidden>从云端恢复已在本地删除的图像记录（0 组）</button>
               </div>
-              <details class="note"><summary>管理 Drive 储存空间<i data-icon="down" aria-hidden="true"></i></summary><p>本地清理保留 Drive 副本。如需清空云端，请打开 Google Drive 设置中的「管理应用」，找到用于授权的应用并删除隐藏应用数据。这会同时清空云图库和整库备份。</p></details>
+              <details class="note"><summary>管理 Drive 储存空间<i data-icon="down" aria-hidden="true"></i></summary><p>本地清理会保留 Drive 副本。整库备份可在上方列表中删除。要清空 Drive 中的全部应用数据（包括云图库和整库备份），请打开 Google Drive 设置中的「管理应用」，找到用于授权的应用并删除其隐藏应用数据。</p></details>
             </div>
             <p class="resource-message" id="driveHistoryStatus" role="status"></p>
           </section>
         </div>
+      </section>
+      <section class="settings-resource-section settings-analytics" aria-labelledby="analyticsHeading">
+        <div class="settings-resource-head"><h2 id="analyticsHeading" data-i18n="访问统计">访问统计</h2></div>
+        <label class="settings-analytics-option setting-save-row setting-save-toggle">
+          <input type="checkbox" id="analyticsEnabled" aria-describedby="analyticsDescription" checked>
+          <span data-i18n="发送匿名访问统计">发送匿名访问统计</span>
+          <span class="setting-save-marker" id="analyticsEnabledSaved" aria-hidden="true" data-i18n="已保存">已保存</span>
+        </label>
+        <p class="note" id="analyticsDescription"><span data-i18n="只统计页面访问次数，不使用 Cookie，不发送提示词、图片、密钥或分享链接内容。" data-i18n-latin>只统计页面访问次数，不使用 Cookie，不发送提示词、图片、密钥或分享链接内容。</span> <a href="privacy.html" data-i18n="详见隐私说明。">详见隐私说明。</a></p>
+        <p class="note" id="analyticsPrivacyBlocked" data-i18n="浏览器已开启「请勿追踪」，不会发送。" hidden>浏览器已开启「请勿追踪」，不会发送。</p>
+        <p class="resource-message" id="analyticsSettingsStatus" role="alert" hidden></p>
       </section>
     </div>
   </div>
@@ -442,47 +470,61 @@
   <form id="apiResourceForm" class="drawer-body" method="post">
     <fieldset data-resource-fields disabled>
       <label class="settinglabel"><span class="fs-name" data-i18n="接口类型">接口类型</span><select name="provider" required></select></label>
+      <p class="note" id="imageProviderCompatibilityNote" data-i18n="腾讯混元、可灵等接口不支持网页直接调用，可通过 OpenAI 兼容的中转服务以「自定义接口」接入。">腾讯混元、可灵等接口不支持网页直接调用，可通过 OpenAI 兼容的中转服务以「自定义接口」接入。</p>
       <div class="resource-field">
-        <label class="settinglabel" for="apiResourceName" data-i18n="资源名称（选填）">资源名称（选填）</label>
+        <label class="settinglabel setting-save-row" for="apiResourceName"><span data-i18n="资源名称（选填）">资源名称（选填）</span><span class="setting-save-marker" id="apiResourceNameSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
         <input id="apiResourceName" name="name" maxlength="80" autocomplete="off" placeholder="选填" aria-describedby="apiResourceNameHelp">
         <p class="note" id="apiResourceNameHelp" data-i18n="留空自动命名">留空自动命名</p>
       </div>
-      <label class="settinglabel" id="imageConcurrencyField"><span class="fs-name" data-i18n="同时生成任务数">同时生成任务数</span><select name="concurrency"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+      <label class="settinglabel setting-save-row" id="imageConcurrencyField"><span class="fs-name" data-i18n="同时生成任务数">同时生成任务数</span><select id="resourceConcurrency" name="concurrency"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select><span class="setting-save-marker" id="resourceConcurrencySaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
       <fieldset data-provider-fields="custom" hidden disabled>
         <legend class="field-label" id="customEndpointLegend" data-i18n="自定义接口">自定义接口</legend>
-        <label class="settinglabel" id="imageFormatField"><span class="fs-name" data-i18n="兼容协议">兼容协议</span>
-          <select name="format"><option value="openai">OpenAI Images</option><option value="gemini">Gemini</option></select>
+        <label class="settinglabel setting-save-row" id="imageFormatField"><span class="fs-name" data-i18n="兼容协议">兼容协议</span>
+          <select id="resourceFormat" name="format"><option value="openai">OpenAI Images</option><option value="gemini">Gemini</option></select>
+          <span class="setting-save-marker" id="resourceFormatSaved" aria-hidden="true" data-i18n="已保存">已保存</span>
         </label>
-        <label class="settinglabel" id="customURLField"><span id="customURLLabel" data-i18n="完整接口地址">完整接口地址</span>
-          <input name="url" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="customURLHelp" required>
+        <label class="settinglabel setting-save-row" id="customURLField"><span id="customURLLabel" data-i18n="完整接口地址">完整接口地址</span>
+          <input id="resourceURL" name="url" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="customURLHelp" required>
+          <span class="setting-save-marker" id="resourceURLSaved" aria-hidden="true" data-i18n="已保存">已保存</span>
         </label>
         <p class="note resource-url-help" id="customURLHelp"></p>
         <div class="resource-field">
-          <label class="settinglabel" for="modelsURL" data-i18n="模型列表地址（选填）">模型列表地址（选填）</label>
+          <label class="settinglabel setting-save-row" for="modelsURL"><span data-i18n="模型列表地址（选填）">模型列表地址（选填）</span><span class="setting-save-marker" id="modelsURLSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
           <input id="modelsURL" name="modelsURL" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="选填" aria-describedby="modelsURLHelp">
           <p class="note" id="modelsURLHelp" data-i18n="留空则从生图接口推导">留空则从生图接口推导</p>
         </div>
         <div class="resource-field" id="customEditsLabel">
-          <label class="settinglabel" for="editsURL" data-i18n="参考图编辑地址（选填）">参考图编辑地址（选填）</label>
+          <label class="settinglabel setting-save-row" for="editsURL"><span data-i18n="参考图编辑地址（选填）">参考图编辑地址（选填）</span><span class="setting-save-marker" id="editsURLSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
           <input id="editsURL" name="editsURL" maxlength="2048" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="选填" aria-describedby="editsURLHelp">
           <p class="note" id="editsURLHelp" data-i18n="默认从 /images/generations 推导">默认从 /images/generations 推导</p>
         </div>
       </fieldset>
       <fieldset data-provider-fields="key" hidden disabled>
-        <legend class="field-label"><span id="apiResourceKeyLabel">API 密钥</span></legend>
-        <input name="key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-labelledby="apiResourceKeyLabel">
+        <legend class="field-label setting-save-row"><span id="apiResourceKeyLabel">API 密钥</span><span class="setting-save-marker" id="resourceKeySaved" aria-hidden="true" data-i18n="已保存">已保存</span></legend>
+        <input id="resourceKey" name="key" type="password" maxlength="1024" autocomplete="new-password" spellcheck="false" aria-labelledby="apiResourceKeyLabel">
+        <label class="settinglabel setting-save-row" id="imageRegionField" hidden>
+          <span class="fs-name" id="imageRegionLabel"></span>
+          <select id="resourceRegion" name="region">
+            <option value="intl" data-i18n="国际站">国际站</option>
+            <option value="cn" data-i18n="中国站">中国站</option>
+          </select>
+          <span class="setting-save-marker" id="resourceRegionSaved" aria-hidden="true" data-i18n="已保存">已保存</span>
+          <span class="note" data-i18n="更换 MiniMax 站点时，请填写该站点的 API Key。">更换 MiniMax 站点时，请填写该站点的 API Key。</span>
+        </label>
         <label class="resource-check" data-clear-key hidden><input type="checkbox" name="clearKey"><span data-i18n="清除已保存的网关密钥">清除已保存的网关密钥</span></label>
         <div class="resource-field" id="designKeyReuseField" hidden>
-          <label class="settinglabel"><span class="fs-name" data-i18n="沿用生图接口的密钥">沿用生图接口的密钥</span><select name="reuseImageKey"><option value="" data-i18n="选择生图接口">选择生图接口</option></select></label>
+          <label class="settinglabel setting-save-row"><span class="fs-name" data-i18n="沿用生图接口的密钥">沿用生图接口的密钥</span><select id="resourceReuseImageKey" name="reuseImageKey"><option value="" data-i18n="选择生图接口">选择生图接口</option></select><span class="setting-save-marker" id="resourceReuseImageKeySaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
         </div>
       </fieldset>
       <fieldset data-provider-fields="oauth" hidden disabled>
         <legend class="field-label" data-i18n="Gemini（Google OAuth）">Gemini（Google OAuth）</legend>
-        <label class="settinglabel"><span data-i18n="Google Cloud 项目 ID 或编号">Google Cloud 项目 ID 或编号</span>
-          <input name="project" maxlength="30" autocomplete="off" spellcheck="false" autocapitalize="none" required>
+        <label class="settinglabel setting-save-row"><span data-i18n="Google Cloud 项目 ID 或编号">Google Cloud 项目 ID 或编号</span>
+          <input id="resourceProject" name="project" maxlength="30" autocomplete="off" spellcheck="false" autocapitalize="none" required>
+          <span class="setting-save-marker" id="resourceProjectSaved" aria-hidden="true" data-i18n="已保存">已保存</span>
         </label>
-        <label class="settinglabel"><span data-i18n="OAuth Client ID">OAuth Client ID</span>
-          <input name="clientId" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none" required>
+        <label class="settinglabel setting-save-row"><span data-i18n="OAuth Client ID">OAuth Client ID</span>
+          <input id="resourceClientId" name="clientId" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none" required>
+          <span class="setting-save-marker" id="resourceClientIdSaved" aria-hidden="true" data-i18n="已保存">已保存</span>
         </label>
         <div class="resource-callback">
           <label class="settinglabel"><span class="mixed-label" data-i18n="已获授权的 JavaScript 来源" data-i18n-latin>已获授权的 JavaScript 来源</span><input id="oauthOrigin" readonly></label>
@@ -490,15 +532,18 @@
         </div>
         <p class="note" data-i18n="将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。" data-i18n-latin>将此地址加到 Google Cloud 的 Web 应用 JavaScript 来源，并在项目中启用 Vertex AI。</p>
       </fieldset>
-      <label class="settinglabel" id="resourceModelSelectField"><span class="fs-name" data-i18n="默认模型">默认模型</span><select name="model" disabled><option value="">验证后获取模型</option></select></label>
-      <label class="settinglabel" id="resourceManualModelField" hidden><span data-i18n="模型 ID">模型 ID</span><input name="manualModel" maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <label class="settinglabel setting-save-row" id="resourceModelSelectField"><span class="fs-name" data-i18n="默认模型">默认模型</span><select id="resourceModel" name="model" disabled><option value="">验证后获取模型</option></select><span class="setting-save-marker" id="resourceModelSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
+      <p class="note" id="seedreamVerificationNote" hidden data-i18n="火山方舟不支持网页验证密钥，首次生图时才能确认是否可用。">火山方舟不支持网页验证密钥，首次生图时才能确认是否可用。</p>
+      <label class="settinglabel setting-save-row" id="resourceManualModelField" hidden><span data-i18n="模型 ID">模型 ID</span><input id="resourceManualModel" name="manualModel" maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="off"><span class="setting-save-marker" id="resourceManualModelSaved" aria-hidden="true" data-i18n="已保存">已保存</span></label>
       <p class="note resource-price" data-price hidden></p>
       <div class="resource-actions">
         <button class="secondary" type="button" data-verify><span data-busy-indicator aria-hidden="true" hidden></span><span data-busy-label data-i18n="验证并获取模型">验证并获取模型</span></button>
-        <button class="copy" type="submit" disabled><span data-busy-indicator aria-hidden="true" hidden></span><span data-busy-label data-i18n="保存资源">保存资源</span></button>
+        <button class="copy" type="button" id="doneApiResource" data-i18n="完成">完成</button>
       </div>
+      <p class="note" data-i18n="验证并选择模型后自动保存。">验证并选择模型后自动保存。</p>
     </fieldset>
     <p class="resource-message" id="apiResourceEditorFeedback" role="status"></p>
+    <p class="vh" data-setting-save-announcement aria-live="polite"></p>
   </form>
 </dialog>
 <dialog id="historyImportDialog" aria-labelledby="historyImportHeading">
@@ -557,7 +602,49 @@
   </div>
   <div class="mask-redraw-content" id="imageMaskContentReference"></div>
 </dialog>
+<dialog id="imageShareDialog" aria-labelledby="imageShareTitle" aria-describedby="imageShareNote">
+  <div class="dialoghead">
+    <h2 id="imageShareTitle" data-i18n="分享这张图">分享这张图</h2>
+    <button id="closeImageShare" class="icon-btn" type="button" aria-label="关闭" autofocus><i data-icon="x"></i></button>
+  </div>
+  <img id="imageSharePreview" alt="" decoding="async" hidden>
+  <p id="imageShareNote" class="note"></p>
+  <p id="imageSharePreviewNote" class="note" hidden></p>
+  <div id="imageShareLinkSection" hidden>
+    <label class="settinglabel"><span data-i18n="分享链接">分享链接</span><input id="imageShareLink" type="text" dir="ltr" readonly></label>
+  </div>
+  <div class="image-share-actions">
+    <button id="copyImageShareLink" class="copy" type="button" data-i18n="复制链接" hidden>复制链接</button>
+    <button id="shareImageSystem" class="secondary" type="button" data-i18n="系统分享" hidden>系统分享</button>
+    <button id="copyImageBinary" class="secondary" type="button" data-i18n="复制图片" hidden>复制图片</button>
+  </div>
+  <p id="imageShareStatus" class="note" role="status"></p>
+</dialog>
+<dialog id="sharedCastDialog" aria-labelledby="sharedCastHeading" aria-describedby="sharedCastNote">
+  <div class="dialoghead"><h2 id="sharedCastHeading" data-i18n="导入分享的角色">导入分享的角色</h2></div>
+  <p id="sharedCastSeed"></p>
+  <ul id="sharedCastRows" hidden></ul>
+  <blockquote id="sharedCastPrompt" dir="auto" hidden></blockquote>
+  <p id="sharedCastImage" class="note" dir="auto" hidden></p>
+  <p id="sharedCastNote" class="note" data-i18n="不会自动生图，导入后可继续编辑。">不会自动生图，导入后可继续编辑。</p>
+  <div class="shared-cast-actions">
+    <button id="sharedCastAccept" class="copy" type="button" data-i18n="导入">导入</button>
+    <button id="sharedCastCancel" class="secondary" type="button" data-i18n="取消" autofocus>取消</button>
+  </div>
+</dialog>
+<dialog id="driveBackupDeletionDialog" aria-labelledby="driveBackupDeletionTitle">
+  <div class="dialoghead"><h2 id="driveBackupDeletionTitle" data-i18n="删除云端备份">删除云端备份</h2></div>
+  <div class="history-deletion-form">
+    <ul class="drive-backup-deletion-list" id="driveBackupDeletionItems"></ul>
+    <p class="note" id="driveBackupDeletionNotice" data-i18n="云端备份删除后无法恢复，Google Drive 不为这类文件提供回收站。">云端备份删除后无法恢复，Google Drive 不为这类文件提供回收站。</p>
+    <p class="note" id="driveBackupDeletionAllWarning" data-i18n="这会删除全部云端备份。" hidden>这会删除全部云端备份。</p>
+    <div class="history-deletion-actions">
+      <button class="pill" type="button" id="cancelDriveBackupDeletion" autofocus data-i18n="取消">取消</button>
+      <button class="pill history-delete-confirm" type="button" id="confirmDriveBackupDeletion" aria-describedby="driveBackupDeletionNotice"></button>
+    </div>
+  </div>
+</dialog>
 <div class="toast-stack" id="toastStack" tabindex="-1" aria-label="通知"></div>
-<div class="vh" id="toastPolite" aria-live="polite" aria-relevant="additions"></div>
+<div class="vh" id="toastPolite" aria-live="polite" aria-relevant="additions"><span id="settingSavePolite"></span></div>
 <div class="vh" id="toastAssertive" aria-live="assertive" aria-relevant="additions"></div>
 <script type="module" src="src/ui/prefs.mjs"></script><script type="module" src="src/ui/masthead.mjs"></script><script type="module" src="src/app.mjs"></script></body></html>

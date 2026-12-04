@@ -20,13 +20,13 @@ export function mountToasts(stack, liveRegions) {
     }
   });
 
-  function notify(message, tone) {
+  function notify(message, tone, action) {
     const messageText = typeof message === 'function' ? message : () => message;
     const initial = messageText();
     if (!initial) return;
     const policy = toastPolicy(tone);
     const duplicate = [...active].find(toast =>
-      toast.tone === policy.tone && toast.text.textContent === initial);
+      toast.tone === policy.tone && toast.text.textContent === initial && toast.href === action?.href);
     if (duplicate) {
       duplicate.restart();
       return;
@@ -39,12 +39,23 @@ export function mountToasts(stack, liveRegions) {
     symbol.innerHTML = icon(policy.icon);
     const text = doc.createElement('span');
     text.textContent = initial;
+    let content = text;
+    let actionLink;
+    if (action) {
+      content = doc.createElement('div');
+      content.className = 'toast-action-content';
+      actionLink = doc.createElement('a');
+      actionLink.className = 'pill';
+      actionLink.href = action.href;
+      actionLink.textContent = action.label();
+      content.append(text, actionLink);
+    }
     const dismiss = doc.createElement('button');
     dismiss.className = 'icon-btn';
     dismiss.type = 'button';
     dismiss.setAttribute('aria-label', t('关闭通知'));
     dismiss.innerHTML = icon('x');
-    toast.append(symbol, text, dismiss);
+    toast.append(symbol, content, dismiss);
     stack.append(toast);
 
     const announcement = doc.createElement('div');
@@ -53,6 +64,7 @@ export function mountToasts(stack, liveRegions) {
     const refresh = () => {
       const next = messageText();
       if (text.textContent !== next) text.textContent = announcement.textContent = next;
+      if (actionLink) actionLink.textContent = action.label();
       dismiss.setAttribute('aria-label', t('关闭通知'));
     };
     let timer = null;
@@ -87,9 +99,10 @@ export function mountToasts(stack, liveRegions) {
       if (animation) animation.finished.then(() => toast.remove(), () => toast.remove());
       else toast.remove();
     }
-    const activeToast = {tone: policy.tone, text, pause, restart, refresh};
+    const activeToast = {tone: policy.tone, text, href: action?.href, pause, restart, refresh};
     active.add(activeToast);
     dismiss.addEventListener('click', () => close());
+    actionLink?.addEventListener('click', () => queueMicrotask(() => close()));
     if (policy.persistent) return;
 
     restart();

@@ -2,6 +2,7 @@ import {nativeEntries, rowFor, rowsFor, validate} from './engine.mjs';
 import {applyCarriedLocks, captureCast, castRowsDiffer, migrateCurrentCast} from '../studio/cast-session.mjs';
 import {pruneUndeclaredRules, pruneUnmatchedModelData} from './design-library.mjs';
 import {mergeOfficialRelease} from './library-upgrade.mjs';
+import {migrateChibiSelection} from './selection-migration.mjs';
 import {sameStoredModel} from '../history/model-persistence.mjs';
 import {appendGeneratedCast, hasGeneratedPrompt, hasPromptHistoryDeletionMarkers} from '../history/prompt-history.mjs';
 
@@ -42,6 +43,7 @@ export function normalizeLibraryModel(model) {
  model.locks ??= [];
  // Early models kept branch locks in the same array as ordinary slots.
  if (model.locks.includes('branch') && !model.prefs.branch && model.current) model.prefs.branch = model.current.selection.branch;
+ migrateChibiPreference(model.prefs, model.profiles[model.library]);
  const profile = model.profiles[model.active];
  model.locks = model.locks.filter(key => !rowFor(profile, key)?.preferenceLock);
  return model;
@@ -111,6 +113,11 @@ function carryPreferencesToProfile(prefs, profile) {
  if (!Number.isFinite(prefs.exploration) || prefs.exploration < 0 || prefs.exploration > 1) {
   prefs.exploration = profile.settings.exploration;
  }
+}
+
+function migrateChibiPreference(prefs, profile) {
+ const migrated = migrateChibiSelection(undefined, profile, prefs);
+ if (migrated !== prefs) Object.assign(prefs, migrated);
 }
 
 function createUnavailableProfileIdAllocator(model) {
@@ -366,7 +373,18 @@ export function applyLibrarySave(state, sourceId, profile, {save, replace = fals
  }
  validate(profile);
  const checkpoint = replace && state.current ? captureCast(state) : null;
+ const originalPreferences = state.prefs;
+ const migratedPreferences = migrateChibiSelection(undefined, profile, originalPreferences);
+ const hadStyleAuto = Boolean(state.prefs && Object.hasOwn(state.prefs, 'styleAuto'));
+ const styleAuto = state.prefs?.styleAuto;
  const saveResult = save(state, profile);
+ state.prefs ??= {};
+ if (migratedPreferences !== originalPreferences) {
+  state.prefs.style = migratedPreferences.style;
+  state.prefs.proportion = migratedPreferences.proportion;
+  if (hadStyleAuto) state.prefs.styleAuto = styleAuto;
+  else delete state.prefs.styleAuto;
+ } else migrateChibiPreference(state.prefs, profile);
  if (importedFor && profile.profileVersion !== importedFor) {
   state.prefs.declinedLibraryVersion = importedFor;
  }
@@ -383,7 +401,8 @@ export function applyLibraryRelease(state, offer, official, {accept = false, sav
  // Keep a same-layout cast tied to its saved snapshot, including prompt and rating ownership.
  const currentProfileId = state.current?.profileId;
  const currentProfile = Object.hasOwn(state.profiles, currentProfileId) && state.profiles[currentProfileId];
- const preserveCast = Boolean(currentProfile && !castRowsDiffer(currentProfile, profile));
+ const preserveCast = Boolean(currentProfile && !castRowsDiffer(currentProfile, profile,
+  {ignoreNewFixedPresets: true}));
  const saved = applyLibrarySave(state, offer.sourceId, profile, {
   save: (state, profile) => save(state, profile, {preserveCast}),
   replace: !preserveCast,

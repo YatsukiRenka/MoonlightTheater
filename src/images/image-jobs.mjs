@@ -1,5 +1,6 @@
 import {t} from '../ui/i18n.mjs';
 import {combineImageResponses} from './image-client.mjs';
+import {imageProviderAdapters} from './image-providers.mjs';
 import {sha256} from '../../vendor/noble-sha256.mjs';
 import {heldStorageLocks, tryHoldStorageLock} from '../history/storage-locks.mjs';
 
@@ -46,6 +47,26 @@ export function sameImageEndpoint(identity, resource) {
   const current = imageEndpointIdentity(resource);
   return ['provider', 'format', 'endpointDigest', 'modelsEndpointDigest', 'editsEndpointDigest']
     .every(key => identity[key] === current[key]);
+}
+
+function hasRegionalImageEndpoint(adapter) {
+  return typeof adapter?.normalizeRegion === 'function' || adapter?.identityFields?.includes('region');
+}
+
+export function imageJobEndpointIdentity(resource) {
+  const identity = imageEndpointIdentity(resource);
+  const adapter = imageProviderAdapters[identity.provider];
+  if (!hasRegionalImageEndpoint(adapter) || typeof adapter?.modelListURL !== 'function') return identity;
+  const catalogURL = adapter.modelListURL(resource?.config || resource);
+  return {...identity, endpointDigest: endpointDigest(catalogURL)};
+}
+
+export function sameImageJobEndpoint(identity, resource) {
+  if (!identity || typeof identity !== 'object') return false;
+  const adapter = imageProviderAdapters[identity.provider];
+  if (!hasRegionalImageEndpoint(adapter)) return sameImageEndpoint(identity, resource);
+  const current = imageJobEndpointIdentity(resource);
+  return Object.keys(current).every(key => identity[key] === current[key]);
 }
 
 function historyBatchId(jobId, suffix) {

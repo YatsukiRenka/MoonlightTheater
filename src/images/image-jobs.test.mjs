@@ -4,9 +4,9 @@ import test from 'node:test';
 import {castChange, createPromptGeneration, editCastRecord} from '../studio/cast-session.mjs';
 import {generate} from '../engine/engine.mjs';
 import {
-  claimImageJobOwner, imageEndpointIdentity, imageJobDeletionSnapshot, imageJobResultId, ImageJobQueue,
-  IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
-  readImageJobStatus, sameImageEndpoint, staleImageJobIds,
+  claimImageJobOwner, imageEndpointIdentity, imageJobDeletionSnapshot, imageJobEndpointIdentity,
+  imageJobResultId, ImageJobQueue, IMAGE_JOB_RETENTION_MS, migrateImageJobResultId,
+  readImageJobStatus, sameImageEndpoint, sameImageJobEndpoint, staleImageJobIds,
 } from './image-jobs.mjs';
 import {dispatchImageJob, imageJobResultRecord} from './images.mjs';
 
@@ -108,8 +108,7 @@ async function waitFor(predicate) {
 test('the background sentence appears once in the generated prompt, History, and image job', async () => {
   const profile = JSON.parse(readFileSync(new URL('../../library/official.json', import.meta.url), 'utf8'));
   const seed = 'R17-background-prompt';
-  const {selection} = generate(profile, seed, {fixed: {presentation: 'white_fullbody'}});
-  assert.equal(selection.background, 'white');
+  const {selection} = generate(profile, seed, {fixed: {presentation: 'white_fullbody', background: 'white'}});
   const cast = editCastRecord(profile, 'official', selection, {}, {id: 'cast-with-background', seed, language: 'en', time: 1});
   const state = castChange({history: []}, cast);
   await createPromptGeneration({
@@ -584,6 +583,149 @@ test('stores endpoint digests without secrets and detects query-only destination
   assert.equal(JSON.stringify(identity).includes('route=one'), false);
   assert.equal(JSON.stringify(identity).includes('first-secret'), false);
   assert.equal(JSON.stringify(identity).includes('second-secret'), false);
+});
+
+test('DashScope retry confirmation follows region endpoint and ignores same-region key rotation', () => {
+  const before = {id: 'dashscope-resource', provider: 'dashscope', config: {
+    key: 'beijing-key-before', region: 'cn', model: 'qwen-image-2.0',
+  }};
+  const sameRegionKeyRotation = {...before, config: {...before.config, key: 'beijing-key-after'}};
+  const changedRegion = {...before, config: {...before.config, key: 'singapore-key', region: 'intl'}};
+  const identity = imageJobEndpointIdentity(before);
+
+  assert.equal(sameImageJobEndpoint(identity, sameRegionKeyRotation), true);
+  assert.equal(sameImageJobEndpoint(identity, changedRegion), false);
+  assert.equal(JSON.stringify(identity).includes('beijing-key-before'), false);
+  assert.equal(JSON.stringify(identity).includes('beijing-key-after'), false);
+});
+
+test('MiniMax and DashScope retry confirmation follows regional destinations in both directions and survives reload', async () => {
+  for (const provider of ['minimax', 'dashscope']) {
+    const makeResource = (region, key) => ({
+      id: `${provider}-resource`,
+      name: provider,
+      provider,
+      config: {key, region, model: provider === 'minimax' ? 'image-01' : 'qwen-image-2.0'},
+    });
+
+    for (const sourceRegion of ['cn', 'intl']) {
+      const destinationRegion = sourceRegion === 'cn' ? 'intl' : 'cn';
+      const source = makeResource(sourceRegion, `${sourceRegion}-key-before`);
+      const rotatedKey = makeResource(sourceRegion, `${sourceRegion}-key-after`);
+      const destination = makeResource(destinationRegion, `${destinationRegion}-key`);
+      const sourceIdentity = imageJobEndpointIdentity(source);
+      const destinationIdentity = imageJobEndpointIdentity(destination);
+
+      assert.equal(sameImageJobEndpoint(sourceIdentity, rotatedKey), true);
+      assert.equal(sameImageJobEndpoint(sourceIdentity, destination), false);
+      assert.equal(sameImageJobEndpoint(destinationIdentity, source), false);
+      assert.equal(JSON.stringify(sourceIdentity).includes(`${sourceRegion}-key-before`), false);
+
+      const storage = memoryStorage();
+      const jobId = `${provider}-${sourceRegion}-reload`;
+      const writerQueue = new ImageJobQueue({
+        storage,
+        ownerId: 'tab-a',
+        id: () => jobId,
+        run(_job, {signal}) {
+          return new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {once: true});
+          });
+        },
+      });
+      writerQueue.enqueue(snapshot(source.id, {}, {
+        provider,
+        resource: source,
+        endpointIdentity: sourceIdentity,
+      }));
+      await waitFor(() => storage.saved.get(jobId)?.status === 'running');
+
+      const persistedIdentity = storage.saved.get(jobId).snapshot.endpointIdentity;
+      assert.equal(persistedIdentity.endpointDigest, sourceIdentity.endpointDigest);
+      assert.equal('resource' in storage.saved.get(jobId).snapshot, false);
+
+      let requests = 0;
+      const reloadQueue = new ImageJobQueue({
+        storage,
+        ownerId: 'tab-a',
+        run(job, callbacks) {
+          return dispatchImageJob(job, {
+            callbacks,
+            getResource: () => destination,
+            request: async () => {
+              requests++;
+              return {images: [image('confirmed retry')]};
+            },
+          });
+        },
+      });
+      const [restored] = await reloadQueue.restore();
+
+      assert.equal(restored.snapshot.endpointIdentity.endpointDigest, sourceIdentity.endpointDigest);
+      assert.equal(sameImageJobEndpoint(restored.snapshot.endpointIdentity, destination), false);
+      assert.equal(reloadQueue.retry(jobId, {
+        resource: destination,
+        endpointIdentity: destinationIdentity,
+      }), true);
+      await waitFor(() => reloadQueue.get(jobId).status === 'completed');
+      assert.equal(requests, 1);
+
+      writerQueue.cancel(jobId);
+      await waitFor(() => writerQueue.get(jobId).settled);
+    }
+  }
+});
+
+test('restored MiniMax jobs with legacy identities require confirmation before retry', async () => {
+  const resource = {
+    id: 'legacy-minimax-resource',
+    name: 'MiniMax',
+    provider: 'minimax',
+    config: {key: 'current-key', region: 'cn', model: 'image-01'},
+  };
+  const legacyIdentity = imageEndpointIdentity(resource);
+  const jobId = 'legacy-minimax-job';
+  const storage = memoryStorage([{
+    id: jobId,
+    ownerId: 'tab-a',
+    status: 'running',
+    snapshot: {
+      ...snapshot(resource.id),
+      provider: 'minimax',
+      resource: null,
+      endpointIdentity: legacyIdentity,
+    },
+    createdAt: Date.now(),
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    elapsedMs: 0,
+    frames: [{index: 0, status: 'running'}],
+  }]);
+  let requests = 0;
+  const queue = new ImageJobQueue({
+    storage,
+    ownerId: 'tab-a',
+    run(job, callbacks) {
+      return dispatchImageJob(job, {
+        callbacks,
+        getResource: () => resource,
+        request: async () => {
+          requests++;
+          return {images: [image('confirmed retry')]};
+        },
+      });
+    },
+  });
+  const [restored] = await queue.restore();
+
+  assert.equal(restored.snapshot.endpointIdentity.endpointDigest, '');
+  assert.equal(sameImageJobEndpoint(restored.snapshot.endpointIdentity, resource), false);
+  assert.equal(queue.retry(jobId, {
+    resource,
+    endpointIdentity: imageJobEndpointIdentity(resource),
+  }), true);
+  await waitFor(() => queue.get(jobId).status === 'completed');
+  assert.equal(requests, 1);
 });
 
 test('expires stored job files at 24 hours and removes records whose owner tab is gone', () => {

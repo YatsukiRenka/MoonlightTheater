@@ -4,6 +4,208 @@ import {test} from 'node:test';
 
 const privacyPolicy = await readFile(new URL('../privacy.html', import.meta.url), 'utf8');
 
+test('image generation privacy notice lists each direct provider host in all languages', () => {
+  const hosts = [
+    'https://api.x.ai',
+    'https://api.minimax.io',
+    'https://api.minimaxi.com',
+    'https://ark.cn-beijing.volces.com',
+    'https://dashscope.aliyuncs.com',
+    'https://dashscope-intl.aliyuncs.com',
+    'https://image.novelai.net',
+    'https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com',
+    'https://dashscope-result-sh.oss-cn-shanghai.aliyuncs.com',
+    'https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com',
+    'https://dashscope-result-wlcb.oss-cn-wulanchabu.aliyuncs.com',
+    'https://dashscope-result-wlcb-acdr-1.oss-cn-wulanchabu-acdr-1.aliyuncs.com',
+  ];
+
+  for (const language of ['zh', 'en', 'ja']) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    for (const host of hosts) {
+      assert.ok(section.includes(`<code>${host}</code>`), `${language} privacy section includes ${host}`);
+    }
+  }
+});
+
+test('anonymous statistics privacy notice covers sent data, storage, and opt-out in all languages', () => {
+  const notices = [
+    {
+      language: 'zh',
+      phrases: [
+        '匿名访问统计',
+        'GoatCounter 匿名统计应用内页面访问次数',
+        '页面名称和路径',
+        '页面载入后首次统计页面访问时，还会发送来源站点和路径；同源访问时来源字段为空',
+        '屏幕宽度',
+        'IP 地址和浏览器 User-Agent',
+        '提示词、图片、API 密钥及分享链接内容都不会发送',
+        'GoatCounter 不保存 IP 地址',
+        '每小时的访问计数按路径、浏览器、系统、国家、语言、屏幕宽度和来源网站汇总保存',
+        '仅在内存中保留站点、IP 地址和 User-Agent，最多八小时',
+        '统计器不设置 Cookie，也不在浏览器中保存访问数据',
+        'GoatCounter 不与第三方共享这些数据',
+        'Hetzner 位于芬兰和德国',
+        '服务在爱尔兰运营',
+        '「设置 → 访问统计」关闭统计',
+        '全局隐私控制（GPC）或请勿追踪（DNT）',
+      ],
+    },
+    {
+      language: 'en',
+      phrases: [
+        'Anonymous page statistics',
+        'uses GoatCounter to count in-app page views anonymously',
+        'app page name and path and screen width',
+        'On the first tracked page view after each page load',
+        "referring site's origin and path",
+        'referrer field is empty for same-origin visits',
+        'screen width',
+        'IP address and browser User-Agent',
+        'prompts, images, API keys, and share-link contents are never sent',
+        'does not store IP addresses',
+        'hourly page-view counts in aggregate by path, browser, system, country, language, screen width, and referrer',
+        'keeps the site, IP address, and User-Agent in memory only for up to eight hours',
+        'sets no cookies and stores no visit data in the browser',
+        'does not share this data with third parties',
+        'Hetzner servers in Finland and Germany',
+        'service is run from Ireland',
+        'turn statistics off in Settings → Visit statistics',
+        'Global Privacy Control (GPC) or Do Not Track (DNT)',
+      ],
+    },
+    {
+      language: 'ja',
+      phrases: [
+        '匿名のアクセス統計',
+        'GoatCounter を使ってアプリ内のページビューを匿名で集計します',
+        'アプリ内のページ名とパス、画面幅',
+        'ページ読み込み後に最初に計測されるページビューでは',
+        '参照元サイトのオリジンとパスも送信します',
+        '同一オリジンの場合、参照元フィールドは空になります',
+        '画面幅',
+        'IP アドレスとブラウザーの User-Agent',
+        'プロンプト、画像、API キー、共有リンクの内容は送信しません',
+        'GoatCounter は IP アドレスを保存せず',
+        'ページビューは毎時、パス、ブラウザー、システム、国、言語、画面幅、参照元別の集計値として保存されます',
+        '最大 8 時間だけメモリ内に保持',
+        'Cookie を設定せず、ブラウザー内に訪問データを保存しません',
+        'GoatCounter はこのデータを第三者と共有しません',
+        'フィンランドとドイツにある Hetzner',
+        'サービスはアイルランドで運営されています',
+        '「設定 → アクセス統計」で統計をオフにできます',
+        'グローバルプライバシーコントロール（GPC）または Do Not Track（DNT）',
+      ],
+    },
+  ];
+
+  for (const {language, phrases} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    for (const phrase of phrases) {
+      assert.ok(section.includes(phrase), `${language} privacy section includes ${phrase}`);
+    }
+    assert.ok(section.includes('https://www.goatcounter.com/help/privacy'),
+      `${language} privacy section links to GoatCounter privacy policy`);
+  }
+});
+
+test('analytics and Drive renewal preference storage keys and update date are listed in all languages', () => {
+  for (const language of ['zh', 'en', 'ja']) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    assert.ok(section.includes('moonlight-analytics-v1'), `${language} lists analytics storage key`);
+    assert.ok(section.includes('moonlight-history-drive-keep'), `${language} lists Drive renewal setting key`);
+    assert.ok(section.includes('2026-12-04'), `${language} shows policy update date`);
+  }
+});
+
+test('Drive renewal privacy notice explains token renewal and tab-local account verification in all languages', () => {
+  const notices = [
+    {language: 'zh', phrases: ['当前访问令牌到期前向 Google 请求新令牌', '不透明的 Drive 账户 ID', '等待续期期间继续保存在此标签页', '续期失败后会移除会话', '<code>sessionStorage</code>']},
+    {language: 'en', phrases: ['request a new access token before the current one expires', 'opaque Drive account ID', 'an expired token may remain in this tab while renewal is pending', 'a failed renewal removes the session', '<code>sessionStorage</code>']},
+    {language: 'ja', phrases: ['有効期限前に新しいトークンを要求', '不透明な Drive アカウント ID', '更新待ちの間は期限切れのトークンがこのタブに残る', '更新に失敗するとセッションが削除されます', '<code>sessionStorage</code>']},
+  ];
+
+  for (const {language, phrases} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    for (const phrase of phrases) {
+      assert.ok(section.includes(phrase), `${language} privacy section includes ${phrase}`);
+    }
+  }
+});
+
+test('Google Identity Services load timing is disclosed for sign-in and opted-in Drive renewal in all languages', () => {
+  const notices = [
+    {
+      language: 'zh',
+      heading: '网站托管与 Google 登录',
+      phrases: [
+        '主动点击 Google Drive 登录',
+        'Gemini Google OAuth 授权操作后',
+        '页面载入、Drive 卡片进入视口、悬停或获得焦点本身不会触发加载',
+        '启用「保持登录状态」后',
+        '恢复已过期的 Drive 会话时',
+        '当前访问令牌到期前',
+      ],
+    },
+    {
+      language: 'en',
+      heading: 'Hosting and Google sign-in',
+      phrases: [
+        'after you activate Google Drive sign-in',
+        'Gemini Google OAuth authorization',
+        'Page load, Drive-card visibility, hover, and focus do not trigger the request by themselves',
+        'When Keep me signed in is enabled',
+        'when restoring an expired session',
+        'before the access token expires',
+      ],
+    },
+    {
+      language: 'ja',
+      heading: 'サイトのホスティングと Google ログイン',
+      phrases: [
+        'Google Drive ログイン',
+        'Gemini の Google OAuth 認可を利用者が操作した後',
+        'ページ読み込み、Drive 欄の表示、ホバー、フォーカスだけでは読み込みません',
+        '「ログイン状態を保持」を有効にすると',
+        '期限切れの Drive セッションを復元するとき',
+        'アクセストークンの期限が切れる前',
+      ],
+    },
+  ];
+
+  for (const {language, heading, phrases} of notices) {
+    const sectionStart = privacyPolicy.indexOf(`id="${language}"`);
+    const sectionEnd = privacyPolicy.indexOf('</section>', sectionStart);
+    assert.ok(sectionStart >= 0 && sectionEnd > sectionStart, `${language} privacy section exists`);
+    const section = privacyPolicy.slice(sectionStart, sectionEnd);
+    const headingIndex = section.indexOf(`<h2>${heading}</h2>`);
+    const firstParagraphStart = section.indexOf('<p>', headingIndex);
+    const firstParagraphEnd = section.indexOf('</p>', firstParagraphStart);
+    const paragraphStart = section.indexOf('<p>', firstParagraphEnd);
+    const paragraphEnd = section.indexOf('</p>', paragraphStart);
+    assert.ok(headingIndex >= 0 && firstParagraphStart > headingIndex && firstParagraphEnd > firstParagraphStart &&
+      paragraphStart > firstParagraphEnd && paragraphEnd > paragraphStart,
+      `${language} hosting paragraph exists`);
+    const paragraph = section.slice(paragraphStart, paragraphEnd);
+    for (const phrase of phrases) {
+      assert.ok(paragraph.includes(phrase), `${language} hosting paragraph includes ${phrase}`);
+    }
+    assert.ok(paragraph.includes('https://accounts.google.com/gsi/client'),
+      `${language} hosting paragraph names Google Identity Services script`);
+  }
+});
+
 test('AI Autofill privacy notice distinguishes library entries from per-character manual materials in all languages', () => {
   const notices = [
     {
