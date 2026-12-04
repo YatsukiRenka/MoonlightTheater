@@ -2,6 +2,7 @@ import {nativeEntries, rowFor, rowsFor, validate} from './engine.mjs';
 import {applyCarriedLocks, captureCast, castRowsDiffer, migrateCurrentCast} from '../studio/cast-session.mjs';
 import {pruneUndeclaredRules, pruneUnmatchedModelData} from './design-library.mjs';
 import {mergeOfficialRelease} from './library-upgrade.mjs';
+import {migrateChibiSelection} from './selection-migration.mjs';
 import {sameStoredModel} from '../history/model-persistence.mjs';
 import {appendGeneratedCast, hasGeneratedPrompt, hasPromptHistoryDeletionMarkers} from '../history/prompt-history.mjs';
 
@@ -114,16 +115,9 @@ function carryPreferencesToProfile(prefs, profile) {
  }
 }
 
-function chibiPreferenceNeedsMigration(prefs, profile) {
- return prefs?.style === 'chibi' && !Object.hasOwn(prefs, 'proportion')
-  && rowsFor(profile, 'draw').some(row => row.id === 'proportion');
-}
-
 function migrateChibiPreference(prefs, profile) {
- if (!chibiPreferenceNeedsMigration(prefs, profile)) return false;
- prefs.style = profile.settings.defaultStyle;
- prefs.proportion = 'chibi_2';
- return true;
+ const migrated = migrateChibiSelection(undefined, profile, prefs);
+ if (migrated !== prefs) Object.assign(prefs, migrated);
 }
 
 function createUnavailableProfileIdAllocator(model) {
@@ -379,14 +373,15 @@ export function applyLibrarySave(state, sourceId, profile, {save, replace = fals
  }
  validate(profile);
  const checkpoint = replace && state.current ? captureCast(state) : null;
- const migrateStylePreference = chibiPreferenceNeedsMigration(state.prefs, profile);
+ const originalPreferences = state.prefs;
+ const migratedPreferences = migrateChibiSelection(undefined, profile, originalPreferences);
  const hadStyleAuto = Boolean(state.prefs && Object.hasOwn(state.prefs, 'styleAuto'));
  const styleAuto = state.prefs?.styleAuto;
  const saveResult = save(state, profile);
  state.prefs ??= {};
- if (migrateStylePreference) {
-  state.prefs.style = profile.settings.defaultStyle;
-  state.prefs.proportion = 'chibi_2';
+ if (migratedPreferences !== originalPreferences) {
+  state.prefs.style = migratedPreferences.style;
+  state.prefs.proportion = migratedPreferences.proportion;
   if (hadStyleAuto) state.prefs.styleAuto = styleAuto;
   else delete state.prefs.styleAuto;
  } else migrateChibiPreference(state.prefs, profile);

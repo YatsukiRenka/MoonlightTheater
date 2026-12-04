@@ -60,7 +60,9 @@ function standaloneWordingOccurrences(prompt, anchor, language) {
   return occurrences(prompt, anchor).filter(index => {
     const before = prompt.slice(0, index);
     const after = prompt.slice(index + anchor.length);
-    const startsSentence = !before.trim() || before.endsWith('\n\n') || precedingBoundary.test(before);
+    const textBefore = before.trimEnd();
+    const startsSentence = !textBefore || /[\r\n]/u.test(before.slice(textBefore.length))
+      || precedingBoundary.test(before);
     const endsSentence = !after.trim() || after.startsWith('\n\n') || followingBoundary.test(after);
     return startsSentence && endsSentence;
   });
@@ -78,14 +80,21 @@ export function omitPromptBackground({profile, selection, manual, language, prom
   if (!backgroundText) return unchanged;
 
   const omission = omissionPiece(profile, selection, manual, language, backgroundText);
-  if (!omission || occurrences(prompt, omission.piece).length !== 1) return unchanged;
+  if (!omission) return unchanged;
   const wordingMatches = standaloneWordingOccurrences(prompt, omission.anchor, language);
   if (wordingMatches.length !== 1) return unchanged;
 
-  const index = wordingMatches[0] - omission.wordingOffset;
-  if (index < 0 || prompt.slice(index, index + omission.piece.length) !== omission.piece) return unchanged;
+  let index = wordingMatches[0] - omission.wordingOffset;
+  let piece = omission.piece;
+  if (index < 0 || !prompt.startsWith(piece, index)) {
+    // An edited separator can leave the sentence intact without its generated surrounding whitespace.
+    const sentence = piece.trim();
+    index += piece.indexOf(sentence);
+    piece = sentence;
+  }
+  if (index < 0 || !prompt.startsWith(piece, index) || occurrences(prompt, piece).length !== 1) return unchanged;
   return {
-    prompt: prompt.slice(0, index) + prompt.slice(index + omission.piece.length),
+    prompt: prompt.slice(0, index) + prompt.slice(index + piece.length),
     backgroundText,
   };
 }

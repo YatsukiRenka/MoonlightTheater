@@ -127,6 +127,10 @@ export function submitImageJob({context, resource, model}, {controls, jobQueue, 
       controls.focusMaskContent();
       return;
     }
+    if (!prompt.trim()) {
+      showStatus(() => t('请先填写完整提示词。'), true);
+      return;
+    }
     showStatus('');
     const {options, references, ratio, editLayer} = captured;
     return jobQueue.enqueue({

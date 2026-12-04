@@ -58,6 +58,59 @@ test('transparent prompt helper preserves edits outside the background sentence'
   }
 });
 
+test('transparent prompt helper leaves a line break that replaces the preceding sentence separator', () => {
+  const selection = selectionWithWhiteBackground();
+  for (const language of ['zh', 'en', 'ja']) {
+    const prompt = renderPrompt(official, selection, language);
+    const withoutBackground = renderPrompt(official, {...selection, background: 'unspecified'}, language);
+    const presentation = renderPromptRow(official, selection, 'presentation', language);
+    const backgroundText = renderPromptRow(official, selection, 'background', language);
+    const separator = language === 'en' ? '. ' : '。';
+    const precedingSentence = presentation + separator;
+    assert.ok(prompt.includes(precedingSentence + backgroundText), language);
+
+    const edited = prompt.replace(precedingSentence, 'Custom preceding description\n  ');
+    const expected = withoutBackground.replace(precedingSentence, 'Custom preceding description\n  ');
+    const result = omitPromptBackground({profile: official, selection, language, prompt: edited});
+    assert.equal(result.prompt, expected, language);
+    assert.equal(result.backgroundText, backgroundText, language);
+  }
+});
+
+test('transparent prompt helper preserves edited whitespace after an unchanged sentence ending', () => {
+  const language = 'en';
+  const selection = selectionWithWhiteBackground();
+  const prompt = renderPrompt(official, selection, language);
+  const backgroundText = renderPromptRow(official, selection, 'background', language);
+  const sentence = `${backgroundText}. `;
+  const edited = prompt.replace(sentence, `${backgroundText}.\n\t`);
+  const result = omitPromptBackground({profile: official, selection, language, prompt: edited});
+  assert.equal(result.prompt, prompt.replace(sentence, '\n\t'));
+  assert.equal(result.backgroundText, backgroundText);
+
+  const rewritten = prompt.replace(sentence, `${backgroundText}!\n\t`);
+  const protectedResult = omitPromptBackground({profile: official, selection, language, prompt: rewritten});
+  assert.equal(protectedResult.prompt, rewritten);
+  assert.equal(protectedResult.backgroundText, '');
+});
+
+test('transparent prompt helper leaves a custom layout line break before the final background sentence', () => {
+  const language = 'en';
+  const profile = profileWithBackgroundAt('last');
+  const selection = selectionWithWhiteBackground(profile);
+  const prompt = renderPrompt(profile, selection, language);
+  const backgroundText = renderPromptRow(profile, selection, 'background', language);
+  const ending = `. ${backgroundText}.`;
+  assert.ok(prompt.endsWith(ending));
+  const editedPrefix = prompt.slice(0, -ending.length) + '\n';
+  const result = omitPromptBackground({
+    profile, selection, language, prompt: `${editedPrefix}${backgroundText}.`,
+  });
+
+  assert.equal(result.prompt, editedPrefix);
+  assert.equal(result.backgroundText, backgroundText);
+});
+
 test('transparent prompt helper leaves a rewritten or duplicated background sentence unchanged', () => {
   const selection = selectionWithWhiteBackground();
   for (const language of ['zh', 'en', 'ja']) {
@@ -86,6 +139,19 @@ test('transparent prompt helper counts duplicate wording at both prompt boundari
   const prompt = renderPrompt(profile, selection, 'en');
   const duplicatedPrompt = `${backgroundText}. ${prompt}`;
   const result = omitPromptBackground({profile, selection, language: 'en', prompt: duplicatedPrompt});
+
+  assert.equal(result.prompt, duplicatedPrompt);
+  assert.equal(result.backgroundText, '');
+});
+
+test('transparent prompt helper protects wording duplicated on a separate line', () => {
+  const selection = selectionWithWhiteBackground();
+  const prompt = renderPrompt(official, selection, 'en');
+  const backgroundText = renderPromptRow(official, selection, 'background', 'en');
+  const duplicatedPrompt = `${prompt}\nOperator note\n${backgroundText}.`;
+  const result = omitPromptBackground({
+    profile: official, selection, language: 'en', prompt: duplicatedPrompt,
+  });
 
   assert.equal(result.prompt, duplicatedPrompt);
   assert.equal(result.backgroundText, '');

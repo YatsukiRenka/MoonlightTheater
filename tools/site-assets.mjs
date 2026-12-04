@@ -5,7 +5,8 @@ export const headersPath = '_headers';
 // checks that each page, stylesheet and module only references files on this list.
 export const assets = [
   'index.html', 'privacy.html', 'terms.html', 'favicon.svg', 'profile.json', 'src/boot.js', 'src/boot-curtain.js', 'src/boot-controller.mjs', 'src/boot-state.mjs',
-  'library/official.json', 'library/releases/0.1.0.json', 'library/releases/0.2.2.json',
+  'library/official.json',
+  'library/releases/0.1.0.json', 'library/releases/0.2.0.json', 'library/releases/0.2.1.json', 'library/releases/0.2.2.json',
   'styles/tokens.css', 'styles/base.css', 'styles/style.css', 'styles/components.css', 'styles/pages.css', 'styles/studio.css', 'styles/cast-editor.css',
   'styles/library.css', 'styles/history.css', 'styles/settings.css', 'styles/backup.css', 'styles/sky.css', 'styles/image-drawer.css',
   'styles/image-feed.css', 'styles/image-job-card.css', 'styles/image-viewer.css',

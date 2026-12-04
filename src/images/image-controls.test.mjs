@@ -140,7 +140,8 @@ function createHarness(t, initial, options = {}) {
   const ids = [
     'imageAdvanced', 'imageShapeField', 'imageCountField', 'imageAdjustments', 'imageAdvancedFields',
     'imagePresentationAspectNote', 'imagePresentationAspectMessage', 'imageUsePresentationAspect',
-    'imageAdvancedNote', 'imageBackgroundOmissionNote', 'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
+    'imageAdvancedNote', 'imageBackgroundOmissionNote', 'imageBackgroundOmissionStatus',
+    'imageReferenceControls', 'imageReferences', 'imageAddReference', 'imageReferenceCharacter',
     'imageReferenceCharacterMaskNote', 'imageMaskRedrawContent', 'imageMaskContentDialog',
     'imageMaskContentClose', 'imageMaskContentPainter', 'imageMaskContentReference', 'imageMaskContentDetails',
     'imageMaskContentSummary', 'imageMaskContentValidation', 'imageMaskContentFinish',
@@ -186,7 +187,10 @@ function createHarness(t, initial, options = {}) {
       return element;
     },
   };
-  for (const element of elements.values()) element.ownerDocument = doc;
+  for (const [id, element] of elements) {
+    element.id = id;
+    element.ownerDocument = doc;
+  }
   elements.get('imageReferences').type = 'file';
   elements.get('imageReferenceCharacter').type = 'checkbox';
   elements.get('imageLayerFile').type = 'file';
@@ -848,8 +852,14 @@ test('transparent background omission note follows option eligibility, prompt ed
     },
   });
   const note = elements.get('imageBackgroundOmissionNote');
+  const status = elements.get('imageBackgroundOmissionStatus');
   const advancedFields = elements.get('imageAdvancedFields');
   controls.update('custom', 'openai', 'gpt-image-1.5', true);
+
+  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const statusMarkup = html.match(/<[^>]+\bid="imageBackgroundOmissionStatus"[^>]*>/u)?.[0] ?? '';
+  assert.match(statusMarkup, /\baria-live="polite"/u);
+  assert.doesNotMatch(statusMarkup, /\shidden(?=[\s=>])/u, 'the live region exists before its first message');
 
   const backgroundControl = () => advancedFields.children
     .filter(child => child.tagName === 'LABEL')
@@ -857,11 +867,14 @@ test('transparent background omission note follows option eligibility, prompt ed
     .find(child => child.name === 'background');
   let background = backgroundControl();
   assert.ok(background, 'background option renders for the selected image model');
+  assert.equal(background.attributes.get('aria-describedby'), note.id);
   assert.equal(note.hidden, true, 'no omission note appears before transparent background is selected');
+  assert.equal(status.textContent, '');
 
   background.value = 'transparent';
   background.oninput();
   assert.equal(note.hidden, false, 'note appears when background sentence is removable');
+  assert.equal(status.textContent, expectedNote[lang], 'first appearance updates the live region');
   const optionLabels = advancedFields.children.filter(child => child.tagName === 'LABEL');
   const backgroundIndex = optionLabels.findIndex(label => label.children.includes(background));
   const insertionIndex = Math.min(optionLabels.length, backgroundIndex + 2 - backgroundIndex % 2);
@@ -875,12 +888,14 @@ test('transparent background omission note follows option eligibility, prompt ed
     controls.refreshLanguage();
     assert.equal(note.textContent, expectedNote[language],
       `note and wording follow page language for ${language}`);
+    assert.equal(status.textContent, expectedNote[language], `live region follows ${language}`);
   }
 
   removable = false;
   controls.refreshBackgroundOmission();
   assert.equal(note.hidden, true, 'note hides when current prompt has no removable background sentence');
   assert.equal(note.textContent, '', 'hidden note leaves no stale wording');
+  assert.equal(status.textContent, '', 'live region clears when there is no omission');
 
   removable = true;
   background = backgroundControl();

@@ -332,6 +332,34 @@ test('transparent studio submission strips background before reference prompt, s
     'image History retains prompt sent to provider');
 });
 
+test('an image prompt emptied by background omission shows the incomplete-prompt error', () => {
+  const source = transparentCast();
+  const messages = [];
+  const jobs = [];
+  const submit = (prompt, references = []) => submitImageJob({
+    context: {prompt, language: 'en', generated: true}, resource: {id: 'resource'}, model: 'image-model',
+  }, {
+    controls: {hasActiveMask: () => false, hasPaintedMask: () => false,
+      capture: () => ({options: {background: 'transparent'}, references, referenceCharacterPrompt: true})},
+    jobQueue: {enqueue: ({context}) => { jobs.push(context.prompt); }},
+    getPromptSource: () => source,
+    showStatus: (message, error = false) => messages.push([typeof message === 'function' ? message() : message, error]),
+  });
+
+  submit('   ');
+  submit('pure white background. ');
+  submit('  pure white background. ');
+  assert.equal(jobs.length, 0, 'blank final prompts never enter the queue');
+  assert.equal(messages.length, 3);
+  assert.ok(messages[0][0], 'empty prompt has a visible error');
+  assert.equal(messages[0][1], true);
+  assert.deepEqual(messages.slice(1), [messages[0], messages[0]], 'omission uses the same incomplete-prompt error');
+
+  submit('pure white background. ', [reference()]);
+  assert.deepEqual(jobs, [imagePromptWithReferenceCharacter('', 'en', true, true)],
+    'the reference instruction can make the final prompt nonempty');
+});
+
 test('opaque, default and transparent options without a current prompt source keep studio text unchanged', () => {
   const {profile, selection, prompt} = transparentCast();
   const context = {prompt, language: 'en', seed: 'UNCHANGED'};

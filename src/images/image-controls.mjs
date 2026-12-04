@@ -66,6 +66,7 @@ export function initializeImageControls(initialPreferences, mutate, {
   const advancedFields = byId('imageAdvancedFields');
   const note = byId('imageAdvancedNote');
   const backgroundOmissionNote = byId('imageBackgroundOmissionNote');
+  const backgroundOmissionStatus = byId('imageBackgroundOmissionStatus');
   const presentationNote = byId('imagePresentationAspectNote');
   const presentationMessage = byId('imagePresentationAspectMessage');
   const usePresentationAspect = byId('imageUsePresentationAspect');
@@ -243,6 +244,9 @@ export function initializeImageControls(initialPreferences, mutate, {
     } else if (!field.values) {
       input.onchange = () => { input.value = current[field.key] ?? ''; };
     }
+    if (field.key === 'background' && backgroundOmissionNote) {
+      input.setAttribute('aria-describedby', backgroundOmissionNote.id);
+    }
     label.append(input);
     return label;
   }
@@ -262,6 +266,9 @@ export function initializeImageControls(initialPreferences, mutate, {
       : '';
     if (backgroundOmissionNote.textContent !== message) backgroundOmissionNote.textContent = message;
     backgroundOmissionNote.hidden = !message;
+    if (backgroundOmissionStatus && backgroundOmissionStatus.textContent !== message) {
+      backgroundOmissionStatus.textContent = message;
+    }
   }
 
   function refreshValues() {
