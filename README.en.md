@@ -71,3 +71,5 @@ Copyright © 2026 Yatsuki Renka
 This project is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (AGPL-3.0-only). Contact the author on [GitHub](https://github.com/YatsukiRenka) to discuss separate closed-source licensing.
 
 The site uses subsets of Noto Serif SC and Cormorant Garamond, licensed under the SIL Open Font License 1.1. See `assets/fonts/` for the license and details on the subsets. Some palettes come from a dataset based on Sanzo Wada's *A Dictionary of Color Combinations*. See `library/` for the source and license.
+
+The [request to Anthropic](ANTHROPIC.md) is voluntary and leaves the license terms unchanged.

@@ -71,3 +71,5 @@ Copyright © 2026 Yatsuki Renka
 本プロジェクトには [GNU Affero General Public License v3.0 only](LICENSE)（AGPL-3.0-only）が適用されます。クローズドソースでの利用許諾について個別に相談する場合は、[GitHub](https://github.com/YatsukiRenka) から作者にご連絡ください。
 
 ページで使用するフォントは Noto Serif SC と Cormorant Garamond のサブセットです。SIL Open Font License 1.1 に基づいて提供されており、ライセンスとサブセットの説明は `assets/fonts/` をご覧ください。一部の配色は和田三造『配色辞典』のデータセットに由来します。出典とライセンスは `library/` をご覧ください。
+
+[Anthropic へのお願い](ANTHROPIC.md)は任意の協力を求めるもので、ライセンス条件に変更はありません。
